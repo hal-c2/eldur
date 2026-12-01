@@ -18,7 +18,9 @@ body { margin: 0 }
 <div style="display:flex;flex-direction:column;align-items:flex-start;width:400px"><div id=g style="width:200px;aspect-ratio:1;flex:0 1 100px;background:#999"></div><div id=h style="width:200px;aspect-ratio:2;min-height:0;flex:0 1 30px;background:#c33"></div><div id=i style="width:200px;aspect-ratio:2;background:#36c"></div><div id=j style="width:200px;aspect-ratio:1;flex:0 1 100px;overflow:auto;background:#999"></div></div>
 <div id=k style="width:100px;aspect-ratio:1;background:#c33"><div style="width:50px;height:200px;background:#999"></div></div>
 <div id=k2 style="width:100px;height:20px;background:#36c"></div>
-<script>var named = ["a","b","c1","c","c3","d","g","h","i","j","k","k2"].map(i => document.getElementById(i));</script>
+<div style="display:flex;flex-direction:column;align-items:flex-start;width:400px"><div id=l style="width:200px;aspect-ratio:1;flex:0 1 100px;background:#999"><div style="width:10px;height:300px;min-height:300px;background:#c33"></div></div></div>
+<div style="width:100px"><svg id=m viewBox="0 0 10 10" style="display:block;width:200px;max-width:100%;aspect-ratio:1"><rect width=10 height=10 fill=blue /></svg></div>
+<script>var named = ["a","b","c1","c","c3","d","g","h","i","j","k","k2","l","m"].map(i => document.getElementById(i));</script>
 </body></html>"#;
 
 /// Chromium's boxes, as x, y, width, height.
@@ -87,6 +89,16 @@ TestCase {
         box("k", 0, 2380, 100, 200)
         box("k2", 0, 2580, 100, 20)
     }
+
+    // In a column, too, content taller than the ratio is the minimum.
+    function test_taller_content_holds_a_column_item_over_its_basis() {
+        box("l", 0, 2600, 200, 300)
+    }
+
+    // A replaced box has no content minimum: the ratio follows the used width.
+    function test_a_replaced_box_follows_its_used_width() {
+        box("m", 0, 2900, 100, 100)
+    }
 }
 }
 "##;
@@ -104,7 +116,11 @@ fn aspect_ratio_gives_an_auto_height() {
     let dir = std::env::temp_dir().join(format!("eldur-aspect-ratio-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
-        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+        let path = dir.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("output dir");
+        }
+        std::fs::write(path, &file.contents).expect("write output");
     }
     std::fs::write(dir.join("tst_aspect_ratio.qml"), TEST).expect("write test");
     let output = support::qmltestrunner()

@@ -150,6 +150,9 @@ pub(crate) struct Emitter<'a, 'd> {
     /// own overlays need: they are the button's children beside its content
     /// item, so their lift is the button's and not the content item's.
     button_block: Option<(NodeId, Option<Level>)>,
+    /// What a box its own path emits whole (a positioned button) holds over
+    /// the flow, for `stacked_whole` to level it by as `above_flow` would.
+    whole_inside: Option<Level>,
     /// The stop whose column an overlay emitted here goes to when its
     /// containing block makes no stacking context (`hoisted_host`):
     /// every box between is a block of a column that makes none and clips
@@ -340,6 +343,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             above_flow: None,
             overlay_inside: None,
             button_block: None,
+            whole_inside: None,
             hoist_into: None,
             icb_hoist_into: None,
             column_child: false,
@@ -1241,8 +1245,8 @@ impl<'a, 'd> Emitter<'a, 'd> {
         layout_item: bool,
     ) -> Emitted {
         let mut e = self.transformed(e, b, line);
-        // Its own path has no level of the boxes inside to give it.
-        let outer = self.above_flow.take();
+        // Its own path gives the level of the boxes inside, if it has one.
+        let outer = std::mem::replace(&mut self.above_flow, self.whole_inside.take());
         self.stack_above_flow(&mut e.obj, b, outer, layout_item);
         e
     }

@@ -570,11 +570,8 @@ impl Emitter<'_, '_> {
                     Content::Empty => {}
                 }
                 // The button holds its overlays, so it is what they lift.
-                if let Some((_, Some(lift))) =
-                    std::mem::replace(&mut self.button_block, outer_button)
-                {
-                    self.above_flow = Some(self.above_flow.map_or(lift, |n| n.max(lift)));
-                }
+                self.whole_inside = std::mem::replace(&mut self.button_block, outer_button)
+                    .and_then(|(_, lift)| lift);
                 if let Some((outer, hideable)) = outer {
                     let own = std::mem::replace(&mut self.abs_block, outer);
                     self.hideable_ancestor = hideable;
