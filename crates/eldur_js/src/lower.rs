@@ -2454,9 +2454,11 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                     .map(|i| i.render(&tmp))
                     .collect::<Vec<_>>()
                     .join(" ");
+                // An arrow, so `extends this.Base` and computed keys still see
+                // the enclosing `this` and `arguments`.
                 self.editor.replace(
                     it.span,
-                    format!("(function() {{ const {tmp} = {cls_str}; {inits} return {tmp}; }})()"),
+                    format!("(() => {{ const {tmp} = {cls_str}; {inits} return {tmp}; }})()"),
                 );
             }
         }
@@ -2475,6 +2477,10 @@ enum StaticInit {
 impl StaticInit {
     fn render(&self, class: &str) -> String {
         match self {
+            // A static field's `this` is the class.
+            Self::Field(access, value) if value.contains("this") => {
+                format!("{class}{access} = (function() {{ return ({value}); }}).call({class});")
+            }
             Self::Field(access, value) => format!("{class}{access} = {value};"),
             Self::Block(body) => format!("(function() {{ {body} }}).call({class});"),
         }

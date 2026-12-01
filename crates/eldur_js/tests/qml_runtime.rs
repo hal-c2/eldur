@@ -6451,6 +6451,10 @@ function make() {
     }
     return Inner;
 }
+function makeSub() {
+    return class extends this.Base { static t = this; static { this.ready = true; } };
+}
+const Sub = makeSub.call({ Base: class { static base = "base"; } });
 var Blocked;
 {
     class InBlock { static { this.tag = "block"; } }
@@ -6459,7 +6463,8 @@ var Blocked;
 function report() {
     const I = make();
     return [log.join(","), A.b, A.d, Only.tag, E.tag, I.n, I.m, Blocked.tag,
-        N.own === N && N.self === N].join(" ");
+        N.own === N && N.self === N,
+        Sub.base === "base" && Sub.ready === true && Sub.t === Sub].join(" ");
 }
 "#,
         r#"Item {
@@ -6472,7 +6477,7 @@ function report() {
 }"#,
     );
     assert!(
-        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr 4 5 block true"),
+        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr 4 5 block true true"),
         "{output}\npage.js:\n{}",
         out.page_js
     );

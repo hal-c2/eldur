@@ -4044,7 +4044,12 @@ fn a_static_block_in_an_inline_handler_keeps_the_class_as_this() {
         out.page_js
     );
     assert!(out.page_js.contains("this.y = 1;"), "{}", out.page_js);
-    assert!(out.page_js.contains(".x = this;"), "{}", out.page_js);
+    assert!(
+        out.page_js
+            .contains(".x = (function() { return (this); }).call("),
+        "{}",
+        out.page_js
+    );
 }
 
 #[test]
