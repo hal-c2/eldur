@@ -43,6 +43,8 @@ const COMPONENTS: &[Component] = &[
         files: &[
             ("EldurFilter.qml", super::ELDUR_FILTER_QML.as_bytes()),
             ("eldur_filter.frag.qsb", super::ELDUR_FILTER_QSB),
+            // Ljós reads no `.qsb`: it compiles the source beside one.
+            ("eldur_filter.frag", super::ELDUR_FILTER_FRAG.as_bytes()),
         ],
         only_for: None,
     },
@@ -213,7 +215,14 @@ mod tests {
             "Qt.createQmlObject(\"import QtQuick; EldurFilter { \" + x)",
             |_| true,
         );
-        assert_eq!(names(&files), ["EldurFilter.qml", "eldur_filter.frag.qsb"]);
+        assert_eq!(
+            names(&files),
+            [
+                "EldurFilter.qml",
+                "eldur_filter.frag.qsb",
+                "eldur_filter.frag"
+            ]
+        );
     }
 
     #[test]

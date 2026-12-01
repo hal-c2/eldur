@@ -29,6 +29,7 @@ use lists::ELDUR_DISCLOSURE_QML;
 use text::ELDUR_TEXT_LINES_QML;
 const ELDUR_FILTER_QML: &str = include_str!("EldurFilter.qml");
 const ELDUR_FILTER_QSB: &[u8] = include_bytes!("eldur_filter.frag.qsb");
+const ELDUR_FILTER_FRAG: &str = include_str!("eldur_filter.frag");
 const ELDUR_TEXT_SHADOW_QML: &str = include_str!("EldurTextShadow.qml");
 use inline::{ELDUR_INLINE_BOX_QML, ELDUR_LINES_QML, ELDUR_RUN_QML};
 pub(crate) use inline::{has_atomic, name_runs, needs_lines_for_boxes};

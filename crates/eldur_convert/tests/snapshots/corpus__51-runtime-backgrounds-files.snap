@@ -15,6 +15,7 @@ EldurTextLines.qml
 Main.qml
 assets/photo.png
 assets/tile.png
+eldur_filter.frag
 eldur_filter.frag.qsb
 eldur_fonts.js
 eldur_runtime.js
