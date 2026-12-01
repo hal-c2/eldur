@@ -1747,8 +1747,19 @@ fn convert_functional_pseudo_class(
                 return Err(ConvertError::Invalid);
             }
             arg.pseudos.push(PseudoClass::Never);
+            let specificity = compute_compound_specificity(&arg);
+            // What it never matches has no state to wait on: `:host(:hover)`
+            // must not count as a second element's state.
+            for pc in &mut arg.pseudos {
+                let one = CompoundSelector {
+                    pseudos: vec![pc.clone()],
+                    ..CompoundSelector::default()
+                };
+                if compound_has_any_dynamic(&one) {
+                    *pc = PseudoClass::Never;
+                }
+            }
             let compounds = vec![arg];
-            let specificity = compute_selector_specificity(&compounds, None);
             Ok(PseudoClass::Is(vec![Selector {
                 compounds,
                 combinators: Vec::new(),
@@ -2982,6 +2993,14 @@ mod tests {
         // An invalid argument drops the whole list, as browsers do.
         assert!(parse_selector_list_str(":root, :host(:totally-unknown-pseudo)").invalid);
         assert!(parse_selector_list_str(":root, :host-context(div p)").invalid);
+        // A host's states are never a second element's to wait on.
+        let doc = Document::parse(
+            r#"<!doctype html><html><body><div class="a"><p id="p" class="b"></p></div></body></html>"#,
+        );
+        assert_eq!(
+            matched_ids(&doc, ".a:not(:host(:hover)) .b:not(:host(:focus))"),
+            vec!["p"]
+        );
     }
 
     #[test]
