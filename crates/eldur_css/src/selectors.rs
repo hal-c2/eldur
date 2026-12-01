@@ -1736,7 +1736,26 @@ fn convert_functional_pseudo_class(
             let ranges = convert_lang_children(children)?;
             Ok(PseudoClass::Lang(ranges))
         }
-        "host" | "host-context" => Ok(PseudoClass::Never),
+        // No shadow tree, so nothing matches; but the argument must be a valid
+        // compound, and it counts toward specificity (`:not(:host(#x))`).
+        "host" | "host-context" => {
+            let [ast::PseudoClassSelectorChildren::CompoundSelector(arg)] = children else {
+                return Err(ConvertError::Invalid);
+            };
+            let (mut arg, pe) = convert_compound_selector(arg, &inner_opts, false, used_nesting)?;
+            if pe.is_some() {
+                return Err(ConvertError::Invalid);
+            }
+            arg.pseudos.push(PseudoClass::Never);
+            let compounds = vec![arg];
+            let specificity = compute_selector_specificity(&compounds, None);
+            Ok(PseudoClass::Is(vec![Selector {
+                compounds,
+                combinators: Vec::new(),
+                pseudo_element: None,
+                specificity,
+            }]))
+        }
         _ => Err(ConvertError::Invalid),
     }
 }
@@ -2960,6 +2979,17 @@ mod tests {
         assert!(matched_ids(&doc, ":host").is_empty());
         assert!(matched_ids(&doc, ":host(#b)").is_empty());
         assert!(matched_ids(&doc, ":host-context(html) body").is_empty());
+        // An invalid argument drops the whole list, as browsers do.
+        assert!(parse_selector_list_str(":root, :host(:totally-unknown-pseudo)").invalid);
+        assert!(parse_selector_list_str(":root, :host-context(div p)").invalid);
+    }
+
+    #[test]
+    fn a_shadow_host_argument_counts_toward_specificity() {
+        let sel = |s: &str| parse_selector_list_str(s).selectors.remove(0).specificity;
+        assert_eq!(sel(":host"), Specificity(0, 1, 0));
+        assert_eq!(sel(":host(#x)"), Specificity(1, 1, 0));
+        assert_eq!(sel(":not(:host(#x))"), Specificity(1, 1, 0));
     }
 
     #[test]
