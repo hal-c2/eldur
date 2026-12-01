@@ -320,21 +320,94 @@ fn unique_path(path: PathBuf, files: &[OutputFile]) -> PathBuf {
         .expect("an unused name")
 }
 
-/// `bytes` as Qt can draw them: an SVG whose root has an attribute Chromium
-/// ignores as invalid, without it. Qt's SVG reader refuses the whole file
-/// over a negative `width` or `height` or a broken `viewBox`, where Chromium
-/// draws as if the attribute were not there. Anything else is unchanged.
+/// `bytes` as Qt and Ljós can draw them: an SVG whose root has an attribute
+/// Chromium ignores as invalid, without it, and with its `var()` fallbacks
+/// resolved. Qt's SVG reader refuses the whole file over a negative `width`
+/// or `height` or a broken `viewBox`, where Chromium draws as if the
+/// attribute were not there, and neither reader knows `var()`. Anything else
+/// is unchanged.
 pub(crate) fn drawable(bytes: Vec<u8>) -> Vec<u8> {
     if imagesize::blob_size(&bytes).is_ok() {
         return bytes;
     }
-    match std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(without_invalid_root)
-    {
-        Some(text) => text.into_bytes(),
-        None => bytes,
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return bytes;
+    };
+    let fixed = without_invalid_root(text);
+    let fixed = without_vars(fixed.as_deref().unwrap_or(text)).or(fixed);
+    fixed.map_or(bytes, String::into_bytes)
+}
+
+/// `text` with each `var(--name, fallback)` replaced by its fallback, when
+/// the file defines no custom property. An SVG drawn as an image is a
+/// document of its own, so nothing outside it defines one, and an undefined
+/// variable takes its fallback (CSS Variables 1 §3). `None` when there is
+/// nothing to replace, or when the file defines a custom property: its
+/// cascade is not followed here. A `var()` without a fallback stays.
+fn without_vars(text: &str) -> Option<String> {
+    if defines_custom_property(text) {
+        return None;
     }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut changed = false;
+    while let Some(at) = rest.find("var(") {
+        out.push_str(&rest[..at]);
+        let args = &rest[at + 4..];
+        let Some(end) = closing_paren(args) else {
+            break;
+        };
+        match top_level_comma(&args[..end]) {
+            Some(comma) => {
+                // A fallback may itself be a `var()`.
+                let fallback = args[comma + 1..end].trim();
+                out.push_str(&without_vars(fallback).unwrap_or_else(|| fallback.to_owned()));
+                changed = true;
+            }
+            None => out.push_str(&rest[at..at + 4 + end + 1]),
+        }
+        rest = &args[end + 1..];
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
+/// Whether `text` declares a custom property: `--name` followed by `:`,
+/// where a `var()`'s argument is followed by `,` or `)`.
+fn defines_custom_property(text: &str) -> bool {
+    text.match_indices("--").any(|(at, _)| {
+        let after = text[at + 2..]
+            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
+        after.len() < text.len() - at - 2 && after.trim_start().starts_with(':')
+    })
+}
+
+/// The index in `args` (what follows a `var(`) of the `)` that closes it.
+fn closing_paren(args: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, c) in args.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The index of the first `,` in `args` outside nested parentheses.
+fn top_level_comma(args: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    args.char_indices().find_map(|(i, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        None
+    })
 }
 
 /// `text` without the root `<svg>` attributes Chromium ignores: a negative
@@ -793,6 +866,38 @@ mod tests {
         // A raster file is never touched.
         let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         assert_eq!(drawable(png.clone()), png);
+    }
+
+    /// Chromium (scripts off) draws an `<img>` SVG's `var(--f, green)` green
+    /// in an attribute or `style`, resolves a nested fallback, and draws a
+    /// variable the file defines over its fallback.
+    #[test]
+    fn var_fallbacks_are_resolved_in_an_image_svg() {
+        let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#);
+        let drawn = |body: &str| {
+            String::from_utf8(drawable(svg(body).into_bytes())).expect("an SVG stays UTF-8")
+        };
+        assert_eq!(
+            drawn(r#"<path fill="var(--fill-0, white)" stroke="var( --s , rgb(0, 255, 0) )"/>"#),
+            svg(r#"<path fill="white" stroke="rgb(0, 255, 0)"/>"#)
+        );
+        assert_eq!(
+            drawn(r#"<rect style="fill: var(--f, var(--g, red)); opacity: .5"/>"#),
+            svg(r#"<rect style="fill: red; opacity: .5"/>"#)
+        );
+        // Without a fallback, or where the file defines a variable, it stays.
+        for kept in [
+            r#"<rect fill="var(--f)"/>"#,
+            r#"<rect style="--f: yellow; fill: var(--f, green)"/>"#,
+            r#"<style>svg { --f : yellow }</style><rect fill="var(--f, green)"/>"#,
+        ] {
+            assert_eq!(drawn(kept), svg(kept), "{kept}");
+        }
+        // A comment's `--` is not a definition.
+        assert_eq!(
+            drawn(r#"<!-- icon --><rect fill="var(--f, green)"/>"#),
+            svg(r#"<!-- icon --><rect fill="green"/>"#)
+        );
     }
 
     #[test]
