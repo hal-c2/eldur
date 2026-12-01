@@ -18,8 +18,9 @@ button { position: relative; display: inline-flex; align-items: center; justify-
 <div id=w><button id=b2>Menu<span id=f style="position:fixed;left:0;top:0;width:30px;height:30px;background:#36c"></span></button></div>
 <button id=b3><span id=t3 class=o style="z-index:5;background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:1">Under</span></button>
 <button id=b4 style="position:absolute;left:0;top:600px;margin:0"><span class=o style="z-index:5"></span>Over</button>
+<button id=b5><span style="position:relative;z-index:10">Hi</span><span id=t5 class=o style="z-index:5"></span><span style="position:relative;z-index:1">lo</span></button>
 <div id=d4 style="position:absolute;left:0;top:600px;width:60px;height:60px;z-index:2;background:#36c"></div>
-<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f'), document.getElementById('b3'), document.getElementById('t3'), document.getElementById('b4'), document.getElementById('d4')];</script>
+<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f'), document.getElementById('b3'), document.getElementById('t3'), document.getElementById('b4'), document.getElementById('d4'), document.getElementById('b5'), document.getElementById('t5')];</script>
 </body></html>"#;
 
 /// Chromium: the button at (40, 240), 48 high; the span 1px in from its
@@ -85,6 +86,15 @@ TestCase {
         const d = findChild(page, "d4")
         verify(b && d)
         verify(b.z > d.z, b.z + " over " + d.z)
+    }
+
+    // Labels at 10 and 1 share one holder: it stacks as the highest, over
+    // the span at 5, whichever label comes last.
+    function test_the_label_holder_stacks_as_its_highest_label() {
+        const b = findChild(page, "b5")
+        const t = findChild(page, "t5")
+        verify(b && t)
+        verify(b.contentItem.z > t.z, b.contentItem.z + " over " + t.z)
     }
 
     // The window places it, not the button, which still hides it.

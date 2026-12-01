@@ -1183,9 +1183,14 @@ impl Emitter<'_, '_> {
                 "implicitHeight",
                 Value::expr(format!("{item_id}.implicitHeight")),
             );
-            // Over the button's own out-of-flow boxes, as high as it stacks.
+            // Over the button's own out-of-flow boxes, as high as its highest
+            // child stacks: one holder can't sit between two of them.
             if let Some(z) = obj.get("z") {
-                holder.set("z", z.clone());
+                let z = match (holder.get("z"), z) {
+                    (Some(Value::Number(a)), Value::Number(b)) => Value::Number(a.max(*b)),
+                    (_, z) => z.clone(),
+                };
+                holder.set("z", z);
             }
             holder.push_child(obj);
         }
