@@ -1642,7 +1642,13 @@ impl Emitter<'_, '_> {
                     ),
                 );
             }
-            Size::Auto => ratio_height(obj, style, extra_w, extra_h),
+            Size::Auto => ratio_height(
+                obj,
+                style,
+                b.kind == crate::boxes::BoxKind::Replaced,
+                extra_w,
+                extra_h,
+            ),
             _ => {}
         }
         if let Size::Length(min) = &style.min_height
@@ -1696,23 +1702,41 @@ impl Emitter<'_, '_> {
 /// An `auto` height follows the width through `aspect-ratio` (CSS Sizing 4
 /// §5.1), which is the content box's unless the box is `border-box`. Unless
 /// the box scrolls or has a `min-height`, its content is its automatic
-/// minimum, so taller content makes it taller rather than overflowing.
-pub(super) fn ratio_height(obj: &mut Object, style: &ComputedStyle, extra_w: f32, extra_h: f32) {
+/// minimum, so taller content makes it taller rather than overflowing. A
+/// replaced box has no such minimum (CSS Sizing 4 §5.2): its intrinsic size is
+/// not its content.
+pub(super) fn ratio_height(
+    obj: &mut Object,
+    style: &ComputedStyle,
+    replaced: bool,
+    extra_w: f32,
+    extra_h: f32,
+) {
     let Some(expr) = ratio_height_expr(style, extra_w, extra_h) else {
         return;
     };
-    let content_min =
-        style.overflow_y == eldur_css::Overflow::Visible && matches!(style.min_height, Size::Auto);
-    match expr {
-        Value::Expr(e) if content_min => {
-            obj.set(
-                "Layout.preferredHeight",
-                Value::expr(format!("Math.max({e}, implicitHeight)")),
-            );
-        }
-        expr => {
-            obj.set("Layout.preferredHeight", expr);
-        }
+    let expr = if ratio_has_content_min(style, replaced) {
+        at_least_content(expr)
+    } else {
+        expr
+    };
+    obj.set("Layout.preferredHeight", expr);
+}
+
+/// Whether a box sized by `aspect-ratio` grows to its content: it does not
+/// scroll, has no `min-height` and is not replaced.
+pub(super) fn ratio_has_content_min(style: &ComputedStyle, replaced: bool) -> bool {
+    !replaced
+        && style.overflow_y == eldur_css::Overflow::Visible
+        && matches!(style.min_height, Size::Auto)
+}
+
+/// `v`, or the box's content height when that is taller.
+pub(super) fn at_least_content(v: Value) -> Value {
+    match v {
+        Value::Expr(e) => Value::expr(format!("Math.max({e}, implicitHeight)")),
+        Value::Number(n) => Value::expr(format!("Math.max({}, implicitHeight)", fmt_number(n))),
+        v => v,
     }
 }
 

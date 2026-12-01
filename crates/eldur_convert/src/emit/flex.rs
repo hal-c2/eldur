@@ -867,13 +867,19 @@ impl Emitter<'_, '_> {
             obj.set(&format!("Layout.minimum{cross_name}"), v);
         }
         if matches!(style.height, Size::Auto) {
+            let replaced = b.kind == BoxKind::Replaced;
             if row || basis.is_none() {
-                super::flow::ratio_height(obj, style, extra_w, extra_h);
+                super::flow::ratio_height(obj, style, replaced, extra_w, extra_h);
             } else if content_min {
                 // A column's basis is the height; the ratio is only the
                 // automatic minimum (css-flexbox §4.5), which a scroll
-                // container does not have.
+                // container does not have, and taller content still raises.
                 if let Some(v) = super::flow::ratio_height_expr(style, extra_w, extra_h) {
+                    let v = if super::flow::ratio_has_content_min(style, replaced) {
+                        super::flow::at_least_content(v)
+                    } else {
+                        v
+                    };
                     obj.set("Layout.minimumHeight", v);
                 }
             }

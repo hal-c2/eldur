@@ -17,7 +17,9 @@ button { position: relative; display: inline-flex; align-items: center; justify-
 <button id=b><span id=t class=o style="background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:10">Request a demo</span></button>
 <div id=w><button id=b2>Menu<span id=f style="position:fixed;left:0;top:0;width:30px;height:30px;background:#36c"></span></button></div>
 <button id=b3><span id=t3 class=o style="z-index:5;background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:1">Under</span></button>
-<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f'), document.getElementById('b3'), document.getElementById('t3')];</script>
+<button id=b4 style="position:absolute;left:0;top:600px;margin:0"><span class=o style="z-index:5"></span>Over</button>
+<div id=d4 style="position:absolute;left:0;top:600px;width:60px;height:60px;z-index:2;background:#36c"></div>
+<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f'), document.getElementById('b3'), document.getElementById('t3'), document.getElementById('b4'), document.getElementById('d4')];</script>
 </body></html>"#;
 
 /// Chromium: the button at (40, 240), 48 high; the span 1px in from its
@@ -74,6 +76,15 @@ TestCase {
         const t = findChild(page, "t3")
         verify(b && t)
         verify(t.z > b.contentItem.z, t.z + " over " + b.contentItem.z)
+    }
+
+    // An absolute button at `z-index: auto` makes no stacking context, so
+    // its span at 5 paints over the later box at 2, and the button with it.
+    function test_an_absolute_buttons_overlay_lifts_it_over_a_later_box() {
+        const b = findChild(page, "b4")
+        const d = findChild(page, "d4")
+        verify(b && d)
+        verify(b.z > d.z, b.z + " over " + d.z)
     }
 
     // The window places it, not the button, which still hides it.
