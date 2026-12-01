@@ -1,6 +1,7 @@
 //! A positioned `<button>` is the containing block of the absolutely
 //! positioned boxes inside it (CSS 2 §10.1): an `inset: 0` span covers the
-//! button's padding box, not the page. Run in qmltestrunner against
+//! button's padding box, not the page. A `position: fixed` box is not the
+//! button's, but still hides with what holds it. Run in qmltestrunner against
 //! Chromium's `getBoundingClientRect()` at 1280×800.
 
 mod support;
@@ -14,7 +15,8 @@ button { position: relative; display: inline-flex; align-items: center; justify-
 </style></head><body>
 <div style="height:200px;background:#ccc"></div>
 <button id=b><span id=t class=o style="background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:10">Request a demo</span></button>
-<script>var named = [document.getElementById('b'), document.getElementById('t')];</script>
+<div id=w><button id=b2>Menu<span id=f style="position:fixed;left:0;top:0;width:30px;height:30px;background:#36c"></span></button></div>
+<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f')];</script>
 </body></html>"#;
 
 /// Chromium: the button at (40, 240), 48 high; the span 1px in from its
@@ -63,6 +65,16 @@ TestCase {
         const b = findChild(page, "b")
         const t = findChild(page, "t")
         verify(b.contentItem.z > t.z, b.contentItem.z + " over " + t.z)
+    }
+
+    // The window places it, not the button, which still hides it.
+    function test_a_fixed_box_in_a_button_hides_with_its_ancestor() {
+        const w = findChild(page, "w")
+        const f = findChild(page, "f")
+        verify(w && f)
+        verify(f.visible)
+        w.visible = false
+        verify(!f.visible)
     }
 }
 }

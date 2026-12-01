@@ -1696,9 +1696,18 @@ impl Emitter<'_, '_> {
 /// An `auto` height follows the width through `aspect-ratio` (CSS Sizing 4
 /// §5.1), which is the content box's unless the box is `border-box`.
 pub(super) fn ratio_height(obj: &mut Object, style: &ComputedStyle, extra_w: f32, extra_h: f32) {
-    let Some(r) = style.aspect_ratio else {
-        return;
-    };
+    if let Some(expr) = ratio_height_expr(style, extra_w, extra_h) {
+        obj.set("Layout.preferredHeight", expr);
+    }
+}
+
+/// The height `aspect-ratio` gives a box from its width.
+pub(super) fn ratio_height_expr(
+    style: &ComputedStyle,
+    extra_w: f32,
+    extra_h: f32,
+) -> Option<Value> {
+    let r = style.aspect_ratio?;
     let mut expr = if extra_w == 0.0 {
         "width".to_owned()
     } else {
@@ -1709,7 +1718,7 @@ pub(super) fn ratio_height(obj: &mut Object, style: &ComputedStyle, extra_w: f32
     if extra_h != 0.0 {
         expr = format!("{expr} + {}", fmt_number(round(extra_h)));
     }
-    obj.set("Layout.preferredHeight", Value::expr(expr));
+    Some(Value::expr(expr))
 }
 
 /// Whether a box's `height` (or `min-height`) keeps its margins apart.

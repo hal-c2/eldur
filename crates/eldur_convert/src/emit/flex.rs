@@ -171,6 +171,13 @@ fn definite_size(length: &Length, horizontal: bool, extra: f32) -> Option<Value>
         .then(|| size_value(length, extra))
 }
 
+/// Whether any item of a flex line grows, and whether by unequal factors.
+#[derive(Clone, Copy)]
+struct Grows {
+    any: bool,
+    unequal: bool,
+}
+
 /// Whether a row item that does not grow but shrinks has a percentage of
 /// the row as its flex basis.
 fn shrinks_to_percent(style: &ComputedStyle) -> bool {
@@ -254,6 +261,9 @@ impl Emitter<'_, '_> {
             .collect();
         let any_grow = !grows.is_empty();
         let unequal_grow = grows.windows(2).any(|w| w[0] != w[1]);
+        // Beside growing items a percentage basis is the item's width, as
+        // they take the rest. Alone, it is capped and filled to instead.
+        let percent_cap = row && !any_grow;
         if unequal_grow {
             self.diags.info(
                 "qml",
@@ -292,7 +302,7 @@ impl Emitter<'_, '_> {
                 };
                 c.style.flex_grow > 0.0 && matches!(max, Size::Length(l) if !is_zero(l))
             })
-            || (row && items.iter().any(|c| shrinks_to_percent(&c.style)));
+            || percent_cap && items.iter().any(|c| shrinks_to_percent(&c.style));
         if slots.iter().all(|s| *s == 0) && (!any_grow || capped) {
             slots = spacer_slots(pack(style.justify_content, reverse), n, reverse);
         } else if any_grow && !capped {
@@ -361,7 +371,17 @@ impl Emitter<'_, '_> {
                 Gap::default()
             };
             let parent_size = format!("parent.{}", axis.size());
-            self.flex_item(&mut obj, child, style, axis, unequal_grow, &lead_gap);
+            self.flex_item(
+                &mut obj,
+                child,
+                style,
+                axis,
+                Grows {
+                    any: any_grow,
+                    unequal: unequal_grow,
+                },
+                &lead_gap,
+            );
             // The gap is between items in the layout: `display: none` is not one.
             if !lead_gap.is_zero() && may_lead {
                 lead_follows = true;
@@ -388,7 +408,9 @@ impl Emitter<'_, '_> {
                 );
             }
             may_lead |= obj.get("visible").is_some();
-            if capped && (child.style.flex_grow > 0.0 || (row && shrinks_to_percent(&child.style)))
+            if capped
+                && (child.style.flex_grow > 0.0
+                    || (percent_cap && shrinks_to_percent(&child.style)))
             {
                 obj.set(stretch, CAPPED_STRETCH);
             }
@@ -541,15 +563,15 @@ impl Emitter<'_, '_> {
     }
 
     /// `Layout.*` sizing and margins of one item of a single-line flex
-    /// container. `lead_gap` is the gap before it, when spacers replace
-    /// `spacing`.
+    /// container, whose items grow as `grows` says. `lead_gap` is the gap
+    /// before it, when spacers replace `spacing`.
     fn flex_item(
         &mut self,
         obj: &mut Object,
         b: &LayoutBox<'_>,
         container: &ComputedStyle,
         axis: Axis,
-        factors: bool,
+        grows: Grows,
         lead_gap: &Gap,
     ) {
         let style = &*b.style;
@@ -618,7 +640,7 @@ impl Emitter<'_, '_> {
             if let Some(v) = &basis {
                 obj.set(&format!("Layout.preferred{main}"), v.clone());
             }
-            if factors {
+            if grows.unequal {
                 let name = if row {
                     "Layout.horizontalStretchFactor"
                 } else {
@@ -652,8 +674,12 @@ impl Emitter<'_, '_> {
             let cap = basis.as_ref().map_or(natural, value_text);
             // A preferred size bound to the row's own width rearranges the
             // row while it rearranges: the cap holds the percentage, and the
-            // item fills ahead of the spacers to reach it.
-            if let Some(v) = basis.as_ref().filter(|_| !shrinks_to_percent(style)) {
+            // item fills ahead of the spacers to reach it. Beside growing
+            // items it is the width, as they take the rest.
+            if let Some(v) = basis
+                .as_ref()
+                .filter(|_| grows.any || !shrinks_to_percent(style))
+            {
                 obj.set(&format!("Layout.preferred{main}"), v.clone());
             }
             let cap = match max_main {
@@ -777,7 +803,15 @@ impl Emitter<'_, '_> {
             obj.set(&format!("Layout.minimum{cross_name}"), v);
         }
         if matches!(style.height, Size::Auto) {
-            super::flow::ratio_height(obj, style, extra_w, extra_h);
+            if row || basis.is_none() {
+                super::flow::ratio_height(obj, style, extra_w, extra_h);
+            } else if matches!(style.min_height, Size::Auto) {
+                // A column's basis is the height; the ratio is only the
+                // automatic minimum (css-flexbox §4.5).
+                if let Some(v) = super::flow::ratio_height_expr(style, extra_w, extra_h) {
+                    obj.set("Layout.minimumHeight", v);
+                }
+            }
         }
 
         // Flex items' margins never collapse.

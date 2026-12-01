@@ -255,7 +255,11 @@ impl Emitter<'_, '_> {
             matches!(s, LengthAuto::Auto) && matches!(e, LengthAuto::Auto)
         };
         let placed_by_slot = auto(&style.left, &style.right) || auto(&style.top, &style.bottom);
-        let hideable = self.hideable_ancestor;
+        let hideable = if fixed {
+            self.hideable_fixed_ancestor
+        } else {
+            self.hideable_ancestor
+        };
         // A script reads and moves the box where it is in the DOM, and hides
         // it with any ancestor, so a page with one keeps every box's place.
         let scripted = self.runtime_dom;
