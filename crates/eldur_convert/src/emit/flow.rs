@@ -1515,7 +1515,25 @@ impl Emitter<'_, '_> {
                 }
             }
         }
-        if let Size::Length(max) = &style.max_width {
+        let full = Size::Length(Length::Linear(eldur_css::LengthPercentage::percent(100.0)));
+        let own_width = match &style.width {
+            Size::Auto => Some(Value::expr("implicitWidth")),
+            Size::Length(w) => w.as_px().map(number),
+            _ => None,
+        };
+        if let Some(own_width) = own_width
+            && b.kind == crate::boxes::BoxKind::Replaced
+            && style.max_width == full
+            && extra_w == 0.0
+            && !self.column_fills
+        {
+            // Its own width, no wider than the column: it fills up to it.
+            // Bound to a column as wide as its content, the percentage
+            // would be cyclic (CSS Sizing 3 §5.2.1) and hold both at zero,
+            // and an item that does not fill could not shrink below it.
+            obj.set("Layout.fillWidth", true);
+            obj.set("Layout.maximumWidth", own_width);
+        } else if let Size::Length(max) = &style.max_width {
             obj.set("Layout.maximumWidth", size_value(max, extra_w));
         } else if is_layout(&obj.type_name) && obj.get("Layout.maximumWidth").is_none() {
             // A layout's maximum width defaults to its children's largest;
@@ -1624,6 +1642,7 @@ impl Emitter<'_, '_> {
                     ),
                 );
             }
+            Size::Auto => ratio_height(obj, style, extra_w, extra_h),
             _ => {}
         }
         if let Size::Length(min) = &style.min_height
@@ -1672,6 +1691,25 @@ impl Emitter<'_, '_> {
             }
         }
     }
+}
+
+/// An `auto` height follows the width through `aspect-ratio` (CSS Sizing 4
+/// §5.1), which is the content box's unless the box is `border-box`.
+pub(super) fn ratio_height(obj: &mut Object, style: &ComputedStyle, extra_w: f32, extra_h: f32) {
+    let Some(r) = style.aspect_ratio else {
+        return;
+    };
+    let mut expr = if extra_w == 0.0 {
+        "width".to_owned()
+    } else {
+        format!("(width - {})", fmt_number(round(extra_w)))
+    };
+    // An f32's shortest form: `0.8`, not its f64 widening.
+    expr = format!("{expr} / {r}");
+    if extra_h != 0.0 {
+        expr = format!("{expr} + {}", fmt_number(round(extra_h)));
+    }
+    obj.set("Layout.preferredHeight", Value::expr(expr));
 }
 
 /// Whether a box's `height` (or `min-height`) keeps its margins apart.

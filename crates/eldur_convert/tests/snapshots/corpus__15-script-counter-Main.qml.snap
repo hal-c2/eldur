@@ -78,6 +78,7 @@ ApplicationWindow {
 
                     Item {
                         Layout.fillWidth: true
+                        Layout.horizontalStretchFactor: 1
                     }
 
                     // <main class="widget">
@@ -92,9 +93,9 @@ ApplicationWindow {
                         implicitWidth: widgetContent.implicitWidth + 64
                         implicitHeight: widgetContent.implicitHeight + 64
                         Layout.fillWidth: true
-                        Layout.preferredWidth: parent ? (parent.width) : 0
                         Layout.maximumWidth: parent ? (Math.min(parent.width, 520)) : 0
                         Layout.alignment: Qt.AlignTop
+                        Layout.horizontalStretchFactor: 1000000
                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                         RectangularShadow {
@@ -647,6 +648,7 @@ ApplicationWindow {
                         property real eldurCarry: (h => Math.ceil(h) - h)(Math.max(0, ...Array.from(parent.children).filter(k => k.visible).map(k => k.implicitHeight))) + 0.000001
 
                         Layout.fillWidth: true
+                        Layout.horizontalStretchFactor: 1
                     }
                 }
             }

@@ -125,6 +125,19 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: Number.POSITIVE_INFINITY
 
+                                function eldurSpaces(spacer) {
+                                    let shown = false
+                                    let after = false
+                                    for (const kid of children) {
+                                        if (kid === spacer) after = true
+                                        else if (!kid.eldurSpacer) {
+                                            if (after) return shown && kid.visible
+                                            shown = shown || kid.visible
+                                        }
+                                    }
+                                    return false
+                                }
+
                                 // <h1>
                                 Text {
                                     property string eldurTag: "h1"
@@ -150,7 +163,10 @@ ApplicationWindow {
                                 }
 
                                 Item {
+                                    readonly property bool eldurSpacer: true
+
                                     Layout.fillWidth: true
+                                    visible: parent && parent.eldurSpaces ? parent.eldurSpaces(this) : true
                                 }
 
                                 // <p id="counter" class="counter">
