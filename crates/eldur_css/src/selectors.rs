@@ -1571,6 +1571,8 @@ fn convert_pseudo_class(
             | "playing" | "paused" | "seeking" | "buffering" | "stalled" | "muted"
             | "volume-locked" | "open" | "closed" | "user-valid" | "user-invalid" | "in-range"
             | "out-of-range" | "blank" | "current" | "past" | "future" => Ok(PseudoClass::Never),
+            // A document has no shadow tree, so nothing is a shadow host.
+            "host" => Ok(PseudoClass::Never),
             _ => Err(ConvertError::Invalid),
         },
         Some(children) => convert_functional_pseudo_class(name_lower, children, opts, used_nesting),
@@ -1734,6 +1736,7 @@ fn convert_functional_pseudo_class(
             let ranges = convert_lang_children(children)?;
             Ok(PseudoClass::Lang(ranges))
         }
+        "host" | "host-context" => Ok(PseudoClass::Never),
         _ => Err(ConvertError::Invalid),
     }
 }
@@ -2945,6 +2948,18 @@ mod tests {
         assert!(matched_ids(&doc, r#"[data-url$=""]"#).is_empty());
         assert_eq!(matched_ids(&doc, r#"[data-url*="EXAMPLE" i]"#), vec!["i1"]);
         assert!(matched_ids(&doc, r#"[data-url*=""]"#).is_empty());
+    }
+
+    #[test]
+    fn shadow_host_selectors_are_valid_and_match_nothing_in_a_document() {
+        // Tailwind v4 declares its theme on `:root,:host`; a document has no
+        // shadow tree, so `:host` must parse (or the whole rule is dropped)
+        // and match nothing.
+        let doc = Document::parse(r#"<!doctype html><html id="root"><body id="b"></body></html>"#);
+        assert_eq!(matched_ids(&doc, ":root,:host"), vec!["root"]);
+        assert!(matched_ids(&doc, ":host").is_empty());
+        assert!(matched_ids(&doc, ":host(#b)").is_empty());
+        assert!(matched_ids(&doc, ":host-context(html) body").is_empty());
     }
 
     #[test]
