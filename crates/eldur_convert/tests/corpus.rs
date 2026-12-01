@@ -114,6 +114,7 @@ fn the_files_a_page_needs() {
                 "EldurSticky.qml",
                 "EldurTextLines.qml",
                 "Main.qml",
+                "eldur_filter.frag",
                 "eldur_filter.frag.qsb",
                 "eldur_fonts.js",
                 "eldur_runtime.js",

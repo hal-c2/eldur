@@ -6,5 +6,6 @@ EldurFilter.qml
 EldurScrollInput.qml
 EldurTextShadow.qml
 Main.qml
+eldur_filter.frag
 eldur_filter.frag.qsb
 eldur_fonts.js
