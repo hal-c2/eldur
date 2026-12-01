@@ -384,7 +384,7 @@ fn reports_unsupported_js_and_browser_features() {
         eval("1 + 1");
         class Secret {
             #hidden = 1;
-            static { console.log("init"); }
+            static { console.log(super.name); }
         }
         "#,
     );
@@ -397,35 +397,38 @@ fn reports_unsupported_js_and_browser_features() {
     };
 
     let res = analyze(&[script, missing_mod]);
-    let messages: Vec<&str> = res.diagnostics.iter().map(|d| d.message.as_str()).collect();
-    assert!(
+    // Syntax QML's engine cannot parse leaves the script out: an error.
+    let severity_of = |needle: &str| {
         res.diagnostics
             .iter()
-            .all(|d| d.severity == Severity::Unsupported),
-        "expected all Unsupported diagnostics, got: {:?}",
-        res.diagnostics
-    );
-
-    for expected in [
-        "BigInt",
-        "Intl",
-        "RegExp flags",
-        "lookbehind",
-        "named capture",
-        "location",
-        "history",
-        "navigator",
-        "document.write",
-        "confirm",
-        "prompt",
-        "eval",
-        "private class fields",
-        "static initialization blocks",
-        "cannot inline external or missing module",
+            .find(|d| d.message.contains(needle))
+            .map(|d| d.severity)
+    };
+    for (expected, severity) in [
+        ("BigInt literal", Severity::Error),
+        ("Intl", Severity::Unsupported),
+        ("RegExp literal flags 's'", Severity::Error),
+        ("lookbehind", Severity::Unsupported),
+        ("named capture", Severity::Unsupported),
+        ("location", Severity::Unsupported),
+        ("history", Severity::Unsupported),
+        ("navigator", Severity::Unsupported),
+        ("document.write", Severity::Unsupported),
+        ("confirm", Severity::Unsupported),
+        ("prompt", Severity::Unsupported),
+        ("eval", Severity::Unsupported),
+        ("private class field", Severity::Error),
+        ("static block using 'super'", Severity::Error),
+        (
+            "cannot inline external or missing module",
+            Severity::Unsupported,
+        ),
     ] {
-        assert!(
-            messages.iter().any(|m| m.contains(expected)),
-            "missing diagnostic containing '{expected}' in {messages:#?}"
+        assert_eq!(
+            severity_of(expected),
+            Some(severity),
+            "diagnostic containing '{expected}' in {:#?}",
+            res.diagnostics
         );
     }
 }

@@ -17,7 +17,9 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::edit::SpanEditor;
-use crate::parse::{async_body_has_unlowerable_constructs, collect_binding_identifiers};
+use crate::parse::{
+    async_body_has_unlowerable_constructs, collect_binding_identifiers, static_block_uses_super,
+};
 use crate::resolve::{
     ScriptQueryBindings, extract_dom_query_from_call, extract_string_literal, is_global_document,
     is_global_ident, is_global_window, is_statically_non_dom_expr, known_dom_event_from_on_prop,
@@ -671,6 +673,19 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         self.editor.extract_and_consume(expr.span())
     }
 
+    /// An async function becomes a generator run by `Eldur.asyncRun`, unless
+    /// it is one already or its body needs the function's own `super` or
+    /// `arguments`.
+    fn lowers_async(&self, it: &Function<'a>) -> bool {
+        it.r#async
+            && !it.generator
+            && it.body.as_ref().is_some_and(|body| {
+                !async_body_has_unlowerable_constructs(it.scope_id.get(), self.scoping, |f| {
+                    f.visit_function_body(body);
+                })
+            })
+    }
+
     fn visit_function_with_this(
         &mut self,
         it: &Function<'a>,
@@ -678,14 +693,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         bound_this: Option<QmlTarget>,
     ) {
         let is_method_fn = self.method_fn_spans.contains(&(it.span.start, it.span.end));
-        let lower_async = !is_method_fn
-            && it.r#async
-            && !it.generator
-            && it.body.as_ref().is_some_and(|body| {
-                !async_body_has_unlowerable_constructs(it.scope_id.get(), self.scoping, |f| {
-                    f.visit_function_body(body);
-                })
-            });
+        let lower_async = !is_method_fn && self.lowers_async(it);
 
         self.this_stack.push(bound_this);
         self.async_stack.push(lower_async);
@@ -1118,6 +1126,19 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             return;
         }
         walk::walk_object_property(self, it);
+        // The function of a method starts at its parameters: its `async`,
+        // before the key, is the property's.
+        if it.method
+            && let Expression::FunctionExpression(f) = &it.value
+            && self.lowers_async(f)
+        {
+            let prefix_span = Span::new(it.span.start, it.key.span().start);
+            if let Some(stripped) =
+                remove_async_token_in_method_prefix(self.editor.slice(prefix_span))
+            {
+                self.editor.replace(prefix_span, stripped);
+            }
+        }
     }
 
     fn visit_assignment_target_property_identifier(
@@ -2250,13 +2271,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
         self.method_fn_spans
             .insert((it.value.span.start, it.value.span.end));
 
-        let lower_async = it.value.r#async
-            && !it.value.generator
-            && it.value.body.as_ref().is_some_and(|body| {
-                !async_body_has_unlowerable_constructs(it.value.scope_id.get(), self.scoping, |f| {
-                    f.visit_function_body(body)
-                })
-            });
+        let lower_async = self.lowers_async(&it.value);
 
         self.visit_property_key(&it.key);
 
@@ -2286,7 +2301,8 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
 
     fn visit_class(&mut self, it: &Class<'a>) {
         let has_unsupported_elements = it.body.body.iter().any(|el| match el {
-            ClassElement::StaticBlock(_) | ClassElement::AccessorProperty(_) => true,
+            ClassElement::StaticBlock(sb) => static_block_uses_super(sb, self.scoping),
+            ClassElement::AccessorProperty(_) => true,
             ClassElement::PropertyDefinition(p) => {
                 p.computed || matches!(p.key, PropertyKey::PrivateIdentifier(_))
             }
@@ -2295,40 +2311,52 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             }
             ClassElement::TSIndexSignature(_) => false,
         });
-        let has_fields = it
-            .body
-            .body
-            .iter()
-            .any(|el| matches!(el, ClassElement::PropertyDefinition(_)));
+        let has_initializers = it.body.body.iter().any(|el| {
+            matches!(
+                el,
+                ClassElement::PropertyDefinition(_) | ClassElement::StaticBlock(_)
+            )
+        });
 
         self.class_depth += 1;
         walk::walk_class(self, it);
         self.class_depth -= 1;
 
-        if has_unsupported_elements || !has_fields {
+        if has_unsupported_elements || !has_initializers {
             return;
         }
 
         let mut instance_fields: Vec<(String, String)> = Vec::new();
-        let mut static_fields: Vec<(String, String)> = Vec::new();
+        let mut static_inits: Vec<StaticInit> = Vec::new();
 
         for elem in &it.body.body {
-            let ClassElement::PropertyDefinition(prop) = elem else {
-                continue;
-            };
-            let Some(access) = format_class_field_member_access(&prop.key) else {
-                continue;
-            };
-            let init_val = prop.value.as_ref().map_or_else(
-                || "undefined".to_string(),
-                |v| self.editor.extract_and_consume(v.span()),
-            );
-            if prop.r#static {
-                static_fields.push((access, init_val));
-            } else {
-                instance_fields.push((access, init_val));
+            match elem {
+                ClassElement::PropertyDefinition(prop) => {
+                    let Some(access) = format_class_field_member_access(&prop.key) else {
+                        continue;
+                    };
+                    let init_val = prop.value.as_ref().map_or_else(
+                        || "undefined".to_string(),
+                        |v| self.editor.extract_and_consume(v.span()),
+                    );
+                    if prop.r#static {
+                        static_inits.push(StaticInit::Field(access, init_val));
+                    } else {
+                        instance_fields.push((access, init_val));
+                    }
+                    self.editor.remove_statement_line(prop.span);
+                }
+                ClassElement::StaticBlock(block) => {
+                    if let (Some(first), Some(last)) = (block.body.first(), block.body.last()) {
+                        let body = self
+                            .editor
+                            .extract_and_consume(Span::new(first.span().start, last.span().end));
+                        static_inits.push(StaticInit::Block(body));
+                    }
+                    self.editor.remove_statement_line(block.span);
+                }
+                _ => {}
             }
-            self.editor.remove_statement_line(prop.span);
         }
 
         if !instance_fields.is_empty() {
@@ -2372,32 +2400,45 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             }
         }
 
-        if !static_fields.is_empty() {
+        if !static_inits.is_empty() {
             if it.r#type == ClassType::ClassDeclaration
                 && let Some(cls_id) = &it.id
             {
                 let cls_name = self.bound_name(cls_id);
-                let stmts = static_fields
-                    .into_iter()
-                    .map(|(acc, val)| format!("{cls_name}{acc} = {val};"))
-                    .collect();
+                let stmts = static_inits.iter().map(|i| i.render(cls_name)).collect();
                 self.post_class_static_inits
                     .insert((it.span.start, it.span.end), stmts);
             } else {
                 let cls_str = self.editor.extract_and_consume(it.span);
                 let tmp = format!("__eldurCls_{}", self.shared.fresh_id());
-                let assigns = static_fields
-                    .into_iter()
-                    .map(|(acc, val)| format!("{tmp}{acc} = {val};"))
+                let inits = static_inits
+                    .iter()
+                    .map(|i| i.render(&tmp))
                     .collect::<Vec<_>>()
                     .join(" ");
                 self.editor.replace(
                     it.span,
-                    format!(
-                        "(function() {{ const {tmp} = {cls_str}; {assigns} return {tmp}; }})()"
-                    ),
+                    format!("(function() {{ const {tmp} = {cls_str}; {inits} return {tmp}; }})()"),
                 );
             }
+        }
+    }
+}
+
+/// A class's static field or static block, run in textual order once the
+/// class exists, as QML's JS engine has neither.
+enum StaticInit {
+    /// The member access (`.name`, `["key"]`) and the initializer.
+    Field(String, String),
+    /// The block's statements, run with the class as `this`.
+    Block(String),
+}
+
+impl StaticInit {
+    fn render(&self, class: &str) -> String {
+        match self {
+            Self::Field(access, value) => format!("{class}{access} = {value};"),
+            Self::Block(body) => format!("(function() {{ {body} }}).call({class});"),
         }
     }
 }

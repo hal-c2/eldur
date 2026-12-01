@@ -60,7 +60,11 @@ pub(crate) fn analyze(scripts: &[ScriptInput]) -> Analysis {
 
         let unsupported =
             collect_unsupported_diagnostics(input, &parsed.program, &parsed.scoping, scripts);
+        let unparsable = unsupported.iter().any(|d| d.severity == Severity::Error);
         analysis.diagnostics.extend(unsupported);
+        if unparsable {
+            continue;
+        }
 
         valid_scripts.push((idx, input, parsed));
     }
