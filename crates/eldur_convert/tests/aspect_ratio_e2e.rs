@@ -15,7 +15,8 @@ body { margin: 0 }
 <div style="width:1000px"><div id=b class=r></div></div>
 <div style="display:flex;align-items:flex-start;justify-content:center;width:1000px"><div id=c1 style="width:250px;height:20px;flex-shrink:0;background:#999"></div><div id=c class=r></div><div id=c3 style="width:136px;height:40px;flex-shrink:0;background:#999"></div></div>
 <div id=d style="aspect-ratio:2;width:200px;padding:10px;background:#36c"></div>
-<script>var named = ["a","b","c1","c","c3","d"].map(i => document.getElementById(i));</script>
+<div style="display:flex;flex-direction:column;align-items:flex-start;width:400px"><div id=g style="width:200px;aspect-ratio:1;flex:0 1 100px;background:#999"></div><div id=h style="width:200px;aspect-ratio:2;min-height:0;flex:0 1 30px;background:#c33"></div><div id=i style="width:200px;aspect-ratio:2;background:#36c"></div></div>
+<script>var named = ["a","b","c1","c","c3","d","g","h","i"].map(i => document.getElementById(i));</script>
 </body></html>"#;
 
 /// Chromium's boxes, as x, y, width, height.
@@ -64,6 +65,14 @@ TestCase {
 
     function test_the_ratio_is_the_content_boxs() {
         box("d", 0, 1830, 220, 120)
+    }
+
+    // A column's flex basis sets the height; the ratio is only the
+    // automatic minimum, which an explicit `min-height` replaces.
+    function test_a_column_basis_gives_way_only_to_the_ratios_minimum() {
+        box("g", 0, 1950, 200, 200)
+        box("h", 0, 2150, 200, 30)
+        box("i", 0, 2180, 200, 100)
     }
 }
 }

@@ -127,6 +127,9 @@ pub(crate) struct Emitter<'a, 'd> {
     /// An element between the box being emitted and its containing block
     /// can be hidden while the box, which is not its child in QML, cannot.
     hideable_ancestor: bool,
+    /// The same for a `position: fixed` box, whose containing block is
+    /// further out: a positioned element between them is not its parent.
+    hideable_fixed_ancestor: bool,
     /// Some overlay reads where its slot is, through the root's functions.
     static_places: bool,
     /// Some overlay was taken out of its block into a frame where the block
@@ -326,6 +329,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             abs_block: lists::ContainingBlock::initial(),
             fixed_block: None,
             hideable_ancestor: false,
+            hideable_fixed_ancestor: false,
             static_places: false,
             hoisted_frames: false,
             nested_z: None,
@@ -820,15 +824,13 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let outer_above_flow = self.above_flow.take();
         let outer_fills = std::mem::replace(&mut self.column_fills, false);
         let outer_hideable = self.hideable_ancestor;
-        self.hideable_ancestor = if outer_abs.is_some() {
-            false
-        } else {
-            outer_hideable
-                || style.visibility == eldur_css::Visibility::Collapse
-                || b.node
-                    .is_some_and(|n| self.collapsed.contains(&n) || self.wanted.contains(&n))
-                || (self.markers && b.node.is_some())
-        };
+        let outer_hideable_fixed = self.hideable_fixed_ancestor;
+        let hideable = style.visibility == eldur_css::Visibility::Collapse
+            || b.node
+                .is_some_and(|n| self.collapsed.contains(&n) || self.wanted.contains(&n))
+            || (self.markers && b.node.is_some());
+        self.hideable_ancestor = outer_abs.is_none() && (outer_hideable || hideable);
+        self.hideable_fixed_ancestor = outer_fixed.is_none() && (outer_hideable_fixed || hideable);
         let gains = b.node.is_some_and(|n| {
             self.gains.contains(&n) || (self.gains_any_empty && matches!(b.content, Content::Empty))
         });
@@ -1007,6 +1009,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         self.column_fills = outer_fills;
         self.backdrop = outer_backdrop;
         self.hideable_ancestor = outer_hideable;
+        self.hideable_fixed_ancestor = outer_hideable_fixed;
         let (overlays, block_id) = match outer_abs {
             Some(outer) => {
                 let own = std::mem::replace(&mut self.abs_block, outer);
