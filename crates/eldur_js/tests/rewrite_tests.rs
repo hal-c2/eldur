@@ -1071,12 +1071,8 @@ async function usesArguments() {
     );
 
     let out = run_rewrite(&[orphan_handler, bad_async], &resolver);
-    assert_eq!(out.diagnostics.len(), 2);
-    assert!(
-        out.diagnostics
-            .iter()
-            .all(|d| d.severity == Severity::Unsupported)
-    );
+    let severities: Vec<_> = out.diagnostics.iter().map(|d| d.severity).collect();
+    assert_eq!(severities, [Severity::Unsupported, Severity::Error]);
     assert!(out.diagnostics[0].message.contains("ElementKey(999)"));
     assert!(out.diagnostics[1].message.contains("arguments"));
 }
@@ -3269,6 +3265,31 @@ fn a_name_set_on_the_window_is_not_the_element_with_that_id() {
     );
 }
 
+/// When a script computes ids, any undeclared name could be an element's, but
+/// not one the browser's window has: bundles use streams and channels that
+/// the hand-kept list of globals never named.
+#[test]
+fn a_browser_global_is_not_an_element_when_a_script_computes_ids() {
+    let mut scripts = [classic(
+        "a.js",
+        "var n = 1;\ndocument.body.firstChild.id = \"x\" + n;\n\
+         new ReadableStream({});\nnew MessageChannel();\nconsole.log(card);\n",
+    )];
+    let analysis = analyze(&scripts);
+    assert!(analysis.writes_computed_id);
+    assert!(resolve_named_elements(
+        &mut scripts,
+        &Default::default(),
+        &analysis
+    ));
+    assert_eq!(
+        scripts[0].source,
+        "var n = 1;\ndocument.body.firstChild.id = \"x\" + n;\n\
+         new ReadableStream({});\nnew MessageChannel();\n\
+         console.log(document.getElementById(\"card\"));\n"
+    );
+}
+
 /// A lazily imported module's `let`, `const` and `class` bindings hold a
 /// sentinel until their declarations run: a read of one checks it and throws
 /// a `ReferenceError`, a write to a `const` throws a `TypeError`, and a
@@ -3344,7 +3365,7 @@ fn a_lazy_modules_writes_and_imports_behave_as_a_browsers() {
         "lazy.js",
         "console.log(y, café);\n\
          import { v, x as y, bump } from \"./dep.js\";\n\
-         export const B = 1n;\n\
+         export const B = 1;\n\
          export let __eldur_value = 0;\n\
          export let café = 1;\n\
          export function compound() { B -= 1; }\n\
@@ -3578,9 +3599,6 @@ fn an_initializer_that_may_throw_runs_inside_its_module() {
     // Each source, and what of its last initializer must be worked out inside
     // the module's run function.
     let cases = [
-        ("export const q = 1n / 0n;\n", "1n / 0n"),
-        ("const big = 1n;\nexport const q = big + 1;\n", "big + 1"),
-        ("export const q = +1n;\n", "+1n"),
         (
             "const shown = { toString() { throw new Error(\"shown\"); } };\nexport const q = `${shown}`;\n",
             "`${",
@@ -3656,7 +3674,7 @@ fn an_initializer_that_cannot_throw_stays_hoisted() {
     let resolver = FakeResolver::default();
     let m = module_script(
         "m.js",
-        "const a = 2;\nconst b = a * 3 + 1;\nconst s = `n${b}`;\nconst big = 2n * 3n;\nconst list = [...[a, b]];\nconst o = { a, ...{ b } };\nexport const all = [s, big, list, o, typeof o, !o, o === a];\n",
+        "const a = 2;\nconst b = a * 3 + 1;\nconst s = `n${b}`;\nconst list = [...[a, b]];\nconst o = { a, ...{ b } };\nexport const all = [s, list, o, typeof o, !o, o === a];\n",
     );
     let out = run_rewrite(&[m], &resolver);
     let js = &out.page_js;
@@ -3665,7 +3683,6 @@ fn an_initializer_that_cannot_throw_stays_hoisted() {
         js.contains("const __eldur_m0_b = __eldur_m0_a * 3 + 1;"),
         "{js}"
     );
-    assert!(js.contains("const __eldur_m0_big = 2n * 3n;"), "{js}");
 
     // Each name the pattern reads is one of the literal's own data properties.
     let m = module_script(
@@ -4005,5 +4022,66 @@ fn no_declaration_is_local_to_the_code_run_at_load() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn reports_a_class_static_block_that_uses_super() {
+    let script = classic(
+        "static.js",
+        "class A { static x = 1; }\nclass B extends A {\n    static { this.y = super.x; }\n}\n",
+    );
+    let out = run_rewrite(&[script], &FakeResolver::default());
+    let messages: Vec<_> = out
+        .diagnostics
+        .iter()
+        .map(|d| (d.line, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        messages,
+        [(
+            Some(3),
+            "a class static block using 'super', which cannot be lowered: \
+             QML cannot parse it, so this script is left out"
+        )]
+    );
+}
+
+/// page.js is one script to QML: syntax its engine cannot parse, and Eldur
+/// does not lower, would leave every script out. As in a browser that lacks
+/// the syntax, only the script holding it fails.
+#[test]
+fn a_script_qml_cannot_parse_is_left_out_alone() {
+    let scripts = [
+        classic("big.js", "var big = 1n;\n"),
+        classic(
+            "rest.js",
+            "function pick({ a, ...rest }) { return rest; }\n",
+        ),
+        classic("flags.js", "var dotAll = /a.b/s;\n"),
+        classic(
+            "ok.js",
+            "var fine = { ...{ a: 1 } };\nvar { b, ...more } = { b: 2 };\n",
+        ),
+    ];
+    let out = run_rewrite(&scripts, &FakeResolver::default());
+    let errors: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.source.as_str())
+        .collect();
+    assert_eq!(
+        errors,
+        ["big.js", "rest.js", "flags.js"],
+        "{:?}",
+        out.diagnostics
+    );
+    let js = &out.page_js;
+    for gone in ["1n", "pick", "dotAll"] {
+        assert!(!js.contains(gone), "{gone} kept:\n{js}");
+    }
+    for kept in ["fine", "more"] {
+        assert!(js.contains(kept), "{kept} missing:\n{js}");
     }
 }

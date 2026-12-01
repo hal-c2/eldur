@@ -6411,3 +6411,88 @@ function verify() {
     // The held write is written again when a class or state changes the fade.
     assert!(output.contains("ELDUR_OK_FADE_FOLLOWS 0.60"), "{output}");
 }
+
+/// Bundlers emit class static blocks (Next.js: `static{this.contextType=…}`),
+/// which QML's JS engine cannot parse. They run as the class's static fields
+/// do, in textual order once the class exists, with `this` the class.
+#[test]
+fn qml6_executes_class_static_blocks_in_order_with_static_fields() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, out) = run_page(
+        &FakeResolver::default(),
+        r#"
+var log = [];
+class A {
+    static a = 1;
+    static { this.b = this.a + 1; log.push("b" + this.b); }
+    static c = 3;
+    static {
+        var x = 2;
+        const f = () => this.c * x;
+        this.d = f();
+    }
+}
+class Only {
+    static { this.tag = "only"; }
+}
+const E = class {
+    static { this.tag = "expr"; }
+};
+function report() { return [log.join(","), A.b, A.d, Only.tag, E.tag].join(" "); }
+"#,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_OK_STATIC_BLOCKS", Page.report());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr"),
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// An async method of an object literal is lowered as a class's is, its
+/// `async` before the key included (Next.js: `new ReadableStream({async pull(r){…}})`).
+#[test]
+fn qml6_executes_async_object_literal_methods() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, out) = run_page(
+        &FakeResolver::default(),
+        r#"
+var seen = [];
+var source = {
+    async pull(x) { const v = await Promise.resolve(x); return v + 1; },
+    async "quoted"(x) { return (await this.pull(x)) * 10; },
+};
+function start() { source.quoted(1).then(function (v) { seen.push(v); }); }
+function report() { return seen.join(","); }
+"#,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        done.start();
+    }
+    Timer {
+        id: done
+        interval: 10
+        onTriggered: { console.log("ELDUR_OK_ASYNC_METHODS", Page.report()); Qt.quit(); }
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_OK_ASYNC_METHODS 20"),
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

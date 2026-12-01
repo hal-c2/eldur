@@ -213,7 +213,11 @@ pub(crate) fn rewrite(
 
         let unsupported =
             collect_unsupported_diagnostics(input, &parsed.program, &parsed.scoping, scripts);
+        let unparsable = unsupported.iter().any(|d| d.severity == Severity::Error);
         diagnostics.extend(unsupported);
+        if unparsable {
+            continue;
+        }
 
         if let ScriptKind::HandlerAttribute { element, .. } = &input.kind
             && resolver.element(*element).is_none()
@@ -3087,7 +3091,6 @@ fn pattern_defaults_are_pure(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PureKind {
     Number,
-    BigInt,
     String,
     Boolean,
     /// `null` or `undefined`.
@@ -3107,22 +3110,12 @@ impl PureKind {
     fn is_primitive(self) -> bool {
         matches!(
             self,
-            Self::Number | Self::BigInt | Self::String | Self::Boolean | Self::Nullish
+            Self::Number | Self::String | Self::Boolean | Self::Nullish
         )
     }
 
     fn merge(self, other: Self) -> Self {
         if self == other { self } else { Self::Unknown }
-    }
-
-    /// What a numeric operator gives for primitive operands of these kinds:
-    /// `None` when it throws, as for a BigInt mixed with a Number.
-    fn numeric(self, other: Self) -> Option<Self> {
-        match (self == Self::BigInt, other == Self::BigInt) {
-            (false, false) => Some(Self::Number),
-            (true, true) => Some(Self::BigInt),
-            _ => None,
-        }
     }
 }
 
@@ -3203,7 +3196,6 @@ fn pure_init_kind(
         Expression::NullLiteral(_) => Some(PureKind::Nullish),
         Expression::NumericLiteral(_) => Some(PureKind::Number),
         Expression::StringLiteral(_) => Some(PureKind::String),
-        Expression::BigIntLiteral(_) => Some(PureKind::BigInt),
         Expression::RegExpLiteral(_) => Some(PureKind::Object),
         Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => {
             Some(PureKind::Function)
@@ -3240,12 +3232,10 @@ fn pure_init_kind(
             UnaryOperator::LogicalNot => kind(&u.argument).map(|_| PureKind::Boolean),
             UnaryOperator::Typeof => kind(&u.argument).map(|_| PureKind::String),
             UnaryOperator::Void => kind(&u.argument).map(|_| PureKind::Nullish),
-            // `+` of a BigInt throws.
-            UnaryOperator::UnaryPlus => primitive(&u.argument)
-                .filter(|k| *k != PureKind::BigInt)
-                .map(|_| PureKind::Number),
-            UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => {
-                primitive(&u.argument).map(|k| k.numeric(k).unwrap_or(PureKind::Number))
+            // No BigInt reaches here: QML cannot parse its literal, so a
+            // script holding one is left out.
+            UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => {
+                primitive(&u.argument).map(|_| PureKind::Number)
             }
         },
 
@@ -3275,25 +3265,24 @@ fn pure_init_kind(
                     if l == PureKind::String || r == PureKind::String {
                         Some(PureKind::String)
                     } else {
-                        l.numeric(r)
+                        Some(PureKind::Number)
                     }
                 }
-                // A BigInt can be divided by zero, raised to a negative
-                // power, shifted out of range or shifted unsigned, each of
-                // which throws.
                 Op::Division
                 | Op::Remainder
                 | Op::Exponential
                 | Op::ShiftLeft
                 | Op::ShiftRight
-                | Op::ShiftRightZeroFill => primitive(&b.left)?
-                    .numeric(primitive(&b.right)?)
-                    .filter(|k| *k == PureKind::Number),
-                Op::Subtraction
+                | Op::ShiftRightZeroFill
+                | Op::Subtraction
                 | Op::Multiplication
                 | Op::BitwiseOR
                 | Op::BitwiseXOR
-                | Op::BitwiseAnd => primitive(&b.left)?.numeric(primitive(&b.right)?),
+                | Op::BitwiseAnd => {
+                    primitive(&b.left)?;
+                    primitive(&b.right)?;
+                    Some(PureKind::Number)
+                }
             }
         }
 

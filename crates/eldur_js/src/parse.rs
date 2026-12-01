@@ -4,8 +4,8 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionExpression, BigIntLiteral, BindingIdentifier, BindingPattern, CallExpression,
     Class, ClassElement, Expression, ForOfStatement, Function, ImportExpression, NewExpression,
-    Program, RegExpFlags, RegExpLiteral, Statement, VariableDeclaration, VariableDeclarationKind,
-    WithStatement,
+    ObjectAssignmentTarget, ObjectPattern, Program, RegExpFlags, RegExpLiteral, Statement,
+    StaticBlock, VariableDeclaration, VariableDeclarationKind, VariableDeclarator, WithStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -274,6 +274,16 @@ pub(crate) fn async_body_has_unlowerable_constructs(
     finder.has_hazard
 }
 
+/// A static block runs as a function called with the class as `this`,
+/// where `super` would not reach the class's parent.
+pub(crate) fn static_block_uses_super(block: &StaticBlock<'_>, scoping: &Scoping) -> bool {
+    async_body_has_unlowerable_constructs(block.scope_id.get(), scoping, |finder| {
+        for stmt in &block.body {
+            finder.visit_statement(stmt);
+        }
+    })
+}
+
 pub(crate) struct AsyncHazardFinder<'a> {
     scoping: &'a Scoping,
     func_scope_id: Option<ScopeId>,
@@ -314,7 +324,10 @@ impl<'a> Visit<'a> for AsyncHazardFinder<'_> {
 }
 
 /// Scans a parsed script for JS engine or browser features that QML 6.11
-/// does not support (or only stubs) and returns [`Severity::Unsupported`] diagnostics.
+/// does not support (or only stubs) and returns [`Severity::Unsupported`]
+/// diagnostics, and a [`Severity::Error`] for syntax QML's engine cannot parse
+/// and the rewrite does not lower: page.js is one script to QML, so such a
+/// script is left out, as a browser without the syntax fails only that script.
 pub(crate) fn collect_unsupported_diagnostics(
     input: &ScriptInput,
     program: &Program<'_>,
@@ -326,6 +339,7 @@ pub(crate) fn collect_unsupported_diagnostics(
         scoping,
         scripts,
         async_depth: 0,
+        lowered_rest: HashSet::new(),
         diagnostics: Vec::new(),
     };
     checker.visit_program(program);
@@ -339,6 +353,8 @@ struct UnsupportedChecker<'a> {
     /// rewrite resolves, is not reported.
     scripts: &'a [ScriptInput],
     async_depth: u32,
+    /// Object patterns whose rest the rewrite lowers, by span start.
+    lowered_rest: HashSet<u32>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -349,6 +365,16 @@ impl<'a> UnsupportedChecker<'a> {
             source: self.input.name.clone(),
             line: Some(line_for_span(self.input, span)),
             message: msg.into(),
+        });
+    }
+
+    /// Syntax QML's engine cannot parse (measured in qml6): the script is left out.
+    fn unparsable(&mut self, span: Span, msg: &str) {
+        self.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            source: self.input.name.clone(),
+            line: Some(line_for_span(self.input, span)),
+            message: format!("{msg}: QML cannot parse it, so this script is left out"),
         });
     }
 
@@ -367,7 +393,7 @@ impl<'a> UnsupportedChecker<'a> {
 
 impl<'a> Visit<'a> for UnsupportedChecker<'_> {
     fn visit_big_int_literal(&mut self, it: &BigIntLiteral<'a>) {
-        self.report(it.span, "BigInt is not supported by QML's JS engine");
+        self.unparsable(it.span, "a BigInt literal");
     }
 
     fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
@@ -381,7 +407,43 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
         if it.regex.flags.contains(RegExpFlags::V) {
             flags.push('v');
         }
-        self.check_regex_pattern_and_flags(it.span, it.regex.pattern.text.as_str(), &flags);
+        if !flags.is_empty() {
+            self.unparsable(it.span, &format!("RegExp literal flags '{flags}'"));
+        }
+        if let Some(reason) = detect_unsupported_regex_syntax(it.regex.pattern.text.as_str()) {
+            self.report(it.span, reason);
+        }
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let BindingPattern::ObjectPattern(obj) = &it.id
+            && it.init.is_some()
+            && obj
+                .rest
+                .as_ref()
+                .is_some_and(|r| matches!(r.argument, BindingPattern::BindingIdentifier(_)))
+            && obj
+                .properties
+                .iter()
+                .all(|p| !p.computed && p.key.static_name().is_some())
+        {
+            self.lowered_rest.insert(obj.span.start);
+        }
+        walk::walk_variable_declarator(self, it);
+    }
+
+    fn visit_object_pattern(&mut self, it: &ObjectPattern<'a>) {
+        if it.rest.is_some() && !self.lowered_rest.contains(&it.span.start) {
+            self.unparsable(it.span, "object rest in this position");
+        }
+        walk::walk_object_pattern(self, it);
+    }
+
+    fn visit_object_assignment_target(&mut self, it: &ObjectAssignmentTarget<'a>) {
+        if it.rest.is_some() {
+            self.unparsable(it.span, "object rest in an assignment");
+        }
+        walk::walk_object_assignment_target(self, it);
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
@@ -410,29 +472,23 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         if it.r#await {
-            self.report(
-                it.span,
-                "'for await...of' is not supported by QML's JS engine",
-            );
+            self.unparsable(it.span, "'for await...of'");
         }
         walk::walk_for_of_statement(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.r#async && it.generator {
-            self.report(
-                it.span,
-                "async generator functions are not supported by QML's JS engine",
-            );
+            self.unparsable(it.span, "an async generator function");
         } else if it.r#async
             && let Some(body) = &it.body
             && async_body_has_unlowerable_constructs(it.scope_id.get(), self.scoping, |finder| {
                 finder.visit_function_body(body);
             })
         {
-            self.report(
+            self.unparsable(
                 it.span,
-                "async function using 'super' or 'arguments' cannot be lowered for QML",
+                "an async function using 'super' or 'arguments', which cannot be lowered",
             );
         }
 
@@ -452,9 +508,9 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
                 finder.visit_arrow_function_body(&it.body);
             })
         {
-            self.report(
+            self.unparsable(
                 it.span,
-                "async arrow function using 'super' or 'arguments' cannot be lowered for QML",
+                "an async arrow function using 'super' or 'arguments', which cannot be lowered",
             );
         }
 
@@ -478,37 +534,29 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
     fn visit_class(&mut self, it: &Class<'a>) {
         for elem in &it.body.body {
             match elem {
-                ClassElement::StaticBlock(sb) => {
-                    self.report(
+                ClassElement::StaticBlock(sb) if static_block_uses_super(sb, self.scoping) => {
+                    self.unparsable(
                         sb.span,
-                        "class static initialization blocks are not supported by QML's JS engine",
+                        "a class static block using 'super', which cannot be lowered",
                     );
                 }
+                ClassElement::StaticBlock(_) => {}
                 ClassElement::AccessorProperty(acc) => {
-                    self.report(
-                        acc.span,
-                        "class 'accessor' fields are not supported by QML's JS engine",
-                    );
+                    self.unparsable(acc.span, "a class 'accessor' field");
                 }
                 ClassElement::PropertyDefinition(prop) => {
                     if matches!(prop.key, oxc_ast::ast::PropertyKey::PrivateIdentifier(_)) {
-                        self.report(
-                            prop.span,
-                            "private class fields are not supported by QML's JS engine",
-                        );
+                        self.unparsable(prop.span, "a private class field");
                     } else if prop.computed {
-                        self.report(
+                        self.unparsable(
                             prop.span,
-                            "computed class fields cannot be lowered for QML's JS engine",
+                            "a computed class field, which cannot be lowered",
                         );
                     }
                 }
                 ClassElement::MethodDefinition(method) => {
                     if matches!(method.key, oxc_ast::ast::PropertyKey::PrivateIdentifier(_)) {
-                        self.report(
-                            method.span,
-                            "private class methods are not supported by QML's JS engine",
-                        );
+                        self.unparsable(method.span, "a private class method");
                     }
                 }
                 ClassElement::TSIndexSignature(_) => {}
