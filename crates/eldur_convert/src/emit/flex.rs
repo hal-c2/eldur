@@ -303,6 +303,29 @@ impl Emitter<'_, '_> {
                 c.style.flex_grow > 0.0 && matches!(max, Size::Length(l) if !is_zero(l))
             })
             || percent_cap && items.iter().any(|c| shrinks_to_percent(&c.style));
+        // Auto margins' spacers belong to their items; `justify-content`'s
+        // to the gaps between items.
+        let from_margins = slots.iter().any(|s| *s > 0);
+        // For the spacers before item `i`: whether each is the previous
+        // item's end margin (`true`) or this one's start margin.
+        let margin_owners = |i: usize| {
+            let sides = |c: &LayoutBox<'_>| {
+                let m = &c.style.margin;
+                if row {
+                    (m.left == LengthAuto::Auto, m.right == LengthAuto::Auto)
+                } else {
+                    (m.top == LengthAuto::Auto, m.bottom == LengthAuto::Auto)
+                }
+            };
+            let mut owners = Vec::new();
+            if i > 0 && sides(items[i - 1]).1 {
+                owners.push(true);
+            }
+            if i < n && sides(items[i]).0 {
+                owners.push(false);
+            }
+            owners
+        };
         if slots.iter().all(|s| *s == 0) && (!any_grow || capped) {
             slots = spacer_slots(pack(style.justify_content, reverse), n, reverse);
         } else if any_grow && !capped {
@@ -341,13 +364,23 @@ impl Emitter<'_, '_> {
         };
         let mut may_lead = self.hides_items;
         let mut lead_follows = false;
-        // Where each spacer is, and whether it is between two items.
+        // Where each spacer is, whether it is between two items, and for an
+        // auto margin's, whether the item before owns it.
         let mut spacers_at = Vec::new();
-        for (i, child) in items.iter().enumerate() {
-            for _ in 0..slots[i] {
+        let push_spacers = |layout: &mut Object, i: usize, spacers_at: &mut Vec<_>| {
+            let owners = if from_margins {
+                margin_owners(i)
+            } else {
+                Vec::new()
+            };
+            for k in 0..slots[i] as usize {
                 layout.push_child(spacer());
-                spacers_at.push((layout.members.len() - 1, i > 0));
+                let between = i > 0 && i < n;
+                spacers_at.push((layout.members.len() - 1, between, owners.get(k).copied()));
             }
+        };
+        for (i, child) in items.iter().enumerate() {
+            push_spacers(&mut layout, i, &mut spacers_at);
             self.child_given = if row {
                 let (m_start, m_end) = (&child.style.margin.top, &child.style.margin.bottom);
                 let stretches = cross(style.align_items, child.style.align_self, m_start, m_end)
@@ -423,16 +456,18 @@ impl Emitter<'_, '_> {
             }
             layout.push_child(obj);
         }
-        for _ in 0..slots[n] {
-            layout.push_child(spacer());
-            spacers_at.push((layout.members.len() - 1, false));
-        }
+        push_spacers(&mut layout, n, &mut spacers_at);
         // A hidden item is not an item: the space between it and the
         // others is not there (Flexbox 1 §4), so a spacer between two items
         // shows only with a shown item either side of it.
-        let spaces_follow = may_lead && spacers_at.iter().any(|(_, between)| *between);
-        if lead_follows || spaces_follow {
-            for &(at, between) in &spacers_at {
+        // An auto margin's spacer is there while its item is.
+        let spaces_follow = may_lead
+            && spacers_at
+                .iter()
+                .any(|(_, between, owner)| *between && owner.is_none());
+        let margins_follow = may_lead && spacers_at.iter().any(|(_, _, o)| o.is_some());
+        if lead_follows || spaces_follow || margins_follow {
+            for &(at, between, owner) in &spacers_at {
                 if let Member::Child(item) = &mut layout.members[at] {
                     item.members.push(Member::PropertyDecl {
                         ty: "bool".to_owned(),
@@ -441,7 +476,14 @@ impl Emitter<'_, '_> {
                         readonly: true,
                         required: false,
                     });
-                    if between && spaces_follow {
+                    if let Some(before) = owner.filter(|_| margins_follow) {
+                        item.set(
+                            "visible",
+                            Value::expr(format!(
+                                "parent && parent.eldurOwnerShown ? parent.eldurOwnerShown(this, {before}) : true"
+                            )),
+                        );
+                    } else if between && owner.is_none() && spaces_follow {
                         item.set(
                             "visible",
                             Value::expr(
@@ -467,6 +509,28 @@ impl Emitter<'_, '_> {
                     "    }",
                     "}",
                     "return false",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            });
+        }
+        if margins_follow {
+            layout.members.push(Member::Function {
+                name: "eldurOwnerShown".to_owned(),
+                params: vec!["spacer".to_owned(), "before".to_owned()],
+                body: [
+                    "let last = null",
+                    "let after = false",
+                    "for (const kid of children) {",
+                    "    if (kid === spacer) {",
+                    "        if (before) return last ? last.visible : true",
+                    "        after = true",
+                    "    } else if (!kid.eldurSpacer) {",
+                    "        if (after) return kid.visible",
+                    "        last = kid",
+                    "    }",
+                    "}",
+                    "return true",
                 ]
                 .map(str::to_owned)
                 .to_vec(),
@@ -805,9 +869,10 @@ impl Emitter<'_, '_> {
         if matches!(style.height, Size::Auto) {
             if row || basis.is_none() {
                 super::flow::ratio_height(obj, style, extra_w, extra_h);
-            } else if matches!(style.min_height, Size::Auto) {
+            } else if content_min {
                 // A column's basis is the height; the ratio is only the
-                // automatic minimum (css-flexbox §4.5).
+                // automatic minimum (css-flexbox §4.5), which a scroll
+                // container does not have.
                 if let Some(v) = super::flow::ratio_height_expr(style, extra_w, extra_h) {
                     obj.set("Layout.minimumHeight", v);
                 }

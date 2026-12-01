@@ -1694,10 +1694,25 @@ impl Emitter<'_, '_> {
 }
 
 /// An `auto` height follows the width through `aspect-ratio` (CSS Sizing 4
-/// §5.1), which is the content box's unless the box is `border-box`.
+/// §5.1), which is the content box's unless the box is `border-box`. Unless
+/// the box scrolls or has a `min-height`, its content is its automatic
+/// minimum, so taller content makes it taller rather than overflowing.
 pub(super) fn ratio_height(obj: &mut Object, style: &ComputedStyle, extra_w: f32, extra_h: f32) {
-    if let Some(expr) = ratio_height_expr(style, extra_w, extra_h) {
-        obj.set("Layout.preferredHeight", expr);
+    let Some(expr) = ratio_height_expr(style, extra_w, extra_h) else {
+        return;
+    };
+    let content_min =
+        style.overflow_y == eldur_css::Overflow::Visible && matches!(style.min_height, Size::Auto);
+    match expr {
+        Value::Expr(e) if content_min => {
+            obj.set(
+                "Layout.preferredHeight",
+                Value::expr(format!("Math.max({e}, implicitHeight)")),
+            );
+        }
+        expr => {
+            obj.set("Layout.preferredHeight", expr);
+        }
     }
 }
 

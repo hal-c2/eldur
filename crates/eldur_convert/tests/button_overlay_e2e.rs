@@ -16,7 +16,8 @@ button { position: relative; display: inline-flex; align-items: center; justify-
 <div style="height:200px;background:#ccc"></div>
 <button id=b><span id=t class=o style="background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:10">Request a demo</span></button>
 <div id=w><button id=b2>Menu<span id=f style="position:fixed;left:0;top:0;width:30px;height:30px;background:#36c"></span></button></div>
-<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f')];</script>
+<button id=b3><span id=t3 class=o style="z-index:5;background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:1">Under</span></button>
+<script>var named = [document.getElementById('b'), document.getElementById('t'), document.getElementById('w'), document.getElementById('f'), document.getElementById('b3'), document.getElementById('t3')];</script>
 </body></html>"#;
 
 /// Chromium: the button at (40, 240), 48 high; the span 1px in from its
@@ -65,6 +66,14 @@ TestCase {
         const b = findChild(page, "b")
         const t = findChild(page, "t")
         verify(b.contentItem.z > t.z, b.contentItem.z + " over " + t.z)
+    }
+
+    // The span is at `z-index: 5`, the label at 1: the span paints over it.
+    function test_a_span_with_a_higher_z_index_paints_over_the_label() {
+        const b = findChild(page, "b3")
+        const t = findChild(page, "t3")
+        verify(b && t)
+        verify(t.z > b.contentItem.z, t.z + " over " + b.contentItem.z)
     }
 
     // The window places it, not the button, which still hides it.
@@ -117,4 +126,26 @@ fn an_absolute_box_in_a_positioned_button_is_placed_by_it() {
     );
     std::fs::remove_dir_all(&dir).expect("remove temp dir");
     assert!(output.status.success(), "{text}");
+}
+
+/// A fixed box escapes a positioned element, and so still hides with a
+/// hidden ancestor beyond it; an absolute box after it stays in that element,
+/// which hides it, so it needs no slot of its own to be hidden by.
+#[test]
+fn a_fixed_box_leaves_its_absolute_sibling_without_a_slot() {
+    const PAGE: &str = r#"<!doctype html><html><head><style>body { margin: 0 }</style></head><body>
+<div id=w><div style="position:relative;height:50px"><span id=f style="position:fixed;left:0;top:0;width:10px;height:10px"></span><span id=a style="position:absolute;left:20px;top:0;width:10px;height:10px"></span></div></div>
+<script>var named = [document.getElementById('w'), document.getElementById('f'), document.getElementById('a')];</script>
+</body></html>"#;
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let out = convert_str(PAGE, &options);
+    let qml = out.main_qml().unwrap_or_default();
+    let slots = qml
+        .lines()
+        .filter(|l| l.trim_start().starts_with("id: ") && l.contains("Slot"))
+        .count();
+    assert_eq!(slots, 1, "{qml}");
 }

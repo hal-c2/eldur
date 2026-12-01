@@ -146,6 +146,10 @@ pub(crate) struct Emitter<'a, 'd> {
     /// at `z-index: auto` it makes no stacking context, so that is its level
     /// among the boxes of its block and over what follows it.
     overlay_inside: Option<Level>,
+    /// A positioned button whose content is being emitted, and the lift its
+    /// own overlays need: they are the button's children beside its content
+    /// item, so their lift is the button's and not the content item's.
+    button_block: Option<(NodeId, Option<Level>)>,
     /// The stop whose column an overlay emitted here goes to when its
     /// containing block makes no stacking context (`hoisted_host`):
     /// every box between is a block of a column that makes none and clips
@@ -335,6 +339,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             nested_z: None,
             above_flow: None,
             overlay_inside: None,
+            button_block: None,
             hoist_into: None,
             icb_hoist_into: None,
             column_child: false,
