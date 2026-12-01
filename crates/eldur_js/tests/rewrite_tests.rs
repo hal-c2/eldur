@@ -4085,3 +4085,49 @@ fn a_script_qml_cannot_parse_is_left_out_alone() {
         assert!(js.contains(kept), "{kept} missing:\n{js}");
     }
 }
+
+/// A script QML cannot parse still runs in a browser: its top-level names
+/// come before named access, so another script's use of one is not the
+/// element with that id.
+#[test]
+fn a_left_out_scripts_names_still_come_before_named_access() {
+    let mut scripts = [
+        classic("big.js", "var big = 1n;\n"),
+        classic("ok.js", "console.log(big, card.id);\n"),
+    ];
+    let ids = ["big", "card"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    assert!(resolve_named_elements(&mut scripts, &ids, &analysis));
+    assert_eq!(
+        scripts[1].source,
+        "console.log(big, document.getElementById(\"card\").id);\n"
+    );
+}
+
+/// A module left out runs nothing where a browser runs it: a module that
+/// imports it is told so, as one that imports it with `import()` is.
+#[test]
+fn importing_a_left_out_module_is_reported() {
+    let scripts = [
+        module_script("bad.js", "export const huge = 2n;\n"),
+        module_script("main.js", "import \"./bad.js\";\nvar after = 1;\n"),
+    ];
+    let out = run_rewrite(&scripts, &FakeResolver::default());
+    let told: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.source == "main.js")
+        .map(|d| (d.line, d.message.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [(
+            Some(1),
+            "import of './bad.js', a module that could not be converted, runs nothing: \
+             its bindings are undefined"
+        )],
+        "{:?}",
+        out.diagnostics
+    );
+    assert!(out.page_js.contains("after"), "{}", out.page_js);
+}

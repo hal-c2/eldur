@@ -364,9 +364,12 @@ pub(crate) struct AstLowerer<'a, 'b> {
     /// Block-nested `var` names hoisted out of top-level blocks/loops (`fn_depth == 0 && class_depth == 0`)
     /// so they are declared at file scope in `page.js` rather than trapped inside `__eldur_init`.
     pub hoisted_top_vars: Vec<String>,
-    /// Static field initializers (`ClassName.field = val;`) generated for top-level/block
-    /// `ClassDeclaration`s, keyed by `Class::span`.
+    /// Static field initializers (`ClassName.field = val;`) generated for the
+    /// top-level `ClassDeclaration` the rewrite places itself, keyed by `Class::span`.
     pub post_class_static_inits: HashMap<(u32, u32), Vec<String>>,
+    /// The span of the top-level class the rewrite is visiting: only its
+    /// static initializers are left to the rewrite to place.
+    pub top_level_class: Option<(u32, u32)>,
     /// Span starts of `Function` nodes that belong to a `MethodDefinition`, so `visit_function`
     /// leaves method header syntax (`async foo(...)`) to `visit_method_definition`.
     method_fn_spans: HashSet<(u32, u32)>,
@@ -410,6 +413,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             member_object_depth: 0,
             hoisted_top_vars: Vec::new(),
             post_class_static_inits: HashMap::new(),
+            top_level_class: None,
             method_fn_spans: HashSet::new(),
             symbol_renames: HashMap::new(),
             dynamic_imports: HashMap::new(),
@@ -2405,9 +2409,18 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 && let Some(cls_id) = &it.id
             {
                 let cls_name = self.bound_name(cls_id);
-                let stmts = static_inits.iter().map(|i| i.render(cls_name)).collect();
-                self.post_class_static_inits
-                    .insert((it.span.start, it.span.end), stmts);
+                let stmts: Vec<String> = static_inits.iter().map(|i| i.render(cls_name)).collect();
+                let span = (it.span.start, it.span.end);
+                if self.top_level_class == Some(span) {
+                    self.post_class_static_inits.insert(span, stmts);
+                } else {
+                    // Nested in a function or block, nothing else places
+                    // them: they follow the class where it stands.
+                    self.editor.replace(
+                        Span::new(it.span.end, it.span.end),
+                        format!(" {}", stmts.join(" ")),
+                    );
+                }
             } else {
                 let cls_str = self.editor.extract_and_consume(it.span);
                 let tmp = format!("__eldurCls_{}", self.shared.fresh_id());

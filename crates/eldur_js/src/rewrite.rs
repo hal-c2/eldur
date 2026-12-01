@@ -873,6 +873,19 @@ impl<'a> PageBuilder<'a> {
                     unresolved_static = true;
                     continue;
                 };
+                if !self.valid_map.contains_key(&dep_idx) {
+                    // A browser runs it: here it is left out, which its own
+                    // diagnostics say, and the import silently runs nothing.
+                    self.diagnostics.push(Diagnostic {
+                        severity: Severity::Unsupported,
+                        source: v.input.name.clone(),
+                        line: Some(crate::parse::line_for_span(v.input, stmt.span())),
+                        message: format!(
+                            "import of '{spec}', a module that could not be converted, runs nothing: its bindings are undefined"
+                        ),
+                    });
+                    continue;
+                }
                 {
                     if self.visiting_modules.contains(&dep_idx) {
                         // Further up a cycle: it runs after this module, and
@@ -1443,6 +1456,7 @@ impl PageBuffers {
             _ => true,
         });
 
+        lowerer.top_level_class = Some((cls.span.start, cls.span.end));
         lowerer.visit_class(cls);
         let cls_str = lowerer
             .editor
@@ -1777,6 +1791,7 @@ impl PageBuffers {
                     }
                     _ => true,
                 });
+                lowerer.top_level_class = Some((cls.span.start, cls.span.end));
                 lowerer.visit_class(cls);
                 let cls_str = lowerer
                     .editor
