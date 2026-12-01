@@ -338,37 +338,302 @@ pub(crate) fn drawable(bytes: Vec<u8>) -> Vec<u8> {
     fixed.map_or(bytes, String::into_bytes)
 }
 
-/// `text` with each `var(--name, fallback)` replaced by its fallback, when
-/// the file defines no custom property. An SVG drawn as an image is a
-/// document of its own, so nothing outside it defines one, and an undefined
-/// variable takes its fallback (CSS Variables 1 §3). `None` when there is
-/// nothing to replace, or when the file defines a custom property: its
-/// cascade is not followed here. A `var()` without a fallback stays.
+/// `text` with each `var(--name, fallback)` in its CSS replaced by its
+/// fallback, when the file defines no custom property. An SVG drawn as an
+/// image is a document of its own, so nothing outside it defines one, and an
+/// undefined variable takes its fallback (CSS Variables 1 §3). Only CSS is
+/// rewritten: a `style` attribute, a presentation attribute and a `<style>`
+/// sheet; text, comments and other attributes keep a literal `var(` as
+/// Chromium does. `None` when there is nothing to replace, or when the file
+/// defines a custom property: its cascade is not followed here. A `var()`
+/// without a fallback stays.
 fn without_vars(text: &str) -> Option<String> {
     if defines_custom_property(text) {
         return None;
     }
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut from = 0;
     let mut changed = false;
-    while let Some(at) = rest.find("var(") {
-        out.push_str(&rest[..at]);
-        let args = &rest[at + 4..];
-        let Some(end) = closing_paren(args) else {
+    for span in css_spans(text) {
+        if let Some(resolved) = resolve_vars(&text[span.clone()]) {
+            out.push_str(&text[from..span.start]);
+            out.push_str(&resolved);
+            from = span.end;
+            changed = true;
+        }
+    }
+    out.push_str(&text[from..]);
+    changed.then_some(out)
+}
+
+/// The SVG 2 presentation attributes (§6.6): attributes whose value is a
+/// CSS value, so a `var()` in one is resolved as in a `style` attribute.
+const PRESENTATION_ATTRIBUTES: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "clip",
+    "clip-path",
+    "clip-rule",
+    "color",
+    "color-interpolation",
+    "color-interpolation-filters",
+    "color-rendering",
+    "cursor",
+    "cx",
+    "cy",
+    "d",
+    "direction",
+    "display",
+    "dominant-baseline",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "font",
+    "font-family",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-variant",
+    "font-weight",
+    "glyph-orientation-horizontal",
+    "glyph-orientation-vertical",
+    "height",
+    "image-rendering",
+    "letter-spacing",
+    "lighting-color",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "mask-type",
+    "opacity",
+    "overflow",
+    "paint-order",
+    "pointer-events",
+    "r",
+    "rx",
+    "ry",
+    "shape-rendering",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "text-overflow",
+    "text-rendering",
+    "transform",
+    "transform-origin",
+    "unicode-bidi",
+    "vector-effect",
+    "visibility",
+    "white-space",
+    "width",
+    "word-spacing",
+    "writing-mode",
+    "x",
+    "y",
+];
+
+/// The byte ranges of `text` that are CSS, read as XML reads them: the
+/// values of `style` and presentation attributes, and the content of a
+/// `<style>` element (inside a CDATA section too). Comments, processing
+/// instructions, declarations and other text are skipped. A construct that
+/// is never closed ends the scan.
+fn css_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut at = 0;
+    let mut in_style = false;
+    while at < text.len() {
+        let rest = &text[at..];
+        let Some(lt) = rest.find('<') else {
+            if in_style {
+                spans.push(at..text.len());
+            }
             break;
         };
-        match top_level_comma(&args[..end]) {
-            Some(comma) => {
-                // A fallback may itself be a `var()`.
-                let fallback = args[comma + 1..end].trim();
-                out.push_str(&without_vars(fallback).unwrap_or_else(|| fallback.to_owned()));
+        if in_style && lt > 0 {
+            spans.push(at..at + lt);
+        }
+        at += lt;
+        let rest = &text[at..];
+        let skip_to =
+            |close: &str, open: usize| rest[open..].find(close).map(|i| open + i + close.len());
+        if rest.starts_with("<!--") {
+            let Some(len) = skip_to("-->", 4) else { break };
+            at += len;
+        } else if rest.starts_with("<![CDATA[") {
+            let Some(len) = skip_to("]]>", 9) else { break };
+            if in_style {
+                spans.push(at + 9..at + len - 3);
+            }
+            at += len;
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            let Some(len) = skip_to(">", 2) else { break };
+            at += len;
+        } else if rest.starts_with("</") {
+            let Some(len) = skip_to(">", 2) else { break };
+            if local_name(rest[2..len - 1].trim()) == "style" {
+                in_style = false;
+            }
+            at += len;
+        } else {
+            let Some((name, attributes, len, empty)) = start_tag(rest) else {
+                break;
+            };
+            for (attr, value) in attributes {
+                let attr = local_name(attr);
+                if attr == "style" || PRESENTATION_ATTRIBUTES.contains(&attr) {
+                    spans.push(at + value.start..at + value.end);
+                }
+            }
+            in_style = local_name(name) == "style" && !empty;
+            at += len;
+        }
+    }
+    spans
+}
+
+/// `name` without its namespace prefix.
+fn local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+/// The start tag at the beginning of `tag` (which starts with `<`): its
+/// name, each attribute's name and value range (relative to `tag`), its
+/// length, and whether it is an empty-element tag. `None` when a quoted
+/// value or the tag itself is never closed.
+#[allow(clippy::type_complexity)]
+fn start_tag(tag: &str) -> Option<(&str, Vec<(&str, std::ops::Range<usize>)>, usize, bool)> {
+    let is_break = |c: char| c.is_whitespace() || matches!(c, '=' | '>' | '/');
+    let name_len = tag[1..].find(is_break).unwrap_or(tag.len() - 1);
+    let name = &tag[1..1 + name_len];
+    let mut attributes = Vec::new();
+    let mut at = 1 + name_len;
+    loop {
+        let rest = &tag[at..];
+        at += rest.len() - rest.trim_start().len();
+        let rest = &tag[at..];
+        if rest.starts_with('>') {
+            return Some((name, attributes, at + 1, false));
+        }
+        if rest.starts_with("/>") {
+            return Some((name, attributes, at + 2, true));
+        }
+        if rest.is_empty() {
+            return None;
+        }
+        let attr_len = rest.find(is_break).unwrap_or(rest.len());
+        if attr_len == 0 {
+            // A stray `/` or `=` inside the tag; step over it.
+            at += 1;
+            continue;
+        }
+        let attr = &rest[..attr_len];
+        at += attr_len;
+        let after = &tag[at..];
+        if !after.trim_start().starts_with('=') {
+            continue;
+        }
+        at += after.len() - after.trim_start().len() + 1;
+        let after = &tag[at..];
+        at += after.len() - after.trim_start().len();
+        let after = &tag[at..];
+        match after.chars().next() {
+            Some(q @ ('"' | '\'')) => {
+                let end = after[1..].find(q)?;
+                attributes.push((attr, at + 1..at + 1 + end));
+                at += end + 2;
+            }
+            _ => {
+                let end = after
+                    .find(|c: char| c.is_whitespace() || c == '>')
+                    .unwrap_or(after.len());
+                attributes.push((attr, at..at + end));
+                at += end;
+            }
+        }
+    }
+}
+
+/// `value` (CSS) with each `var(--name, fallback)` replaced by its trimmed
+/// fallback, a fallback's own `var()`s included. Parentheses are matched in
+/// one pass and nesting is followed with a heap stack, so a hostile depth
+/// neither overflows the call stack nor rescans each level. `None` when
+/// nothing was replaced. A `var()` without a fallback, or one never closed,
+/// stays as written.
+fn resolve_vars(value: &str) -> Option<String> {
+    if !value.contains("var(") {
+        return None;
+    }
+    // For each `(`: the `)` that closes it and its first top-level `,`.
+    let mut close = BTreeMap::new();
+    let mut comma = BTreeMap::new();
+    let mut open = Vec::new();
+    for (i, b) in value.bytes().enumerate() {
+        match b {
+            b'(' => open.push(i),
+            b')' => {
+                if let Some(o) = open.pop() {
+                    close.insert(o, i);
+                }
+            }
+            b',' => {
+                if let Some(&o) = open.last() {
+                    comma.entry(o).or_insert(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut changed = false;
+    // What is left to copy of the current range, then of the ranges a
+    // fallback interrupted, innermost last.
+    let mut range = 0..value.len();
+    let mut pending = Vec::new();
+    loop {
+        let Some(found) = value[range.clone()].find("var(") else {
+            out.push_str(&value[range]);
+            match pending.pop() {
+                Some(next) => {
+                    range = next;
+                    continue;
+                }
+                None => break,
+            }
+        };
+        let at = range.start + found;
+        out.push_str(&value[range.start..at]);
+        let paren = at + 3;
+        match (close.get(&paren), comma.get(&paren)) {
+            (Some(&end), Some(&c)) if c < end => {
+                pending.push(end + 1..range.end);
+                let fallback = &value[c + 1..end];
+                let start = c + 1 + (fallback.len() - fallback.trim_start().len());
+                range = start..start.max(c + 1 + fallback.trim_end().len());
                 changed = true;
             }
-            None => out.push_str(&rest[at..at + 4 + end + 1]),
+            (Some(&end), _) => {
+                out.push_str(&value[at..=end]);
+                range = end + 1..range.end;
+            }
+            (None, _) => {
+                out.push_str(&value[at..range.end]);
+                range = range.end..range.end;
+            }
         }
-        rest = &args[end + 1..];
     }
-    out.push_str(rest);
     changed.then_some(out)
 }
 
@@ -379,34 +644,6 @@ fn defines_custom_property(text: &str) -> bool {
         let after = text[at + 2..]
             .trim_start_matches(|c: char| c.is_alphanumeric() || c == '-' || c == '_');
         after.len() < text.len() - at - 2 && after.trim_start().starts_with(':')
-    })
-}
-
-/// The index in `args` (what follows a `var(`) of the `)` that closes it.
-fn closing_paren(args: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    for (i, c) in args.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth == 0 => return Some(i),
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
-}
-
-/// The index of the first `,` in `args` outside nested parentheses.
-fn top_level_comma(args: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    args.char_indices().find_map(|(i, c)| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => return Some(i),
-            _ => {}
-        }
-        None
     })
 }
 
@@ -897,6 +1134,67 @@ mod tests {
         assert_eq!(
             drawn(r#"<!-- icon --><rect fill="var(--f, green)"/>"#),
             svg(r#"<!-- icon --><rect fill="green"/>"#)
+        );
+    }
+
+    /// Only CSS is rewritten: Chromium keeps a `var()` written in text, a
+    /// `<title>`, a comment or an attribute that is not a presentation
+    /// attribute as the characters it is, and resolves the one in a
+    /// `<style>` sheet.
+    #[test]
+    fn var_outside_css_stays_as_written() {
+        let svg = |body: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#);
+        let drawn = |body: &str| {
+            String::from_utf8(drawable(svg(body).into_bytes())).expect("an SVG stays UTF-8")
+        };
+        assert_eq!(
+            drawn(concat!(
+                r#"<title>var(--t, a)</title><!-- var(--c, b) -->"#,
+                r#"<text data-v="var(--d, c)" fill='var(--f, green)'>var(--x, y)</text>"#,
+            )),
+            svg(concat!(
+                r#"<title>var(--t, a)</title><!-- var(--c, b) -->"#,
+                r#"<text data-v="var(--d, c)" fill='green'>var(--x, y)</text>"#,
+            ))
+        );
+        assert_eq!(
+            drawn(r#"<style>rect { fill: var(--f, green) }</style><desc>var(--d, x)</desc>"#),
+            svg(r#"<style>rect { fill: green }</style><desc>var(--d, x)</desc>"#)
+        );
+        assert_eq!(
+            drawn(r#"<style><![CDATA[rect { fill: var(--f, green) }]]></style>"#),
+            svg(r#"<style><![CDATA[rect { fill: green }]]></style>"#)
+        );
+        // Nothing in CSS to resolve leaves the file as it came.
+        let text_only = svg(r#"<text>var(--x, y)</text>"#);
+        assert_eq!(
+            drawable(text_only.clone().into_bytes()),
+            text_only.into_bytes()
+        );
+    }
+
+    /// A fallback nested as deep as a hostile file likes resolves without
+    /// one stack frame per level, and without rescanning each level's tail.
+    #[test]
+    fn deeply_nested_var_fallbacks_resolve() {
+        let depth = 200_000;
+        let value = format!("{}red{}", "var(--v, ".repeat(depth), ")".repeat(depth));
+        let svg =
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect fill="{value}"/></svg>"#);
+        assert_eq!(
+            String::from_utf8(drawable(svg.into_bytes())).expect("an SVG stays UTF-8"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><rect fill="red"/></svg>"#
+        );
+        // What follows a nested `var()` inside a fallback is kept.
+        assert_eq!(
+            resolve_vars("var(--a, var(--b, 1px) solid var(--c)) x").as_deref(),
+            Some("1px solid var(--c) x")
+        );
+        // An unclosed `var(` stays as written.
+        assert_eq!(resolve_vars("var(--a, red"), None);
+        assert_eq!(
+            resolve_vars("var(--a, blue) var(--b, red").as_deref(),
+            Some("blue var(--b, red")
         );
     }
 
