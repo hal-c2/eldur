@@ -6,9 +6,10 @@ use oxc_ast::ast::{
     BindingPattern, BindingProperty, CallExpression, CatchClause, ChainElement, Class,
     ClassElement, ClassType, ComputedMemberExpression, Expression, ForInStatement, ForOfStatement,
     ForStatement, Function, IdentifierReference, ImportExpression, MethodDefinition,
-    MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyKey,
-    ReturnStatement, SimpleAssignmentTarget, Statement, StaticMemberExpression, UnaryExpression,
-    UpdateExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
+    MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition,
+    PropertyKey, ReturnStatement, SimpleAssignmentTarget, Statement, StaticBlock,
+    StaticMemberExpression, UnaryExpression, UpdateExpression, VariableDeclaration,
+    VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
@@ -2303,6 +2304,25 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
         }
     }
 
+    // A field initializer's and a static block's `this` is the instance or
+    // the class, never an inline handler's element; a key is the class's
+    // surroundings'.
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        self.visit_decorators(&it.decorators);
+        self.visit_property_key(&it.key);
+        if let Some(value) = &it.value {
+            self.this_stack.push(None);
+            self.visit_expression(value);
+            self.this_stack.pop();
+        }
+    }
+
+    fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
+        self.this_stack.push(None);
+        walk::walk_static_block(self, it);
+        self.this_stack.pop();
+    }
+
     fn visit_class(&mut self, it: &Class<'a>) {
         let has_unsupported_elements = it.body.body.iter().any(|el| match el {
             ClassElement::StaticBlock(sb) => static_block_uses_super(sb, self.scoping),
@@ -2423,7 +2443,12 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 }
             } else {
                 let cls_str = self.editor.extract_and_consume(it.span);
-                let tmp = format!("__eldurCls_{}", self.shared.fresh_id());
+                // A named class expression's initializers see its own name,
+                // so the class is held under that name.
+                let tmp = match &it.id {
+                    Some(id) => self.bound_name(id).to_owned(),
+                    None => format!("__eldurCls_{}", self.shared.fresh_id()),
+                };
                 let inits = static_inits
                     .iter()
                     .map(|i| i.render(&tmp))

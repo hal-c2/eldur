@@ -4025,6 +4025,28 @@ fn no_declaration_is_local_to_the_code_run_at_load() {
     }
 }
 
+/// In an inline handler `this` is the element, but a class's static block
+/// and field initializers inside it have the class (or instance) as `this`.
+#[test]
+fn a_static_block_in_an_inline_handler_keeps_the_class_as_this() {
+    let resolver = FakeResolver::default().with_element(3, "linkItem", TargetKind::Text);
+    let attr = handler(
+        3,
+        "onclick",
+        "const C = class { static x = this; static { this.y = 1; } };\nthis.title = C.y;",
+    );
+    let out = run_rewrite_resolved(&[attr], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    assert_eq!(
+        out.page_js.matches("Eldur.wrap(linkItem)").count(),
+        1,
+        "{}",
+        out.page_js
+    );
+    assert!(out.page_js.contains("this.y = 1;"), "{}", out.page_js);
+    assert!(out.page_js.contains(".x = this;"), "{}", out.page_js);
+}
+
 #[test]
 fn reports_a_class_static_block_that_uses_super() {
     let script = classic(
