@@ -17,10 +17,11 @@ body { margin: 0 }
 <div class=row style="justify-content: space-between"><div id=a2></div><div id=b2 class=off></div><div id=c2></div></div>
 <div class=row style="justify-content: space-around"><div id=a3 class=off></div><div id=b3></div><div id=c3></div></div>
 <div class=row style="justify-content: space-evenly"><div id=a4></div><div id=b4 class=off></div><div id=c4 class=off></div><div id=d4></div></div>
+<div class=row><div id=a5 style="margin-right: auto"></div><div id=b5 class=off></div><div id=c5></div></div>
 <script>
 // Named so that they get an objectName the test can find, and kept though
 // hidden, because a script could show them.
-var named = ['a1','b1','c1','a2','b2','c2','a3','b3','c3','a4','b4','c4','d4']
+var named = ['a1','b1','c1','a2','b2','c2','a3','b3','c3','a4','b4','c4','d4','a5','b5','c5']
   .map(function (id) { return document.getElementById(id); });
 </script></body></html>"#;
 
@@ -83,6 +84,16 @@ TestCase {
         check("a3", 50)
         check("b3", 250)
         check("c3", 450)
+    }
+
+    // An auto margin is its item's: a hidden neighbour does not take it away.
+    function test_an_auto_margin_stays_beside_a_hidden_item() {
+        check("a5", 0)
+        check("c5", 500)
+        show(["b5"])
+        check("a5", 0)
+        check("b5", 400)
+        check("c5", 500)
     }
 
     function test_two_hidden_items_take_no_space_evenly() {

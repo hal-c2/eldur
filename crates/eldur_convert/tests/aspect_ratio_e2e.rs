@@ -15,8 +15,10 @@ body { margin: 0 }
 <div style="width:1000px"><div id=b class=r></div></div>
 <div style="display:flex;align-items:flex-start;justify-content:center;width:1000px"><div id=c1 style="width:250px;height:20px;flex-shrink:0;background:#999"></div><div id=c class=r></div><div id=c3 style="width:136px;height:40px;flex-shrink:0;background:#999"></div></div>
 <div id=d style="aspect-ratio:2;width:200px;padding:10px;background:#36c"></div>
-<div style="display:flex;flex-direction:column;align-items:flex-start;width:400px"><div id=g style="width:200px;aspect-ratio:1;flex:0 1 100px;background:#999"></div><div id=h style="width:200px;aspect-ratio:2;min-height:0;flex:0 1 30px;background:#c33"></div><div id=i style="width:200px;aspect-ratio:2;background:#36c"></div></div>
-<script>var named = ["a","b","c1","c","c3","d","g","h","i"].map(i => document.getElementById(i));</script>
+<div style="display:flex;flex-direction:column;align-items:flex-start;width:400px"><div id=g style="width:200px;aspect-ratio:1;flex:0 1 100px;background:#999"></div><div id=h style="width:200px;aspect-ratio:2;min-height:0;flex:0 1 30px;background:#c33"></div><div id=i style="width:200px;aspect-ratio:2;background:#36c"></div><div id=j style="width:200px;aspect-ratio:1;flex:0 1 100px;overflow:auto;background:#999"></div></div>
+<div id=k style="width:100px;aspect-ratio:1;background:#c33"><div style="width:50px;height:200px;background:#999"></div></div>
+<div id=k2 style="width:100px;height:20px;background:#36c"></div>
+<script>var named = ["a","b","c1","c","c3","d","g","h","i","j","k","k2"].map(i => document.getElementById(i));</script>
 </body></html>"#;
 
 /// Chromium's boxes, as x, y, width, height.
@@ -73,6 +75,17 @@ TestCase {
         box("g", 0, 1950, 200, 200)
         box("h", 0, 2150, 200, 30)
         box("i", 0, 2180, 200, 100)
+    }
+
+    // A scroll container has no automatic minimum: its basis holds.
+    function test_a_scrolling_column_item_keeps_its_basis() {
+        box("j", 0, 2280, 200, 100)
+    }
+
+    // Taller content is the automatic minimum: the box grows to hold it.
+    function test_taller_content_makes_the_box_taller() {
+        box("k", 0, 2380, 100, 200)
+        box("k2", 0, 2580, 100, 20)
     }
 }
 }

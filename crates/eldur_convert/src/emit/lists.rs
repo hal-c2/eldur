@@ -303,10 +303,12 @@ impl Emitter<'_, '_> {
                 margin,
             }
         });
-        self.hideable_ancestor = false;
+        // A fixed box picks `hideable` from its own flag; the boxes after
+        // it in this container still read theirs.
+        let entry_hideable = std::mem::replace(&mut self.hideable_ancestor, false);
         let mut box_id = None;
         let mut obj = self.overlay(&border, b, static_place.as_ref());
-        self.hideable_ancestor = hideable;
+        self.hideable_ancestor = entry_hideable;
         if let Some(slot) = slot.as_ref().filter(|_| scripted) {
             let id = match &obj.id {
                 Some(id) => id.clone(),
@@ -364,8 +366,14 @@ impl Emitter<'_, '_> {
             },
             |z| Level::from(z.max(0)) + 1,
         );
-        if node.is_some() && hoist.is_none() {
-            self.above_flow = Some(self.above_flow.map_or(lift, |n| n.max(lift)));
+        match &mut self.button_block {
+            Some((button, own)) if node == Some(*button) && hoist.is_none() => {
+                *own = Some(own.map_or(lift, |n| n.max(lift)));
+            }
+            _ if node.is_some() && hoist.is_none() => {
+                self.above_flow = Some(self.above_flow.map_or(lift, |n| n.max(lift)));
+            }
+            _ => {}
         }
         let comment = b
             .node
