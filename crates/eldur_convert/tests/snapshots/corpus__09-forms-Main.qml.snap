@@ -59,6 +59,7 @@ ApplicationWindow {
 
                     Item {
                         Layout.fillWidth: true
+                        Layout.horizontalStretchFactor: 1
                     }
 
                     // <main class="card">
@@ -68,9 +69,9 @@ ApplicationWindow {
                         implicitWidth: cardContent.implicitWidth + 64
                         implicitHeight: cardContent.implicitHeight + 56
                         Layout.fillWidth: true
-                        Layout.preferredWidth: parent.width
                         Layout.maximumWidth: Math.min(parent.width, 520)
                         Layout.alignment: Qt.AlignVCenter
+                        Layout.horizontalStretchFactor: 1000000
                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                         RectangularShadow {
@@ -1313,6 +1314,7 @@ ApplicationWindow {
                         property real eldurCarry: (h => Math.ceil(h) - h)(Math.max(0, ...Array.from(parent.children).filter(k => k.visible).map(k => k.implicitHeight))) + 0.000001
 
                         Layout.fillWidth: true
+                        Layout.horizontalStretchFactor: 1
                     }
                 }
             }

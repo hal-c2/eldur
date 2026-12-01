@@ -27,8 +27,9 @@ use super::units::{Gap, fmt_number, has_percentage, length_expr, number, percent
 use super::{Emitter, Given};
 use crate::boxes::{BoxKind, LayoutBox, describe, node_line};
 
-/// The stretch factor of growing items against spacers of factor 1: the
-/// spacers' share of the free space while the items still grow is below
+/// The stretch factor of filling items (growing ones, or shrinking ones
+/// capped at a percentage) against spacers of factor 1: the spacers'
+/// share of the free space while the items still grow is below
 /// a pixel on any screen (measured: exact at 1200px).
 const CAPPED_STRETCH: f64 = 1_000_000.0;
 
@@ -170,6 +171,18 @@ fn definite_size(length: &Length, horizontal: bool, extra: f32) -> Option<Value>
         .then(|| size_value(length, extra))
 }
 
+/// Whether a row item that does not grow but shrinks has a percentage of
+/// the row as its flex basis.
+fn shrinks_to_percent(style: &ComputedStyle) -> bool {
+    let basis = match &style.flex_basis {
+        Size::Auto => &style.width,
+        other => other,
+    };
+    style.flex_grow == 0.0
+        && style.flex_shrink > 0.0
+        && matches!(basis, Size::Length(l) if has_percentage(l))
+}
+
 fn is_zero(length: &Length) -> bool {
     matches!(length, Length::Linear(l) if l.px == 0.0 && l.percent == 0.0 && l.vw == 0.0 && l.vh == 0.0)
 }
@@ -278,7 +291,8 @@ impl Emitter<'_, '_> {
                     &c.style.max_height
                 };
                 c.style.flex_grow > 0.0 && matches!(max, Size::Length(l) if !is_zero(l))
-            });
+            })
+            || (row && items.iter().any(|c| shrinks_to_percent(&c.style)));
         if slots.iter().all(|s| *s == 0) && (!any_grow || capped) {
             slots = spacer_slots(pack(style.justify_content, reverse), n, reverse);
         } else if any_grow && !capped {
@@ -317,11 +331,12 @@ impl Emitter<'_, '_> {
         };
         let mut may_lead = self.hides_items;
         let mut lead_follows = false;
+        // Where each spacer is, and whether it is between two items.
         let mut spacers_at = Vec::new();
         for (i, child) in items.iter().enumerate() {
             for _ in 0..slots[i] {
                 layout.push_child(spacer());
-                spacers_at.push(layout.members.len() - 1);
+                spacers_at.push((layout.members.len() - 1, i > 0));
             }
             self.child_given = if row {
                 let (m_start, m_end) = (&child.style.margin.top, &child.style.margin.bottom);
@@ -373,7 +388,8 @@ impl Emitter<'_, '_> {
                 );
             }
             may_lead |= obj.get("visible").is_some();
-            if capped && child.style.flex_grow > 0.0 {
+            if capped && (child.style.flex_grow > 0.0 || (row && shrinks_to_percent(&child.style)))
+            {
                 obj.set(stretch, CAPPED_STRETCH);
             }
             if self.options.source_comments
@@ -387,10 +403,14 @@ impl Emitter<'_, '_> {
         }
         for _ in 0..slots[n] {
             layout.push_child(spacer());
-            spacers_at.push(layout.members.len() - 1);
+            spacers_at.push((layout.members.len() - 1, false));
         }
-        if lead_follows {
-            for at in spacers_at {
+        // A hidden item is not an item: the space between it and the
+        // others is not there (Flexbox 1 §4), so a spacer between two items
+        // shows only with a shown item either side of it.
+        let spaces_follow = may_lead && spacers_at.iter().any(|(_, between)| *between);
+        if lead_follows || spaces_follow {
+            for &(at, between) in &spacers_at {
                 if let Member::Child(item) = &mut layout.members[at] {
                     item.members.push(Member::PropertyDecl {
                         ty: "bool".to_owned(),
@@ -399,8 +419,38 @@ impl Emitter<'_, '_> {
                         readonly: true,
                         required: false,
                     });
+                    if between && spaces_follow {
+                        item.set(
+                            "visible",
+                            Value::expr(
+                                "parent && parent.eldurSpaces ? parent.eldurSpaces(this) : true",
+                            ),
+                        );
+                    }
                 }
             }
+        }
+        if spaces_follow {
+            layout.members.push(Member::Function {
+                name: "eldurSpaces".to_owned(),
+                params: vec!["spacer".to_owned()],
+                body: [
+                    "let shown = false",
+                    "let after = false",
+                    "for (const kid of children) {",
+                    "    if (kid === spacer) after = true",
+                    "    else if (!kid.eldurSpacer) {",
+                    "        if (after) return shown && kid.visible",
+                    "        shown = shown || kid.visible",
+                    "    }",
+                    "}",
+                    "return false",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            });
+        }
+        if lead_follows {
             layout.members.push(Member::Function {
                 name: "eldurLeads".to_owned(),
                 params: vec!["item".to_owned()],
@@ -600,7 +650,10 @@ impl Emitter<'_, '_> {
                 natural_width(obj).to_owned()
             };
             let cap = basis.as_ref().map_or(natural, value_text);
-            if let Some(v) = &basis {
+            // A preferred size bound to the row's own width rearranges the
+            // row while it rearranges: the cap holds the percentage, and the
+            // item fills ahead of the spacers to reach it.
+            if let Some(v) = basis.as_ref().filter(|_| !shrinks_to_percent(style)) {
                 obj.set(&format!("Layout.preferred{main}"), v.clone());
             }
             let cap = match max_main {
@@ -722,6 +775,9 @@ impl Emitter<'_, '_> {
         }
         if let Some(v) = limit(min_cross, !row, cross_extra) {
             obj.set(&format!("Layout.minimum{cross_name}"), v);
+        }
+        if matches!(style.height, Size::Auto) {
+            super::flow::ratio_height(obj, style, extra_w, extra_h);
         }
 
         // Flex items' margins never collapse.

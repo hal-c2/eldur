@@ -19,6 +19,10 @@ const PAGE: &str = r#"<!DOCTYPE html><html><head><style>img{display:block}</styl
 <img id="e" src="harbour.svg" style="width:200px;height:50px">
 <div style="width:200px"><img id="f" src="harbour.svg" style="width:100%;border:1px solid red;border-radius:8px;box-sizing:border-box"></div>
 <div style="width:300px"><img id="g" src="harbour.svg" style="max-width:100%;padding:4px"></div>
+<div style="display:flex"><a href="/"><img id="h" src="harbour.svg" style="max-width:100%"></a></div>
+<div style="display:flex;width:200px"><a href="/"><img id="i" src="harbour.svg" style="max-width:100%"></a></div>
+<div style="display:flex"><a href="/"><img id="j" src="harbour.svg" style="width:128px;max-width:100%"></a></div>
+<div style="display:flex;width:100px"><a href="/"><img id="k" src="harbour.svg" style="width:128px;max-width:100%"></a></div>
 <script>
 // Named so that they get an objectName the test can find.
 var named = [document.getElementById('a'),
@@ -27,7 +31,11 @@ var named = [document.getElementById('a'),
   document.getElementById('d'),
   document.getElementById('e'),
   document.getElementById('f'),
-  document.getElementById('g')];
+  document.getElementById('g'),
+  document.getElementById('h'),
+  document.getElementById('i'),
+  document.getElementById('j'),
+  document.getElementById('k')];
 </script></body></html>"#;
 
 /// Chromium, `getBoundingClientRect()` at 1280×800.
@@ -54,10 +62,10 @@ TestCase {
     // Qt Layouts round each cell up to whole pixels, so the y of a box
     // below a fractional height drifts by up to a pixel per box above it;
     // the size itself is exact.
-    function compareBox(name, expected) {
+    function compareBox(name, expected, drift) {
         const b = box(name)
         compare([b[0], b[2], b[3]], [expected[0], expected[2], expected[3]])
-        fuzzyCompare(b[1], expected[1], 1.5)
+        fuzzyCompare(b[1], expected[1], drift === undefined ? 1.5 : drift)
     }
 
     function init() {
@@ -90,6 +98,17 @@ TestCase {
 
     function test_max_width_with_padding() {
         compareBox("g", [0, 971.875, 308, 214.25])
+    }
+
+    // The item is as wide as its content, so the percentage is cyclic: it
+    // does not cap the image's own width, only the item's final one.
+    function test_max_width_in_a_shrink_to_fit_item() {
+        // b, f and g above round up by 0.25 + 0.875 + 0.75.
+        compareBox("h", [0, 1186.125, 320, 220], 1.875)
+        compareBox("i", [0, 1406.125, 200, 137.5], 1.875)
+        // And i by 0.5.
+        compareBox("j", [0, 1543.625, 128, 88], 2.375)
+        compareBox("k", [0, 1631.625, 100, 68.75], 2.375)
     }
 }
 }
