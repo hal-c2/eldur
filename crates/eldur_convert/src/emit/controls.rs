@@ -511,6 +511,13 @@ impl Emitter<'_, '_> {
             Control::Range => self.slider(node, &id, reset),
             Control::CheckBox | Control::Radio => self.toggle(node, style, control, &id, reset),
             Control::Button { .. } => {
+                // Positioned, it is the containing block of what it holds
+                // out of flow (CSS 2 §10.1), which then follows it.
+                let outer = crate::boxes::is_containing_block(&b.style).then(|| {
+                    let own = super::lists::ContainingBlock::of(Some(node), &b.style);
+                    let hideable = std::mem::replace(&mut self.hideable_ancestor, false);
+                    (std::mem::replace(&mut self.abs_block, own), hideable)
+                });
                 let drawn = !matches!(b.content, Content::Empty);
                 let mut button = self.button(node, style, &id, drawn, line);
                 match &b.content {
@@ -557,6 +564,11 @@ impl Emitter<'_, '_> {
                         }
                     }
                     Content::Empty => {}
+                }
+                if let Some((outer, hideable)) = outer {
+                    let own = std::mem::replace(&mut self.abs_block, outer);
+                    self.hideable_ancestor = hideable;
+                    super::push_overlays(&mut button, own.overlays);
                 }
                 button
             }
@@ -1164,6 +1176,10 @@ impl Emitter<'_, '_> {
                 "implicitHeight",
                 Value::expr(format!("{item_id}.implicitHeight")),
             );
+            // Over the button's own out-of-flow boxes, as high as it stacks.
+            if let Some(z) = obj.get("z") {
+                holder.set("z", z.clone());
+            }
             holder.push_child(obj);
         }
         holder

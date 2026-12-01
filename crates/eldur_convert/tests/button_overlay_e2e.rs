@@ -1,0 +1,108 @@
+//! A positioned `<button>` is the containing block of the absolutely
+//! positioned boxes inside it (CSS 2 §10.1): an `inset: 0` span covers the
+//! button's padding box, not the page. Run in qmltestrunner against
+//! Chromium's `getBoundingClientRect()` at 1280×800.
+
+mod support;
+
+use eldur_convert::{Options, RootKind, convert_str};
+
+const PAGE: &str = r#"<!doctype html><html><head><style>
+body { margin: 0 }
+button { position: relative; display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 20px; border: 1px solid #f24; background: #f24; color: white; font: 18px sans-serif; margin: 40px }
+.o { position: absolute; inset: 0 }
+</style></head><body>
+<div style="height:200px;background:#ccc"></div>
+<button id=b><span id=t class=o style="background:rgba(0,0,0,0.5)"></span><span style="position:relative;z-index:10">Request a demo</span></button>
+<script>var named = [document.getElementById('b'), document.getElementById('t')];</script>
+</body></html>"#;
+
+/// Chromium: the button at (40, 240), 48 high; the span 1px in from its
+/// border on every side. The label's width is the font's, so the span's
+/// is checked against the button's.
+const TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ButtonOverlay"
+    when: windowShown
+
+    property var page
+
+    function init() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+    }
+
+    function test_an_inset_span_covers_the_buttons_padding_box() {
+        const b = findChild(page, "b")
+        const t = findChild(page, "t")
+        verify(b && t)
+        const bp = b.mapToItem(page, 0, 0)
+        const tp = t.mapToItem(page, 0, 0)
+        compare(bp.x, 40)
+        compare(bp.y, 240)
+        compare(b.height, 48)
+        compare(tp.x - bp.x, 1)
+        compare(tp.y - bp.y, 1)
+        compare(t.width, b.width - 2)
+        compare(t.height, 46)
+    }
+
+    // The label is positioned at `z-index: 10`, the span at `auto`: the
+    // label paints over it.
+    function test_a_label_with_a_z_index_paints_over_the_span() {
+        const b = findChild(page, "b")
+        const t = findChild(page, "t")
+        verify(b.contentItem.z > t.z, b.contentItem.z + " over " + t.z)
+    }
+}
+}
+"##;
+
+#[test]
+fn an_absolute_box_in_a_positioned_button_is_placed_by_it() {
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let out = convert_str(PAGE, &options);
+    assert!(
+        !out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("cannot hold out-of-flow")),
+        "{:?}",
+        out.diagnostics
+    );
+    if support::no_qt() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("eldur-button-overlay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for file in &out.files {
+        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_button_overlay.qml"), TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_button_overlay.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        out.main_qml().unwrap_or_default()
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    assert!(output.status.success(), "{text}");
+}
