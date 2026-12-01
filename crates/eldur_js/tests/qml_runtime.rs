@@ -6440,7 +6440,22 @@ class Only {
 const E = class {
     static { this.tag = "expr"; }
 };
-function report() { return [log.join(","), A.b, A.d, Only.tag, E.tag].join(" "); }
+function make() {
+    class Inner {
+        static n = 4;
+        static { this.m = this.n + 1; }
+    }
+    return Inner;
+}
+var Blocked;
+{
+    class InBlock { static { this.tag = "block"; } }
+    Blocked = InBlock;
+}
+function report() {
+    const I = make();
+    return [log.join(","), A.b, A.d, Only.tag, E.tag, I.n, I.m, Blocked.tag].join(" ");
+}
 "#,
         r#"Item {
     id: root
@@ -6452,7 +6467,7 @@ function report() { return [log.join(","), A.b, A.d, Only.tag, E.tag].join(" ");
 }"#,
     );
     assert!(
-        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr"),
+        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr 4 5 block"),
         "{output}\npage.js:\n{}",
         out.page_js
     );
