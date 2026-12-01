@@ -339,22 +339,27 @@ pub(crate) fn drawable(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// `text` with each `var(--name, fallback)` in its CSS replaced by its
-/// fallback, when the file defines no custom property. An SVG drawn as an
+/// fallback, when the file's CSS defines no custom property. An SVG drawn as an
 /// image is a document of its own, so nothing outside it defines one, and an
 /// undefined variable takes its fallback (CSS Variables 1 §3). Only CSS is
 /// rewritten: a `style` attribute, a presentation attribute and a `<style>`
 /// sheet; text, comments and other attributes keep a literal `var(` as
-/// Chromium does. `None` when there is nothing to replace, or when the file
+/// Chromium does. `None` when there is nothing to replace, or when the CSS
 /// defines a custom property: its cascade is not followed here. A `var()`
 /// without a fallback stays.
 fn without_vars(text: &str) -> Option<String> {
-    if defines_custom_property(text) {
+    let spans = css_spans(text);
+    // A `--name:` in text or a comment defines nothing; only CSS can.
+    if spans
+        .iter()
+        .any(|span| defines_custom_property(&text[span.clone()]))
+    {
         return None;
     }
     let mut out = String::with_capacity(text.len());
     let mut from = 0;
     let mut changed = false;
-    for span in css_spans(text) {
+    for span in spans {
         if let Some(resolved) = resolve_vars(&text[span.clone()]) {
             out.push_str(&text[from..span.start]);
             out.push_str(&resolved);
@@ -1164,6 +1169,13 @@ mod tests {
         assert_eq!(
             drawn(r#"<style><![CDATA[rect { fill: var(--f, green) }]]></style>"#),
             svg(r#"<style><![CDATA[rect { fill: green }]]></style>"#)
+        );
+        // A `--name:` outside CSS defines nothing, so the fallback is drawn.
+        assert_eq!(
+            drawn(
+                r#"<desc>--x: 1</desc><!-- --y: 2 --><rect data-z="--z: 3" fill="var(--f, green)"/>"#
+            ),
+            svg(r#"<desc>--x: 1</desc><!-- --y: 2 --><rect data-z="--z: 3" fill="green"/>"#)
         );
         // Nothing in CSS to resolve leaves the file as it came.
         let text_only = svg(r#"<text>var(--x, y)</text>"#);
