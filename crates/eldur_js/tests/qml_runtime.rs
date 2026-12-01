@@ -6440,6 +6440,10 @@ class Only {
 const E = class {
     static { this.tag = "expr"; }
 };
+const N = class Named {
+    static own = Named;
+    static { this.self = Named; }
+};
 function make() {
     class Inner {
         static n = 4;
@@ -6454,7 +6458,8 @@ var Blocked;
 }
 function report() {
     const I = make();
-    return [log.join(","), A.b, A.d, Only.tag, E.tag, I.n, I.m, Blocked.tag].join(" ");
+    return [log.join(","), A.b, A.d, Only.tag, E.tag, I.n, I.m, Blocked.tag,
+        N.own === N && N.self === N].join(" ");
 }
 "#,
         r#"Item {
@@ -6467,7 +6472,7 @@ function report() {
 }"#,
     );
     assert!(
-        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr 4 5 block"),
+        output.contains("ELDUR_OK_STATIC_BLOCKS b2 2 6 only expr 4 5 block true"),
         "{output}\npage.js:\n{}",
         out.page_js
     );
