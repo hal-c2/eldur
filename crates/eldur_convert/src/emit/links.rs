@@ -270,22 +270,7 @@ impl Emitter<'_, '_> {
                 .to_owned(),
         );
         body.push("if (eldurTarget) {".to_owned());
-        // A target in a box that scrolls comes into that box's view first.
-        body.push(format!(
-            "    for (let eldurAt = eldurTarget.parent; eldurAt && eldurAt !== {FLICKABLE_ID}; eldurAt = eldurAt.parent) {{"
-        ));
-        body.push("        if (eldurAt instanceof Flickable)".to_owned());
-        body.push(
-            "            eldurAt.contentY = Math.max(0, Math.min(eldurTarget.mapToItem(eldurAt.contentItem, 0, 0).y, eldurAt.contentHeight - eldurAt.height));"
-                .to_owned(),
-        );
-        body.push("    }".to_owned());
-        body.push(format!(
-            "    const eldurY = eldurTarget.mapToItem({FLICKABLE_ID}.contentItem, 0, 0).y;"
-        ));
-        body.push(format!(
-            "    {FLICKABLE_ID}.contentY = Math.max(0, Math.min(eldurY, {FLICKABLE_ID}.contentHeight - {FLICKABLE_ID}.height));"
-        ));
+        body.extend(into_view().into_iter().map(|line| format!("    {line}")));
         body.push(
             "} else if (eldurName !== null && (eldurName === \"\" || eldurName.toLowerCase() === \"top\")) {"
                 .to_owned(),
@@ -298,4 +283,82 @@ impl Emitter<'_, '_> {
             body,
         });
     }
+}
+
+impl Emitter<'_, '_> {
+    /// A page whose URL has a fragment opens scrolled to its target, as a
+    /// browser opens it (HTML, "scroll to the fragment"): `#top` and a
+    /// fragment that names nothing leave it at the top. The layout places
+    /// the target once the page is made and may move it as it settles, so
+    /// the page follows the target, and what holds it, until the reader
+    /// scrolls: until the view is no longer where it was put.
+    pub(super) fn open_at_fragment(&self, root: &mut Object) {
+        let Some(fragment) = self.start_fragment.as_deref() else {
+            return;
+        };
+        // Looked up as written, then percent-decoded, as `scrollToFragment`.
+        let decoded = crate::images::percent_decoded(fragment);
+        let Some(target) = self.fragments.get(fragment).or_else(|| {
+            (!decoded.contains('\u{FFFD}'))
+                .then(|| self.fragments.get(&decoded))
+                .flatten()
+        }) else {
+            return;
+        };
+        let mut body = vec![
+            format!("const eldurTarget = {target};"),
+            "let eldurPut = null;".to_owned(),
+            "const eldurFollow = function () {".to_owned(),
+            // Moved by the reader: left there for good (NaN equals nothing).
+            format!("    if (eldurPut !== null && {FLICKABLE_ID}.contentY !== eldurPut) {{"),
+            "        eldurPut = NaN;".to_owned(),
+            "        return;".to_owned(),
+            "    }".to_owned(),
+        ];
+        body.extend(into_view().into_iter().map(|line| format!("    {line}")));
+        body.extend([
+            format!("    eldurPut = {FLICKABLE_ID}.contentY;"),
+            "};".to_owned(),
+            format!(
+                "for (let eldurAt = eldurTarget; eldurAt && eldurAt !== {FLICKABLE_ID}.contentItem; eldurAt = eldurAt.parent)"
+            ),
+            "    eldurAt.yChanged.connect(eldurFollow);".to_owned(),
+            format!("{FLICKABLE_ID}.contentHeightChanged.connect(eldurFollow);"),
+            format!("{FLICKABLE_ID}.heightChanged.connect(eldurFollow);"),
+            "eldurFollow();".to_owned(),
+        ]);
+        root.members.push(Member::Function {
+            name: "openAtFragment".to_owned(),
+            params: Vec::new(),
+            body,
+        });
+        if let Some(flickable) = root.members.iter_mut().find_map(|m| match m {
+            Member::Child(c) if c.id.as_deref() == Some(FLICKABLE_ID) => Some(c),
+            _ => None,
+        }) {
+            flickable.set(
+                "Component.onCompleted",
+                Value::expr(format!("{ROOT_ID}.openAtFragment()")),
+            );
+        }
+    }
+}
+
+/// The lines that scroll `eldurTarget` to the top of the view, clamped to
+/// the end of the page; a target in a box that scrolls comes into that
+/// box's view first.
+fn into_view() -> Vec<String> {
+    vec![
+        format!(
+            "for (let eldurAt = eldurTarget.parent; eldurAt && eldurAt !== {FLICKABLE_ID}; eldurAt = eldurAt.parent) {{"
+        ),
+        "    if (eldurAt instanceof Flickable)".to_owned(),
+        "        eldurAt.contentY = Math.max(0, Math.min(eldurTarget.mapToItem(eldurAt.contentItem, 0, 0).y, eldurAt.contentHeight - eldurAt.height));"
+            .to_owned(),
+        "}".to_owned(),
+        format!("const eldurY = eldurTarget.mapToItem({FLICKABLE_ID}.contentItem, 0, 0).y;"),
+        format!(
+            "{FLICKABLE_ID}.contentY = Math.max(0, Math.min(eldurY, {FLICKABLE_ID}.contentHeight - {FLICKABLE_ID}.height));"
+        ),
+    ]
 }

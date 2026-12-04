@@ -200,6 +200,8 @@ pub(crate) struct Emitter<'a, 'd> {
     fragments: BTreeMap<String, String>,
     /// A link on the page goes to a fragment (`href="#…"`).
     fragment_links: bool,
+    /// The fragment of the document's URL, which the page opens at.
+    start_fragment: Option<String>,
     /// The box being emitted is one of a run of floats that share a line.
     in_float_run: bool,
     /// The block whose column is emitted next holds only floats, which
@@ -329,6 +331,11 @@ impl<'a, 'd> Emitter<'a, 'd> {
         for id in [ROOT_ID, FLICKABLE_ID, PAGE_ID, ICB_ID] {
             ids.reserve(id);
         }
+        // `Diagnostics` names the document by its URL.
+        let start_fragment = diags
+            .document
+            .split_once('#')
+            .map(|(_, fragment)| fragment.to_owned());
         Self {
             doc,
             styles,
@@ -373,6 +380,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             backdrop: None,
             fragments: BTreeMap::new(),
             fragment_links: false,
+            start_fragment,
             in_float_run: false,
             floats_overflow: false,
             overflowed_floats: None,
@@ -644,6 +652,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         if self.fragment_links {
             self.scroll_to_fragment(&mut root);
         }
+        self.open_at_fragment(&mut root);
         self.finish_resets(&mut root);
         self.report_inline_labels();
         fonts::fallback_lines(&mut root, &mut self.ids);

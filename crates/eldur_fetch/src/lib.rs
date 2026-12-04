@@ -262,6 +262,10 @@ impl HttpResources {
             .ok()
             .filter(|u| matches!(u.scheme(), "http" | "https"))
             .ok_or_else(|| FetchError::NotHttp { url: redacted(url) })?;
+        // Not sent, but the document's URL keeps it, so the page opens at
+        // it; the answer is filed under the URL without it, as a reference
+        // to the page is.
+        let fragment = target.fragment().map(str::to_owned);
         target.set_fragment(None);
         self.credentials = None;
         self.answers.clear();
@@ -279,7 +283,9 @@ impl HttpResources {
             let _ = target.set_username("");
             let _ = target.set_password(None);
         }
-        match self.fetch(&target) {
+        let mut asked = target.clone();
+        asked.set_fragment(fragment.as_deref());
+        match self.fetch(&asked) {
             Ok(resource) => {
                 self.answers
                     .insert(target.to_string(), Ok(resource.clone()));
@@ -383,6 +389,7 @@ impl HttpResources {
     /// origin and gives none of its own.
     fn request_url(&self, at: &Url) -> Url {
         let mut request = at.clone();
+        request.set_fragment(None);
         if let Some((origin, user, password)) = &self.credentials
             && at.origin() == *origin
             && at.username().is_empty()
@@ -429,7 +436,11 @@ impl HttpResources {
                         next.scheme()
                     ));
                 }
-                next.set_fragment(None);
+                // A redirect without a fragment of its own keeps the one
+                // asked for (Fetch, "location URL").
+                if next.fragment().is_none() {
+                    next.set_fragment(at.fragment());
+                }
                 at = next;
                 continue;
             }
@@ -444,7 +455,9 @@ impl HttpResources {
                 return Err(self.too_large(cap));
             }
             let bytes = self.read_body(response.body_mut())?;
-            self.fetched.push(target.to_string());
+            let mut requested = target.clone();
+            requested.set_fragment(None);
+            self.fetched.push(requested.to_string());
             return Ok(Resource {
                 resolved: at.to_string(),
                 bytes,
