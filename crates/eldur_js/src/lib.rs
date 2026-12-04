@@ -472,6 +472,7 @@ pub fn is_path_specifier(specifier: &str) -> bool {
 
 pub use named::resolve_named_elements;
 pub use shake::{library_names, shake_library};
+pub use write::written_markup;
 
 /// Pass 2: rewrite all scripts into one `page.js`.
 #[must_use]
@@ -495,3 +496,4 @@ mod parse;
 mod resolve;
 mod rewrite;
 mod shake;
+mod write;

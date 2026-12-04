@@ -73,7 +73,9 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
     let mut diags = Diagnostics::new(&input.url);
 
     // 1–2: DOM and computed styles.
-    let doc = Document::parse(&input.html);
+    // What fixed `document.write`s write is part of the parsed page.
+    let written = scripts::expand_document_writes(&input.html);
+    let doc = Document::parse(written.as_deref().unwrap_or(&input.html));
     let mut loader = Loader {
         resources,
         base: &input.url,
