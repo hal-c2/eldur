@@ -1678,8 +1678,8 @@ fn a_right_float_sits_at_the_right_edge() {
     let r = own_lines(object_after(&qml, "<div class=\"r\">"));
     assert!(r.contains(&"width: rBox.width + 6"), "{r:?}");
     let flow_of = |marker: &str| {
-        let at = qml.find(marker).unwrap();
-        let flow = qml[..at].rfind("Flow {").unwrap();
+        let at = qml.find(marker).expect("the float is in the page");
+        let flow = qml[..at].rfind("Flow {").expect("the float is in a Flow");
         qml[flow..at].to_owned()
     };
     assert!(
