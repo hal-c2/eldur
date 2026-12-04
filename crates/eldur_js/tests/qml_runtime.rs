@@ -9138,3 +9138,36 @@ pc1.createOffer().then(function (o) {
         "{output}"
     );
 }
+
+/// A classic script runs sloppy in a browser, where `"\02"`, `"\8"` and `010`
+/// are valid; QML compiles `page.js` as strict code, which refuses all three.
+/// They reach QML as the same values. Chromium: `49,2`, `65`, `56,57`, `8`,
+/// `8`, `false` (the regular expression's `\0` is NUL, not octal 2).
+#[test]
+fn qml6_legacy_octal_escapes_and_numbers_keep_their_values() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, _) = run_page(
+        &FakeResolver::default(),
+        r#"
+function verify() {
+    const codes = s => Array.from(s).map(c => c.charCodeAt(0)).join(",");
+    return [codes("1\02"), codes('\101'), codes("\8\9"), 010, 08,
+            /(1)\0(2)/.test("1\02")].join(" ");
+}
+"#,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_OK_OCTAL", Page.verify());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_OK_OCTAL 49,2 65 56,57 8 8 false"),
+        "{output}"
+    );
+}
