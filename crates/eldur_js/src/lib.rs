@@ -342,6 +342,10 @@ pub enum TargetKind {
     Button,
     /// `Image` (`source`).
     Image,
+    /// A `<video>` or `<audio>`: a box holding a `MediaPlayer` (and a
+    /// `VideoOutput`), whose properties and methods are the runtime's
+    /// media element's.
+    Media,
     /// `ProgressBar` (`value`, `from`, `to`).
     Progress,
 }

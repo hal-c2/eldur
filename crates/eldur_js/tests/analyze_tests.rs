@@ -1670,3 +1670,26 @@ fn an_inline_z_index_is_noted_in_any_spelling() {
     ));
     assert!(!writes(r#"document.getElementById("a").zIndex = 2;"#));
 }
+
+/// `navigator.mediaDevices` is the runtime's own, not a stub: only the
+/// navigator's other parts are reported.
+#[test]
+fn media_devices_is_not_a_stubbed_navigator() {
+    let script = classic(
+        "media.js",
+        r#"
+        navigator.mediaDevices.getUserMedia({ video: true });
+        window.navigator.mediaDevices.enumerateDevices();
+        navigator.mediaDevices.ondevicechange = () => {};
+        const ua = navigator.userAgent;
+        "#,
+    );
+    let res = analyze(&[script]);
+    let stubbed: Vec<_> = res
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("navigator"))
+        .collect();
+    assert_eq!(stubbed.len(), 1, "{:#?}", res.diagnostics);
+    assert_eq!(stubbed[0].line, Some(5), "{:#?}", res.diagnostics);
+}
