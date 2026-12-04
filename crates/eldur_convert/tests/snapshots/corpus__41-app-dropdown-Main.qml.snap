@@ -16,11 +16,12 @@ ApplicationWindow {
     property string baseUrl: Qt.resolvedUrl("Main.qml")
     property string documentUrl: Qt.resolvedUrl("Main.qml")
     property var eldurStyledClasses: ["logo", "menu", "menu-btn", "menu-list", "open", "sep"]
+    property color eldurCanvas: "#ffffff"
 
     visible: true
-    color: "#ffffff"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Dropdown"
     width: 1280

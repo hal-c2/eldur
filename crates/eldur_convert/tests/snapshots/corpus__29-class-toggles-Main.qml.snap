@@ -17,11 +17,12 @@ ApplicationWindow {
     property string documentUrl: Qt.resolvedUrl("Main.qml")
     property bool eldurAnimate: false
     property var eldurStyledClasses: ["active", "compact", "d-none", "done", "item", "list", "ok", "panel", "status", "tab", "tabs", "toolbar", "warn"]
+    property color eldurCanvas: "#f4f6fa"
 
     visible: true
-    color: "#f4f6fa"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Class toggles"
     width: 1280

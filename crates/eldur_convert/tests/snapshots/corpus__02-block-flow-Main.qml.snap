@@ -11,10 +11,12 @@ import "eldur_fonts.js" as EldurFonts
 
 ApplicationWindow {
     id: root
+    property color eldurCanvas: "#f5f6f8"
+
     visible: true
-    color: "#f5f6f8"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Block Flow Test"
     width: 1280

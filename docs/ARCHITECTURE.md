@@ -125,9 +125,11 @@ per-property and per-element detail.
 **Window.** The root is an `ApplicationWindow` sized to the viewport, titled
 from `<title>`, coloured with the canvas background (the root element's
 background, or body's when the root has none, CSS Backgrounds 3 §2.11.2). The
-colour is also painted by the window's `background` item, bound to `color`: a
-picture of the window's content (`grabToImage`, `ljos render`) leaves the
-window colour out. A
+colour is a property of the window's own, `eldurCanvas`, which the window's
+`color` and its `background` item read and the runtime writes when a script
+moves the root's scheme. The background item paints it because a picture of the
+window's content (`grabToImage`, `ljos render`) leaves the window colour out;
+the property, because ljos reads a window's `color` as transparent. A
 `Flickable` with `ScrollBar.vertical` fills it; the body box is its content,
 `width: flickable.width`.
 

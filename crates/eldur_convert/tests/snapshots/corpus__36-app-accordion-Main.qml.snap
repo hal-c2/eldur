@@ -15,11 +15,12 @@ ApplicationWindow {
     property string baseUrl: Qt.resolvedUrl("Main.qml")
     property string documentUrl: Qt.resolvedUrl("Main.qml")
     property var eldurStyledClasses: ["acc", "acc-body", "acc-head", "acc-item", "open"]
+    property color eldurCanvas: "#ffffff"
 
     visible: true
-    color: "#ffffff"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "FAQ"
     width: 1280
