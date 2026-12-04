@@ -73,5 +73,17 @@
     "T inline 20 20",
     "T restyled 30",
     "T done"
+  ],
+  "node_iterator_removal": [
+    "T next BODY [BODY] BODY false",
+    "T next A [A] A false",
+    "T next B [B] B false",
+    "T next, c removed while accepted C [C] B false",
+    "T next, d removed and rejected null [D] B false",
+    "T next C [C] C false",
+    "T next D [D] D false",
+    "T previous, d removed and rejected C [D C] C true",
+    "T previous B [B] B true",
+    "T done"
   ]
 }
