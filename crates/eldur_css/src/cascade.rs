@@ -420,12 +420,12 @@ fn font_hints(elem: &eldur_dom::Element) -> Option<String> {
     Some(hints)
 }
 
-/// `<img>`'s `width` and `height` attributes as the `width`/`height`
-/// declarations they are presentational hints for (WHATWG HTML §15.4.3), so
-/// that any author rule beats them, `auto` included. `None` for any other
-/// element, or one with neither attribute.
-fn img_hints(elem: &eldur_dom::Element) -> Option<String> {
-    if !elem.is_html() || elem.local_name() != "img" {
+/// `<img>`'s and `<video>`'s `width` and `height` attributes as the
+/// `width`/`height` declarations they are presentational hints for (WHATWG
+/// HTML §15.4.3), so that any author rule beats them, `auto` included.
+/// `None` for any other element, or one with neither attribute.
+fn dimension_hints(elem: &eldur_dom::Element) -> Option<String> {
+    if !elem.is_html() || !matches!(elem.local_name(), "img" | "video") {
         return None;
     }
     let hints: String = ["width", "height"]
@@ -1265,7 +1265,16 @@ pub(crate) fn prepare<'a>(
         };
         let hints = font_hints(elem)
             .map(|h| (h, "<font> attributes"))
-            .or_else(|| img_hints(elem).map(|h| (h, "<img> attributes")))
+            .or_else(|| {
+                dimension_hints(elem).map(|h| {
+                    let source = if elem.local_name() == "img" {
+                        "<img> attributes"
+                    } else {
+                        "<video> attributes"
+                    };
+                    (h, source)
+                })
+            })
             .or_else(|| svg_hints(elem).map(|h| (h, "<svg> attributes")));
         if let Some((hints, source)) = hints {
             let (decls, _) = parse_inline_style(&hints, source, Origin::Author);
