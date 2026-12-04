@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- The shape of the WebRTC samples' getUserMedia and input-output pages:
+     a video a camera stream is shown in, the devices to pick from, and the
+     error a page with no camera shows. -->
+<html><head><meta charset="utf-8"><title>Media capture</title>
+<style>
+body { font-family: sans-serif; margin: 20px }
+video { background: #222; margin: 0 0 20px 0; width: 100%; max-width: 640px }
+.select { margin: 0 0 10px 0 }
+.select label { width: 12em; display: inline-block }
+#errorMsg { color: #c00 }
+</style></head>
+<body>
+<h1>Media capture</h1>
+<video id="gum-local" autoplay playsinline></video>
+<div class="select"><label for="audioSource">Audio input source: </label><select id="audioSource"></select></div>
+<div class="select"><label for="videoSource">Video source: </label><select id="videoSource"></select></div>
+<button id="showVideo">Open camera</button>
+<div id="errorMsg"></div>
+<script>
+'use strict';
+const video = document.querySelector('video');
+const audioSelect = document.querySelector('select#audioSource');
+const videoSelect = document.querySelector('select#videoSource');
+
+function gotDevices(deviceInfos) {
+  for (const info of deviceInfos) {
+    const option = document.createElement('option');
+    option.value = info.deviceId;
+    if (info.kind === 'audioinput') {
+      option.text = info.label || `microphone ${audioSelect.length + 1}`;
+      audioSelect.appendChild(option);
+    } else if (info.kind === 'videoinput') {
+      option.text = info.label || `camera ${videoSelect.length + 1}`;
+      videoSelect.appendChild(option);
+    }
+  }
+}
+
+function errorMsg(msg, error) {
+  document.querySelector('#errorMsg').innerHTML += `<p>${msg}</p>`;
+  if (typeof error !== 'undefined') {
+    console.error(error);
+  }
+}
+
+function handleSuccess(stream) {
+  const track = stream.getVideoTracks()[0];
+  console.log(`Using video device: ${track.label}`);
+  video.srcObject = stream;
+}
+
+function handleError(error) {
+  if (error.name === 'NotFoundError') {
+    errorMsg('No camera was found.', error);
+  } else {
+    errorMsg(`getUserMedia error: ${error.name}`, error);
+  }
+}
+
+navigator.mediaDevices.enumerateDevices().then(gotDevices).catch(handleError);
+document.querySelector('#showVideo').addEventListener('click', () => {
+  navigator.mediaDevices.getUserMedia({audio: false, video: true})
+    .then(handleSuccess)
+    .catch(handleError);
+});
+</script>
+</body></html>
