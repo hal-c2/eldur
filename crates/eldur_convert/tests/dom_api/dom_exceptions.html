@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><title>DOM exceptions</title></head>
+<body><p id="p">text</p>
+<script>
+// Names a document refuses throw DOMExceptions whose codes are DOM Level 2's,
+// and every node and exception carries the constants.
+function attempt(label, f) {
+  try {
+    f();
+    console.log('T ' + label + ' ok');
+  } catch (e) {
+    console.log('T ' + label + ' ' + e.name + ' ' + e.code + ' ' + (e instanceof DOMException));
+  }
+}
+['<div>', '0div', 'di v', 'di<v', '-div', '.div', 'form\0div', '', 'a/b', 'x>', '_x', ':x', 'é'].forEach(function (n) {
+  attempt('createElement ' + JSON.stringify(n), function () { document.createElement(n); });
+});
+[[null, '<div>'], ['http://example.com/', 'di<v'], [null, ':div'], [null, 'd:iv'],
+ ['http://example.com/', 'xml:test'], ['http://example.com/', 'xmlns:test'],
+ ['http://www.w3.org/2000/xmlns/', 'x:test'], ['http://www.w3.org/2000/xmlns/', 'xmlns:test'],
+ ['http://www.w3.org/2000/xmlns/', 'xmlns'], ['', 'a:b']].forEach(function (a) {
+  attempt('createElementNS ' + a[0] + ' ' + a[1], function () { document.createElementNS(a[0], a[1]); });
+});
+var e = document.createElementNS('http://ns.example.com/', 'prefix:localname');
+console.log('T ns ' + [e.tagName, e.nodeName, e.prefix, e.localName, e.namespaceURI].join(' '));
+var h = document.createElementNS('http://www.w3.org/1999/xhtml', 'DIV');
+console.log('T html ns ' + [h.tagName, h.localName, h.namespaceURI].join(' '));
+var caught = null;
+try { document.body.appendChild(document.documentElement); } catch (err) { caught = err; }
+console.log('T hierarchy ' + (caught && caught.name) + ' ' + (caught && caught.code) + ' ' + (caught && caught.HIERARCHY_REQUEST_ERR));
+console.log('T document ' + document.nodeType + ' ' + document.DOCUMENT_FRAGMENT_NODE + ' ' + document.nodeName);
+console.log('T element ' + document.body.nodeType + ' ' + document.body.COMMENT_NODE + ' ' + document.documentElement.nodeType);
+console.log('T text ' + document.createTextNode('').ELEMENT_NODE + ' ' + document.getElementById('p').firstChild.nodeType);
+console.log('T doctype ' + document.firstChild.nodeType + ' ' + document.firstChild.name);
+console.log('T Node ' + Node.ELEMENT_NODE + ' ' + Node.DOCUMENT_POSITION_CONTAINS);
+var d = new DOMException('m', 'NotFoundError');
+console.log('T constructed ' + d.name + ' ' + d.code + ' ' + d.message + ' ' + DOMException.INVALID_ACCESS_ERR + ' ' + d.NAMESPACE_ERR + ' ' + (d instanceof Error));
+console.log('T done');
+</script></body></html>
