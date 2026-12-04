@@ -37,6 +37,7 @@ mod inline_model;
 mod keyframes;
 mod links;
 mod lists;
+mod media;
 mod paint;
 pub(crate) mod shadow;
 mod table;
@@ -203,6 +204,8 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The file each `<img>` shows.
     pub images: BTreeMap<NodeId, crate::images::ImageAsset>,
     pub background_images: BTreeMap<String, String>,
+    /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
+    pub media: BTreeMap<NodeId, String>,
     /// The files inline `<svg>` elements are written to, by path: one for
     /// each colour `currentColor` takes.
     pub svgs: BTreeMap<String, Vec<u8>>,
@@ -363,6 +366,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             imports: std::collections::BTreeSet::new(),
             images: BTreeMap::new(),
             background_images: BTreeMap::new(),
+            media: BTreeMap::new(),
             svgs: BTreeMap::new(),
             runtime_dom: false,
             open_elements: false,
@@ -741,6 +745,15 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     })
                 {
                     let e = self.image(b, node, line);
+                    return self.stacked_whole(e, b, line, layout_item);
+                }
+                if let Some(node) = b.node
+                    && self
+                        .doc
+                        .element(node)
+                        .is_some_and(|e| e.is_html() && matches!(e.local_name(), "video" | "audio"))
+                {
+                    let e = self.media_element(b, node, line);
                     return self.stacked_whole(e, b, line, layout_item);
                 }
                 let e = self.replaced(b, line);

@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body { margin: 0 }
+video, audio { display: block }
+.sample { width: 600px }
+.sample video { --width: 100%; width: var(--width); height: calc(var(--width) * 0.75); margin: 0 0 20px 0; background: #222 }
+#framed { padding: 5px; border: 2px solid }
+</style></head><body>
+<div class="sample"><video id="sample"></video></div>
+<video id="plain"></video>
+<video id="wide" width="200"></video>
+<video id="low" height="100"></video>
+<div style="width:300px"><video id="ratio" width="640" height="480" style="width:100%;height:auto"></video></div>
+<audio id="bar" controls></audio>
+<audio id="silent"></audio>
+<video id="framed"></video>
+<video id="posted" poster="poster.svg"></video>
+<video id="posted-wide" poster="poster.svg" style="width:100px"></video>
+<div id="after" style="height:10px"></div>
+<script>
+// Named so that they get an objectName the test can find.
+var named = ["sample", "plain", "wide", "low", "ratio", "bar", "framed", "posted", "posted-wide", "after"].map(function(id) { return document.getElementById(id); });
+</script>
+</body></html>

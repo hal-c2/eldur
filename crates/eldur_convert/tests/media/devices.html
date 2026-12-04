@@ -1,0 +1,49 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>devices</title>
+<style>body { margin: 0; }</style></head><body>
+<video id="v" autoplay playsinline></video>
+<script>
+// Device lists are the machine's: what is logged is their shape, and a
+// camera's absence only where there is none.
+function L(k){console.log("MD "+k)}
+var md = navigator.mediaDevices;
+L("api " + [typeof md, md instanceof MediaDevices, typeof md.getUserMedia, typeof md.enumerateDevices,
+  md.getSupportedConstraints().deviceId === true, typeof md.addEventListener].join(" "));
+function fail(what) { return function(e) { L(what + " " + e.name + " " + (e instanceof DOMException) + " " + (e instanceof Error)); }; }
+async function steps() {
+  var devices = await md.enumerateDevices();
+  var shaped = devices.every(function(d) {
+    return d instanceof MediaDeviceInfo && typeof d.deviceId === "string" && typeof d.label === "string"
+      && typeof d.groupId === "string" && ["audioinput", "audiooutput", "videoinput"].indexOf(d.kind) >= 0
+      && Object.keys(d.toJSON()).join() === "deviceId,kind,label,groupId";
+  });
+  L("enumerate " + Array.isArray(devices) + " " + shaped);
+  var cams = devices.filter(function(d) { return d.kind === "videoinput"; }).length;
+  await md.getUserMedia({}).then(function() { L("empty resolved"); }, fail("empty"));
+  await md.getUserMedia({ audio: false, video: false }).then(function() { L("none resolved"); }, fail("none"));
+  await md.getUserMedia().then(function() { L("nothing resolved"); }, fail("nothing"));
+  if (cams === 0) {
+    await md.getUserMedia({ video: true }).then(function() { L("video resolved"); }, function(e) {
+      L("video " + e.name + " " + e.message);
+    });
+    await md.getUserMedia({ video: { deviceId: { exact: "nope" } } }).then(function() { L("exact resolved"); }, function(e) {
+      L("exact " + e.name);
+    });
+  } else {
+    L("video camera");
+    L("exact camera");
+  }
+  var s = new MediaStream();
+  L("stream " + [s instanceof MediaStream, s.active, s.getTracks().length, typeof s.id, s.id.length > 0].join(" "));
+  var v = document.getElementById("v");
+  v.srcObject = s;
+  L("srcObject " + (v.srcObject === s) + " " + v.autoplay);
+  v.srcObject = null;
+  L("cleared " + v.srcObject);
+}
+steps().catch(function(e) { L("threw " + e); }).then(function() {
+  setTimeout(function() {
+    L("done");
+    var m = document.createElement("div"); m.id = "mddone"; document.body.appendChild(m);
+  }, 0);
+});
+</script></body></html>
