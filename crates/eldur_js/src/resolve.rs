@@ -83,28 +83,84 @@ pub(crate) fn is_global_window(expr: &Expression<'_>, scoping: &Scoping) -> bool
 
 /// Adds the names `program` sets as properties of the window (`window.X = v`,
 /// `globalThis["X"] ??= v`, `self.X = v`) to `out`. In a browser each is a
-/// global binding from then on, which any script can name bare.
+/// global binding from then on, which any script can name bare. A function
+/// called where it is written passes them in too: a parameter it never
+/// assigns is its argument, the window or a string, as the analytics snippet
+/// `(function(i, …, r) { i[r] = … })(window, …, 'ga')` has them.
 pub(crate) fn collect_window_property_writes(
     program: &Program<'_>,
     scoping: &Scoping,
     out: &mut HashSet<String>,
 ) {
+    enum Passed {
+        Window,
+        Name(String),
+    }
     struct Writes<'s> {
         scoping: &'s Scoping,
         out: &'s mut HashSet<String>,
+        passed: HashMap<SymbolId, Passed>,
+    }
+    impl Writes<'_> {
+        fn passed(&self, expr: &Expression<'_>) -> Option<&Passed> {
+            let Expression::Identifier(id) = unwrap_parens(expr) else {
+                return None;
+            };
+            let sym = self
+                .scoping
+                .get_reference(id.reference_id.get()?)
+                .symbol_id()?;
+            self.passed.get(&sym)
+        }
+        fn is_window(&self, expr: &Expression<'_>) -> bool {
+            is_global_window(expr, self.scoping)
+                || matches!(self.passed(expr), Some(Passed::Window))
+        }
+        fn name(&self, expr: &Expression<'_>) -> Option<String> {
+            extract_string_literal(expr).or_else(|| match self.passed(expr) {
+                Some(Passed::Name(n)) => Some(n.clone()),
+                _ => None,
+            })
+        }
     }
     impl<'a> Visit<'a> for Writes<'_> {
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            let params = match unwrap_parens(&it.callee) {
+                Expression::FunctionExpression(f) => Some(&f.params.items),
+                Expression::ArrowFunctionExpression(f) => Some(&f.params.items),
+                _ => None,
+            };
+            for (param, arg) in params.into_iter().flatten().zip(&it.arguments) {
+                let (BindingPattern::BindingIdentifier(bind), Some(arg)) =
+                    (&param.pattern, arg.as_expression())
+                else {
+                    continue;
+                };
+                let Some(sym) = bind.symbol_id.get() else {
+                    continue;
+                };
+                if self.scoping.symbol_is_mutated(sym) {
+                    continue;
+                }
+                let passed = if self.is_window(arg) {
+                    Some(Passed::Window)
+                } else {
+                    self.name(arg).map(Passed::Name)
+                };
+                if let Some(passed) = passed {
+                    self.passed.insert(sym, passed);
+                }
+            }
+            walk::walk_call_expression(self, it);
+        }
+
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
             let name = match &it.left {
-                AssignmentTarget::StaticMemberExpression(m)
-                    if is_global_window(&m.object, self.scoping) =>
-                {
+                AssignmentTarget::StaticMemberExpression(m) if self.is_window(&m.object) => {
                     Some(m.property.name.to_string())
                 }
-                AssignmentTarget::ComputedMemberExpression(m)
-                    if is_global_window(&m.object, self.scoping) =>
-                {
-                    extract_string_literal(&m.expression)
+                AssignmentTarget::ComputedMemberExpression(m) if self.is_window(&m.object) => {
+                    self.name(&m.expression)
                 }
                 _ => None,
             };
@@ -114,7 +170,12 @@ pub(crate) fn collect_window_property_writes(
             walk::walk_assignment_expression(self, it);
         }
     }
-    Writes { scoping, out }.visit_program(program);
+    Writes {
+        scoping,
+        out,
+        passed: HashMap::new(),
+    }
+    .visit_program(program);
 }
 
 pub(crate) fn is_global_document(expr: &Expression<'_>, scoping: &Scoping) -> bool {
