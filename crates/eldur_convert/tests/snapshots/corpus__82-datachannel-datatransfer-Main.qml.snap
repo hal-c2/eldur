@@ -26,6 +26,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Generate and transfer data"
     width: 1280
     height: 800

@@ -15,6 +15,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#f3f4f8"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Flex Wrap Product Cards"
     width: 1280
     height: 800

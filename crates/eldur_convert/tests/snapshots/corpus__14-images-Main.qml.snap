@@ -15,6 +15,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Images Showcase"
     width: 1280
     height: 800

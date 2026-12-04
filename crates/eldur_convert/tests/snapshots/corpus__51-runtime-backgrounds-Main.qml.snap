@@ -26,6 +26,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Backgrounds on boxes a script makes"
     width: 1280
     height: 800

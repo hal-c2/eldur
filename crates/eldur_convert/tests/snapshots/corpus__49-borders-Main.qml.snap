@@ -12,6 +12,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Borders"
     width: 1280
     height: 800

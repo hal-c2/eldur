@@ -20,6 +20,9 @@ ApplicationWindow {
 
     visible: true
     color: "#f4f5f7"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Sign up"
     width: 1280
     height: 800

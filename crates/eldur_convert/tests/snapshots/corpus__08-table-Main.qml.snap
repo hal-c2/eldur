@@ -13,6 +13,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#f2f4f8"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Regional Sales Report"
     width: 1280
     height: 800

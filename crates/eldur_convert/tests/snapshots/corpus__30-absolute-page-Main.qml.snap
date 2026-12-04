@@ -15,6 +15,9 @@ ApplicationWindow {
 
     visible: true
     color: "#f9fafb"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Absolute boxes without a positioned ancestor"
     width: 1280
     height: 800

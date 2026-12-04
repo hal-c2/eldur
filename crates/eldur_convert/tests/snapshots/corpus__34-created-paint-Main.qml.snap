@@ -25,6 +25,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Created boxes paint"
     width: 1280
     height: 800

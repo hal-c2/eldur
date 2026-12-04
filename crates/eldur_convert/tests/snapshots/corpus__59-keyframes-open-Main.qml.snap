@@ -24,6 +24,9 @@ ApplicationWindow {
 
     visible: true
     color: "#fafafa"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Motion with a script"
     width: 1280
     height: 800

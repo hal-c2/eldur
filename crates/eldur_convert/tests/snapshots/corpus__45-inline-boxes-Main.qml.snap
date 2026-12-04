@@ -13,6 +13,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Inline boxes"
     width: 1280
     height: 800

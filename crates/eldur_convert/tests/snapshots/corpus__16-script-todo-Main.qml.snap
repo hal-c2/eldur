@@ -24,6 +24,9 @@ ApplicationWindow {
 
     visible: true
     color: "#eef1f7"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Todo List"
     width: 1280
     height: 800

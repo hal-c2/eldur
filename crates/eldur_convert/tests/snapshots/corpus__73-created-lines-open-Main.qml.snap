@@ -25,6 +25,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Script made lines, open page"
     width: 1280
     height: 800
