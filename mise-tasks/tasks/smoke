@@ -37,6 +37,7 @@ visual|run|--selftest --backend software --out @tmp@/visual|node qml6|
 visual:test|run||python3|
 storybook|run|tests/storybook/captures/fixture-preview -o @tmp@/storybook --ljos never -q||
 storybook:test|run||node|
+acid|dry|||fetches the Acid tests from the web and needs ljos
 tasks:smoke|run|--list||
 tasks:test|run|||
 EOF_TABLE

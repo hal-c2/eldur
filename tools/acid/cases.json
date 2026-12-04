@@ -1,0 +1,27 @@
+{
+  "_comment": "The Acid tests, fetched from where they are published on every run: they carry no licence that lets the repository hold copies. Each page is compared with Chromium's rendering of the same URL. `max_mismatch` is the largest fraction of differing pixels that still passes; it leaves room for font rasterization, which the tests themselves exempt. A case with `score` passes on the text the page shows, read from the item that shows it in the running application (ljos's inspector), and its picture is only reported: Chromium does not pass Acid3 (it shows 96/100), so its picture is not the goal.",
+  "cases": [
+    {
+      "name": "acid1",
+      "url": "https://www.w3.org/Style/CSS/Test/CSS1/current/test5526c.htm",
+      "settle_ms": 2000,
+      "max_mismatch": 0.005
+    },
+    {
+      "name": "acid2",
+      "url": "http://acid2.acidtests.org/#top",
+      "settle_ms": 2000,
+      "max_mismatch": 0.002
+    },
+    {
+      "name": "acid3",
+      "url": "http://acid3.acidtests.org/",
+      "settle_ms": 8000,
+      "chromium_wait_ms": 8000,
+      "score": {
+        "item": "#result",
+        "expect": "100/100"
+      }
+    }
+  ]
+}
