@@ -4383,3 +4383,389 @@ function _jSpecificity(chain) {
     return a * 1000000 + b * 1000 + c;
 }
 
+// ---------------------------------------------------------------------------
+// Frames: an `<iframe>`'s or `<object>`'s document is one of this file's,
+// the blank HTML document a frame starts with (html, head, body), since the
+// converter draws no page inside a page. Its window is what its scripts see
+// as `defaultView`: the frame's document, its cascade and the frame's size.
+// ---------------------------------------------------------------------------
+
+function _frameDocument(raw) {
+    var m = _meta(raw);
+    if (m.frameDocument) {
+        return m.frameDocument;
+    }
+    var doc = _jMakeDocument(true, "text/html");
+    _jParseInto(doc, doc, "", true);
+    doc._view = _frameWindow(raw, doc);
+    m.frameDocument = doc;
+    return doc;
+}
+
+function _frameWindow(raw, doc) {
+    var view = {
+        _listeners: null,
+        _parent: null,
+        document: doc,
+        parent: window,
+        top: window,
+        get frameElement() { return wrap(raw); },
+        get innerWidth() { return _frameSize(raw)[0]; },
+        get innerHeight() { return _frameSize(raw)[1]; },
+        getComputedStyle: function(el, pseudo) { return _jComputedStyle(el, pseudo, raw); },
+        addEventListener: function(type, fn, options) { _jListen(view, type, fn, options); },
+        removeEventListener: function(type, fn, options) { _jUnlisten(view, type, fn, options); },
+        dispatchEvent: function(ev) { return _jDispatch(view, ev); }
+    };
+    view.window = view;
+    view.self = view;
+    return view;
+}
+
+// The frame's viewport: its item's size, which its `style` sets.
+function _frameSize(raw) {
+    _layoutForRead();
+    return [typeof raw.width === "number" ? raw.width : 0, typeof raw.height === "number" ? raw.height : 0];
+}
+
+function _isFrameTag(tag) {
+    return tag === "iframe" || tag === "frame" || tag === "object";
+}
+
+Object.defineProperty(_DRAWN_NODE_PROTO, "contentDocument", {
+    get: function() {
+        var raw = _unwrap(this);
+        return raw && _isFrameTag(String(this.tagName).toLowerCase()) ? _frameDocument(raw) : undefined;
+    },
+    configurable: true
+});
+
+Object.defineProperty(_DRAWN_NODE_PROTO, "contentWindow", {
+    get: function() {
+        var doc = this.contentDocument;
+        return doc ? doc._view : undefined;
+    },
+    configurable: true
+});
+
+// ---------------------------------------------------------------------------
+// The cascade of a document of this file (CSS Cascade 4, for what scripts
+// read back through `getComputedStyle`): the rules of its `<style>`
+// elements, under the media queries that hold in its frame, then each
+// element's `style` attribute, by importance, specificity and order.
+// Inherited properties come from the parent; the others start at their
+// initial values. Each property keeps only the values it accepts.
+// ---------------------------------------------------------------------------
+
+var _J_INHERITED = { color: true, cursor: true, "font-size": true, "font-family": true, "font-style": true,
+    "font-weight": true, "line-height": true, "text-align": true, "text-transform": true, "white-space": true,
+    visibility: true, "letter-spacing": true, "word-spacing": true, direction: true, "list-style-type": true };
+
+var _J_CURSORS = /^(auto|default|none|context-menu|help|pointer|progress|wait|cell|crosshair|text|vertical-text|alias|copy|move|no-drop|not-allowed|grab|grabbing|e-resize|n-resize|ne-resize|nw-resize|s-resize|se-resize|sw-resize|w-resize|ew-resize|ns-resize|nesw-resize|nwse-resize|col-resize|row-resize|all-scroll|zoom-in|zoom-out)$/;
+
+// What a declaration's value computes to, or null when the property does not
+// take it.
+var _J_VALUES = {
+    "z-index": function(v) { return /^(auto|[+-]?\d+)$/.test(v) ? String(v === "auto" ? v : parseInt(v, 10)) : null; },
+    "text-transform": function(v) { return /^(none|capitalize|uppercase|lowercase|full-width)$/.test(v) ? v : null; },
+    "white-space": function(v) { return /^(normal|pre|nowrap|pre-wrap|pre-line|break-spaces)$/.test(v) ? v : null; },
+    "cursor": function(v) { return _J_CURSORS.test(v) ? v : null; },
+    "position": function(v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v) ? v : null; },
+    "display": function(v) { return /^(none|block|inline|inline-block|list-item|table|flex|grid|contents|inline-flex|inline-grid|table-row|table-cell)$/.test(v) ? v : null; },
+    "visibility": function(v) { return /^(visible|hidden|collapse)$/.test(v) ? v : null; },
+    "float": function(v) { return /^(none|left|right)$/.test(v) ? v : null; }
+};
+
+var _J_INITIAL = { "z-index": "auto", "text-transform": "none", "white-space": "normal", cursor: "auto",
+    position: "static", visibility: "visible", "float": "none" };
+
+function _jCssWide(v) {
+    return v === "inherit" || v === "initial" || v === "unset";
+}
+
+// Declarations of a block's text: [{name, value, important}].
+function _jDeclarations(text) {
+    var out = [];
+    String(text).split(";").forEach(function(part) {
+        var colon = part.indexOf(":");
+        if (colon === -1) {
+            return;
+        }
+        var name = part.slice(0, colon).trim().toLowerCase();
+        var value = part.slice(colon + 1).trim();
+        var important = /!\s*important\s*$/i.test(value);
+        if (important) {
+            value = value.replace(/!\s*important\s*$/i, "").trim();
+        }
+        if (name !== "" && value !== "") {
+            out.push({ name: name, value: value.toLowerCase() === value ? value : value, important: important });
+        }
+    });
+    return out;
+}
+
+function _jStripComments(css) {
+    return String(css).replace(/\/\*[\s\S]*?(\*\/|$)/g, " ");
+}
+
+// The rules of `css` that hold in `frame`'s viewport: [{list, decls}],
+// descending into `@media` blocks whose query holds.
+function _jRules(css, frame, out) {
+    var s = _jStripComments(css);
+    var i = 0;
+    while (i < s.length) {
+        var open = s.indexOf("{", i);
+        var semi = s.indexOf(";", i);
+        if (open === -1) {
+            break;
+        }
+        var prelude = s.slice(i, open).trim();
+        if (prelude.charAt(0) === "@" && semi !== -1 && semi < open) {
+            i = semi + 1;
+            continue;
+        }
+        var close = _jBlockEnd(s, open);
+        var body = s.slice(open + 1, close);
+        i = close + 1;
+        if (prelude.charAt(0) === "@") {
+            var media = /^@media\s*([\s\S]*)$/i.exec(prelude);
+            if (media && _jMediaHolds(media[1], frame)) {
+                _jRules(body, frame, out);
+            }
+            continue;
+        }
+        var list;
+        try {
+            list = _jParseSelectorList(prelude);
+        } catch (e) {
+            continue;
+        }
+        out.push({ list: list, decls: _jDeclarations(body) });
+    }
+    return out;
+}
+
+function _jBlockEnd(s, open) {
+    var depth = 0;
+    for (var i = open; i < s.length; ++i) {
+        var c = s.charAt(i);
+        if (c === "{") {
+            ++depth;
+        } else if (c === "}") {
+            if (--depth === 0) {
+                return i;
+            }
+        } else if (c === "\"" || c === "'") {
+            var end = s.indexOf(c, i + 1);
+            i = end === -1 ? s.length : end;
+        }
+    }
+    return s.length;
+}
+
+// Media Queries 4 for a frame: a list holds when one of its queries does; a
+// query that does not parse, or names a feature not known, is `not all`.
+function _jMediaHolds(text, frame) {
+    var queries = String(text).split(",");
+    return queries.some(function(q) { return _jMediaQueryHolds(q.trim().toLowerCase(), frame); });
+}
+
+function _jMediaQueryHolds(q, frame) {
+    if (q === "") {
+        return false;
+    }
+    var m = /^(?:(not|only)\s+)?([a-z-]+)((?:\s+and\s+\([^()]*\))*)$/.exec(q);
+    var negate = false;
+    var type = "all";
+    var rest;
+    if (m) {
+        negate = m[1] === "not";
+        type = m[2];
+        rest = m[3];
+        if (type === "and" || type === "not" || type === "only") {
+            return false;
+        }
+    } else {
+        var bare = /^\(([^()]*)\)((?:\s+and\s+\([^()]*\))*)$/.exec(q);
+        if (!bare) {
+            return false;
+        }
+        rest = " and (" + bare[1] + ")" + bare[2];
+    }
+    var holds = type === "all" || type === "screen";
+    var features = rest.match(/\(([^()]*)\)/g) || [];
+    for (var i = 0; i < features.length; ++i) {
+        var f = _jMediaFeature(features[i].slice(1, -1).trim(), frame);
+        if (f === null) {
+            return false;
+        }
+        holds = holds && f;
+    }
+    return negate ? !holds : holds;
+}
+
+function _jMediaLength(v) {
+    var m = /^(-?[\d.]+)(px|em|rem)?$/.exec(v.trim());
+    if (!m || (m[2] === undefined && Number(m[1]) !== 0)) {
+        return null;
+    }
+    return Number(m[1]) * (m[2] === "em" || m[2] === "rem" ? 16 : 1);
+}
+
+// Whether feature `f` (`name` or `name: value`) holds, or null when it is not
+// known or its value does not parse.
+function _jMediaFeature(f, frame) {
+    var colon = f.indexOf(":");
+    var name = (colon === -1 ? f : f.slice(0, colon)).trim();
+    var value = colon === -1 ? null : f.slice(colon + 1).trim();
+    var range = /^(min|max)-(.*)$/.exec(name);
+    var base = range ? range[2] : name;
+    if (range && value === null) {
+        return null;
+    }
+    var size = frame ? _frameSize(frame) : [Number(window.innerWidth) || 0, Number(window.innerHeight) || 0];
+    var have;
+    var want;
+    switch (base) {
+    case "width":
+    case "height":
+        have = base === "width" ? size[0] : size[1];
+        if (value === null) {
+            return have > 0;
+        }
+        want = _jMediaLength(value);
+        break;
+    case "color":
+    case "monochrome":
+    case "color-index":
+    case "grid":
+        have = base === "color" ? 8 : 0;
+        if (value === null) {
+            return have > 0;
+        }
+        want = /^\d+$/.test(value) ? Number(value) : null;
+        break;
+    default:
+        return null;
+    }
+    if (want === null) {
+        return null;
+    }
+    if (!range) {
+        return have === want;
+    }
+    return range[1] === "min" ? have >= want : have <= want;
+}
+
+function _jStyleSheetsText(doc) {
+    var out = [];
+    _jDescendants(doc, []).forEach(function(n) {
+        if (n._type === 1 && n._local === "style" && n._ns === _HTML_NS) {
+            var t = n.getAttribute("type");
+            if (t === null || t === "" || /^text\/css$/i.test(t)) {
+                out.push(_jTextOf(n));
+            }
+        }
+    });
+    return out;
+}
+
+function _jCascade(el, frame) {
+    var doc = el._doc;
+    var cache = doc._cascadeCache;
+    if (!cache || cache.version !== doc._version) {
+        var rules = [];
+        _jStyleSheetsText(doc).forEach(function(css) { _jRules(css, frame, rules); });
+        cache = doc._cascadeCache = { version: doc._version, rules: rules };
+    }
+    var winners = {};
+    function offer(name, value, important, weight) {
+        var have = winners[name];
+        var rank = (important ? 1e12 : 0) + weight;
+        if (!have || rank >= have.rank) {
+            winners[name] = { value: value, rank: rank };
+        }
+    }
+    var order = 0;
+    cache.rules.forEach(function(rule) {
+        ++order;
+        var best = -1;
+        rule.list.forEach(function(chain) {
+            if (_jMatchesChain(el, chain, chain.length - 1, null)) {
+                best = Math.max(best, _jSpecificity(chain));
+            }
+        });
+        if (best < 0) {
+            return;
+        }
+        rule.decls.forEach(function(d) {
+            var check = _J_VALUES[d.name];
+            if (!_jCssWide(d.value) && check && check(d.value) === null) {
+                return;
+            }
+            offer(d.name, d.value, d.important, best * 1e4 + order);
+        });
+    });
+    var inline = el.getAttribute("style");
+    if (inline !== null) {
+        _jDeclarations(inline).forEach(function(d) {
+            var check = _J_VALUES[d.name];
+            if (!_jCssWide(d.value) && check && check(d.value) === null) {
+                return;
+            }
+            offer(d.name, d.value, d.important, 1e11);
+        });
+    }
+    return winners;
+}
+
+function _jComputedValue(el, name, frame) {
+    if (!el || el._type !== 1) {
+        return _J_INITIAL[name] === undefined ? "" : _J_INITIAL[name];
+    }
+    var won = _jCascade(el, frame)[name];
+    var value = won ? won.value : (_J_INHERITED[name] ? "inherit" : "initial");
+    if (value === "unset") {
+        value = _J_INHERITED[name] ? "inherit" : "initial";
+    }
+    if (value === "inherit") {
+        var parent = el._parent && el._parent._type === 1 ? el._parent : null;
+        return parent ? _jComputedValue(parent, name, frame) : (_J_INITIAL[name] === undefined ? "" : _J_INITIAL[name]);
+    }
+    if (value === "initial") {
+        return _J_INITIAL[name] === undefined ? "" : _J_INITIAL[name];
+    }
+    var check = _J_VALUES[name];
+    return check ? check(value) : value;
+}
+
+function _jCamelToCss(prop) {
+    if (prop === "cssFloat") {
+        return "float";
+    }
+    return String(prop).replace(/[A-Z]/g, function(c) { return "-" + c.toLowerCase(); });
+}
+
+function _jComputedStyle(el, pseudo, frame) {
+    if (!_isJNode(el) || el._type !== 1) {
+        throw new TypeError("parameter 1 is not of type 'Element'");
+    }
+    var target = el;
+    return new Proxy({}, {
+        get: function(_, prop) {
+            if (typeof prop !== "string") {
+                return undefined;
+            }
+            if (prop === "getPropertyValue") {
+                return function(name) { return _jComputedValue(target, String(name).toLowerCase(), frame); };
+            }
+            if (prop === "length") {
+                return 0;
+            }
+            if (prop === "cssText") {
+                return "";
+            }
+            return _jComputedValue(target, _jCamelToCss(prop), frame);
+        }
+    });
+}

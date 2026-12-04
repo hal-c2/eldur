@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><title>Frame documents</title></head>
+<body>
+<iframe id="f" style="width: 100px; height: 100px; border: 0"></iframe>
+<iframe id="g"></iframe>
+<script>
+// A frame's document is a blank HTML document a script can rebuild; its
+// window computes the style of what it holds, under media queries of the
+// frame's own viewport.
+var f = document.getElementById('f');
+var d = f.contentDocument;
+var w = f.contentWindow;
+console.log('T doc ' + d.nodeType + ' ' + d.documentElement.tagName + ' ' + d.documentElement.childNodes.length + ' ' + d.body.tagName);
+console.log('T window ' + (d.defaultView === w) + ' ' + (w.frameElement === f) + ' ' + (w.parent === window) + ' ' + (w.document === d));
+console.log('T same ' + (f.contentDocument === d) + ' ' + (document.getElementById('g').contentDocument === d));
+while (d.documentElement.firstChild) {
+  d.documentElement.removeChild(d.documentElement.firstChild);
+}
+var head = d.createElement('head');
+var style = d.createElement('style');
+var body = d.createElement('body');
+d.documentElement.appendChild(head);
+head.appendChild(style);
+d.documentElement.appendChild(body);
+style.appendChild(d.createTextNode(
+  'p { z-index: 1 }\n' +
+  '#a { z-index: 2 }\n' +
+  'p.b { z-index: 3 }\n' +
+  '/* a comment { z-index: 99 } */\n' +
+  '@media all and (min-width: 50px) { .m1 { z-index: 4 } }\n' +
+  '@media (max-width: 50px) { .m2 { z-index: 5 } }\n' +
+  '@media (bogus) { .m3 { z-index: 6 } }\n' +
+  '@media print, (bogus), all { .m4 { z-index: 7 } }\n' +
+  '@media not print { .m5 { z-index: 8 } }\n' +
+  '@media (min-width: 7em) { .m6 { z-index: 9 } }\n' +
+  '@media (width: 100px) and (height: 100px) { .m7 { z-index: 10 } }\n' +
+  '@media all and color { .m8 { z-index: 11 } }\n' +
+  '.c1 { cursor: bogus; cursor: pointer }\n' +
+  '.c2 { cursor: pointer; cursor: bogus }\n' +
+  '.c3 { z-index: x }\n' +
+  'i + p { z-index: 12 }\n' +
+  '.imp { z-index: 13 !important }\n' +
+  '#imp { z-index: 14 }\n' +
+  'p:bogus, .never { z-index: 15 }\n' +
+  'body { text-transform: uppercase; cursor: help }\n'));
+['', 'a', 'b', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'c1', 'c2', 'c3', 'imp', 'never'].forEach(function (k) {
+  var p = d.createElement('p');
+  if (k === 'a' || k === 'imp') p.id = k;
+  if (k !== 'a') p.className = k;
+  if (k === 'imp') p.className = 'imp';
+  body.appendChild(p);
+  var cs = w.getComputedStyle(p, '');
+  console.log('T style ' + k + ' ' + cs.zIndex + ' ' + cs.cursor + ' ' + cs.textTransform);
+});
+var i = d.createElement('i');
+var after = d.createElement('p');
+body.appendChild(i);
+body.appendChild(after);
+console.log('T sibling ' + w.getComputedStyle(after, '').zIndex + ' ' + w.getComputedStyle(i, '').zIndex);
+after.setAttribute('style', 'z-index: 20');
+console.log('T inline ' + w.getComputedStyle(after, '').zIndex + ' ' + w.getComputedStyle(after, '').getPropertyValue('z-index'));
+style.firstChild.data = 'p { z-index: 30 }';
+console.log('T restyled ' + w.getComputedStyle(i.previousSibling, '').zIndex);
+console.log('T done');
+</script></body></html>

@@ -48,5 +48,30 @@
     "T Node 1 8",
     "T constructed NotFoundError 8 m 15 14 true",
     "T done"
+  ],
+  "frame_document": [
+    "T doc 9 HTML 2 BODY",
+    "T window true true true true",
+    "T same true false",
+    "T style  1 help uppercase",
+    "T style a 2 help uppercase",
+    "T style b 3 help uppercase",
+    "T style m1 4 help uppercase",
+    "T style m2 1 help uppercase",
+    "T style m3 1 help uppercase",
+    "T style m4 7 help uppercase",
+    "T style m5 8 help uppercase",
+    "T style m6 1 help uppercase",
+    "T style m7 10 help uppercase",
+    "T style m8 1 help uppercase",
+    "T style c1 1 pointer uppercase",
+    "T style c2 1 pointer uppercase",
+    "T style c3 1 help uppercase",
+    "T style imp 13 help uppercase",
+    "T style never 1 help uppercase",
+    "T sibling 12 auto",
+    "T inline 20 20",
+    "T restyled 30",
+    "T done"
   ]
 }
