@@ -411,7 +411,10 @@ pub(crate) fn resolve_module_specifier(
 
 /// A script a specifier can name: a file or inline script, not a handler.
 fn is_loadable(script: &ScriptInput) -> bool {
-    !matches!(script.kind, ScriptKind::HandlerAttribute { .. })
+    !matches!(
+        script.kind,
+        ScriptKind::HandlerAttribute { .. } | ScriptKind::WindowHandlerAttribute { .. }
+    )
 }
 
 fn normalize_slashes(path: &str) -> String {
@@ -538,7 +541,9 @@ impl<'a> ScriptQueryBindings<'a> {
     ) -> Self {
         let is_global_scope_shared = matches!(
             input.kind,
-            ScriptKind::Classic | ScriptKind::HandlerAttribute { .. }
+            ScriptKind::Classic
+                | ScriptKind::HandlerAttribute { .. }
+                | ScriptKind::WindowHandlerAttribute { .. }
         );
         let mut collector = BindingCollector {
             scoping,

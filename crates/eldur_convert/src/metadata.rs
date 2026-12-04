@@ -255,7 +255,8 @@ pub(crate) fn acts_on_attrs(doc: &Document, node: NodeId) -> bool {
 }
 
 /// `eldurAttrs`: what the markup says, for scripts that ask. `id` and `class`
-/// have their own properties, `style` was applied, `on*` became handlers.
+/// have their own properties and `style` was applied. An `on*` became a
+/// handler, and its text is still the attribute's value.
 pub(crate) fn declare_attrs(obj: &mut Object, doc: &Document, node: NodeId) {
     let Some(element) = doc.element(node) else {
         return;
@@ -265,7 +266,7 @@ pub(crate) fn declare_attrs(obj: &mut Object, doc: &Document, node: NodeId) {
         .iter()
         .filter(|a| {
             let name: &str = &a.name.local;
-            !matches!(name, "id" | "class" | "style") && !name.starts_with("on")
+            !matches!(name, "id" | "class" | "style")
         })
         .map(|a| {
             let name: &str = &a.name.local;

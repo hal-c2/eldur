@@ -195,6 +195,36 @@ fn read_imported_modules(
     }
 }
 
+/// Whether `<body on<event>>` sets the window's handler: HTML's
+/// window-reflecting body element event handlers and `WindowEventHandlers`.
+fn reflects_window(event: &str) -> bool {
+    matches!(
+        event,
+        "blur"
+            | "error"
+            | "focus"
+            | "load"
+            | "resize"
+            | "scroll"
+            | "afterprint"
+            | "beforeprint"
+            | "beforeunload"
+            | "hashchange"
+            | "languagechange"
+            | "message"
+            | "messageerror"
+            | "offline"
+            | "online"
+            | "pagehide"
+            | "pageshow"
+            | "popstate"
+            | "rejectionhandled"
+            | "storage"
+            | "unhandledrejection"
+            | "unload"
+    )
+}
+
 /// Collects `<script>`s and `on*` attributes in document order, the modules
 /// they import, and runs the analysis.
 pub(crate) fn collect(
@@ -222,15 +252,24 @@ pub(crate) fn collect(
                 && !event.is_empty()
                 && element.is_html()
             {
-                let key = key_of(node);
-                keys.insert(key.0, node);
+                let kind = if matches!(element.local_name(), "body" | "frameset")
+                    && reflects_window(event)
+                {
+                    ScriptKind::WindowHandlerAttribute {
+                        event: event.to_owned(),
+                    }
+                } else {
+                    let key = key_of(node);
+                    keys.insert(key.0, node);
+                    ScriptKind::HandlerAttribute {
+                        element: key,
+                        event: event.to_owned(),
+                    }
+                };
                 inputs.push(ScriptInput {
                     source: attr.value.clone(),
                     name: format!("{name} of {}", describe(doc, node)),
-                    kind: ScriptKind::HandlerAttribute {
-                        element: key,
-                        event: event.to_owned(),
-                    },
+                    kind,
                     line_offset: line.unwrap_or(1),
                     imports: Vec::new(),
                 });
