@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><title>document.write</title></head>
+<body>
+<script>document.write('<p id="w" class="a">written <b>bold<\/b><\/p><form name="f"><input type=HIDDEN><\/form>');</script>
+<script>
+// A script that writes fixed markup writes it right after itself, once.
+var p = document.getElementById('w');
+console.log('T p ' + p.tagName + ' ' + p.className + ' ' + p.getElementsByTagName('b').length);
+console.log('T scripts ' + document.getElementsByTagName('script').length + ' ' + document.getElementsByTagName('p').length);
+console.log('T input ' + document.getElementsByTagName('input')[0].getAttribute('type') + ' ' + document.forms.length);
+console.log('T after ' + p.previousSibling.tagName);
+console.log('T done');
+</script></body></html>

@@ -310,8 +310,14 @@ pub(crate) fn collect(
             }
             None => {
                 inline += 1;
+                let source = doc.text_content(node);
+                // What it writes was parsed with the page
+                // (`expand_document_writes`, which this test matches).
+                if kind == ScriptKind::Classic && eldur_js::written_markup(&source).is_some() {
+                    continue;
+                }
                 inputs.push(ScriptInput {
-                    source: doc.text_content(node),
+                    source,
                     name: format!("inline script #{inline}"),
                     kind,
                     line_offset: line.unwrap_or(1),
@@ -630,6 +636,144 @@ fn is_javascript_mime(t: &str) -> bool {
             | "text/x-ecmascript"
             | "text/x-javascript"
     )
+}
+
+/// Elements whose content the HTML tokenizer reads as text, so a `<script`
+/// in it starts no script.
+const RAW_TEXT: &[&str] = &[
+    "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript",
+];
+
+/// The page with what each of its classic scripts that only writes fixed
+/// markup (`document.write('…')`) writes, put right after that script's end
+/// tag, where the browser's parser reads it. The script keeps its text;
+/// [`collect`] does not run it again. `None` when no script does that.
+pub(crate) fn expand_document_writes(html: &str) -> Option<String> {
+    // ASCII lowering keeps every byte offset.
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut copied = 0usize;
+    let mut at = 0usize;
+    while let Some(found) = lower[at..].find('<') {
+        let lt = at + found;
+        if lower[lt..].starts_with("<!--") {
+            at = lower[lt + 4..]
+                .find("-->")
+                .map_or(html.len(), |e| lt + 4 + e + 3);
+            continue;
+        }
+        let name_len = lower[lt + 1..]
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            .count();
+        let name = &lower[lt + 1..lt + 1 + name_len];
+        at = lt + 1;
+        let Some(&raw) = RAW_TEXT.iter().find(|&&t| t == name) else {
+            continue;
+        };
+        let Some(tag_end) = start_tag_end(html, lt + 1 + name_len) else {
+            break;
+        };
+        let close = format!("</{raw}");
+        let content_end = lower[tag_end..]
+            .match_indices(&close)
+            .map(|(i, _)| tag_end + i)
+            .find(|&i| {
+                lower[i + close.len()..]
+                    .bytes()
+                    .next()
+                    .is_none_or(|b| b.is_ascii_whitespace() || b == b'/' || b == b'>')
+            })
+            .unwrap_or(html.len());
+        let end_tag_end = lower[content_end..]
+            .find('>')
+            .map_or(html.len(), |e| content_end + e + 1);
+        at = end_tag_end;
+        if raw != "script" || !runs_as_classic_script(&html[lt + 1 + name_len..tag_end]) {
+            continue;
+        }
+        if let Some(markup) = eldur_js::written_markup(&html[tag_end..content_end]) {
+            out.push_str(&html[copied..end_tag_end]);
+            out.push_str(&markup);
+            copied = end_tag_end;
+        }
+    }
+    if copied == 0 {
+        return None;
+    }
+    out.push_str(&html[copied..]);
+    Some(out)
+}
+
+/// Where the start tag whose attributes begin at `from` ends, past its `>`:
+/// a `>` in a quoted value is part of the value.
+fn start_tag_end(html: &str, from: usize) -> Option<usize> {
+    let mut quote = None;
+    for (i, c) in html[from..].char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '>') => return Some(from + i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether a `<script>` with these attributes runs inline as a classic
+/// script: no `src`, and no `type` or a JavaScript one.
+fn runs_as_classic_script(attrs: &str) -> bool {
+    let mut src = false;
+    let mut ty = None;
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'>' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b'=' | b'>' | b'/') {
+            i += 1;
+        }
+        let name = attrs[start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value = String::new();
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                let vstart = i + 1;
+                i = vstart;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                value = attrs[vstart..i.min(bytes.len())].to_owned();
+                i += 1;
+            } else {
+                let vstart = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                value = attrs[vstart..i].to_owned();
+            }
+        }
+        match name.as_str() {
+            "src" => src = true,
+            "type" if ty.is_none() => ty = Some(value),
+            _ => {}
+        }
+    }
+    !src && ty.is_none_or(|t| {
+        let t = t.trim().to_ascii_lowercase();
+        t.is_empty() || is_javascript_mime(&t)
+    })
 }
 
 fn resolve(doc: &Document, query: &DomQuery, diags: &mut Diagnostics) -> Vec<NodeId> {
@@ -1175,6 +1319,38 @@ pub(crate) fn find_mut<'o>(obj: &'o mut Object, id: &str) -> Option<&'o mut Obje
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_document_writes_are_parsed_after_their_script() {
+        let html = "<body><script type=\"text/javascript\">document.write('<p id=\"w\">a<\\/p>');</script><i></i>";
+        assert_eq!(
+            expand_document_writes(html).as_deref(),
+            Some(
+                "<body><script type=\"text/javascript\">document.write('<p id=\"w\">a<\\/p>');</script><p id=\"w\">a</p><i></i>"
+            )
+        );
+    }
+
+    #[test]
+    fn other_scripts_and_raw_text_are_left_alone() {
+        assert_eq!(expand_document_writes("<script>document.write(x)</script>"), None);
+        assert_eq!(
+            expand_document_writes("<script src=a.js>document.write('a')</script>"),
+            None
+        );
+        assert_eq!(
+            expand_document_writes("<script type=module>document.write('a')</script>"),
+            None
+        );
+        assert_eq!(
+            expand_document_writes("<textarea><script>document.write('a')</script></textarea>"),
+            None
+        );
+        assert_eq!(
+            expand_document_writes("<!-- <script>document.write('a')</script> -->"),
+            None
+        );
+    }
 
     fn select(html: &str, selector: &str) -> Vec<String> {
         let doc = Document::parse(html);

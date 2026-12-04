@@ -82,3 +82,8 @@ fn body_onload() {
 fn dom_exceptions() {
     check("dom_exceptions");
 }
+
+#[test]
+fn document_write() {
+    check("document_write");
+}

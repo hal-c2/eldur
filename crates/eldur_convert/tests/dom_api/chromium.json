@@ -7,6 +7,13 @@
     "T onload function",
     "T done"
   ],
+  "document_write": [
+    "T p P a 1",
+    "T scripts 2 1",
+    "T input HIDDEN 1",
+    "T after SCRIPT",
+    "T done"
+  ],
   "dom_exceptions": [
     "T createElement \"<div>\" InvalidCharacterError 5 true",
     "T createElement \"0div\" InvalidCharacterError 5 true",

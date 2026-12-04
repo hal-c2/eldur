@@ -2326,8 +2326,33 @@ _withConstants(document, _NODE_CONSTANTS);
         inputEncoding: function() { return "UTF-8"; },
         contentType: function() { return "text/html"; },
         compatMode: function() { return "CSS1Compat"; },
-        isConnected: function() { return true; }
+        isConnected: function() { return true; },
+        forms: function() { return _drawnCollection("forms", "form"); },
+        images: function() { return _drawnCollection("images", "img"); },
+        scripts: function() { return _drawnCollection("scripts", "script"); },
+        embeds: function() { return _drawnCollection("embeds", "embed"); },
+        plugins: function() { return _drawnCollection("embeds", "embed"); },
+        links: function() {
+            return _drawnCollection("links", function(n) {
+                var tag = _nodeTag(n);
+                return (tag === "a" || tag === "area") && getAttribute(n, "href") !== null;
+            });
+        },
+        anchors: function() {
+            return _drawnCollection("anchors", function(n) {
+                return _nodeTag(n) === "a" && getAttribute(n, "name") !== null;
+            });
+        }
     };
+    // HTML's document collections: live, and the same object each time.
+    function _drawnCollection(key, what) {
+        var cache = document._collections || (document._collections = {});
+        if (!cache[key]) {
+            var test = typeof what === "function" ? what : function(n) { return _nodeTag(n) === what; };
+            cache[key] = _liveCollection(function() { return _elementsUnder(null, test, false); });
+        }
+        return cache[key];
+    }
     Object.keys(getters).forEach(function(key) {
         Object.defineProperty(document, key, { get: getters[key], configurable: true });
     });
