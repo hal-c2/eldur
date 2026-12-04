@@ -26,6 +26,9 @@ ApplicationWindow {
 
     visible: true
     color: "#edf2f7"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Todos"
     width: 1280
     height: 800

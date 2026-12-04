@@ -24,6 +24,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Created styles"
     width: 1280
     height: 800

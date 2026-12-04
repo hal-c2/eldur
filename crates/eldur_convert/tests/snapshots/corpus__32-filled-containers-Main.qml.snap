@@ -22,6 +22,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Filled containers"
     width: 1280
     height: 800

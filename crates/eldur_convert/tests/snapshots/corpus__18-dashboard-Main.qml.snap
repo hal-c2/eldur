@@ -14,6 +14,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#f3f4f6"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Northwind Admin: Dashboard"
     width: 1280
     height: 800

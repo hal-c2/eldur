@@ -22,6 +22,9 @@ ApplicationWindow {
 
     visible: true
     color: "#eef1f7"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Counter Widget"
     width: 1280
     height: 800

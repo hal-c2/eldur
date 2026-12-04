@@ -13,6 +13,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#eeeeee"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Overflow boxes"
     width: 1280
     height: 800

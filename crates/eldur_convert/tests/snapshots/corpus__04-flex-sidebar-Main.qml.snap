@@ -14,6 +14,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#f4f6fa"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Flex Sidebar App Test"
     width: 1280
     height: 800

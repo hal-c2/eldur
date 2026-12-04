@@ -25,6 +25,9 @@ ApplicationWindow {
 
     visible: true
     color: "#f6f6f6"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Script filled grid and flex"
     width: 1280
     height: 800

@@ -19,6 +19,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Modal"
     width: 1280
     height: 800

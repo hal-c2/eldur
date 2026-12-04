@@ -14,6 +14,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#fdfcf8"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Typography Test: Notes on Type"
     width: 1280
     height: 800

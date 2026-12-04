@@ -2883,3 +2883,21 @@ fn a_level_on_inline_text_is_reported() {
     let (_, diags) = convert(&page("", r#"<p>x <span style="z-index:2">y</span></p>"#));
     assert!(!diags.iter().any(|d| d.contains("z-index")), "{diags:?}");
 }
+
+// --- the canvas --------------------------------------------------------
+
+/// The root's background paints the canvas (CSS Backgrounds 3 §2.11.2): the
+/// window's `background` item paints it under the page, so a picture of the
+/// window's content (`grabToImage`, `ljos render`) shows it too, and it
+/// follows `root.color`, which a script writes.
+#[test]
+fn the_canvas_is_painted_by_the_windows_background_item() {
+    let (qml, _) = convert(
+        "<!doctype html><html style='background:blue'><body style='background:white'>x</body></html>",
+    );
+    assert!(qml.contains("    color: \"#0000ff\"\n"), "{qml}");
+    assert!(
+        qml.contains("    background: Rectangle {\n        color: root.color\n    }\n"),
+        "{qml}"
+    );
+}

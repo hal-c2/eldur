@@ -20,6 +20,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Send messages with datachannel"
     width: 1280
     height: 800

@@ -15,6 +15,9 @@ ApplicationWindow {
     id: root
     visible: true
     color: "#f5f7fb"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Custom Properties Theme"
     width: 1280
     height: 800

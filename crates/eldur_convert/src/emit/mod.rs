@@ -445,6 +445,17 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 let mut window = Object::new("ApplicationWindow").with_id(ROOT_ID);
                 window.set("visible", true);
                 window.set("color", color(canvas));
+                // The canvas is the window's content, not only its clear
+                // colour: a picture of the content (`grabToImage`, `ljos
+                // render`) leaves the colour out. It binds to `color`, which
+                // the runtime writes when a script repaints the canvas.
+                window.set(
+                    "background",
+                    Value::Object(Box::new(
+                        Object::new("Rectangle")
+                            .prop("color", Value::expr(format!("{ROOT_ID}.color"))),
+                    )),
+                );
                 if let Some(title) = self.doc.title() {
                     let title = eldur_dom::collapse_whitespace(&title);
                     if !title.is_empty() {

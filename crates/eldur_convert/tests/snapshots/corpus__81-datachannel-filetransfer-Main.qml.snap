@@ -28,6 +28,9 @@ ApplicationWindow {
 
     visible: true
     color: "#ffffff"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Transfer a file"
     width: 1280
     height: 800

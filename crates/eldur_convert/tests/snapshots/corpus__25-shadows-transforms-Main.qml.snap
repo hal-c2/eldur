@@ -17,6 +17,9 @@ ApplicationWindow {
 
     visible: true
     color: "#f1f5f9"
+    background: Rectangle {
+        color: root.color
+    }
     title: "Shadows and transforms"
     width: 1280
     height: 800
