@@ -785,6 +785,13 @@ The float group is an `Item` holding the floats' `Flow` over a column of the blo
 - **Clearance absorbs the margins.** A block that clears the floats has its border edge at their bottom, unless the margins above it already take it further down (CSS 2.2 §9.5.2). The group's height is the larger of the column plus those margins and the floats' bottom.
 - **Every line in the context is cut.** That includes the lines of nested blocks, but not those of a box that starts its own formatting context. Each `Text` cuts its lines in `eldurCut(line)`, which maps the text into the floats' coordinates. The runtime's measuring twin calls the same function, so element rects match what is drawn. Line boxes (`EldurLines`) take the floats as their `exclusion`.
 
+Floats with nothing beside them (`float_row`, checked against Chromium in `float_sides_e2e`):
+
+- **Both sides share a line.** A run of floats to both sides is an `Item` holding a left `Flow` and a right `Flow` (`layoutDirection: Qt.RightToLeft`), when nothing after the run would wrap beside them: the run ends the column, or the next block clears both sides. A run to one side is one `Flow`. A run that is followed by blocks to wrap stays a run of one side, and the other side's floats are laid out as blocks at their side, with a warning.
+- **A block of floats lends them.** A block with no box of its own (no margins, borders, padding, background, size or stacking) that holds only floats gives them to its parent's run: in Acid1 the `ul`'s floats share a line with the `blockquote` and `h1` after it. The block is not emitted, so it is lent only when nothing names it (a script, a `:hover` or other state style, a restack).
+- **Floats overflow a block that holds only them.** Such a block's height is its padding and borders. Its floats' row has `Layout.preferredHeight: 0`, and the next block, which clears them, takes `Math.max(margin, row bottom - block height)` as its top margin: clearance as above.
+- **Approximation.** `Flow` places each float on its own side's lines only: a float does not drop under a shorter float before it, and a left and a right float that do not both fit overlap instead of the later one moving down.
+
 ## 6. Overflow
 
 | CSS | QML | Support | Notes |

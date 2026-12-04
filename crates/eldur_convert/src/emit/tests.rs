@@ -1673,14 +1673,22 @@ fn a_right_float_sits_at_the_right_edge() {
          .l{float:left;width:100px;height:10px}",
         "<div class=c><div class=r></div><div class=l></div></div>",
     ));
+    // They share a line: each is in the Flow of its side, the right one
+    // laid out from the right edge, its margin part of its cell.
     let r = own_lines(object_after(&qml, "<div class=\"r\">"));
-    assert!(r.contains(&"Layout.alignment: Qt.AlignRight"), "{r:?}");
-    assert!(r.contains(&"Layout.rightMargin: 6"), "{r:?}");
-    let l = own_lines(object_after(&qml, "<div class=\"l\">"));
+    assert!(r.contains(&"width: rBox.width + 6"), "{r:?}");
+    let flow_of = |marker: &str| {
+        let at = qml.find(marker).unwrap();
+        let flow = qml[..at].rfind("Flow {").unwrap();
+        qml[flow..at].to_owned()
+    };
     assert!(
-        !l.iter().any(|p| p.starts_with("Layout.alignment")),
-        "{l:?}"
+        flow_of("<div class=\"r\">").contains("layoutDirection: Qt.RightToLeft"),
+        "{qml}"
     );
+    let l = flow_of("<div class=\"l\">");
+    assert!(!l.contains("layoutDirection"), "{l}");
+    assert!(!l.contains("Layout.alignment"), "{l}");
 }
 
 #[test]

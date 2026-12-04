@@ -534,6 +534,23 @@ impl Emitter<'_, '_> {
         top_open: bool,
         bottom_open: bool,
     ) -> Column {
+        // A block of floats alone lends them to this flow, where they line
+        // up with the floats around it.
+        let spliced: Vec<LayoutBox<'_>>;
+        let children = if children.iter().any(|c| self.lends_floats(c)) {
+            spliced = children
+                .iter()
+                .flat_map(|c| match &c.content {
+                    crate::boxes::Content::Blocks(kids) if self.lends_floats(c) => kids.clone(),
+                    _ => vec![c.clone()],
+                })
+                .collect();
+            &spliced[..]
+        } else {
+            children
+        };
+        // This block's floats overflow it: a block after it clears them.
+        let overflow = std::mem::take(&mut self.floats_overflow);
         let mut layout = Object::new("ColumnLayout");
         layout.set("spacing", Value::Number(0.0));
         let mut pending = MarginSet::default();
@@ -590,6 +607,9 @@ impl Emitter<'_, '_> {
                 sent = sent || (later_rises[i] && l);
             }
         }
+        // The floats the block before overflowed: the reach of their
+        // bottom past its own, for the block after it that clears them.
+        let mut cleared: Option<String> = None;
         let mut rest = children;
         while let Some(child) = rest.first() {
             if let Some(stop) = stop {
@@ -660,10 +680,25 @@ impl Emitter<'_, '_> {
                 hidden = HiddenRun::default();
                 continue;
             }
-            if run > 1 {
+            // Floats to both sides share their row when no block after
+            // them wraps around them: lines are cut by floats to one side.
+            let any = float_run_any(rest);
+            let run = match rest.get(any) {
+                _ if any == run => run,
+                None => any,
+                Some(next) if clears(next, Float::Left) && clears(next, Float::Right) => any,
+                Some(_) => run,
+            };
+            if run > 1 || (overflow && run > 0) {
                 let floats = &rest[..run];
                 rest = &rest[run..];
                 let mut obj = self.float_row(floats, decoration);
+                // They overflow the block, whose height is what it holds in
+                // flow; the block after it clears them (§9.5.2).
+                if overflow {
+                    obj.set("Layout.preferredHeight", Value::Number(0.0));
+                    self.overflowed_floats = obj.id.clone();
+                }
                 if let Some(next) = rest
                     .first()
                     .filter(|b| float_run(std::slice::from_ref(b)) > 0)
@@ -738,7 +773,25 @@ impl Emitter<'_, '_> {
                         || self.restacked(child)
                         || super::lists::holds_level(child)));
             self.rise_out = rise;
+            // A block of floats alone, with a block after it that clears
+            // them: the floats overflow it, and that block starts below them.
+            let floats_overflow = !super::establishes_bfc(&child.style)
+                && child.kind == crate::boxes::BoxKind::Block
+                && child.style.height == Size::Auto
+                && self.holds_only_floats(child)
+                && rest
+                    .iter()
+                    .find(|b| !is_out_of_flow(&b.style))
+                    .is_some_and(|next| {
+                        next.style.float == Float::None
+                            && floated_sides(child)
+                                .into_iter()
+                                .all(|side| clears(next, side))
+                    });
+            self.floats_overflow = floats_overflow;
             let emitted = self.block(child, decoration);
+            self.floats_overflow = false;
+            let overflowed = self.overflowed_floats.take().filter(|_| floats_overflow);
             if emitted.collapse_through {
                 self.place_hoisted(stop, &mut layout);
                 // Hidden in this combination, it has no margins; the ones
@@ -761,6 +814,27 @@ impl Emitter<'_, '_> {
             let mut emitted = emitted;
             let mut obj = std::mem::replace(&mut emitted.obj, Object::new("Item"));
             self.flow_item(&mut obj, child);
+            let clears_floats = cleared.take().filter(|_| child.style.clear != Clear::None);
+            // How far the floats it holds reach past its bottom edge.
+            let reach = overflowed.map(|row| {
+                let id = match &obj.id {
+                    Some(id) => id.clone(),
+                    None => {
+                        let id = self
+                            .ids
+                            .claim(&format!("{} box", super::hint(self.doc, child)));
+                        obj.id = Some(id.clone());
+                        id
+                    }
+                };
+                let line = child.node.and_then(|n| node_line(self.doc, n));
+                let top = self.insets(&child.style, line).top;
+                let top = match round(top) {
+                    0.0 => String::new(),
+                    t => format!(" + {}", fmt_number(t)),
+                };
+                format!("{row}.y + {row}.implicitHeight{top} - {id}.height")
+            });
             // Its line box separates its margins from its neighbours'.
             let strut = if hidden.boxes.is_empty() {
                 line_strut(
@@ -864,6 +938,19 @@ impl Emitter<'_, '_> {
                     before_hidden = None;
                 }
             }
+            // Clearance: its border edge is at the floats' bottom unless the
+            // margins above take it further (CSS 2.2 §9.5.2).
+            if let Some(reach) = clears_floats {
+                let margin = match obj.get("Layout.topMargin") {
+                    Some(Value::Number(n)) => fmt_number(*n),
+                    Some(Value::Expr(e)) => format!("({e})"),
+                    _ => "0".to_owned(),
+                };
+                obj.set(
+                    "Layout.topMargin",
+                    Value::expr(format!("Math.max({margin}, {reach})")),
+                );
+            }
             if let Some((above, below)) = strut {
                 let set = match obj.get("Layout.topMargin") {
                     Some(Value::Number(n)) => *n as f32,
@@ -925,6 +1012,7 @@ impl Emitter<'_, '_> {
             last = Some(layout.members.len() - 1);
             pending = emitted.bottom;
             pending_cases = emitted.bottom_cases.clone();
+            cleared = reach;
             if let Some((at, _)) = &mut hidden.holder
                 && *at == usize::MAX
             {
@@ -1325,14 +1413,55 @@ impl Emitter<'_, '_> {
         }
     }
 
-    /// A run of floats to one side as a `Flow`: each takes its margin box
+    /// A run of floats as a `Flow` to their side: each takes its margin box
     /// along the line, and one that does not fit starts a new line below
-    /// (which is where CSS puts it when the floats are as tall).
+    /// (which is where CSS puts it when the floats are as tall). Floats to
+    /// both sides are two `Flow`s over each other, across the same width,
+    /// in an `Item` as tall as the taller.
     fn float_row(&mut self, floats: &[LayoutBox<'_>], decoration: TextDecorationLine) -> Object {
+        let side = floats[0].style.float;
+        if floats.iter().all(|b| b.style.float == side) {
+            let mut row = self.float_flow(side, floats.iter(), decoration);
+            row.set("Layout.fillWidth", true);
+            return row;
+        }
+        let mut row = Object::new("Item").with_id(self.ids.claim("floats"));
+        row.set("Layout.fillWidth", true);
+        let mut flows = Vec::new();
+        for side in [Float::Left, Float::Right] {
+            let mut flow = self.float_flow(
+                side,
+                floats.iter().filter(|b| b.style.float == side),
+                decoration,
+            );
+            flow.set("width", Value::expr("parent.width"));
+            flows.push(flow.id.clone().expect("a float row has an id"));
+            row.push_child(flow);
+        }
+        let [left, right] = [&flows[0], &flows[1]];
+        row.set(
+            "implicitWidth",
+            Value::expr(format!("{left}.implicitWidth + {right}.implicitWidth")),
+        );
+        row.set(
+            "implicitHeight",
+            Value::expr(format!(
+                "Math.max({left}.implicitHeight, {right}.implicitHeight)"
+            )),
+        );
+        row
+    }
+
+    /// The floats to `side` of a row, as a `Flow`.
+    fn float_flow<'b, 'x: 'b>(
+        &mut self,
+        side: Float,
+        floats: impl Iterator<Item = &'b LayoutBox<'x>>,
+        decoration: TextDecorationLine,
+    ) -> Object {
         let id = self.ids.claim("floats");
         let mut row = Object::new("Flow").with_id(id.clone());
-        row.set("Layout.fillWidth", true);
-        if floats[0].style.float == Float::Right {
+        if side == Float::Right {
             row.set("layoutDirection", Value::expr("Qt.RightToLeft"));
         }
         let base = format!("{id}.width");
@@ -1785,7 +1914,124 @@ fn float_run(boxes: &[LayoutBox<'_>]) -> usize {
     boxes.iter().take_while(|b| side(b) == Some(first)).count()
 }
 
+/// Whether a block lends its floats to the flow it is in: it holds only
+/// floats and has nothing of its own to lay out or paint, so its floats are
+/// placed as if they were its parent's children (CSS 2.2 §9.5: floats are
+/// placed in their block formatting context, not in the block that holds
+/// them). Its width is its parent's, so their percentages mean the same.
+fn lends_floats(b: &LayoutBox<'_>) -> bool {
+    let s = &*b.style;
+    let zero = |l: &Length| l.as_px() == Some(0.0);
+    let zero_margin = |m: &LengthAuto| matches!(m, LengthAuto::Length(l) if zero(l));
+    let sides = |f: &dyn Fn(Side) -> bool| {
+        [Side::Top, Side::Right, Side::Bottom, Side::Left]
+            .into_iter()
+            .all(f)
+    };
+    b.kind == crate::boxes::BoxKind::Block
+        && b.pseudo.is_none()
+        && b.marker.is_none()
+        && !super::establishes_bfc(s)
+        && s.position == eldur_css::Position::Static
+        && s.clear == Clear::None
+        && s.visibility == Visibility::Visible
+        && sides(&|side| {
+            zero_margin(side.of(&s.margin))
+                && zero(side.of(&s.padding))
+                && super::decoration::border_width(side.of(&s.border)) == 0.0
+        })
+        && s.background_color.is_transparent()
+        && s.background_layers.is_empty()
+        && s.box_shadow.is_empty()
+        && s.outline.width == 0.0
+        && s.width == Size::Auto
+        && s.height == Size::Auto
+        && (s.min_height == Size::Auto || matches!(&s.min_height, Size::Length(l) if zero(l)))
+        && s.max_height == Size::None
+        && s.opacity == 1.0
+        && s.transform.is_empty()
+        && s.translate.is_none()
+        && s.rotate.is_none()
+        && s.scale.is_none()
+        && s.filter.is_none()
+        && s.z_index.is_none()
+        && matches!(&b.content, crate::boxes::Content::Blocks(kids)
+            if !kids.is_empty() && kids.iter().all(|k| float_run(std::slice::from_ref(k)) == 1
+                && !is_out_of_flow(&k.style)))
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+impl Side {
+    fn of<T>(self, sides: &eldur_css::Sides<T>) -> &T {
+        match self {
+            Side::Top => &sides.top,
+            Side::Right => &sides.right,
+            Side::Bottom => &sides.bottom,
+            Side::Left => &sides.left,
+        }
+    }
+}
+
+/// The sides the floats of a block of floats alone are to.
+fn floated_sides(b: &LayoutBox<'_>) -> Vec<Float> {
+    let mut sides = Vec::new();
+    if let crate::boxes::Content::Blocks(kids) = &b.content {
+        for k in kids {
+            let side = match &k.content {
+                crate::boxes::Content::Blocks(_) if k.style.float == Float::None => {
+                    floated_sides(k)
+                }
+                _ => vec![k.style.float],
+            };
+            for s in side {
+                if !sides.contains(&s) {
+                    sides.push(s);
+                }
+            }
+        }
+    }
+    sides
+}
+
+/// How many boxes from the first float are floats, to either side; 0 when
+/// the first is not a float.
+fn float_run_any(boxes: &[LayoutBox<'_>]) -> usize {
+    boxes
+        .iter()
+        .take_while(|b| float_run(std::slice::from_ref(b)) == 1)
+        .count()
+}
+
 impl Emitter<'_, '_> {
+    /// [`lends_floats`], for a block that nothing restyles or a script
+    /// reaches: those keep their item.
+    fn lends_floats(&self, b: &LayoutBox<'_>) -> bool {
+        lends_floats(b)
+            && b.node.is_none_or(|n| {
+                !self.wanted.contains(&n)
+                    && !self.restacks.contains(&n)
+                    && !self.script_hides.contains(&n)
+                    && self.styles.variants_of(n).next().is_none()
+            })
+    }
+
+    /// Whether every box `b` holds is a float, once the blocks that lend
+    /// theirs have.
+    fn holds_only_floats(&self, b: &LayoutBox<'_>) -> bool {
+        matches!(&b.content, crate::boxes::Content::Blocks(kids)
+        if !kids.is_empty() && kids.iter().all(|k| {
+            (float_run(std::slice::from_ref(k)) == 1 && !is_out_of_flow(&k.style))
+                || self.lends_floats(k)
+        }))
+    }
+
     /// Whether a class or state restacks the box or one it holds, short of
     /// a stacking context: CSS keeps a level inside the context that holds
     /// it, as `lists::holds_level` does. A class that makes or unmakes the
