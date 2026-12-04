@@ -681,6 +681,29 @@ function runGlobals() {
 }
 
 #[test]
+fn rewrites_dom_interface_globals_to_the_runtime() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "dom.js",
+        r#"
+function kinds(e) {
+    return [e instanceof DOMException, Node.ELEMENT_NODE, NodeFilter.SHOW_ALL, new Range()];
+}
+"#,
+    );
+
+    let out = run_rewrite(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r###"
+.import "eldur_runtime.js" as Eldur
+
+function kinds(e) {
+    return [e instanceof Eldur.DOMException, Eldur.Node.ELEMENT_NODE, Eldur.NodeFilter.SHOW_ALL, new Eldur.Range()];
+}
+"###);
+}
+
+#[test]
 fn lowers_missing_qt611_syntax_spread_rest_logical_assign_catch_classes_and_async() {
     let resolver = FakeResolver::default().with_id("msg", 1, "msgText", TargetKind::Text);
     let script = classic(

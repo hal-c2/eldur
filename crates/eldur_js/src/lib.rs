@@ -23,7 +23,13 @@
 /// `Element` wrapper over QML items for what cannot be resolved statically,
 /// `console`, `localStorage`, events. Written to the output directory next
 /// to `page.js`.
-pub const RUNTIME_JS: &str = include_str!("eldur_runtime.js");
+///
+/// `eldur_dom.js` (documents that are never drawn, and what the drawn one
+/// shares with them) is part of the same library.
+pub const RUNTIME_JS: &str = concat!(
+    include_str!("eldur_runtime.js"),
+    include_str!("eldur_dom.js")
+);
 
 /// The font module generated pages and the runtime import (`eldur_fonts.js`).
 pub const FONTS_JS: &str = include_str!("eldur_fonts.js");

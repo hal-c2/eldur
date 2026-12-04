@@ -77,3 +77,8 @@ fn check(name: &str) {
 fn body_onload() {
     check("body_onload");
 }
+
+#[test]
+fn dom_exceptions() {
+    check("dom_exceptions");
+}
