@@ -2486,34 +2486,43 @@ function _JNodeIterator(root, whatToShow, filter) {
     }
 }
 
+// The node being filtered is a pointer like the reference, which a filter
+// that removes it moves as well (as Blink and WebKit have it; DOM's
+// traverse keeps it in a local, which a removal would strand outside the
+// tree).
 _JNodeIterator.prototype._traverse = function(forward) {
-    var node = this.referenceNode;
-    var before = this.pointerBeforeReferenceNode;
-    for (;;) {
-        if (forward) {
-            if (!before) {
-                node = _gFollowing(node, this.root);
-                if (!node) {
+    var c = this._candidate = { node: this.referenceNode, before: this.pointerBeforeReferenceNode };
+    try {
+        for (;;) {
+            if (forward) {
+                if (!c.before) {
+                    var next = _gFollowing(c.node, this.root);
+                    if (!next) {
+                        return null;
+                    }
+                    c.node = next;
+                } else {
+                    c.before = false;
+                }
+            } else if (c.before) {
+                var prev = _gPreceding(c.node, this.root);
+                if (!prev) {
                     return null;
                 }
+                c.node = prev;
             } else {
-                before = false;
+                c.before = true;
             }
-        } else if (before) {
-            node = _gPreceding(node, this.root);
-            if (!node) {
-                return null;
+            var node = c.node;
+            if (_jFilterNode(this, node) === 1) {
+                this.referenceNode = c.node;
+                this.pointerBeforeReferenceNode = c.before;
+                return node;
             }
-        } else {
-            before = true;
         }
-        if (_jFilterNode(this, node) === 1) {
-            break;
-        }
+    } finally {
+        this._candidate = null;
     }
-    this.referenceNode = node;
-    this.pointerBeforeReferenceNode = before;
-    return node;
 };
 
 _JNodeIterator.prototype.nextNode = function() {
@@ -2526,34 +2535,45 @@ _JNodeIterator.prototype.previousNode = function() {
 
 _JNodeIterator.prototype.detach = function() {};
 
-// DOM's "NodeIterator pre-removing steps".
+// DOM's "NodeIterator pre-removing steps", for the reference and for the
+// node being filtered.
 function _jIteratorPreRemove(it, removed) {
-    if (!_gIsInclusiveAncestor(removed, it.referenceNode) || removed === it.root) {
+    var ref = { node: it.referenceNode, before: it.pointerBeforeReferenceNode };
+    _jMovePointer(it.root, ref, removed);
+    it.referenceNode = ref.node;
+    it.pointerBeforeReferenceNode = ref.before;
+    if (it._candidate) {
+        _jMovePointer(it.root, it._candidate, removed);
+    }
+}
+
+function _jMovePointer(root, ptr, removed) {
+    if (!_gIsInclusiveAncestor(removed, ptr.node) || removed === root) {
         return;
     }
-    if (it.pointerBeforeReferenceNode) {
+    if (ptr.before) {
         var next = null;
-        for (var n = removed; n && n !== it.root; n = n.parentNode) {
+        for (var n = removed; n && n !== root; n = n.parentNode) {
             if (n.nextSibling) {
                 next = n.nextSibling;
                 break;
             }
         }
-        if (next && _gIsInclusiveAncestor(it.root, next)) {
-            it.referenceNode = next;
+        if (next && _gIsInclusiveAncestor(root, next)) {
+            ptr.node = next;
             return;
         }
-        it.pointerBeforeReferenceNode = false;
+        ptr.before = false;
     }
     var prev = removed.previousSibling;
     if (!prev) {
-        it.referenceNode = removed.parentNode;
+        ptr.node = removed.parentNode;
         return;
     }
     while (prev.lastChild) {
         prev = prev.lastChild;
     }
-    it.referenceNode = prev;
+    ptr.node = prev;
 }
 
 function _JTreeWalker(root, whatToShow, filter) {

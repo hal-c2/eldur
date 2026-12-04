@@ -92,3 +92,8 @@ fn document_write() {
 fn frame_document() {
     check("frame_document");
 }
+
+#[test]
+fn node_iterator_removal() {
+    check("node_iterator_removal");
+}

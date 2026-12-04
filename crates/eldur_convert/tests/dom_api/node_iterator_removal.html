@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><title>NodeIterator and removal</title></head>
+<body>
+<script>
+// A filter that removes the node it is shown moves the iterator's next
+// candidate the way a removal moves its reference.
+var doc = document.implementation.createHTMLDocument('');
+var names = ['a', 'b', 'c', 'd'];
+var n = {};
+names.forEach(function (k) { n[k] = doc.body.appendChild(doc.createElement(k)); });
+var seen = [];
+var remove = null;
+var reject = null;
+var it = doc.createNodeIterator(doc.body, NodeFilter.SHOW_ELEMENT, function (node) {
+  seen.push(node.nodeName);
+  if (node === remove) { remove = null; node.parentNode.removeChild(node); }
+  if (node === reject) { reject = null; return NodeFilter.FILTER_REJECT; }
+  return NodeFilter.FILTER_ACCEPT;
+});
+function step(label, f) {
+  seen = [];
+  var got = f();
+  console.log('T ' + label + ' ' + (got && got.nodeName) + ' [' + seen.join(' ') + '] ' + it.referenceNode.nodeName + ' ' + it.pointerBeforeReferenceNode);
+}
+step('next', function () { return it.nextNode(); });
+step('next', function () { return it.nextNode(); });
+step('next', function () { return it.nextNode(); });
+remove = n.c;
+step('next, c removed while accepted', function () { return it.nextNode(); });
+remove = n.d;
+reject = n.d;
+step('next, d removed and rejected', function () { return it.nextNode(); });
+doc.body.appendChild(n.c);
+doc.body.appendChild(n.d);
+step('next', function () { return it.nextNode(); });
+step('next', function () { return it.nextNode(); });
+remove = n.d;
+reject = n.d;
+step('previous, d removed and rejected', function () { return it.previousNode(); });
+step('previous', function () { return it.previousNode(); });
+console.log('T done');
+</script></body></html>
