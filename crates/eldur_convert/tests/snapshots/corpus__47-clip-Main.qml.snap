@@ -11,10 +11,12 @@ import QtQuick.Shapes
 
 ApplicationWindow {
     id: root
+    property color eldurCanvas: "#ffffff"
+
     visible: true
-    color: "#ffffff"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Clip"
     width: 1280

@@ -451,16 +451,25 @@ impl<'a, 'd> Emitter<'a, 'd> {
             RootKind::Window => {
                 let mut window = Object::new("ApplicationWindow").with_id(ROOT_ID);
                 window.set("visible", true);
-                window.set("color", color(canvas));
                 // The canvas is the window's content, not only its clear
                 // colour: a picture of the content (`grabToImage`, `ljos
-                // render`) leaves the colour out. It binds to `color`, which
-                // the runtime writes when a script repaints the canvas.
+                // render`) leaves the colour out, so the background item
+                // paints it too. Both read a property of the window's own,
+                // which the runtime writes when a script repaints the canvas:
+                // ljos reads a window's `color` as transparent.
+                window.members.push(Member::PropertyDecl {
+                    ty: "color".to_owned(),
+                    name: "eldurCanvas".to_owned(),
+                    value: Some(color(canvas)),
+                    readonly: false,
+                    required: false,
+                });
+                window.set("color", Value::expr("eldurCanvas"));
                 window.set(
                     "background",
                     Value::Object(Box::new(
                         Object::new("Rectangle")
-                            .prop("color", Value::expr(format!("{ROOT_ID}.color"))),
+                            .prop("color", Value::expr(format!("{ROOT_ID}.eldurCanvas"))),
                     )),
                 );
                 if let Some(title) = self.doc.title() {

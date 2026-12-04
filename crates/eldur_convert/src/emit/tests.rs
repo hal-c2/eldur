@@ -2903,9 +2903,16 @@ fn the_canvas_is_painted_by_the_windows_background_item() {
     let (qml, _) = convert(
         "<!doctype html><html style='background:blue'><body style='background:white'>x</body></html>",
     );
-    assert!(qml.contains("    color: \"#0000ff\"\n"), "{qml}");
+    // The canvas is a property of the window's own, which the runtime
+    // writes when a script repaints it: ljos reads a window's `color` as
+    // transparent, so neither reads that.
     assert!(
-        qml.contains("    background: Rectangle {\n        color: root.color\n    }\n"),
+        qml.contains("    property color eldurCanvas: \"#0000ff\"\n"),
+        "{qml}"
+    );
+    assert!(qml.contains("    color: eldurCanvas\n"), "{qml}");
+    assert!(
+        qml.contains("    background: Rectangle {\n        color: root.eldurCanvas\n    }\n"),
         "{qml}"
     );
 }

@@ -12,10 +12,12 @@ import "eldur_fonts.js" as EldurFonts
 
 ApplicationWindow {
     id: root
+    property color eldurCanvas: "#eef1f6"
+
     visible: true
-    color: "#eef1f6"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Grid Layout — Dashboard Shell"
     width: 1280

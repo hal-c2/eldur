@@ -15,11 +15,12 @@ ApplicationWindow {
     id: root
     property string baseUrl: Qt.resolvedUrl("Main.qml")
     property string documentUrl: Qt.resolvedUrl("Main.qml")
+    property color eldurCanvas: "#ffffff"
 
     visible: true
-    color: "#ffffff"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Transmit text"
     width: 1280

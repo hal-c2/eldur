@@ -16,11 +16,12 @@ ApplicationWindow {
     property string baseUrl: Qt.resolvedUrl("Main.qml")
     property string documentUrl: Qt.resolvedUrl("Main.qml")
     property var eldurStyledClasses: ["active", "page", "panel", "tab", "tabs"]
+    property color eldurCanvas: "#f5f6f8"
 
     visible: true
-    color: "#f5f6f8"
+    color: eldurCanvas
     background: Rectangle {
-        color: root.color
+        color: root.eldurCanvas
     }
     title: "Account settings"
     width: 1280

@@ -35800,8 +35800,11 @@ function _gLinkColor(raw) {
 function _gRepaintCanvas(html) {
     var body = _rawElementChildren(html).filter(function(k) { return _nodeTag(k) === "body"; })[0];
     var from = _gStyle(html).won["background-color"] ? _gStyle(html) : body ? _gStyle(body) : null;
-    if (from && _root.color !== undefined) {
-        _root.color = from.won["background-color"] ? _gQtColor(from["background-color"]) : "#ffffff";
+    // A window keeps its canvas in `eldurCanvas`, which its colour and its
+    // background item read: ljos reads a window's own `color` as transparent.
+    var key = _root.eldurCanvas !== undefined ? "eldurCanvas" : "color";
+    if (from && _root[key] !== undefined) {
+        _root[key] = from.won["background-color"] ? _gQtColor(from["background-color"]) : "#ffffff";
     }
 }
 
