@@ -87,3 +87,8 @@ fn dom_exceptions() {
 fn document_write() {
     check("document_write");
 }
+
+#[test]
+fn frame_document() {
+    check("frame_document");
+}
