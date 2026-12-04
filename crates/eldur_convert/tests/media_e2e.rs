@@ -236,6 +236,14 @@ TestCase {
         compareBox("posted", [0, 1013, 40, 20])
         compareBox("posted-wide", [0, 1033, 100, 50])
         compareBox("after", [0, 1083, 1280, 10])
+        // An inline-block label of a fixed width, as the samples' selects have.
+        const label = box("label")
+        compare([label[0], label[2]], [0, 192], "label")
+        fuzzyCompare(label[1], 1093, 1.5, "label y")
+        fuzzyCompare(label[3], 18, 1, "label height")
+        compare(box("pick")[0], 192, "pick x")
+        // An inline video's percentage width stops at its `max-width`.
+        compareBox("capped", [0, 1112, 250, 150])
     }
 }
 }

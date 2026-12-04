@@ -1242,8 +1242,11 @@ impl Emitter<'_, '_> {
                     }
                 }
             }
+            // A Text's implicit width is its text's, and read-only: a created
+            // text-only inline-block takes its text's width (Known gap).
             if let Size::Length(l) = &style.width
                 && let Some(w) = l.as_px()
+                && obj.type_name != "Text"
             {
                 obj.set("implicitWidth", number(w + extra_w));
             }
@@ -1267,6 +1270,13 @@ impl Emitter<'_, '_> {
             _ => None,
         };
         match px(&style.width) {
+            Some(w) if obj.type_name == "Text" => {
+                // A Text's implicit width is its text's, and read-only, and
+                // the lines flow a Text as a run: a box of its width holds it,
+                // which the lines place whole, on its Text's baseline.
+                obj = self.fixed_text_box(obj, a, w + extra_w);
+                &mut obj
+            }
             Some(w) => {
                 self.wrapping_fixed(&mut obj, style);
                 obj.set("implicitWidth", number(w + extra_w));
@@ -1275,11 +1285,16 @@ impl Emitter<'_, '_> {
             None if percent_width(style).is_some() => {
                 self.wrapping_fixed(&mut obj, style);
                 let (percent, px) = percent_width(style).unwrap_or_default();
-                let share = format!(
+                let mut share = format!(
                     "{flow_id}.width * {} + {}",
                     fmt_number(f64::from(percent) / 100.0),
                     fmt_number(round(px + extra_w))
                 );
+                if let Size::Length(l) = &style.max_width
+                    && let Some(max) = l.as_px()
+                {
+                    share = format!("Math.min({}, {share})", fmt_number(round(max + extra_w)));
+                }
                 obj.set("width", Value::expr(share))
             }
             None => {
@@ -1377,6 +1392,39 @@ impl Emitter<'_, '_> {
 
     /// A button whose width is given wraps its label at the spaces its
     /// `white-space` lets break, as Chromium's does.
+    /// An `Item` of `width` holding the inline-block `text`, which wraps in it.
+    fn fixed_text_box(&mut self, mut text: Object, a: &LayoutBox<'_>, width: f32) -> Object {
+        let id = match text.id.clone() {
+            Some(id) => id,
+            None => {
+                let id = self
+                    .ids
+                    .claim(&format!("{} text", super::hint(self.doc, a)));
+                text.id = Some(id.clone());
+                id
+            }
+        };
+        let mut holder = Object::new("Item");
+        // Shown or hidden as a whole, so it keeps no room when hidden.
+        if let Some(pos) = text
+            .members
+            .iter()
+            .position(|m| matches!(m, Member::Property { name, .. } if name == "visible"))
+        {
+            holder.members.push(text.members.remove(pos));
+        }
+        holder.set("implicitWidth", number(width));
+        holder.set("width", number(width));
+        holder.set(
+            "implicitHeight",
+            Value::expr(format!("{id}.implicitHeight")),
+        );
+        holder.set("height", Value::expr("implicitHeight"));
+        text.set("width", Value::expr("parent.width"));
+        holder.push_child(text);
+        holder
+    }
+
     fn wrapping_fixed(&mut self, obj: &mut Object, style: &ComputedStyle) {
         if obj.type_name == "Button"
             && !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
