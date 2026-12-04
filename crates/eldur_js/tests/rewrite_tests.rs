@@ -3220,6 +3220,38 @@ function shadow(Provider) { return Provider; }
     }
 }
 
+/// The analytics snippet many pages carry sets its queue on the window through
+/// the parameters of a function it calls at once, `(window, …, 'ga')`, then
+/// calls it bare: a parameter never assigned is its argument. One that is
+/// assigned, or a function not called where it is written, says nothing.
+#[test]
+fn a_name_set_through_an_at_once_functions_parameters_is_the_window_property() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "ga.js",
+        r#"
+(function(i, s, o, g, r, a, m) {
+  i['GoogleAnalyticsObject'] = r; i[r] = i[r] || function() {
+    (i[r].q = i[r].q || []).push(arguments);
+  }, i[r].l = 1 * new Date();
+})(window, document, 'script', 'https://example.com/analytics.js', 'ga');
+(function(w, k) { k = 'Moved'; w[k] = 1; })(window, 'Kept');
+var later = function(w, k) { w[k] = 1; };
+later(window, 'Called');
+ga('create', 'UA-1', 'auto');
+console.log(GoogleAnalyticsObject, Kept, Moved, Called);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    for want in [
+        "Eldur.window.ga('create', 'UA-1', 'auto')",
+        "console.log(Eldur.window.GoogleAnalyticsObject, Kept, Moved, Called)",
+    ] {
+        assert!(js.contains(want), "{want} missing:\n{js}");
+    }
+}
+
 /// A polyfill sets a browser name the QML global object lacks, then calls it
 /// bare: the bare name is that window property, or it throws ReferenceError.
 /// A name QML's global object has (`JSON`) keeps its own binding.
