@@ -202,6 +202,11 @@ pub(crate) struct Emitter<'a, 'd> {
     fragment_links: bool,
     /// The box being emitted is one of a run of floats that share a line.
     in_float_run: bool,
+    /// The block whose column is emitted next holds only floats, which
+    /// overflow it: a block after it clears them (`flow.rs`).
+    floats_overflow: bool,
+    /// The id of the row of floats that overflowed the block just emitted.
+    overflowed_floats: Option<String>,
     /// The floats whose lines the block formatting context being emitted
     /// cuts.
     wrap: Option<flow::Wrap>,
@@ -369,6 +374,8 @@ impl<'a, 'd> Emitter<'a, 'd> {
             fragments: BTreeMap::new(),
             fragment_links: false,
             in_float_run: false,
+            floats_overflow: false,
+            overflowed_floats: None,
             wrap: None,
             imports: std::collections::BTreeSet::new(),
             images: BTreeMap::new(),
