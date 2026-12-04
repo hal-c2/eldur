@@ -43,6 +43,7 @@ mapping specifications are in `docs/spec/`.
 | Convert every corpus case (default `<cargo target dir>/corpus`) | `mise run corpus [out]` |
 | Validate QML (qmllint + qml6 off-screen; default: what `mise run corpus` wrote) | `mise run qml:check [dir]` |
 | Visual parity harness (Chromium vs qml6; needs Playwright's Chromium, and sway unless `--backend software`) | `mise run visual [-- run.py args]` |
+| Acid1–3 (fetched from the web) in ljos, compared with Chromium; Acid3 by its score (`tools/acid/README.md`) | `mise run acid [--cases acid1,acid2,acid3] [--release] [--ljos path]` |
 | The visual harness's own tests | `mise run visual:test` |
 | Capture a Storybook's components for conversion (Playwright's Chromium; see `tools/storybook/README.md`) | `node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>` |
 | Turn a Storybook (a capture dir, a URL or a static build) into QML components, `stories/` and a `Stories.qml` gallery, then `.ljos` files when `ljos` is found; a file changed since it was written is kept, with the new version beside it (`--force` overwrites) | `mise run storybook <capture-dir\|url\|static-dir> -o <out> [--ljos auto\|always\|never] [--components a,b] [--force]` |
