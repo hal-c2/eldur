@@ -1833,6 +1833,52 @@ fn a_page_without_fragment_links_has_no_scroll_function() {
     assert!(qml.contains("onLinkActivated"), "{qml}");
 }
 
+/// Main.qml for `body` loaded from a URL ending in `#fragment`.
+fn convert_at(fragment: &str, body: &str) -> String {
+    let out = crate::convert(
+        &crate::Input {
+            html: page("", body),
+            url: format!("/page/index.html{fragment}"),
+        },
+        &Options::default(),
+        &mut crate::NoResources,
+    );
+    out.main_qml().expect("Main.qml").to_owned()
+}
+
+#[test]
+fn a_page_opens_at_the_target_its_url_names() {
+    let body = "<p>x</p><h2 id=top>top</h2><p id=\"a b\">y</p>";
+    let target = |qml: &str, comment: &str| {
+        let id = own_lines(object_after(qml, comment))
+            .into_iter()
+            .find_map(|l| l.trim().strip_prefix("id: "))
+            .unwrap_or_else(|| panic!("{comment} has no id: {qml}"))
+            .to_owned();
+        format!("const eldurTarget = {id};")
+    };
+    let qml = convert_at("#top", body);
+    assert!(qml.contains(&target(&qml, "<h2 id=\"top\">")), "{qml}");
+    assert!(
+        qml.contains("Component.onCompleted: root.openAtFragment()"),
+        "the flickable opens it: {qml}"
+    );
+    // Looked up as written, then percent-decoded.
+    let qml = convert_at("#a%20b", body);
+    assert!(qml.contains(&target(&qml, "<p id=\"a b\">")), "{qml}");
+    // Nothing to open at: no fragment, one naming nothing, `#top` with no
+    // such id, which is the top a page opens at anyway.
+    for (fragment, body) in [
+        ("", body),
+        ("#", body),
+        ("#nope", body),
+        ("#top", "<p>x</p>"),
+    ] {
+        let qml = convert_at(fragment, body);
+        assert!(!qml.contains("openAtFragment"), "{fragment}: {qml}");
+    }
+}
+
 #[test]
 fn an_unblurred_inset_shadow_is_a_ring_inside_the_padding_box() {
     // Chromium (18-dashboard): `inset 3px 0 0` on an 8px rounded box is a

@@ -186,6 +186,32 @@ fn a_page_is_where_its_redirects_end() {
     assert_eq!(input.url, server.url("/new/index.html"));
 }
 
+/// The fragment is not sent, but the document's URL keeps it, through a
+/// redirect that names none of its own, as a browser's does: the page then
+/// opens at it.
+#[test]
+fn a_page_keeps_the_fragment_it_was_asked_for() {
+    let server = Server::start(BTreeMap::from([
+        ("/", ok(b"<h2 id=top>top</h2>")),
+        ("/old", redirect("/new.html")),
+        ("/new.html", ok(b"<p id=here>moved</p>")),
+        ("/elsewhere", redirect("/new.html#there")),
+    ]));
+    let mut http = local_http();
+    let input = http.fetch_page(&server.url("/#top")).expect("the page");
+    assert_eq!(input.url, server.url("/#top"));
+    let input = http.fetch_page(&server.url("/old#here")).expect("the page");
+    assert_eq!(input.url, server.url("/new.html#here"));
+    let input = http
+        .fetch_page(&server.url("/elsewhere#here"))
+        .expect("the page");
+    assert_eq!(input.url, server.url("/new.html#there"));
+    assert_eq!(
+        server.asked(),
+        ["/", "/old", "/new.html", "/elsewhere", "/new.html"]
+    );
+}
+
 #[test]
 fn a_page_that_fails_is_an_error_naming_its_url() {
     let server = Server::start(BTreeMap::new());

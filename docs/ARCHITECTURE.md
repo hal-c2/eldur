@@ -131,7 +131,9 @@ moves the root's scheme. The background item paints it because a picture of the
 window's content (`grabToImage`, `ljos render`) leaves the window colour out;
 the property, because ljos reads a window's `color` as transparent. A
 `Flickable` with `ScrollBar.vertical` fills it; the body box is its content,
-`width: flickable.width`.
+`width: flickable.width`. A page whose URL has a fragment (`Input::url`, which
+`fetch_page` keeps it on) opens scrolled to its target, and follows the target
+as the layout settles, until the reader scrolls (`openAtFragment`).
 
 **Block flow → `ColumnLayout`.** A block container lays out its block
 children in a `ColumnLayout` with `spacing: 0`; each child gets
