@@ -39,6 +39,10 @@ dialog:not([open]) {
     display: none;
 }
 
+audio:not([controls]) {
+    display: none !important;
+}
+
 input[type="hidden" i] {
     display: none;
 }
@@ -462,6 +466,11 @@ iframe {
 
 img, video, canvas, svg {
     display: inline;
+}
+
+/* §15.4.1 Embedded content */
+video {
+    object-fit: contain;
 }
 
 ruby {
