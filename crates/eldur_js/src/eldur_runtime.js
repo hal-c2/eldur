@@ -22022,6 +22022,12 @@ var _vRendering = false;
 
 function _vRender(model) {
     var text = model.text;
+    // A removed element's Text may be gone, destroyed with its block, while a
+    // change still queued renders it: there is nothing left to draw (and ljos
+    // throws on writing to it).
+    if (!_live(text)) {
+        return;
+    }
     _inInlineFocusLook(model);
     if (model.hoisted) {
         _V_BLOCK_LOOK.forEach(function(field) {
