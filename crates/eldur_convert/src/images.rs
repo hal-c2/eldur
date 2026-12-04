@@ -44,6 +44,8 @@ pub(crate) struct Images {
     pub by_node: BTreeMap<NodeId, ImageAsset>,
     /// A background's `url()` as written → its `Image.source`.
     pub backgrounds: BTreeMap<String, String>,
+    /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
+    pub media: BTreeMap<NodeId, String>,
     pub files: Vec<OutputFile>,
 }
 
@@ -62,66 +64,156 @@ pub(crate) fn collect(
         let Some(element) = doc.element(node) else {
             continue;
         };
-        if !element.is_html() || element.local_name() != "img" {
+        if !element.is_html() {
             continue;
         }
-        let Some(src) = element.attr("src").map(str::trim).filter(|s| !s.is_empty()) else {
+        // A video's poster is its picture, and its size, until a frame
+        // comes (HTML §4.8.9, measured in Chromium).
+        let (src, kind) = match element.local_name() {
+            "img" => (element.attr("src"), File::Image),
+            "video" => (element.attr("poster"), File::Image),
+            _ => continue,
+        };
+        let Some(src) = src.map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
         };
-        let resolved = eldur_css::resolve_url(base_href.as_deref(), src);
-        // Qt's Image loads these itself; the layout uses the element's
-        // width and height attributes. A remote one is copied when the
-        // resolver serves it (a fetched page's does); one a resolver that
-        // fetches refused is not handed to Qt, which would load it under
-        // none of the resolver's rules.
-        let pass_through = |images: &mut Images| {
-            images.by_node.insert(
+        if let Some(asset) = copy(
+            CopyCx {
+                doc,
                 node,
-                ImageAsset {
-                    source: resolved.clone(),
-                    natural: None,
-                },
-            );
-        };
-        if resolved.starts_with("data:") {
-            pass_through(&mut images);
-            continue;
+                base,
+                base_href: base_href.as_deref(),
+                resources: &mut *resources,
+                diags: &mut *diags,
+            },
+            src,
+            kind,
+            &mut images,
+            &mut copied,
+        ) {
+            images.by_node.insert(node, asset);
         }
-        let remote = resolved.contains("://");
-        let Some(resource) = resources.read(&resolved, base) else {
-            if remote && !resources.fetches_web() {
-                pass_through(&mut images);
-                continue;
-            }
-            diags.warning(
-                "html",
-                crate::boxes::node_line(doc, node),
-                format!(
-                    "image `{}` was not found; an empty placeholder keeps its space",
-                    eldur_css::quoted_reference(src)
-                ),
-            );
+    }
+    for node in doc.descendants(doc.root()) {
+        let Some(src) = media_source(doc, node) else {
             continue;
         };
-        if let Some(asset) = copied.get(&resource.resolved) {
-            images.by_node.insert(node, asset.clone());
-            continue;
+        if let Some(asset) = copy(
+            CopyCx {
+                doc,
+                node,
+                base,
+                base_href: base_href.as_deref(),
+                resources: &mut *resources,
+                diags: &mut *diags,
+            },
+            src,
+            File::Media,
+            &mut images,
+            &mut copied,
+        ) {
+            images.media.insert(node, asset.source);
         }
-        let path = unique_path(asset_path(&asset_name(src, &resolved)), &images.files);
-        // The size is read from the file as written, before the copy drops
-        // what Chromium ignores: how Chromium sizes it depends on those.
-        let asset = ImageAsset {
-            source: path.to_string_lossy().replace('\\', "/"),
-            natural: Some(intrinsic_size(&resource.bytes)),
-        };
-        images.files.push(OutputFile {
-            path,
-            contents: drawable(resource.bytes),
-        });
-        copied.insert(resource.resolved, asset.clone());
-        images.by_node.insert(node, asset);
     }
     images
+}
+
+/// What a copied file is shown as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum File {
+    /// A picture whose size the layout reads.
+    Image,
+    /// A `<video>` or `<audio>` resource, which Qt's player reads.
+    Media,
+}
+
+struct CopyCx<'a, 'r> {
+    doc: &'a Document,
+    node: NodeId,
+    base: &'a str,
+    base_href: Option<&'a str>,
+    resources: &'r mut dyn Resources,
+    diags: &'r mut Diagnostics,
+}
+
+/// The file `src` names, copied under `assets/` when the resolver serves it.
+fn copy(
+    cx: CopyCx<'_, '_>,
+    src: &str,
+    kind: File,
+    images: &mut Images,
+    copied: &mut BTreeMap<String, ImageAsset>,
+) -> Option<ImageAsset> {
+    let resolved = eldur_css::resolve_url(cx.base_href, src);
+    // Qt loads these itself; the layout uses the element's width and
+    // height attributes. A remote one is copied when the resolver serves it
+    // (a fetched page's does); one a resolver that fetches refused is not
+    // handed to Qt, which would load it under none of the resolver's rules.
+    // A remote media file is streamed as a browser streams it: it may be
+    // long, or live.
+    let pass_through = || ImageAsset {
+        source: resolved.clone(),
+        natural: None,
+    };
+    let remote = resolved.contains("://");
+    if resolved.starts_with("data:") || (remote && kind == File::Media) {
+        return Some(pass_through());
+    }
+    let Some(resource) = cx.resources.read(&resolved, cx.base) else {
+        if remote && !cx.resources.fetches_web() {
+            return Some(pass_through());
+        }
+        let what = match kind {
+            File::Image => "image",
+            File::Media => "media file",
+        };
+        cx.diags.warning(
+            "html",
+            crate::boxes::node_line(cx.doc, cx.node),
+            format!(
+                "{what} `{}` was not found; an empty placeholder keeps its space",
+                eldur_css::quoted_reference(src)
+            ),
+        );
+        return None;
+    };
+    if let Some(asset) = copied.get(&resource.resolved) {
+        return Some(asset.clone());
+    }
+    let path = unique_path(asset_path(&asset_name(src, &resolved)), &images.files);
+    // The size is read from the file as written, before the copy drops
+    // what Chromium ignores: how Chromium sizes it depends on those.
+    let (natural, contents) = match kind {
+        File::Image => (
+            Some(intrinsic_size(&resource.bytes)),
+            drawable(resource.bytes),
+        ),
+        File::Media => (None, resource.bytes),
+    };
+    let asset = ImageAsset {
+        source: path.to_string_lossy().replace('\\', "/"),
+        natural,
+    };
+    images.files.push(OutputFile { path, contents });
+    copied.insert(resource.resolved, asset.clone());
+    Some(asset)
+}
+
+/// The resource a `<video>` or `<audio>` plays: its `src`, else its first
+/// `<source>` child with one (HTML §4.8.11.5, the resource selection
+/// algorithm). The others are tried by a browser only when one fails.
+pub(crate) fn media_source(doc: &Document, node: NodeId) -> Option<&str> {
+    let element = doc.element(node)?;
+    if !element.is_html() || !matches!(element.local_name(), "video" | "audio") {
+        return None;
+    }
+    if element.has_attr("src") {
+        return element.attr("src").map(str::trim).filter(|s| !s.is_empty());
+    }
+    doc.element_children(node)
+        .filter_map(|c| doc.element(c))
+        .filter(|e| e.is_html() && e.local_name() == "source")
+        .find_map(|e| e.attr("src").map(str::trim).filter(|s| !s.is_empty()))
 }
 
 /// The files of every `background-image` an element has or takes in a state.

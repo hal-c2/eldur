@@ -869,6 +869,7 @@ pub(crate) fn add(
             wanted: &wanted,
             images: cx.images,
             background_images: cx.background_images,
+            media: cx.media,
             svgs: cx.svgs,
             runtime_dom: cx.runtime_dom,
             scripts: cx.scripts,

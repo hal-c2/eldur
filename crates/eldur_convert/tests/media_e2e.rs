@@ -1,0 +1,292 @@
+//! `<video>`, `<audio>`, `navigator.mediaDevices` and `MediaStream`: what a
+//! script reads and hears from them, measured against Chromium.
+//!
+//! Each page in `tests/media/` is converted and run through qmltestrunner;
+//! what its script logged (lines starting `MD `) is compared with what
+//! Chromium logged, recorded in `tests/media/chromium.json` by
+//! `node crates/eldur_convert/tests/media/gen.mjs`. Every page says it has
+//! finished by making `#mddone`. A QML warning or an uncaught script error
+//! fails the page, but for one `SAYS` lists, which it must give. The device
+//! lists are the machine's own: the pages log their shape, and what a
+//! missing camera gives only where there is none.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+
+use eldur_convert::{Input, Options, Resource, Resources, RootKind};
+
+const TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "Media"
+    when: windowShown
+
+    function named(item, name) {
+        if (item.objectName === name)
+            return true
+        for (const kid of item.children) {
+            if (named(kid, name))
+                return true
+        }
+        return false
+    }
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        tryVerify(() => named(page, "mddone"), 30000, "the page's steps ran")
+    }
+}
+}
+"##;
+
+fn here() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media")
+}
+
+/// The files next to the pages.
+struct Files;
+
+impl Resources for Files {
+    fn read(&mut self, url: &str, _base: &str) -> Option<Resource> {
+        let path = here().join(url);
+        let bytes = std::fs::read(&path).ok()?;
+        Some(Resource {
+            resolved: path.to_string_lossy().into_owned(),
+            bytes,
+        })
+    }
+}
+
+/// What Eldur must say on a page, where it does not do what Chromium does:
+/// each is a warning the page has to give, and only these are allowed.
+const SAYS: &[(&str, &str)] = &[];
+
+/// Runs one page; `Err` says how its log differs from Chromium's.
+fn run(name: &str, html: &str, want: &[&str]) -> Result<(), String> {
+    let says: Vec<&str> = SAYS
+        .iter()
+        .filter(|(n, _)| *n == name)
+        .map(|(_, w)| *w)
+        .collect();
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let out = eldur_convert::convert(
+        &Input {
+            html: html.to_owned(),
+            url: here()
+                .join(format!("{name}.html"))
+                .to_string_lossy()
+                .into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-{name}-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media.qml"), TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let mut problems: Vec<String> = support::problem_lines(&text, |l| {
+        !l.contains("MD ")
+            && !says.iter().any(|w| l.contains(w))
+            && (l.contains("FAIL!")
+                || l.contains("Warning:")
+                || l.contains("QWARN")
+                || l.contains("Error:"))
+    });
+    if !output.status.success() {
+        problems.push(format!("qmltestrunner exited with {}", output.status));
+    }
+    for w in &says {
+        if !text.contains(w) {
+            problems.push(format!("Eldur did not say: {w}"));
+        }
+    }
+    let logged: Vec<String> = text
+        .lines()
+        .filter_map(|l| l.find("MD ").map(|at| l[at..].to_owned()))
+        .collect();
+    for i in 0..logged.len().max(want.len()) {
+        let (got, chromium) = (logged.get(i), want.get(i));
+        if got.map(String::as_str) != chromium.copied() {
+            problems.push(format!(
+                "line {i}\n    got      {}\n    Chromium {}",
+                got.map_or("(nothing)", String::as_str),
+                chromium.unwrap_or(&"(nothing)"),
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{name}:\n  {}", problems.join("\n  ")))
+    }
+}
+
+fn page(name: &str) -> Result<(), String> {
+    let chromium: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(here().join("chromium.json")).expect("chromium.json"),
+    )
+    .expect("chromium.json");
+    let want: Vec<&str> = chromium[name]
+        .as_array()
+        .expect("a log for the page")
+        .iter()
+        .map(|l| l.as_str().expect("a line"))
+        .collect();
+    let html = std::fs::read_to_string(here().join(format!("{name}.html"))).expect("page");
+    run(name, &html, &want)
+}
+
+#[test]
+fn a_media_elements_api_reads_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    page("elements").unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn media_devices_answer_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    page("devices").unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn a_video_plays_to_its_end_with_chromiums_events() {
+    if support::no_qt() {
+        return;
+    }
+    page("playback").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Chromium, `getBoundingClientRect()` at 1280×800, of `media/sizes.html`.
+const SIZES_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaSizes"
+    when: windowShown
+
+    property var page
+    function box(name) {
+        const item = findChild(page, name)
+        verify(item, name)
+        const p = item.mapToItem(page, 0, 0)
+        return [p.x, p.y, item.width, item.height]
+    }
+    function compareBox(name, expected) {
+        const b = box(name)
+        compare([b[0], b[2], b[3]], [expected[0], expected[2], expected[3]], name)
+        fuzzyCompare(b[1], expected[1], 1.5, name + " y")
+    }
+
+    function init() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+    }
+
+    function test_sizes() {
+        compareBox("sample", [0, 0, 600, 150])
+        compareBox("plain", [0, 170, 300, 150])
+        compareBox("wide", [0, 320, 200, 150])
+        compareBox("low", [0, 470, 300, 100])
+        compareBox("ratio", [0, 570, 300, 225])
+        compareBox("bar", [0, 795, 300, 54])
+        const silent = findChild(page, "silent")
+        verify(!silent || !silent.visible, "an audio without controls has no box")
+        compareBox("framed", [0, 849, 314, 164])
+        compareBox("posted", [0, 1013, 40, 20])
+        compareBox("posted-wide", [0, 1033, 100, 50])
+        compareBox("after", [0, 1083, 1280, 10])
+    }
+}
+}
+"##;
+
+/// A media element's box is a replaced element's with no natural size until
+/// its metadata comes: 300×150, its poster's, or its attributes' ratio; an
+/// `<audio controls>` is its control bar.
+#[test]
+fn media_boxes_are_sized_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("sizes.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("sizes.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-sizes-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_sizes.qml"), SIZES_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_sizes.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}

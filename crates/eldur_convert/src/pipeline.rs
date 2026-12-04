@@ -160,6 +160,7 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
         wanted,
         images: &images.by_node,
         background_images: &images.backgrounds,
+        media: &images.media,
         svgs: &svgs,
         runtime_dom,
         scripts: (!scripts.is_empty()).then_some(&scripts),

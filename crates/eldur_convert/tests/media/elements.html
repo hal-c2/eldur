@@ -1,0 +1,41 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>elements</title>
+<style>body { margin: 0; }</style></head><body>
+<video id="v"></video>
+<audio id="a" controls></audio>
+<script>
+function L(k){console.log("MD "+k)}
+var v = document.getElementById("v"), a = document.getElementById("a");
+L("kinds " + [v instanceof HTMLVideoElement, v instanceof HTMLMediaElement, v instanceof HTMLElement,
+  v instanceof HTMLAudioElement, a instanceof HTMLAudioElement, a instanceof HTMLVideoElement, v.tagName, a.tagName].join(" "));
+L("defaults " + [v.paused, v.ended, v.muted, v.defaultMuted, v.volume, v.currentTime, isNaN(v.duration),
+  v.readyState, v.networkState, v.videoWidth, v.videoHeight, v.srcObject, JSON.stringify(v.src),
+  JSON.stringify(v.currentSrc), v.autoplay, v.loop, v.error, v.playbackRate].join(" "));
+L("constants " + [HTMLMediaElement.HAVE_NOTHING, HTMLMediaElement.HAVE_METADATA, HTMLMediaElement.HAVE_ENOUGH_DATA,
+  v.HAVE_CURRENT_DATA, HTMLMediaElement.NETWORK_EMPTY, HTMLMediaElement.NETWORK_NO_SOURCE].join(" "));
+L("members " + ["sinkId" in HTMLMediaElement.prototype, typeof v.play, typeof v.pause, typeof v.load,
+  typeof v.setSinkId, "srcObject" in v].join(" "));
+L("canPlayType " + JSON.stringify(v.canPlayType("")) + " " + JSON.stringify(v.canPlayType("text/html")));
+v.muted = true;
+v.volume = 0.5;
+try { v.volume = 2; L("volume 2 taken"); } catch (e) { L("volume 2 " + e.name + " " + (e instanceof DOMException)); }
+L("set " + v.muted + " " + v.volume);
+try { v.srcObject = {}; L("srcObject {} taken"); } catch (e) { L("srcObject {} " + e.name); }
+v.srcObject = null;
+L("srcObject null " + v.srcObject);
+var d = new DOMException("gone", "NotFoundError");
+L("dom " + [d.name, d.message, d.code, d instanceof Error, d instanceof DOMException,
+  String(d), Object.prototype.toString.call(d)].join(" "));
+var plain = new DOMException();
+L("dom plain " + JSON.stringify(plain.name) + " " + JSON.stringify(plain.message) + " " + plain.code);
+try { HTMLVideoElement(); } catch (e) { L("call " + e.name); }
+try { new HTMLMediaElement(); } catch (e) { L("new " + e.name); }
+// With nothing to play, play() waits for a source.
+var settled = "pending";
+v.play().then(function() { settled = "resolved"; }, function(e) { settled = e.name; });
+L("after play " + v.paused);
+setTimeout(function() {
+  L("play " + settled + " " + v.paused);
+  L("done");
+  var m = document.createElement("div"); m.id = "mddone"; document.body.appendChild(m);
+}, 200);
+</script></body></html>

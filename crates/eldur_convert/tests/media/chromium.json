@@ -1,0 +1,47 @@
+{
+ "devices": [
+  "MD api object true function function true function",
+  "MD enumerate true true",
+  "MD empty TypeError false true",
+  "MD none TypeError false true",
+  "MD nothing TypeError false true",
+  "MD video NotFoundError Requested device not found",
+  "MD exact NotFoundError",
+  "MD stream true false 0 string true",
+  "MD srcObject true true",
+  "MD cleared null",
+  "MD done"
+ ],
+ "elements": [
+  "MD kinds true true true false true false VIDEO AUDIO",
+  "MD defaults true false false false 1 0 true 0 0 0 0  \"\" \"\" false false  1",
+  "MD constants 0 1 4 2 0 3",
+  "MD members true function function function function true",
+  "MD canPlayType \"\" \"\"",
+  "MD volume 2 IndexSizeError true",
+  "MD set true 0.5",
+  "MD srcObject {} TypeError",
+  "MD srcObject null null",
+  "MD dom NotFoundError gone 8 true true NotFoundError: gone [object DOMException]",
+  "MD dom plain \"Error\" \"\" 0",
+  "MD call TypeError",
+  "MD new TypeError",
+  "MD after play false",
+  "MD play pending false",
+  "MD done"
+ ],
+ "playback": [
+  "MD loadedmetadata true false 4",
+  "MD onloadedmetadata 32x24 0.5",
+  "MD loadeddata false false 4",
+  "MD canplay false false 4",
+  "MD volumechange true 0.5",
+  "MD play false false 4",
+  "MD playing false false 4",
+  "MD play resolved false",
+  "MD pause true true 4",
+  "MD ended true true 4",
+  "MD onended true true true",
+  "MD done"
+ ]
+}

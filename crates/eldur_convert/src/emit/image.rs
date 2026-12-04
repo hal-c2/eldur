@@ -225,7 +225,7 @@ impl Emitter<'_, '_> {
 /// The box of a replaced element CSS gives one side of: the other through
 /// the ratio, else the natural (or default) one (CSS 2.2 §10.3.2, §10.6.2).
 /// `None` unless exactly one side is given.
-fn one_side_box(
+pub(super) fn one_side_box(
     width: Option<f32>,
     height: Option<f32>,
     ratio: Option<f32>,

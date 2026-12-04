@@ -1,0 +1,29 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>playback</title>
+<style>body { margin: 0; }</style></head><body>
+<video id="v" src="clip.webm" muted></video>
+<script>
+function L(k){console.log("MD "+k)}
+var v = document.getElementById("v");
+var seen = {};
+// Each once: how often time and progress events come is the player's.
+["loadedmetadata", "loadeddata", "canplay", "play", "playing", "pause", "ended", "error"].forEach(function(t) {
+  v.addEventListener(t, function() {
+    if (seen[t]) return;
+    seen[t] = true;
+    L(t + " " + v.paused + " " + v.ended + " " + v.readyState);
+  });
+});
+v.addEventListener("volumechange", function() { L("volumechange " + v.muted + " " + v.volume); });
+v.onloadedmetadata = function() {
+  v.volume = 0.5;
+  L("onloadedmetadata " + v.videoWidth + "x" + v.videoHeight + " " + v.duration.toFixed(1));
+  v.play().then(function() { L("play resolved " + v.paused); }, function(e) { L("play " + e.name); });
+};
+v.onended = function() {
+  L("onended " + v.paused + " " + v.ended + " " + (v.currentTime > 0.4));
+  setTimeout(function() {
+    L("done");
+    var m = document.createElement("div"); m.id = "mddone"; document.body.appendChild(m);
+  }, 0);
+};
+</script></body></html>

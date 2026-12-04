@@ -82,6 +82,8 @@ pub(crate) struct Inputs<'a> {
     pub wanted: &'a HashSet<NodeId>,
     pub images: &'a BTreeMap<NodeId, ImageAsset>,
     pub background_images: &'a BTreeMap<String, String>,
+    /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
+    pub media: &'a BTreeMap<NodeId, String>,
     /// Where every emission writes the files of its inline `<svg>`s.
     pub svgs: &'a std::cell::RefCell<BTreeMap<String, Vec<u8>>>,
     pub runtime_dom: bool,
@@ -230,6 +232,7 @@ fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
     let mut emitter = Emitter::new(cx.doc, cx.styles, cx.options, diags, cx.wanted);
     emitter.images = cx.images.clone();
     emitter.background_images = cx.background_images.clone();
+    emitter.media = cx.media.clone();
     emitter.runtime_dom = cx.runtime_dom;
     if let Some(scripts) = cx.scripts {
         emitter.open_elements = scripts.analysis.open_elements;
@@ -1717,6 +1720,7 @@ impl Dynamic<'_, '_> {
         let mut emitter = Emitter::new(cx.doc, styles, cx.options, diags, cx.wanted);
         emitter.images = cx.images.clone();
         emitter.background_images = cx.background_images.clone();
+        emitter.media = cx.media.clone();
         emitter.runtime_dom = cx.runtime_dom;
         if let Some(scripts) = cx.scripts {
             emitter.open_elements = scripts.analysis.open_elements;
