@@ -1000,6 +1000,10 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                 "hidden" => {
                     format_inverted_bool_assignment(&format!("{id}.visible"), op, right, &rhs_str)
                 }
+                // A media element's source is its player's, which the runtime loads.
+                "src" if target.kind == TargetKind::Media => {
+                    format_assignment(&format!("Eldur.wrap({id}).src"), op, &rhs_str)
+                }
                 "src" => format_assignment(&format!("{id}.source"), op, &rhs_str),
                 "placeholder" => format_assignment(&format!("{id}.placeholderText"), op, &rhs_str),
                 "readOnly" => format_assignment(&format!("{id}.readOnly"), op, &rhs_str),
@@ -1248,6 +1252,14 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             "ResizeObserver" => Some("Eldur.ResizeObserver"),
             "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
             "HTMLElement" => Some("Eldur.HTMLElement"),
+            "HTMLMediaElement" => Some("Eldur.HTMLMediaElement"),
+            "HTMLVideoElement" => Some("Eldur.HTMLVideoElement"),
+            "HTMLAudioElement" => Some("Eldur.HTMLAudioElement"),
+            "MediaStream" => Some("Eldur.MediaStream"),
+            "MediaStreamTrack" => Some("Eldur.MediaStreamTrack"),
+            "MediaDeviceInfo" => Some("Eldur.MediaDeviceInfo"),
+            "MediaDevices" => Some("Eldur.MediaDevices"),
+            "DOMException" => Some("Eldur.DOMException"),
             "customElements" => Some("Eldur.customElements"),
             "getComputedStyle" => Some("Eldur.getComputedStyle"),
             "scrollTo" => Some("Eldur.scrollTo"),

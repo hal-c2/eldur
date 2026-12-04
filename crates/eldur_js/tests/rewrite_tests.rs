@@ -4190,3 +4190,45 @@ fn importing_a_left_out_module_is_reported() {
     );
     assert!(out.page_js.contains("after"), "{}", out.page_js);
 }
+
+/// A `<video>`'s properties are the runtime's media element's: a script
+/// reaches them through its wrapper, and the media globals are the runtime's.
+#[test]
+fn media_elements_and_globals_go_to_the_runtime() {
+    let resolver = FakeResolver::default().with_id("cam", 1, "cam", TargetKind::Media);
+    let script = classic(
+        "media.js",
+        r#"
+const video = document.getElementById("cam");
+video.src = "clip.webm";
+video.muted = true;
+const later = video.play();
+const both = [video.paused, video.videoWidth, 'sinkId' in HTMLMediaElement.prototype];
+const ok = video instanceof HTMLVideoElement;
+navigator.mediaDevices.getUserMedia({ video: true }).then((s) => { video.srcObject = new MediaStream(s.getTracks()); });
+const e = new DOMException("x", "NotFoundError");
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    let later;
+    let both;
+    let ok;
+    let e;
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.wrap(cam).src = "clip.webm";
+        Eldur.wrap(cam).muted = true;
+        later = Eldur.wrap(cam).play();
+        both = [Eldur.wrap(cam).paused, Eldur.wrap(cam).videoWidth, 'sinkId' in Eldur.HTMLMediaElement.prototype];
+        ok = Eldur.wrap(cam) instanceof Eldur.HTMLVideoElement;
+        Eldur.navigator.mediaDevices.getUserMedia({ video: true }).then((s) => { Eldur.wrap(cam).srcObject = new Eldur.MediaStream(s.getTracks()); });
+        e = new Eldur.DOMException("x", "NotFoundError");
+    }
+    "#);
+}

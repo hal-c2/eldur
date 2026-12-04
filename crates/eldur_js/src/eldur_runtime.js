@@ -2951,6 +2951,1174 @@ function matchMedia(query) {
 }
 
 // ---------------------------------------------------------------------------
+// Media: `<video>`/`<audio>`, `navigator.mediaDevices` and the streams it
+// gives (docs/spec/dom-api.md, "Media"). QtMultimedia does the playing: the
+// converter's box declares its `MediaPlayer` (`eldurPlayer`) and, for a
+// video, its `VideoOutput` (`eldurVideoOutput`); a camera is shown through a
+// `CaptureSession` made when a script sets `srcObject`. What a runtime does
+// not have (Ljós has no `AudioInput`) is found by trying to make it.
+// ---------------------------------------------------------------------------
+
+var _DOM_EXCEPTION_CODES = {
+    IndexSizeError: 1, HierarchyRequestError: 3, WrongDocumentError: 4, InvalidCharacterError: 5,
+    NoModificationAllowedError: 7, NotFoundError: 8, NotSupportedError: 9, InvalidStateError: 11,
+    SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15,
+    TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21,
+    QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25
+};
+
+// WebIDL §3.14.1: an Error to `instanceof`, with a name and a legacy code.
+function DOMException(message, name) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'DOMException': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var options = name !== null && typeof name === "object" ? name : null;
+    var n = options ? options.name : name;
+    // Under Error's prototype from the first one made: set up at load, the
+    // statement would keep this in every page.
+    if (Object.getPrototypeOf(DOMException.prototype) !== Error.prototype) {
+        Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+        Object.defineProperty(DOMException.prototype, Symbol.toStringTag, { configurable: true, value: "DOMException" });
+    }
+    var e = Object.create(new.target.prototype);
+    e.message = message === undefined ? "" : String(message);
+    e.name = n === undefined ? "Error" : String(n);
+    if (options && options.cause !== undefined) {
+        e.cause = options.cause;
+    }
+    // Where it was made, as a browser's says.
+    e.stack = new Error(e.message).stack;
+    return e;
+}
+Object.defineProperties(DOMException.prototype, {
+    code: {
+        configurable: true,
+        get: function() {
+            return _DOM_EXCEPTION_CODES[this.name] || 0;
+        }
+    },
+    toString: {
+        writable: true,
+        configurable: true,
+        value: function() {
+            return this.message ? this.name + ": " + this.message : this.name;
+        }
+    }
+});
+
+function _domError(name, message) {
+    return new DOMException(message, name);
+}
+
+// A small event target of a plain object (a stream, a track, the devices):
+// its listeners and its `on<type>` handler, in the order they were set.
+function _mtListen(obj, type, fn, opts) {
+    if (typeof fn !== "function" && !(fn && typeof fn.handleEvent === "function")) {
+        return;
+    }
+    var all = obj._listeners[type] || (obj._listeners[type] = []);
+    for (var i = 0; i < all.length; ++i) {
+        if (all[i].fn === fn) {
+            return;
+        }
+    }
+    all.push({ fn: fn, once: Boolean(opts && typeof opts === "object" && opts.once) });
+}
+
+function _mtUnlisten(obj, type, fn) {
+    var all = obj._listeners[type] || [];
+    obj._listeners[type] = all.filter(function(l) { return l.fn !== fn; });
+}
+
+function _mtDispatch(obj, ev) {
+    ev.target = obj;
+    ev.currentTarget = obj;
+    ev.eventPhase = 2;
+    var handler = obj["on" + ev.type];
+    var all = (obj._listeners[ev.type] || []).slice();
+    if (typeof handler === "function") {
+        all.unshift({ fn: handler, handler: true });
+    }
+    for (var i = 0; i < all.length; ++i) {
+        var l = all[i];
+        if (l.once) {
+            _mtUnlisten(obj, ev.type, l.fn);
+        }
+        try {
+            if (typeof l.fn === "function") {
+                l.fn.call(obj, ev);
+            } else {
+                l.fn.handleEvent(ev);
+            }
+        } catch (err) {
+            reportError(err);
+        }
+        if (ev._immediateStopped) {
+            break;
+        }
+    }
+    ev.currentTarget = null;
+    ev.eventPhase = 0;
+    return !ev.defaultPrevented;
+}
+
+var _mtMethods = {
+    addEventListener: {
+        writable: true, configurable: true,
+        value: function(type, fn, opts) { _mtListen(this, String(type), fn, opts); }
+    },
+    removeEventListener: {
+        writable: true, configurable: true,
+        value: function(type, fn) { _mtUnlisten(this, String(type), fn); }
+    },
+    dispatchEvent: {
+        writable: true, configurable: true,
+        value: function(ev) { return _mtDispatch(this, ev); }
+    }
+};
+
+function _mtInit(obj) {
+    Object.defineProperty(obj, "_listeners", { value: {}, writable: true });
+}
+
+var _mediaIds = 0;
+
+// An opaque id, as a browser's stream and track ids are: unique in the page.
+function _mediaId() {
+    _mediaIds += 1;
+    var hex = "";
+    for (var i = 0; i < 8; ++i) {
+        hex += Math.floor(Math.random() * 16).toString(16);
+    }
+    return hex + "-" + _mediaIds.toString(16);
+}
+
+// A device's id as text: a QByteArray to Qt, a string to Ljós.
+function _mediaText(value) {
+    if (value === undefined || value === null) {
+        return "";
+    }
+    if (typeof value === "string") {
+        return value;
+    }
+    if (value instanceof ArrayBuffer) {
+        var bytes = new Uint8Array(value);
+        var s = "";
+        for (var i = 0; i < bytes.length; ++i) {
+            s += String.fromCharCode(bytes[i]);
+        }
+        return s;
+    }
+    return String(value);
+}
+
+// QtMultimedia's `MediaDevices`, made the first time a script asks; null
+// when the runtime has no QtMultimedia.
+var _mdQml = undefined;
+
+function _mdDevices() {
+    if (_mdQml === undefined) {
+        try {
+            _mdQml = Qt.createQmlObject("import QtMultimedia; MediaDevices {}", _helperParent(), "eldur_media_devices");
+        } catch (err) {
+            _mdQml = null;
+            console.warn("eldur: this runtime has no QtMultimedia MediaDevices: no camera, microphone or speaker is listed");
+        }
+        if (_mdQml) {
+            var changed = function() {
+                _microEnqueue(function() {
+                    _mtDispatch(_mediaDevices(), Event("devicechange"));
+                });
+            };
+            ["audioInputsChanged", "audioOutputsChanged", "videoInputsChanged"].forEach(function(name) {
+                if (typeof _mdQml[name] === "function") {
+                    _mdQml[name].connect(changed);
+                }
+            });
+        }
+    }
+    return _mdQml;
+}
+
+function _mdList(kind) {
+    var q = _mdDevices();
+    if (!q) {
+        return [];
+    }
+    var list = kind === "audioinput" ? q.audioInputs : kind === "videoinput" ? q.videoInputs : q.audioOutputs;
+    var out = [];
+    for (var i = 0; list && i < list.length; ++i) {
+        out.push(list[i]);
+    }
+    return out;
+}
+
+function MediaDeviceInfo() {
+    throw new TypeError("Illegal constructor");
+}
+MediaDeviceInfo.prototype.toJSON = function() {
+    return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId };
+};
+
+// No permission is asked, so labels are given as they are after a grant.
+// Qt groups no devices: `groupId` is the device's own.
+function _mdInfo(kind, device) {
+    var info = Object.create(MediaDeviceInfo.prototype);
+    info.deviceId = _mediaText(device.id);
+    info.kind = kind;
+    info.label = String(device.description || "");
+    info.groupId = info.deviceId;
+    return info;
+}
+
+// The device a constraint asks for (Media Capture §3.3): `deviceId` as a
+// string or `ideal` prefers, `exact` requires. Other constraints are not
+// checked against what the device can do.
+function _mdPick(devices, constraint) {
+    if (devices.length === 0) {
+        return { error: _domError("NotFoundError", "Requested device not found") };
+    }
+    var wanted = null;
+    var exact = false;
+    var asked = constraint && typeof constraint === "object" ? constraint.deviceId : undefined;
+    if (typeof asked === "string" || Array.isArray(asked)) {
+        wanted = [].concat(asked);
+    } else if (asked && typeof asked === "object") {
+        if (asked.exact !== undefined) {
+            wanted = [].concat(asked.exact);
+            exact = true;
+        } else if (asked.ideal !== undefined) {
+            wanted = [].concat(asked.ideal);
+        }
+    }
+    if (wanted) {
+        for (var i = 0; i < devices.length; ++i) {
+            if (wanted.indexOf(_mediaText(devices[i].id)) >= 0) {
+                return { device: devices[i] };
+            }
+        }
+        if (exact) {
+            var err = _domError("OverconstrainedError", "");
+            err.constraint = "deviceId";
+            return { error: err };
+        }
+    }
+    for (var d = 0; d < devices.length; ++d) {
+        if (devices[d].isDefault) {
+            return { device: devices[d] };
+        }
+    }
+    return { device: devices[0] };
+}
+
+function MediaStreamTrack() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(MediaStreamTrack.prototype, _mtMethods);
+Object.defineProperties(MediaStreamTrack.prototype, {
+    enabled: {
+        configurable: true,
+        get: function() { return this._enabled; },
+        set: function(on) {
+            this._enabled = Boolean(on);
+            // A disabled track goes on, black or silent (Media Capture §4.3.1).
+            if (this.readyState === "live") {
+                _trackFeeds(this);
+            }
+        }
+    },
+    muted: { configurable: true, get: function() { return false; } }
+});
+MediaStreamTrack.prototype.stop = function() {
+    if (this.readyState === "ended") {
+        return;
+    }
+    // `stop` ends it without an `ended` event (Media Capture §4.3.1).
+    this.readyState = "ended";
+    _trackFeeds(this);
+};
+MediaStreamTrack.prototype.getSettings = function() {
+    var settings = { deviceId: this._deviceId, groupId: this._deviceId };
+    if (this.kind === "video") {
+        var format = this._qml && this._qml.cameraFormat;
+        var size = format && format.resolution;
+        if (size && size.width > 0) {
+            settings.width = size.width;
+            settings.height = size.height;
+            settings.aspectRatio = size.width / size.height;
+        }
+        if (format && format.maxFrameRate > 0) {
+            settings.frameRate = format.maxFrameRate;
+        }
+    }
+    return settings;
+};
+MediaStreamTrack.prototype.getCapabilities = function() {
+    return { deviceId: this._deviceId, groupId: this._deviceId };
+};
+MediaStreamTrack.prototype.getConstraints = function() {
+    return this._constraints && typeof this._constraints === "object" ? Object.assign({}, this._constraints) : {};
+};
+MediaStreamTrack.prototype.applyConstraints = function(constraints) {
+    this._constraints = constraints;
+    return Promise.resolve();
+};
+MediaStreamTrack.prototype.clone = function() {
+    var copy = _track(this.kind, this._device, this._qml, this._constraints);
+    copy._enabled = this._enabled;
+    copy.readyState = this.readyState;
+    return copy;
+};
+
+function _track(kind, device, qml, constraints) {
+    var t = Object.create(MediaStreamTrack.prototype);
+    _mtInit(t);
+    Object.defineProperty(t, "_qml", { value: qml, writable: true });
+    Object.defineProperty(t, "_device", { value: device });
+    Object.defineProperty(t, "_enabled", { value: true, writable: true });
+    Object.defineProperty(t, "_constraints", { value: constraints, writable: true });
+    Object.defineProperty(t, "_deviceId", { value: _mediaText(device.id) });
+    t.kind = kind;
+    t.id = _mediaId();
+    t.label = String(device.description || "");
+    t.readyState = "live";
+    t.contentHint = "";
+    t.onended = null;
+    t.onmute = null;
+    t.onunmute = null;
+    if (qml && typeof qml.errorOccurred === "function") {
+        // A device that fails (unplugged, taken) ends the track.
+        qml.errorOccurred.connect(function() {
+            if (t.readyState === "live") {
+                t.readyState = "ended";
+                _trackFeeds(t);
+                _mtDispatch(t, Event("ended"));
+            }
+        });
+    }
+    return t;
+}
+
+// What a track's device does now: a camera runs while some live track of it
+// is enabled; a microphone is muted while none is.
+function _trackFeeds(track) {
+    var q = track._qml;
+    if (!q) {
+        return;
+    }
+    var on = track.readyState === "live" && track._enabled;
+    if (track.kind === "video") {
+        q.active = on;
+    } else if (typeof q.muted === "boolean") {
+        q.muted = !on;
+    }
+}
+
+function MediaStream(tracks) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'MediaStream': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    _mtInit(this);
+    Object.defineProperty(this, "_tracks", { value: [], writable: true });
+    this.id = _mediaId();
+    this.onaddtrack = null;
+    this.onremovetrack = null;
+    var list = tracks instanceof MediaStream ? tracks.getTracks() : tracks || [];
+    for (var i = 0; i < list.length; ++i) {
+        if (this._tracks.indexOf(list[i]) < 0) {
+            this._tracks.push(list[i]);
+        }
+    }
+}
+Object.defineProperties(MediaStream.prototype, _mtMethods);
+Object.defineProperty(MediaStream.prototype, "active", {
+    configurable: true,
+    get: function() {
+        return this._tracks.some(function(t) { return t.readyState === "live"; });
+    }
+});
+MediaStream.prototype.getTracks = function() {
+    return this._tracks.slice();
+};
+MediaStream.prototype.getVideoTracks = function() {
+    return this._tracks.filter(function(t) { return t.kind === "video"; });
+};
+MediaStream.prototype.getAudioTracks = function() {
+    return this._tracks.filter(function(t) { return t.kind === "audio"; });
+};
+MediaStream.prototype.getTrackById = function(id) {
+    for (var i = 0; i < this._tracks.length; ++i) {
+        if (this._tracks[i].id === id) {
+            return this._tracks[i];
+        }
+    }
+    return null;
+};
+MediaStream.prototype.addTrack = function(track) {
+    if (this._tracks.indexOf(track) < 0) {
+        this._tracks.push(track);
+    }
+};
+MediaStream.prototype.removeTrack = function(track) {
+    this._tracks = this._tracks.filter(function(t) { return t !== track; });
+};
+MediaStream.prototype.clone = function() {
+    return new MediaStream(this._tracks.map(function(t) { return t.clone(); }));
+};
+
+// A camera of the devices', started as `getUserMedia` starts it.
+function _openCamera(device) {
+    var camera = Qt.createQmlObject("import QtMultimedia; Camera {}", _helperParent(), "eldur_camera");
+    camera.cameraDevice = device;
+    camera.active = true;
+    if (!camera.active || camera.error) {
+        var why = camera.errorString ? String(camera.errorString) : "";
+        camera.destroy();
+        return { error: _domError("NotReadableError", "Could not start video source" + (why ? ": " + why : "")) };
+    }
+    return { qml: camera };
+}
+
+// A microphone. Ljós has no `AudioInput`: making one fails, and says so.
+function _openMicrophone(device) {
+    var input;
+    try {
+        input = Qt.createQmlObject("import QtMultimedia; AudioInput {}", _helperParent(), "eldur_microphone");
+    } catch (err) {
+        console.warn("eldur: this runtime has no QtMultimedia AudioInput: a microphone cannot be opened");
+        return { error: _domError("NotReadableError", "Could not start audio source") };
+    }
+    input.device = device;
+    return { qml: input };
+}
+
+function _getUserMedia(constraints) {
+    return new Promise(function(resolve, reject) {
+        var c = constraints === undefined ? {} : constraints;
+        if (c === null || typeof c !== "object") {
+            reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': The provided value is not of type 'MediaStreamConstraints'."));
+            return;
+        }
+        var wantAudio = c.audio !== undefined && c.audio !== false && c.audio !== null;
+        var wantVideo = c.video !== undefined && c.video !== false && c.video !== null;
+        if (!wantAudio && !wantVideo) {
+            reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested"));
+            return;
+        }
+        if (!_mdDevices()) {
+            reject(_domError("NotSupportedError", "Not supported"));
+            return;
+        }
+        // Every device is chosen before any is opened: one missing fails all.
+        var mic = wantAudio ? _mdPick(_mdList("audioinput"), c.audio) : null;
+        var cam = wantVideo ? _mdPick(_mdList("videoinput"), c.video) : null;
+        if (mic && mic.error) {
+            reject(mic.error);
+            return;
+        }
+        if (cam && cam.error) {
+            reject(cam.error);
+            return;
+        }
+        var tracks = [];
+        if (mic) {
+            var input = _openMicrophone(mic.device);
+            if (input.error) {
+                reject(input.error);
+                return;
+            }
+            tracks.push(_track("audio", mic.device, input.qml, c.audio));
+        }
+        if (cam) {
+            var camera = _openCamera(cam.device);
+            if (camera.error) {
+                tracks.forEach(function(t) { t.stop(); });
+                reject(camera.error);
+                return;
+            }
+            tracks.push(_track("video", cam.device, camera.qml, c.video));
+        }
+        resolve(new MediaStream(tracks));
+    });
+}
+
+function MediaDevices() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(MediaDevices.prototype, _mtMethods);
+MediaDevices.prototype.enumerateDevices = function() {
+    return new Promise(function(resolve) {
+        var infos = [];
+        ["audioinput", "videoinput", "audiooutput"].forEach(function(kind) {
+            _mdList(kind).forEach(function(d) { infos.push(_mdInfo(kind, d)); });
+        });
+        resolve(infos);
+    });
+};
+MediaDevices.prototype.getUserMedia = function(constraints) {
+    return _getUserMedia(constraints);
+};
+MediaDevices.prototype.getSupportedConstraints = function() {
+    return { deviceId: true, groupId: true };
+};
+MediaDevices.prototype.getDisplayMedia = function() {
+    console.warn("eldur: unsupported browser API: navigator.mediaDevices.getDisplayMedia");
+    return Promise.reject(_domError("NotSupportedError", "getDisplayMedia is not supported"));
+};
+
+var _mediaDevicesMade = null;
+
+function _mediaDevices() {
+    if (!_mediaDevicesMade) {
+        _mediaDevicesMade = Object.create(MediaDevices.prototype);
+        _mtInit(_mediaDevicesMade);
+        _mediaDevicesMade.ondevicechange = null;
+    }
+    return _mediaDevicesMade;
+}
+
+Object.defineProperty(navigator, "mediaDevices", {
+    enumerable: true,
+    get: function() {
+        return _mediaDevices();
+    }
+});
+
+// QtMultimedia's enums, which a library has no import to name; Ljós's are
+// the same numbers.
+var _MP = {
+    PlayingState: 1, LoadedMedia: 2, StalledMedia: 3, BufferingMedia: 4, BufferedMedia: 5, EndOfMedia: 6,
+    ResourceError: 1, FormatError: 2, NetworkError: 3, Infinite: -1
+};
+
+// The media element's events: fired by the player, the stream, or a call.
+var _MEDIA_EVENTS = {
+    loadstart: true, durationchange: true, loadedmetadata: true, loadeddata: true, canplay: true,
+    canplaythrough: true, play: true, playing: true, pause: true, ended: true, error: true,
+    timeupdate: true, volumechange: true, emptied: true, seeking: true, seeked: true, waiting: true,
+    ratechange: true, resize: true, abort: true, stalled: true, suspend: true, progress: true
+};
+
+function _isMedia(raw) {
+    return Boolean(raw) && !raw.__eldurInline && typeof raw === "object" && raw.eldurPlayer !== undefined
+        && raw.eldurPlayer !== null;
+}
+
+// An event of the element, as a media element task: after the script that
+// caused it.
+function _mediaFire(raw, type) {
+    setTimeout(function() {
+        _dispatchDynamic(raw, type, null);
+    }, 0);
+}
+
+// "Notify about playing" (HTML §4.8.11.8): one task fires `playing` and then
+// settles the play() promises made before it.
+function _mediaPlaying(raw, st) {
+    var pending = st.pending;
+    st.pending = [];
+    setTimeout(function() {
+        _dispatchDynamic(raw, "playing", null);
+        pending.forEach(function(p) {
+            p.resolve(undefined);
+        });
+    }, 0);
+}
+
+function _mediaSettle(st, ok, err) {
+    var pending = st.pending;
+    st.pending = [];
+    pending.forEach(function(p) {
+        if (ok) {
+            p.resolve(undefined);
+        } else {
+            p.reject(err);
+        }
+    });
+}
+
+// The element's state a script sees, kept beside the player's: `paused`
+// turns at the call, the player some time after.
+function _mediaState(raw) {
+    var m = _meta(raw);
+    if (m.media) {
+        return m.media;
+    }
+    var player = raw.eldurPlayer;
+    var st = {
+        paused: raw.eldurAutoplay !== true || !_mediaHasSource(raw, null),
+        ended: false,
+        autoplay: raw.eldurAutoplay === true,
+        stream: null,
+        session: null,
+        sessionAudio: null,
+        pending: [],
+        error: null,
+        sinkId: "",
+        metadata: false,
+        lastTime: -1,
+        defaultMuted: Boolean(player.audioOutput && player.audioOutput.muted)
+    };
+    m.media = st;
+    player.mediaStatusChanged.connect(function() {
+        if (st.stream) {
+            return;
+        }
+        var status = player.mediaStatus;
+        if ((status === _MP.LoadedMedia || status === _MP.BufferedMedia) && !st.metadata) {
+            st.metadata = true;
+            ["durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
+                _mediaFire(raw, t);
+            });
+        } else if (status === _MP.EndOfMedia && player.loops !== _MP.Infinite) {
+            st.ended = true;
+            if (!st.paused) {
+                st.paused = true;
+                _mediaFire(raw, "pause");
+            }
+            _mediaFire(raw, "ended");
+        }
+    });
+    player.playbackStateChanged.connect(function() {
+        if (st.stream) {
+            return;
+        }
+        if (player.playbackState === _MP.PlayingState) {
+            // Played without a call: the `autoplay` the QML started.
+            if (st.paused) {
+                st.paused = false;
+                _mediaFire(raw, "play");
+            }
+            _mediaPlaying(raw, st);
+        }
+    });
+    player.errorOccurred.connect(function(code, message) {
+        if (st.stream) {
+            return;
+        }
+        // MediaError §4.8.11.1: 2 network, 3 decode, 4 not supported.
+        var c = code === _MP.NetworkError ? 2 : code === _MP.FormatError ? 4 : code === _MP.ResourceError ? 4 : 3;
+        st.error = { code: c, message: String(message || "") };
+        _mediaFire(raw, "error");
+        _mediaSettle(st, false, _domError("NotSupportedError", "Failed to load because no supported source was found."));
+    });
+    player.positionChanged.connect(function() {
+        // A browser says so every 15 to 250 ms; Qt on every frame.
+        var now = Date.now();
+        if (st.stream || now - st.lastTime < 250) {
+            return;
+        }
+        st.lastTime = now;
+        _mediaFire(raw, "timeupdate");
+    });
+    var output = raw.eldurVideoOutput;
+    if (output && typeof output.sourceRectChanged === "function") {
+        output.sourceRectChanged.connect(function() {
+            if (!st.stream || st.metadata || !(output.sourceRect.width > 0)) {
+                return;
+            }
+            // A stream's first frame: its size is known, and it plays if asked.
+            st.metadata = true;
+            ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
+                _mediaFire(raw, t);
+            });
+            if (!st.paused) {
+                _mediaPlaying(raw, st);
+            }
+        });
+    }
+    return st;
+}
+
+// `MediaMetaData.Resolution`, which a `.pragma library` cannot name.
+var _META_RESOLUTION = 27;
+
+// The frame's size: the shown frame's, else, before one is shown, what the
+// file says of its video track.
+function _mediaVideoSize(raw) {
+    var out = raw.eldurVideoOutput;
+    if (!out) {
+        return { width: 0, height: 0 };
+    }
+    if (out.sourceRect.width > 0) {
+        return out.sourceRect;
+    }
+    var player = raw.eldurPlayer;
+    if (_mediaState(raw).stream || !player) {
+        return { width: 0, height: 0 };
+    }
+    var holders = [];
+    var tracks = player.videoTracks;
+    if (tracks && player.activeVideoTrack >= 0 && tracks[player.activeVideoTrack]) {
+        holders.push(tracks[player.activeVideoTrack]);
+    }
+    holders.push(player.metaData);
+    for (var i = 0; i < holders.length; i++) {
+        var size = holders[i] && typeof holders[i].value === "function" ? holders[i].value(_META_RESOLUTION) : null;
+        if (size && size.width > 0) {
+            return size;
+        }
+    }
+    return { width: 0, height: 0 };
+}
+
+function _mediaHasSource(raw, st) {
+    if (st && st.stream) {
+        return true;
+    }
+    var source = raw.eldurPlayer.source;
+    return Boolean(source) && String(source) !== "";
+}
+
+// A stream has its first frame when a video track has shown one, or at once
+// when there is no video to wait for.
+function _streamReady(raw, st) {
+    var hasVideo = st.stream.getVideoTracks().length > 0 && raw.eldurVideoOutput;
+    return hasVideo ? raw.eldurVideoOutput.sourceRect.width > 0 : true;
+}
+
+function _mediaDropSession(raw, st) {
+    if (st.session) {
+        st.session.destroy();
+        st.session = null;
+    }
+    if (st.sessionAudio) {
+        st.sessionAudio.destroy();
+        st.sessionAudio = null;
+    }
+    if (raw.eldurVideoOutput) {
+        raw.eldurPlayer.videoOutput = raw.eldurVideoOutput;
+    }
+}
+
+// `srcObject = stream`: the stream's camera and microphone go to the
+// element's output through a capture session, and the player stops.
+function _mediaSetStream(raw, stream) {
+    var st = _mediaState(raw);
+    if (stream !== null && !(stream instanceof MediaStream)) {
+        throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type 'MediaStream'.");
+    }
+    if (st.stream === stream) {
+        return;
+    }
+    var player = raw.eldurPlayer;
+    _mediaDropSession(raw, st);
+    _mediaSettle(st, false, _domError("AbortError", "The play() request was interrupted by a new load request."));
+    st.stream = stream;
+    st.metadata = false;
+    st.ended = false;
+    st.error = null;
+    _mediaFire(raw, "emptied");
+    if (!stream) {
+        return;
+    }
+    player.stop();
+    if (raw.eldurPoster) {
+        raw.eldurPoster.visible = false;
+    }
+    var session = Qt.createQmlObject("import QtMultimedia; CaptureSession {}", raw, "eldur_capture");
+    st.session = session;
+    var video = stream.getVideoTracks().filter(function(t) { return t._qml; })[0];
+    if (video && raw.eldurVideoOutput) {
+        player.videoOutput = null;
+        session.camera = video._qml;
+        session.videoOutput = raw.eldurVideoOutput;
+    }
+    var audio = stream.getAudioTracks().filter(function(t) { return t._qml; })[0];
+    if (audio && "audioInput" in session) {
+        // Heard as the element plays it, at its volume and muting.
+        st.sessionAudio = Qt.createQmlObject("import QtMultimedia; AudioOutput {}", raw, "eldur_capture_audio");
+        st.sessionAudio.muted = player.audioOutput ? player.audioOutput.muted : false;
+        st.sessionAudio.volume = player.audioOutput ? player.audioOutput.volume : 1;
+        session.audioInput = audio._qml;
+        session.audioOutput = st.sessionAudio;
+    }
+    if (st.autoplay) {
+        st.paused = false;
+        _mediaFire(raw, "play");
+    }
+    if (_streamReady(raw, st)) {
+        st.metadata = true;
+        ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
+            _mediaFire(raw, t);
+        });
+        if (!st.paused) {
+            _mediaPlaying(raw, st);
+        }
+    }
+}
+
+function _mediaOutputs(raw, st) {
+    var outs = [];
+    if (raw.eldurPlayer.audioOutput) {
+        outs.push(raw.eldurPlayer.audioOutput);
+    }
+    if (st.sessionAudio) {
+        outs.push(st.sessionAudio);
+    }
+    return outs;
+}
+
+// HTMLMediaElement (HTML §4.8.11): what a `<video>` or `<audio>` wrapper has
+// besides an element's members. Each works on `this._item`, the box.
+var _MEDIA_MEMBERS = {
+    play: function() {
+        var raw = this._item;
+        var st = _mediaState(raw);
+        var player = raw.eldurPlayer;
+        return new Promise(function(resolve, reject) {
+            if (st.error) {
+                reject(_domError("NotSupportedError", "The element has no supported sources."));
+                return;
+            }
+            if (!_mediaHasSource(raw, st)) {
+                // Nothing to play yet: it waits for a source, which a load
+                // then aborts it for (HTML §4.8.11.5, §4.8.11.8).
+                if (st.paused) {
+                    st.paused = false;
+                    _mediaFire(raw, "play");
+                    _mediaFire(raw, "waiting");
+                }
+                st.pending.push({ resolve: resolve, reject: reject });
+                return;
+            }
+            if (st.ended && !st.stream) {
+                player.setPosition(0);
+            }
+            st.ended = false;
+            var wasPaused = st.paused;
+            st.paused = false;
+            if (wasPaused) {
+                _mediaFire(raw, "play");
+            }
+            if (st.stream) {
+                if (_streamReady(raw, st) && wasPaused) {
+                    st.pending.push({ resolve: resolve, reject: reject });
+                    _mediaPlaying(raw, st);
+                } else if (_streamReady(raw, st)) {
+                    _microEnqueue(function() { resolve(undefined); });
+                } else {
+                    st.pending.push({ resolve: resolve, reject: reject });
+                }
+                return;
+            }
+            if (player.playbackState === _MP.PlayingState) {
+                _microEnqueue(function() { resolve(undefined); });
+                return;
+            }
+            st.pending.push({ resolve: resolve, reject: reject });
+            player.play();
+        });
+    },
+    pause: function() {
+        var raw = this._item;
+        var st = _mediaState(raw);
+        if (!st.paused) {
+            st.paused = true;
+            _mediaFire(raw, "pause");
+            _mediaSettle(st, false, _domError("AbortError", "The play() request was interrupted by a call to pause()."));
+        }
+        if (!st.stream) {
+            raw.eldurPlayer.pause();
+        }
+    },
+    load: function() {
+        var raw = this._item;
+        var st = _mediaState(raw);
+        _mediaSettle(st, false, _domError("AbortError", "The play() request was interrupted by a new load request."));
+        st.metadata = false;
+        st.ended = false;
+        st.error = null;
+        if (!st.stream) {
+            raw.eldurPlayer.stop();
+            st.paused = true;
+            if (st.autoplay && _mediaHasSource(raw, st)) {
+                this.play();
+            }
+        }
+        _mediaFire(raw, "emptied");
+    },
+    canPlayType: function(type) {
+        // Qt's decoders are the system's: nothing is known to fail.
+        return /^(audio|video)\//i.test(String(type).trim()) ? "maybe" : "";
+    },
+    setSinkId: function(sinkId) {
+        var raw = this._item;
+        var st = _mediaState(raw);
+        var id = String(sinkId === undefined ? "" : sinkId);
+        return new Promise(function(resolve, reject) {
+            var device = null;
+            var outputs = _mdList("audiooutput");
+            for (var i = 0; i < outputs.length; ++i) {
+                if (id === "" ? outputs[i].isDefault : _mediaText(outputs[i].id) === id) {
+                    device = outputs[i];
+                }
+            }
+            if (id !== "" && !device) {
+                reject(_domError("NotFoundError", "Requested device not found"));
+                return;
+            }
+            _mediaOutputs(raw, st).forEach(function(out) {
+                if (device) {
+                    out.device = device;
+                }
+            });
+            st.sinkId = id;
+            resolve(undefined);
+        });
+    },
+    captureStream: function() {
+        console.warn("eldur: unsupported browser API: HTMLMediaElement.captureStream");
+        throw _domError("NotSupportedError", "captureStream is not supported");
+    }
+};
+
+var _MEDIA_ACCESSORS = {
+    paused: { get: function() { return _mediaState(this._item).paused; } },
+    ended: { get: function() { return _mediaState(this._item).ended; } },
+    autoplay: {
+        get: function() { return _mediaState(this._item).autoplay; },
+        set: function(on) { _mediaState(this._item).autoplay = Boolean(on); }
+    },
+    loop: {
+        get: function() { return this._item.eldurPlayer.loops === _MP.Infinite; },
+        set: function(on) { this._item.eldurPlayer.loops = on ? _MP.Infinite : 1; }
+    },
+    muted: {
+        get: function() {
+            var out = this._item.eldurPlayer.audioOutput;
+            return Boolean(out && out.muted);
+        },
+        set: function(on) {
+            var raw = this._item;
+            var st = _mediaState(raw);
+            var value = Boolean(on);
+            var outs = _mediaOutputs(raw, st);
+            if (outs.length > 0 && outs[0].muted !== value) {
+                outs.forEach(function(out) { out.muted = value; });
+                _mediaFire(raw, "volumechange");
+            }
+        }
+    },
+    defaultMuted: { get: function() { return _mediaState(this._item).defaultMuted; } },
+    volume: {
+        get: function() {
+            var out = this._item.eldurPlayer.audioOutput;
+            return out ? out.volume : 1;
+        },
+        set: function(value) {
+            var v = Number(value);
+            if (!(v >= 0 && v <= 1)) {
+                throw _domError("IndexSizeError", "Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + value + ") is outside the range [0, 1].");
+            }
+            var raw = this._item;
+            var st = _mediaState(raw);
+            var outs = _mediaOutputs(raw, st);
+            if (outs.length > 0 && outs[0].volume !== v) {
+                outs.forEach(function(out) { out.volume = v; });
+                _mediaFire(raw, "volumechange");
+            }
+        }
+    },
+    currentTime: {
+        get: function() {
+            var st = _mediaState(this._item);
+            return st.stream ? 0 : this._item.eldurPlayer.position / 1000;
+        },
+        set: function(seconds) {
+            var raw = this._item;
+            var st = _mediaState(raw);
+            if (st.stream) {
+                return;
+            }
+            raw.eldurPlayer.setPosition(Math.max(0, Number(seconds) * 1000));
+            _mediaFire(raw, "seeking");
+            _mediaFire(raw, "timeupdate");
+            _mediaFire(raw, "seeked");
+        }
+    },
+    duration: {
+        get: function() {
+            var raw = this._item;
+            var st = _mediaState(raw);
+            if (st.stream) {
+                return Infinity;
+            }
+            var status = raw.eldurPlayer.mediaStatus;
+            if (!st.metadata && status !== _MP.LoadedMedia && status !== _MP.BufferedMedia
+                && status !== _MP.EndOfMedia) {
+                return NaN;
+            }
+            return raw.eldurPlayer.duration / 1000;
+        }
+    },
+    readyState: {
+        get: function() {
+            var raw = this._item;
+            var st = _mediaState(raw);
+            if (st.stream) {
+                return st.metadata ? 4 : 0;
+            }
+            // Loaded from a file it has all its data, though Qt buffers as
+            // it starts; only a stall leaves it a frame short.
+            var status = raw.eldurPlayer.mediaStatus;
+            if (!st.metadata || status < _MP.LoadedMedia || status > _MP.EndOfMedia) {
+                return 0;
+            }
+            return status === _MP.StalledMedia ? 2 : 4;
+        }
+    },
+    networkState: {
+        get: function() {
+            return _mediaHasSource(this._item, _mediaState(this._item)) ? 1 : 0;
+        }
+    },
+    error: {
+        get: function() {
+            var e = _mediaState(this._item).error;
+            return e ? { code: e.code, message: e.message, MEDIA_ERR_ABORTED: 1, MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3, MEDIA_ERR_SRC_NOT_SUPPORTED: 4 } : null;
+        }
+    },
+    src: {
+        get: function() {
+            var source = this._item.eldurPlayer.source;
+            return source ? String(source) : "";
+        },
+        set: function(url) {
+            var raw = this._item;
+            var st = _mediaState(raw);
+            if (st.stream) {
+                // `srcObject` wins while it is set (HTML §4.8.11.5).
+                raw.eldurPlayer.source = String(url);
+                return;
+            }
+            raw.eldurPlayer.source = String(url);
+            this.load();
+        }
+    },
+    currentSrc: {
+        get: function() {
+            return _mediaState(this._item).stream ? "" : this.src;
+        }
+    },
+    srcObject: {
+        get: function() { return _mediaState(this._item).stream; },
+        set: function(stream) { _mediaSetStream(this._item, stream === undefined ? null : stream); }
+    },
+    sinkId: { get: function() { return _mediaState(this._item).sinkId; } },
+    videoWidth: {
+        get: function() {
+            return Math.round(_mediaVideoSize(this._item).width);
+        }
+    },
+    videoHeight: {
+        get: function() {
+            return Math.round(_mediaVideoSize(this._item).height);
+        }
+    },
+    playbackRate: {
+        get: function() { return this._item.eldurPlayer.playbackRate; },
+        set: function(rate) {
+            this._item.eldurPlayer.playbackRate = Number(rate);
+            _mediaFire(this._item, "ratechange");
+        }
+    },
+    playsInline: { get: function() { return true; }, set: function() {} },
+    HAVE_NOTHING: { get: function() { return 0; } },
+    HAVE_METADATA: { get: function() { return 1; } },
+    HAVE_CURRENT_DATA: { get: function() { return 2; } },
+    HAVE_FUTURE_DATA: { get: function() { return 3; } },
+    HAVE_ENOUGH_DATA: { get: function() { return 4; } },
+    NETWORK_EMPTY: { get: function() { return 0; } },
+    NETWORK_IDLE: { get: function() { return 1; } },
+    NETWORK_LOADING: { get: function() { return 2; } },
+    NETWORK_NO_SOURCE: { get: function() { return 3; } }
+};
+
+function HTMLMediaElement() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(HTMLMediaElement.prototype, _MEDIA_ACCESSORS);
+HTMLMediaElement.prototype.play = _MEDIA_MEMBERS.play;
+HTMLMediaElement.prototype.pause = _MEDIA_MEMBERS.pause;
+HTMLMediaElement.prototype.load = _MEDIA_MEMBERS.load;
+HTMLMediaElement.prototype.canPlayType = _MEDIA_MEMBERS.canPlayType;
+HTMLMediaElement.prototype.setSinkId = _MEDIA_MEMBERS.setSinkId;
+HTMLMediaElement.prototype.captureStream = _MEDIA_MEMBERS.captureStream;
+Object.defineProperties(HTMLMediaElement, {
+    HAVE_NOTHING: { value: 0 },
+    HAVE_METADATA: { value: 1 },
+    HAVE_CURRENT_DATA: { value: 2 },
+    HAVE_FUTURE_DATA: { value: 3 },
+    HAVE_ENOUGH_DATA: { value: 4 },
+    NETWORK_EMPTY: { value: 0 },
+    NETWORK_IDLE: { value: 1 },
+    NETWORK_LOADING: { value: 2 },
+    NETWORK_NO_SOURCE: { value: 3 }
+});
+
+function HTMLVideoElement() {
+    throw new TypeError("Illegal constructor");
+}
+
+function HTMLAudioElement() {
+    throw new TypeError("Illegal constructor");
+}
+
+// Done as the first media element is wrapped: done at load, it would keep
+// the media code in every page. Before then no element is one to
+// `instanceof`, and none is.
+var _mediaClassesMade = false;
+
+function _mediaClasses() {
+    if (_mediaClassesMade) {
+        return;
+    }
+    _mediaClassesMade = true;
+    Object.setPrototypeOf(HTMLMediaElement.prototype, HTMLElement.prototype);
+    Object.setPrototypeOf(HTMLVideoElement.prototype, HTMLMediaElement.prototype);
+    Object.setPrototypeOf(HTMLAudioElement.prototype, HTMLMediaElement.prototype);
+    var isMedia = function(tag) {
+        return function(obj) {
+            return Boolean(obj && typeof obj === "object" && obj.__eldurWrapper && _isMedia(obj._item)
+                && (tag === null || obj._item.eldurTag === tag));
+        };
+    };
+    Object.defineProperty(HTMLMediaElement, Symbol.hasInstance, { value: isMedia(null) });
+    Object.defineProperty(HTMLVideoElement, Symbol.hasInstance, { value: isMedia("video") });
+    Object.defineProperty(HTMLAudioElement, Symbol.hasInstance, { value: isMedia("audio") });
+}
+
+// The members go on the wrapper itself, as an element's others do, with
+// `on<type>` for each media event: a handler among its listeners.
+function _mediaMixin(wrapper) {
+    _mediaClasses();
+    var raw = wrapper._item;
+    var proto = HTMLMediaElement.prototype;
+    var names = Object.getOwnPropertyNames(proto);
+    for (var i = 0; i < names.length; ++i) {
+        if (names[i] !== "constructor") {
+            var d = Object.getOwnPropertyDescriptor(proto, names[i]);
+            d.configurable = true;
+            Object.defineProperty(wrapper, names[i], d);
+        }
+    }
+    Object.keys(_MEDIA_EVENTS).forEach(function(type) {
+        Object.defineProperty(wrapper, "on" + type, {
+            configurable: true,
+            enumerable: true,
+            get: function() {
+                return _listenerMeta(raw).onHandlers[type] || null;
+            },
+            set: function(handler) {
+                _mediaState(raw);
+                _setOnSlot(raw, type, handler);
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
 // 7. DOM element helpers, dynamic queries, and Element wrapper
 // ---------------------------------------------------------------------------
 
@@ -11668,6 +12836,12 @@ function _connectSignalOnce(raw, type) {
     if (!raw || typeof raw !== "object") {
         return false;
     }
+    // The element's state fires these, once a script has it.
+    if (_MEDIA_EVENTS[type] === true && _isMedia(raw)) {
+        _mediaState(raw);
+        m.connected[type] = true;
+        return true;
+    }
     if (_in && _IN_POINTER[type] === true && !(type === "click" && typeof raw.clicked === "function")) {
         m.connected[type] = true;
         return true;
@@ -16335,6 +17509,9 @@ function wrap(rawItem) {
             }, true);
             return found.length > 0 ? wrap(found[0]) : null;
         };
+    }
+    if (_isMedia(rawItem)) {
+        _mediaMixin(wrapper);
     }
     _moHookTree(wrapper);
     m.wrapper = wrapper;
@@ -23966,6 +25143,7 @@ function _vPut(host, nodes, ref, going) {
     }
     _ceLeft(leaving);
     _ceInserted(held);
+    _scriptsInserted(nodes);
 }
 
 // A created element that is its own Text holds its text as a node, as the
@@ -25101,6 +26279,14 @@ var window = {
     ResizeObserver: ResizeObserver,
     IntersectionObserver: IntersectionObserver,
     HTMLElement: HTMLElement,
+    HTMLMediaElement: HTMLMediaElement,
+    HTMLVideoElement: HTMLVideoElement,
+    HTMLAudioElement: HTMLAudioElement,
+    MediaStream: MediaStream,
+    MediaStreamTrack: MediaStreamTrack,
+    MediaDeviceInfo: MediaDeviceInfo,
+    MediaDevices: MediaDevices,
+    DOMException: DOMException,
     customElements: customElements,
     close: function() {
         if (_root && typeof _root.close === "function") {

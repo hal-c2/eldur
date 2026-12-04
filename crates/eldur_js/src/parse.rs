@@ -575,6 +575,13 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
     }
 
     fn visit_static_member_expression(&mut self, it: &oxc_ast::ast::StaticMemberExpression<'a>) {
+        // The runtime's media devices are real ones, not a stub; the
+        // navigator's other parts still are.
+        if it.property.name == "mediaDevices"
+            && is_global_or_window_member(&it.object, "navigator", self.scoping)
+        {
+            return;
+        }
         if is_global_window(&it.object, self.scoping)
             && let Some(msg) = unsupported_global_diagnostic(it.property.name.as_str(), true)
         {
