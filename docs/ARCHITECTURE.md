@@ -219,6 +219,17 @@ handlers that call `Page.<fn>(Eldur.event(...))`; the rest goes through
 unique); elements scripts or state variants refer to get generated ids
 (`div3`); everything else has none.
 
+**Media → QtMultimedia.** `<video>` is its box holding a `VideoOutput` fed by
+a `MediaPlayer`, `<audio>` a `MediaPlayer` alone, each with an `AudioOutput`;
+`import QtMultimedia` is written only when the page has one. The box is sized
+as a replaced element with no natural size (300×150, its poster's, or its
+attributes' ratio), and says where its parts are (`eldurPlayer`,
+`eldurVideoOutput`, `eldurPoster`) for the runtime's `HTMLMediaElement`, whose
+`srcObject` takes a camera through a `CaptureSession`. `navigator.mediaDevices`
+is QtMultimedia's `MediaDevices`, `Camera` and `AudioInput`, each made when a
+script first asks, so a runtime without one fails at that call, saying so
+(`docs/spec/dom-api.md` §15).
+
 ## Build cache
 
 Borrowed from ljos-ui:
