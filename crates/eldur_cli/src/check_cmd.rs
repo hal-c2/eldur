@@ -126,11 +126,15 @@ fn collect_qml_files(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
 }
 
 /// A page's own console.log and console.info (the `qml` category at debug and
-/// info level) are not faults; its warnings and errors still are. Qt applies
+/// info level) are not faults; its warnings and errors still are. Nor is the
+/// FFmpeg version QtMultimedia names, at info level, as it loads its backend
+/// for a page with a `<video>` or `<audio>`. Qt applies
 /// rules in order and the last match wins, so the user's own rules, which may
 /// turn the page's output back on while debugging, come after these.
+const DEFAULT_RULES: &str = "qml.debug=false;qml.info=false;qt.multimedia.ffmpeg.info=false";
+
 fn qt_logging_rules(inherited: Option<&OsStr>) -> OsString {
-    let mut rules = OsString::from("qml.debug=false;qml.info=false");
+    let mut rules = OsString::from(DEFAULT_RULES);
     if let Some(user) = inherited.filter(|rules| !rules.is_empty()) {
         rules.push(";");
         rules.push(user);
@@ -243,18 +247,39 @@ fn trim_trailing_newline(s: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// QtMultimedia says which FFmpeg it loaded, at info level, on every page
+    /// with a `<video>` or `<audio>`: that is not the page's fault. The
+    /// backend's warnings still are.
+    #[test]
+    fn qt_logging_rules_quiet_the_media_backends_banner_only() {
+        let rules = qt_logging_rules(None);
+        let rules = rules.to_str().expect("ascii");
+        assert!(
+            rules
+                .split(';')
+                .any(|r| r == "qt.multimedia.ffmpeg.info=false"),
+            "{rules}"
+        );
+        assert!(
+            !rules
+                .split(';')
+                .any(|r| r.starts_with("qt.multimedia")
+                    && !r.starts_with("qt.multimedia.ffmpeg.info=")),
+            "{rules}"
+        );
+    }
+
     #[test]
     fn qt_logging_rules_quiet_the_pages_own_output_and_keep_the_users_rules() {
-        assert_eq!(qt_logging_rules(None), "qml.debug=false;qml.info=false");
+        assert_eq!(qt_logging_rules(None), DEFAULT_RULES);
         // Qt applies rules in order and the last match wins, so the user's
         // come after the check's and can turn the page's output back on.
         assert_eq!(
             qt_logging_rules(Some(OsStr::new("qt.qml.binding=true;qml.debug=true"))),
-            "qml.debug=false;qml.info=false;qt.qml.binding=true;qml.debug=true"
+            OsString::from(format!(
+                "{DEFAULT_RULES};qt.qml.binding=true;qml.debug=true"
+            ))
         );
-        assert_eq!(
-            qt_logging_rules(Some(OsStr::new(""))),
-            "qml.debug=false;qml.info=false"
-        );
+        assert_eq!(qt_logging_rules(Some(OsStr::new(""))), DEFAULT_RULES);
     }
 }
