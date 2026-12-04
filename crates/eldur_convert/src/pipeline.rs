@@ -140,11 +140,16 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
         all.extend(crate::boxes::hidden_elements(&doc, &styles));
         all.extend(crate::scripts::text_areas(&doc));
         // `getElementById` finds items by the name only a wanted element gets.
+        // A tag or selector a script computes may be `script`: the analytics
+        // snippet many pages carry puts its own before the first, so they
+        // are elements.
         if scripts.analysis.computed_lookups {
-            all.extend(
-                doc.descendants(doc.root())
-                    .filter(|&n| doc.element(n).is_some_and(|e| e.id().is_some())),
-            );
+            let tags = scripts.analysis.computed_tag_lookups;
+            all.extend(doc.descendants(doc.root()).filter(|&n| {
+                doc.element(n).is_some_and(|e| {
+                    e.id().is_some() || tags && e.is_html() && e.local_name() == "script"
+                })
+            }));
         }
         all
     } else {

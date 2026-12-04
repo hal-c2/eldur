@@ -1056,6 +1056,13 @@ impl AnalysisVisitor<'_, '_> {
             {
                 self.analysis.runtime_dom = true;
                 self.analysis.computed_lookups = true;
+                if matches!(
+                    method,
+                    "querySelector" | "querySelectorAll" | "getElementsByTagName"
+                ) && literal_arg(0).is_none()
+                {
+                    self.analysis.computed_tag_lookups = true;
+                }
             }
             _ => {}
         }

@@ -117,6 +117,7 @@ fn tracks_listeners_and_property_writes_across_variables_functions_and_loops() {
         written_attributes: _,
         writes_computed_attribute: _,
         computed_lookups: _,
+        computed_tag_lookups: _,
     } = analyze(&[s1, s2]);
     // Nothing here can add, remove or rename an element, but
     // `setAttribute("class", …)` can take any class off one.
@@ -1692,4 +1693,28 @@ fn media_devices_is_not_a_stubbed_navigator() {
         .collect();
     assert_eq!(stubbed.len(), 1, "{:#?}", res.diagnostics);
     assert_eq!(stubbed[0].line, Some(5), "{:#?}", res.diagnostics);
+}
+
+/// Only a tag or selector a script computes may find a `<script>`, as the
+/// analytics snippet's `getElementsByTagName(o)` does; an id it computes
+/// finds one only by its id.
+#[test]
+fn a_computed_tag_or_selector_may_find_a_script() {
+    let finds = |source: &str| analyze(&[classic("s.js", source)]).computed_tag_lookups;
+    assert!(finds(
+        "function byTag(t) { return document.getElementsByTagName(t); }"
+    ));
+    assert!(finds("const s = 'scr' + 'ipt'; document.querySelector(s);"));
+    assert!(finds(
+        "function all(q) { return document.querySelectorAll(q); }"
+    ));
+    assert!(!finds(
+        "const ids = ['a']; document.getElementById(ids[0]);"
+    ));
+    assert!(!finds("document.getElementsByTagName('p');"));
+    let list = analyze(&[classic(
+        "s.js",
+        "const ids = ['a']; document.getElementById(ids[0]);",
+    )]);
+    assert!(list.computed_lookups);
 }

@@ -218,6 +218,9 @@ pub struct Analysis {
     pub written_ids: BTreeSet<String>,
     /// A lookup whose id or selector is computed: any element may be what it finds.
     pub computed_lookups: bool,
+    /// A lookup by a tag or selector a script computes, which may find the
+    /// page's own `<script>` elements, as an id it computes cannot.
+    pub computed_tag_lookups: bool,
     /// Some script gives an element an id no literal names.
     pub writes_computed_id: bool,
     /// Every attribute other than `id`, `class` and `style` a script sets or

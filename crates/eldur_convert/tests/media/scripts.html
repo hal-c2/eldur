@@ -1,0 +1,32 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>scripts</title>
+<script>var early = 1;</script>
+<style>body { margin: 0; }</style></head><body>
+<p>The samples' analytics snippet puts its script before the page's first.</p>
+<script id="last" data-kind="probe">
+function L(k){console.log("MD "+k)}
+// The tag is a parameter, as the snippet's is: no query names it.
+function byTag(tag) { return document.getElementsByTagName(tag); }
+var all = byTag("script");
+L("count " + all.length + " " + all[0].tagName + " " + all[0].nodeName + " " + all[0].nodeType);
+L("parents " + (all[0].parentNode === document.head) + " " + (all[1].parentNode === document.body)
+  + " " + (all[1].parentElement === document.body) + " " + (all[0].ownerDocument === document));
+L("attributes " + all[1].id + " " + all[1].getAttribute("data-kind") + " " + all[1].hasAttribute("src")
+  + " " + JSON.stringify(all[1].src) + " " + all[0].isConnected);
+(function(i, s, o, g, r, a, m) {
+  a = s.createElement(o), m = s.getElementsByTagName(o)[0];
+  a.async = 1;
+  a.src = g;
+  a.onerror = function() {
+    L("made error " + (this === a));
+    setTimeout(function() {
+      L("done");
+      var d = document.createElement("div"); d.id = "mddone"; document.body.appendChild(d);
+    }, 0);
+  };
+  a.onload = function() { L("made load"); };
+  m.parentNode.insertBefore(a, m);
+})(window, document, "script", "missing.js");
+var now = byTag("script");
+L("after " + now.length + " " + Array.prototype.some.call(now, function(s) { return /missing\.js$/.test(s.src); }));
+</script>
+</body></html>
