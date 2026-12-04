@@ -297,6 +297,7 @@ Reading geometry (`getBoundingClientRect`, `offset*`, `client*`, `scroll*`,
 | `location` (`href`, `origin`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash`, `assign`, `replace`, `reload`) | `Eldur.location` | Parses assigned URLs, serves as document base URL for `a.href`, and dispatches `hashchange` on `window` when `hash` changes (emits `Unsupported` static diagnostic because QML has no multi-page navigation) | Shimmed & tested |
 | `history` (`state`, `length`, `pushState`, `replaceState`, `back`, `forward`, `go`) | `Eldur.history` | In-memory session history stack; updates `location` and dispatches `popstate` on `back()`/`forward()`/`go()` (emits `Unsupported` static diagnostic) | Shimmed & tested |
 | `navigator` (`userAgent`, `language`, `languages`, `onLine`, `platform`, `clipboard.writeText`, `clipboard.readText`) | `Eldur.navigator` | In-memory async `Promise` clipboard + environment metadata (emits `Unsupported` static diagnostic) | Shimmed & tested |
+| `navigator.mediaDevices` (`enumerateDevices`, `getUserMedia`, `getSupportedConstraints`, `devicechange`) | `Eldur.navigator.mediaDevices` | QtMultimedia's `MediaDevices`, `Camera` and `AudioInput` (§15); not a stub, so it adds no navigator diagnostic | Supported & tested |
 | `MutationObserver` / `ResizeObserver` / `IntersectionObserver` | `Eldur.MutationObserver` / `Eldur.ResizeObserver` / `Eldur.IntersectionObserver` | Working observers. MutationObserver records attributes, childList and characterData changes made through the DOM API, honours its options and is notified in a microtask. ResizeObserver and IntersectionObserver (`root`, `rootMargin`, `thresholds`) measure in the frame after a change, driven by item signals, never polling, and notify on `observe()`. `disconnect()`, `unobserve()` and `takeRecords()` work. Compared with Chromium by `crates/eldur_convert/tests/observers_e2e.rs` | Supported & tested |
 | `console.log` / `warn` / `error` / `info` / `debug` | Unchanged (native in QML) | `console.table` lowered to `Eldur.consoleTable` | Supported & tested |
 
@@ -326,7 +327,8 @@ The following browser APIs are not supported in QML and emit `Diagnostic` entrie
 - **Browser storage & binary databases (`IndexedDB`, `caches`, `cookie`)**: QML provides `QtQuick.LocalStorage` (used by `Eldur.localStorage`), not IndexedDB or HTTP cookie jars.
 - **Web Components & Shadow DOM (`customElements`, `attachShadow`, `ShadowRoot`, `HTMLTemplateElement.content`)**: QML uses its own component system (`Component` / `Qt.createQmlObject`) rather than HTML Shadow DOM encapsulation.
 - **Rich text selection ranges (`document.createRange`, `window.getSelection`, `Range`, `Selection`)**: QML `Text` and `TextField` do not expose DOM `Node`/character offset `Range` trees.
-- **2D/WebGL Canvas & Media (`canvas.getContext`, `Audio`, `Video`, `WebGLRenderingContext`, `OffscreenCanvas`)**: `eldur_convert` maps `<canvas>` to a placeholder QML `Rectangle` rather than a full HTML5 `CanvasRenderingContext2D` / WebGL surface.
+- **2D/WebGL Canvas (`canvas.getContext`, `WebGLRenderingContext`, `OffscreenCanvas`)**: `eldur_convert` maps `<canvas>` to a placeholder QML `Rectangle` rather than a full HTML5 `CanvasRenderingContext2D` / WebGL surface.
+- **Real-time media beyond local capture (`RTCPeerConnection`, data channels, `getDisplayMedia`, `MediaRecorder`, `HTMLMediaElement.captureStream`, `canvas.captureStream`, Web Audio)**: QtMultimedia has no peer connection, screen-capture stream or audio graph a script could drive; `getDisplayMedia` and `captureStream` reject or throw `NotSupportedError` and warn once (§15).
 - **Unsupported JS runtime intrinsics (`BigInt`, `WeakRef`, `FinalizationRegistry`, `Proxy`, private `#fields`)**: Not supported by Qt 6.11's V4 JavaScript engine.
 
 ---
@@ -552,3 +554,88 @@ Known gaps these pages show:
   its `<tbody>` reads after it.
 - Collapsed borders stay with each cell as converted, and do not re-resolve when
   a sort moves cells with different borders.
+
+## 15. Media elements and capture
+
+`<video>` and `<audio>` are emitted as `docs/spec/html-elements.md` says; the
+runtime makes their wrappers `HTMLVideoElement`/`HTMLAudioElement`, both
+`HTMLMediaElement`s (`instanceof` works), driving the box's `eldurPlayer`.
+`crates/eldur_convert/tests/media_e2e.rs` runs the pages in
+`crates/eldur_convert/tests/media/` and compares what they log with what
+Chromium logged (`chromium.json`, recorded by `gen.mjs`), line for line.
+
+**HTMLMediaElement.** `play()` returns a `Promise` that settles as HTML
+§4.8.11.8 says: it resolves at `playing`, and is rejected with
+`NotSupportedError` when the element has no supported source, or with
+`AbortError` when a `pause()`, a `load()` or a new `src`/`srcObject` comes
+first. `pause()`, `load()`, `canPlayType()` (`maybe` for any `audio/` or `video/`
+type, since Qt's decoders are the system's, `""` otherwise), and
+`setSinkId()` (to an `audiooutput` device) work.
+`paused`, `ended`, `autoplay`, `loop`, `muted`, `defaultMuted`, `volume`
+(an `IndexSizeError` outside 0–1), `currentTime` (seeks), `duration` (`NaN`
+before metadata, `Infinity` for a stream), `readyState`, `networkState`,
+`error` (a `MediaError`-shaped `{code, message}`), `src`, `currentSrc`,
+`srcObject`, `playbackRate`, and
+`videoWidth`/`videoHeight` (0 until metadata) read and write as in a
+browser. Events are fired as media element tasks, after the script that
+caused them: `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`,
+`canplaythrough`, `play`, `playing`, `waiting`, `pause`, `ended`, `error`,
+`timeupdate`, `volumechange`, `ratechange`, `seeking`, `seeked` and
+`emptied`.
+`on<event>` properties work as `addEventListener`.
+
+**navigator.mediaDevices.** `enumerateDevices()` lists QtMultimedia's
+`MediaDevices` (`audioinput`, `videoinput`, `audiooutput`), as
+`MediaDeviceInfo`s whose `deviceId` is Qt's device id as text and whose
+`groupId` is the device's own (Qt groups none); labels are given as after a
+grant, since nothing is asked. A `devicechange` event follows Qt's change
+signals. `getUserMedia(constraints)` takes `audio` and `video` as `true` or
+constraint objects and resolves to
+a `MediaStream` of `MediaStreamTrack`s: a `Camera` for video, an
+`AudioInput` for audio. Its rejections are `DOMException`s with the names
+and messages Chromium gives: `NotFoundError` "Requested device not found"
+when there is no such device (the realistic case on a machine with no
+camera), `OverconstrainedError` (with `constraint`) for an exact constraint
+no device meets, `NotReadableError` when a device does not start, and
+`TypeError` for constraints that ask for nothing. `deviceId` chooses the
+device (a string or `ideal` prefers, `exact` requires); other constraints
+are kept (`getConstraints()`) but not checked against what the device can
+do, and `getSupportedConstraints()` names only `deviceId` and `groupId`.
+Every device is chosen before any is opened, so one missing fails the call.
+
+**MediaStream, MediaStreamTrack.** `new MediaStream(tracks)`, `id`,
+`active`, `getTracks`/`getVideoTracks`/`getAudioTracks`/`getTrackById`,
+`addTrack`/`removeTrack`, `clone`; a track's `kind`, `id`, `label`,
+`enabled`, `muted`, `readyState`, `stop()` (closes its device),
+`getSettings()`, `getCapabilities()`, `getConstraints()`,
+`applyConstraints()` and `clone()`; `ended` is fired when its device fails
+(not on `stop()`, Media Capture §4.3.1). Setting a stream as
+`srcObject` binds its camera to the element's `VideoOutput` through a
+`CaptureSession` (and its microphone to an `AudioOutput`), replacing the
+player; `videoWidth`/`videoHeight` are the camera's format.
+
+**DOMException.** A constructor with `name`, `message` and the legacy
+`code`, an `Error` by its prototype, as the runtime's other rejections use.
+
+**Runtimes without parts of QtMultimedia.** What a runtime lacks is found
+by making it, never assumed: `MediaDevices` failing to be made means no
+device is listed and `getUserMedia` rejects with `NotSupportedError`;
+`AudioInput` failing (Ljós has none) makes an audio request reject with
+`NotReadableError`. Each says so once with an `eldur:` warning.
+
+**Scripts as elements.** A page's `<script>` elements are elements a script
+can find (`getElementsByTagName("script")`, also by a computed tag or
+selector, as the analytics snippet many pages carry has it), with
+`parentNode`, `ownerDocument` and `document.head`. A `<script>` a script
+makes and inserts is not run (`eldur` bundles the page's scripts at
+conversion): it warns once, `eldur: a <script> a script makes is not run`,
+and one with a `src` fires `error`, as a file that failed to load does.
+Scripts made by `innerHTML` are not run in a browser either and say
+nothing.
+
+Known gaps: the controls are not drawn; only the first `<source>` is tried;
+`<track>` is not shown; `loadstart`, `progress`, `suspend`, `stalled`,
+`abort` and a video's `resize` are never fired; size, frame-rate and
+audio-processing constraints are not applied to the device. A page's `<script>` kept for a computed lookup
+is an invisible `Text` holding its source, which a big inline script makes
+costly to lay out.
