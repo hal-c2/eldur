@@ -173,6 +173,25 @@ pub(crate) fn rewrite(
     analysis: &Analysis,
     resolver: &dyn DomResolver,
 ) -> JsOutput {
+    let strict_sources: Vec<Option<String>> =
+        scripts.iter().map(crate::legacy::strict_literals).collect();
+    let strict: Vec<ScriptInput>;
+    let scripts = if strict_sources.iter().any(Option::is_some) {
+        strict = scripts
+            .iter()
+            .zip(strict_sources)
+            .map(|(s, source)| match source {
+                Some(source) => ScriptInput {
+                    source,
+                    ..s.clone()
+                },
+                None => s.clone(),
+            })
+            .collect();
+        &strict[..]
+    } else {
+        scripts
+    };
     let resolver = &StaticOnly {
         inner: resolver,
         // Adoption replaces the item an id names, so no lookup can stay a literal.

@@ -477,6 +477,7 @@ use std::collections::BTreeSet;
 mod analyze;
 mod computed;
 mod edit;
+mod legacy;
 mod lower;
 mod named;
 mod parse;
