@@ -70,7 +70,7 @@ impl Resources for Files {
 
 /// What Eldur must say on a page, where it does not do what Chromium does:
 /// each is a warning the page has to give, and only these are allowed.
-const SAYS: &[(&str, &str)] = &[];
+const SAYS: &[(&str, &str)] = &[("scripts", "eldur: a <script> a script makes is not run")];
 
 /// Runs one page; `Err` says how its log differs from Chromium's.
 fn run(name: &str, html: &str, want: &[&str]) -> Result<(), String> {
@@ -289,4 +289,15 @@ fn media_boxes_are_sized_as_in_chromium() {
         "{}\n{text}",
         problems.join("\n")
     );
+}
+
+/// The page's own `<script>` elements are elements a script finds, as the
+/// samples' analytics snippet does to put its own before the first; one a
+/// script makes is not run, and says so as a file that failed to load.
+#[test]
+fn a_pages_scripts_are_elements_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    page("scripts").unwrap_or_else(|e| panic!("{e}"));
 }

@@ -43,5 +43,13 @@
   "MD ended true true 4",
   "MD onended true true true",
   "MD done"
+ ],
+ "scripts": [
+  "MD count 2 SCRIPT SCRIPT 1",
+  "MD parents true true true true",
+  "MD attributes last probe false \"\" true",
+  "MD after 3 true",
+  "MD made error true",
+  "MD done"
  ]
 }

@@ -11560,6 +11560,52 @@ function _ceNow(h) {
 }
 
 // After the held nodes went into the document: each custom element now in it.
+// HTML §4.12.1.1 "prepare the script element", for a `<script>` a script
+// made and put in the document: its file is not fetched and its text is not
+// run, as nothing reaches the engine but what the converter rewrote. Its
+// `src` fails as a file that cannot be loaded fails, an `error` event as a
+// task, so the page's handler runs; one with no `src` and no text is not
+// started yet, and one the markup parser made never is ("already started").
+var _SCRIPT_JS_TYPE = /^(|module|text\/javascript|application\/javascript|text\/ecmascript|application\/ecmascript)$/i;
+var _scriptWarned = false;
+
+function _scriptsInserted(nodes) {
+    nodes.forEach(function(node) {
+        if (!node || node.__eldurInline || !_isQObject(node) || !_isConnected(node)) {
+            return;
+        }
+        var each = function(raw) {
+            var m = _meta(raw);
+            if (m.createdTag === "script" && !m.scriptStarted) {
+                _scriptPrepare(raw, m);
+            }
+            _rawElementChildren(raw).forEach(each);
+        };
+        each(node);
+    });
+}
+
+function _scriptPrepare(raw, m) {
+    var src = getAttribute(raw, "src");
+    var text = typeof raw.text === "string" ? raw.text : "";
+    if (src === null && text === "") {
+        return;
+    }
+    m.scriptStarted = true;
+    var type = getAttribute(raw, "type");
+    if (type !== null && !_SCRIPT_JS_TYPE.test(String(type).trim())) {
+        return;
+    }
+    if (!_scriptWarned) {
+        _scriptWarned = true;
+        console.warn("eldur: a <script> a script makes is not run"
+            + (src !== null ? " (" + _resolveUrl(src) + "): it fails to load" : ""));
+    }
+    if (src !== null) {
+        setTimeout(function() { _dispatchDynamic(raw, "error", null); }, 0);
+    }
+}
+
 function _ceInserted(held) {
     if (!held || _ce.carrying > 0) {
         return;
@@ -12835,6 +12881,11 @@ function _connectSignalOnce(raw, type) {
     }
     if (!raw || typeof raw !== "object") {
         return false;
+    }
+    // What a script made fires its own `load` and `error`: see `_scriptPrepare`.
+    if ((type === "load" || type === "error") && m.createdTag === "script") {
+        m.connected[type] = true;
+        return true;
     }
     // The element's state fires these, once a script has it.
     if (_MEDIA_EVENTS[type] === true && _isMedia(raw)) {
@@ -14524,6 +14575,7 @@ function _insertChildren(raw, nodes, ref, going, atStart) {
     }
     _ceLeft(leaving);
     _ceInserted(held);
+    _scriptsInserted(nodes);
     _detailsInserted(raw, placed);
     _gFadeMoved(nodes);
 }
@@ -16034,6 +16086,9 @@ function _parseFragment(src, inSvg) {
         var attrStr = m[2] || "";
         var selfClosing = m[3] === "/" || _VOID_TAGS[tag] === true;
         var el = document.createElement(tag);
+        if (tag === "script") {
+            _meta(_unwrap(el)).scriptStarted = true;
+        }
         var svg = tag === "svg" || (cur.svg && !_breaksOutOfSvg(tag, attrStr));
         _applyAttrsFromHtml(el, attrStr, svg);
         _wsGiven(_unwrap(el), "ws", gap);
@@ -17047,6 +17102,8 @@ function wrap(rawItem) {
             var p = _logicalParent(rawItem);
             return p ? wrap(p) : null;
         },
+        // Each page's `document` is this one while it runs (see `_asPage`).
+        get ownerDocument() { return document; },
         get children() {
             if (!m.childCollection) {
                 m.childCollection = _liveCollection(function() {
@@ -17389,6 +17446,9 @@ function wrap(rawItem) {
             }
             var tag = _inferTagName(rawItem).toLowerCase() || "div";
             var clone = document.createElement(tag);
+            if (m.scriptStarted || tag === "script" && m.createdTag !== "script") {
+                _meta(_unwrap(clone)).scriptStarted = true;
+            }
             if (m.inputType) {
                 clone.type = m.inputType;
             }
@@ -26074,7 +26134,16 @@ var document = {
         var html = _taggedHtml();
         return html ? wrap(html) : (_root ? wrap(_root) : null);
     },
-    get head() { return _root ? wrap(_root) : null; },
+    get head() {
+        var html = _taggedHtml();
+        var kids = html ? _rawElementChildren(html) : [];
+        for (var i = 0; i < kids.length; ++i) {
+            if (kids[i].eldurTag === "head") {
+                return wrap(kids[i]);
+            }
+        }
+        return _root ? wrap(_root) : null;
+    },
     get hidden() { return false; },
     get visibilityState() { return "visible"; },
     hasFocus: function() {

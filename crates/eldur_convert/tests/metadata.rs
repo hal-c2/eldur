@@ -85,6 +85,9 @@ fn runtime_dom_access_tags_every_element_object() {
             r#"property string eldurTag: "p""#,
             r#"property string eldurTag: "section""#,
             r#"property string eldurTag: "button""#,
+            // A selector the script computes may name `script`, as a page's
+            // analytics snippet does to find its first one.
+            r#"property string eldurTag: "script""#,
         ]
     );
     // The attribute as written, so `className` reads back what the page has.
