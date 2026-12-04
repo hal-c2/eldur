@@ -4,6 +4,7 @@ video, audio { display: block }
 .sample { width: 600px }
 .sample video { --width: 100%; width: var(--width); height: calc(var(--width) * 0.75); margin: 0 0 20px 0; background: #222 }
 #framed { padding: 5px; border: 2px solid }
+.select label { width: 12em; display: inline-block }
 </style></head><body>
 <div class="sample"><video id="sample"></video></div>
 <video id="plain"></video>
@@ -16,8 +17,10 @@ video, audio { display: block }
 <video id="posted" poster="poster.svg"></video>
 <video id="posted-wide" poster="poster.svg" style="width:100px"></video>
 <div id="after" style="height:10px"></div>
+<div class="select"><label id="label" for="pick">Audio source: </label><select id="pick"><option>One</option></select></div>
+<div><video id="capped" style="display:inline;width:100%;max-width:250px"></video></div>
 <script>
 // Named so that they get an objectName the test can find.
-var named = ["sample", "plain", "wide", "low", "ratio", "bar", "framed", "posted", "posted-wide", "after"].map(function(id) { return document.getElementById(id); });
+var named = ["sample", "plain", "wide", "low", "ratio", "bar", "framed", "posted", "posted-wide", "after", "label", "pick", "capped"].map(function(id) { return document.getElementById(id); });
 </script>
 </body></html>
