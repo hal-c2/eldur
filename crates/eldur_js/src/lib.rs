@@ -47,6 +47,11 @@ pub enum ScriptKind {
     /// `element` is the converter's key for the element (its QML id once
     /// resolved through [`DomResolver::element`]).
     HandlerAttribute { element: ElementKey, event: String },
+    /// An event handler attribute of `<body>` or `<frameset>` that is the
+    /// window's handler (HTML's window-reflecting body element event
+    /// handlers): `<body onload="go()">` sets `window.onload`. `this` in it
+    /// is the window.
+    WindowHandlerAttribute { event: String },
 }
 
 impl ScriptKind {

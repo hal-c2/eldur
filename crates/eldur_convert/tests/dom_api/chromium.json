@@ -1,0 +1,10 @@
+{
+  "body_onload": [
+    "T script log.push('body ' + (this === window) + ' ' + event.type); finish()",
+    "T listener before",
+    "T body true load",
+    "T listener after",
+    "T onload function",
+    "T done"
+  ]
+}

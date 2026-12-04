@@ -33,7 +33,9 @@ pub(crate) fn source_type_for(kind: &ScriptKind) -> SourceType {
         ScriptKind::Module | ScriptKind::ImportedModule => SourceType::mjs(),
         // HTML event handler attributes execute inside an implicit function body,
         // so top-level `return false` is valid syntax.
-        ScriptKind::HandlerAttribute { .. } => SourceType::cjs(),
+        ScriptKind::HandlerAttribute { .. } | ScriptKind::WindowHandlerAttribute { .. } => {
+            SourceType::cjs()
+        }
     }
 }
 

@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><title>body onload</title>
+<script>
+// `<body onload>` is the window's load handler: it runs once every script has,
+// among the load listeners in the order it was set, with `this` the window.
+var log = [];
+window.addEventListener('load', function () { log.push('listener before'); });
+</script></head>
+<body onload="log.push('body ' + (this === window) + ' ' + event.type); finish()">
+<p id="p">text</p>
+<script>
+window.addEventListener('load', function () { log.push('listener after'); });
+function finish() {
+  setTimeout(function () {
+    log.push('onload ' + typeof window.onload);
+    for (var i = 0; i < log.length; i++) console.log('T ' + log[i]);
+    console.log('T done');
+  }, 0);
+}
+log.push('script ' + document.body.getAttribute('onload'));
+</script></body></html>

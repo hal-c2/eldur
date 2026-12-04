@@ -366,6 +366,9 @@ pub(crate) fn rewrite(
             ScriptKind::HandlerAttribute { element, event } => {
                 builder.process_handler_attribute(v, *element, event);
             }
+            ScriptKind::WindowHandlerAttribute { event } => {
+                builder.process_window_handler_attribute(v, event);
+            }
         }
     }
     // The lazy modules some `import()` names, and those their `import()`s name
@@ -855,6 +858,56 @@ impl<'a> PageBuilder<'a> {
             event: dom_event.to_string(),
             function: fn_name,
         });
+    }
+
+    /// `<body onload>` and the other handlers of the window a body's attribute
+    /// sets, where the attribute is: `load`'s takes its place among the `load`
+    /// listeners as `window.onload = ...` does; any other is the window's
+    /// `on<event>`.
+    fn process_window_handler_attribute(&mut self, v: &ValidScript<'a>, event: &str) {
+        let dom_event = normalize_handler_event(event);
+        let safe_ev = sanitize_ident(dom_event);
+        let fn_name = self
+            .shared
+            .alloc_fn_name(&format!("__eldur_on_{safe_ev}_window"));
+        let dynamic_imports = self.dynamic_import_namespaces(v);
+        let scoping = &v.parsed.scoping;
+        let bindings =
+            ScriptQueryBindings::build(v.input, &v.parsed.program, scoping, self.cross_script);
+        let final_span = v.parsed.program.body.last().map(GetSpan::span);
+        let mut lowerer = AstLowerer::new(
+            &v.input.source,
+            scoping,
+            &bindings,
+            self.resolver,
+            &mut self.shared,
+        );
+        lowerer.is_handler_attr = true;
+        lowerer.handler_final_stmt_span = final_span;
+        lowerer.dynamic_imports = dynamic_imports;
+        lowerer.visit_program(&v.parsed.program);
+        let body_rewritten = lowerer.editor.finish();
+        let trimmed = body_rewritten.trim();
+        let fn_code = if trimmed.is_empty() {
+            format!("function {fn_name}(event) {{}}")
+        } else {
+            format!(
+                "function {fn_name}(event) {{\n{}\n}}",
+                indent_block(trimmed, 4)
+            )
+        };
+        self.out.handler_fns.push(fn_code);
+        if dom_event == "load" {
+            let queue = self.shared.lifecycle_queue(true);
+            let call = self.shared.window_onload();
+            self.out
+                .init_stmts
+                .push(format!("Eldur.setOnload({queue}, {call}, {fn_name});"));
+        } else {
+            self.out.init_stmts.push(format!(
+                "Eldur.setOn(Eldur.window, {dom_event:?}, {fn_name});"
+            ));
+        }
     }
 
     fn process_classic_or_module(

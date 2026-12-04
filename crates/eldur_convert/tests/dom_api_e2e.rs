@@ -1,0 +1,79 @@
+//! DOM and JavaScript behaviour of converted pages, against Chromium's.
+//!
+//! Each page in `tests/dom_api/` logs what its scripts see as console lines
+//! starting `T `, ending with `T done`. The test converts the page, runs it in
+//! qml6 off-screen and compares the lines with Chromium's for the same page,
+//! recorded in `tests/dom_api/chromium.json` by
+//! `node crates/eldur_convert/tests/dom_api/gen.mjs`.
+
+mod support;
+
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use eldur_convert::{Options, convert_str};
+
+fn check(name: &str) {
+    if support::no_qt() || support::missing(&["qml6", "timeout"]) {
+        return;
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dom_api");
+    let html = std::fs::read_to_string(here.join(format!("{name}.html"))).expect("page");
+    let recorded: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(here.join("chromium.json")).expect("json"))
+            .expect("chromium.json");
+    let want: Vec<String> = recorded[name]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name} is not recorded: run gen.mjs"))
+        .iter()
+        .map(|l| l.as_str().expect("line").to_owned())
+        .collect();
+    let out = convert_str(&html, &Options::default());
+    let dir = std::env::temp_dir().join(format!("eldur-dom-api-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for file in &out.files {
+        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+    }
+    let mut child = Command::new("timeout")
+        .args([
+            "-k",
+            "1",
+            "60",
+            "qml6",
+            "-platform",
+            "offscreen",
+            "Main.qml",
+        ])
+        .current_dir(&dir)
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        // See support::qmltestrunner: a desktop theme needs a display.
+        .env_remove("QT_QPA_PLATFORMTHEME")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run qml6");
+    let mut got = Vec::new();
+    let mut said = Vec::new();
+    for line in BufReader::new(child.stderr.take().expect("stderr")).lines() {
+        let line = line.expect("line");
+        match line.find("T ") {
+            Some(at) if line.starts_with("qml: T ") || line.starts_with("T ") => {
+                got.push(line[at..].to_owned());
+                if line.ends_with("T done") {
+                    break;
+                }
+            }
+            _ => said.push(line),
+        }
+    }
+    let _ = child.kill();
+    child.wait().expect("reap qml6");
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    assert_eq!(got, want, "qml6 also said:\n{}", said.join("\n"));
+}
+
+#[test]
+fn body_onload() {
+    check("body_onload");
+}
