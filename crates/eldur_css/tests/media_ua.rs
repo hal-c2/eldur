@@ -1,8 +1,13 @@
 //! The user-agent rules of `<video>` and `<audio>` (HTML §15.3.1, §15.4.1),
 //! as Chromium computes them: an `<audio>` without `controls` has no box,
-//! even against an author rule, and a video's content is contained.
+//! even against an author rule, and a video's content is contained. A
+//! video's `width` and `height` attributes are hints as an `<img>`'s are
+//! (§15.4.3).
 
-use eldur_css::{Display, ObjectFit, StylesheetLoader, Viewport, collect_stylesheets, compute_styles};
+use eldur_css::{
+    Display, Length, LengthPercentage, ObjectFit, Size, StylesheetLoader, Viewport,
+    collect_stylesheets, compute_styles,
+};
 use eldur_dom::Document;
 
 struct NoSheets;
@@ -21,6 +26,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
 <audio id="shown" controls></audio>
 <video id="video"></video>
 <img id="img">
+<video id="hinted" width="200" height="50%"></video>
+<video id="ruled" width="200" height="100" style="width:auto"></video>
 "#;
 
 fn computed(id: &str) -> eldur_css::ComputedStyle {
@@ -43,4 +50,17 @@ fn a_video_contains_its_content_and_an_image_fills_its_box() {
     assert_eq!(computed("video").object_fit, ObjectFit::Contain);
     assert_eq!(computed("video").display, Display::Inline);
     assert_eq!(computed("img").object_fit, ObjectFit::Fill);
+}
+
+#[test]
+fn a_videos_width_and_height_attributes_are_hints() {
+    let hinted = computed("hinted");
+    assert_eq!(hinted.width, Size::Length(Length::px(200.0)));
+    assert_eq!(
+        hinted.height,
+        Size::Length(Length::Linear(LengthPercentage::percent(50.0)))
+    );
+    let ruled = computed("ruled");
+    assert_eq!(ruled.width, Size::Auto);
+    assert_eq!(ruled.height, Size::Length(Length::px(100.0)));
 }
