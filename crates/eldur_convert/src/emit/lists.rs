@@ -788,10 +788,26 @@ impl Emitter<'_, '_> {
         let width_base = base("width", left_border + right_border);
         let height_base = base("height", top_border + bottom_border);
         if let Size::Length(w) = &style.width {
-            obj.set("width", overlay_size(w, extra_w, &width_base));
+            obj.set(
+                "width",
+                clamped_size(
+                    w,
+                    (&style.min_width, &style.max_width),
+                    extra_w,
+                    &width_base,
+                ),
+            );
         }
         if let Size::Length(h) = &style.height {
-            obj.set("height", overlay_size(h, extra_h, &height_base));
+            obj.set(
+                "height",
+                clamped_size(
+                    h,
+                    (&style.min_height, &style.max_height),
+                    extra_h,
+                    &height_base,
+                ),
+            );
         }
         let both_sides =
             !matches!(style.left, LengthAuto::Auto) && !matches!(style.right, LengthAuto::Auto);
@@ -1081,6 +1097,44 @@ fn overlay_size(l: &eldur_css::Length, extra: f32, base: &str) -> Value {
             fmt_number(round(extra))
         )),
     }
+}
+
+/// A set `width` or `height` held between its `min-` and `max-`, the
+/// minimum winning over the maximum (CSS 2.2 §10.4, §10.7).
+fn clamped_size(
+    l: &eldur_css::Length,
+    (min, max): (&Size, &Size),
+    extra: f32,
+    base: &str,
+) -> Value {
+    fn bound(s: &Size) -> Option<&eldur_css::Length> {
+        match s {
+            Size::Length(b) => Some(b),
+            _ => None,
+        }
+    }
+    let (min, max) = (bound(min).filter(|b| b.as_px() != Some(0.0)), bound(max));
+    if min.is_none() && max.is_none() {
+        return overlay_size(l, extra, base);
+    }
+    let px = |b: Option<&eldur_css::Length>| b.map_or(Some(None), |b| b.as_px().map(Some));
+    if let (Some(size), Some(max), Some(min)) = (l.as_px(), px(max), px(min)) {
+        let size = max.map_or(size, |max| size.min(max));
+        return number(min.map_or(size, |min| size.max(min)) + extra);
+    }
+    let expr = |b: &eldur_css::Length| match b.as_px() {
+        Some(px) => fmt_number(round(px + extra)),
+        None if extra == 0.0 => length_expr(b, base),
+        None => format!("{} + {}", length_expr(b, base), fmt_number(round(extra))),
+    };
+    let mut size = expr(l);
+    if let Some(max) = max {
+        size = format!("Math.min({size}, {})", expr(max));
+    }
+    if let Some(min) = min {
+        size = format!("Math.max({size}, {})", expr(min));
+    }
+    Value::Expr(size)
 }
 
 fn margin_px(margin: &LengthAuto) -> f32 {
