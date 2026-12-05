@@ -11864,12 +11864,35 @@ function _setAttributeAt(item, attrName, attrValue) {
         }
     } else if (name === "min" || name === "max" || name === "step") {
         _syncNumericControlAttr(raw, name, val);
-    } else if (name === "src" && raw.source !== undefined) {
-        raw.source = _imageSource(val);
-        m.lastSyncedSource = String(raw.source);
+    } else if (name === "src" && _sourceItem(raw)) {
+        var shown = _sourceItem(raw);
+        shown.source = _imageSource(val);
+        m.lastSyncedSource = String(shown.source);
     } else if (name === "placeholder" && typeof raw.placeholderText === "string") {
         raw.placeholderText = val;
     }
+}
+
+// What shows an element's `src`: the item itself, or the `Image` a page's
+// `<img>` is drawn with, filling the item that keeps its CSS size. The
+// converter does not always name that item's tag, so the `Image` it holds
+// alone tells it.
+function _sourceItem(raw) {
+    if (raw.source !== undefined) {
+        return raw;
+    }
+    var kids = raw.children || [];
+    var tagged = typeof raw.eldurTag === "string" && raw.eldurTag !== "";
+    if (tagged ? raw.eldurTag !== "img" : kids.length !== 1) {
+        return null;
+    }
+    for (var i = 0; i < kids.length; ++i) {
+        var kid = kids[i];
+        if (kid.source !== undefined && kid.fillMode !== undefined && kid.anchors.fill === raw) {
+            return kid;
+        }
+    }
+    return null;
 }
 
 function getAttribute(item, attrName) {
@@ -11891,7 +11914,7 @@ function getAttribute(item, attrName) {
             return String(m.dataset[camel]);
         }
     }
-    if (name === "src" && raw.source !== undefined && m.lastSyncedSource !== undefined && String(raw.source) !== m.lastSyncedSource) {
+    if (name === "src" && m.lastSyncedSource !== undefined && _sourceItem(raw) && String(_sourceItem(raw).source) !== m.lastSyncedSource) {
         delete m.attrs.src;
         m.lastSyncedSource = undefined;
     }
