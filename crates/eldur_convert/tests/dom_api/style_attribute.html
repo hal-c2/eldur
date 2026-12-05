@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><title>The style attribute</title></head>
+<body>
+<div id="d" style="color: green">x</div><p id="p">y</p>
+<script>
+// The style attribute and el.style are one declaration block: a script that
+// sets the attribute reads its properties back, and one that writes a
+// property reads the attribute as the block's serialization.
+var d = document.getElementById('d');
+var p = document.getElementById('p');
+console.log('T start [' + document.body.style.cssFloat + '] ' + d.style.color);
+document.body.setAttribute('style', 'float: right');
+console.log('T body ' + document.body.style.cssFloat + ' ' + document.body.style.float + ' ' + document.body.style.cssText);
+d.setAttribute('style', 'float: right; margin-left: 2px');
+console.log('T div ' + d.style.cssFloat + ' [' + d.style.color + '] ' + d.style.marginLeft + ' ' + d.style.cssText);
+d.style.cssFloat = 'left';
+console.log('T div set ' + d.style.cssFloat + ' ' + d.getAttribute('style'));
+document.body.setAttribute('style', 'float: none');
+console.log('T none ' + document.body.style.cssFloat);
+p.style.color = 'red';
+console.log('T written ' + p.getAttribute('style') + ' ' + p.hasAttribute('style'));
+p.removeAttribute('style');
+console.log('T removed [' + p.style.color + '] ' + p.getAttribute('style'));
+d.style.cssText = '';
+console.log('T emptied [' + d.style.cssFloat + '] [' + d.getAttribute('style') + ']');
+console.log('T done');
+</script></body></html>

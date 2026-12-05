@@ -11694,6 +11694,9 @@ function _setStyleAt(item, prop, value) {
     var rawName = String(prop);
     var str = value === null || value === undefined ? "" : String(value);
     var m = _meta(raw);
+    // A written property makes the attribute the block's serialization.
+    delete m.attrs.style;
+    m.styleAttr = "written";
     if (rawName === "cssText") {
         // The text replaces the whole declaration, the style attribute's
         // part too: what it no longer names goes back to the cascade.
@@ -12814,6 +12817,11 @@ function _setAttributeAt(item, attrName, attrValue) {
         wrap(raw).type = val;
     } else if (name === "class") {
         setClassName(raw, val);
+    } else if (name === "style") {
+        // The attribute is the declaration block as written (CSSOM §6.7).
+        _setStyleAt(raw, "cssText", val);
+        m.attrs.style = val;
+        m.styleAttr = "set";
     } else if (name === "disabled" && _nodeTag(raw) === "fieldset") {
         _fieldsetTurned(raw);
     } else if (name === "disabled" && typeof raw.enabled === "boolean") {
@@ -12892,6 +12900,15 @@ function getAttribute(item, attrName) {
     }
     if (Object.prototype.hasOwnProperty.call(m.attrs, name)) {
         return m.attrs[name];
+    }
+    if (name === "style" && m.styleAttr === "removed") {
+        return null;
+    }
+    if (name === "style" && m.styleAttr === "written") {
+        return getStyle(raw, "cssText");
+    }
+    if (name === "style" && typeof raw.eldurStyle === "string" && raw.eldurStyle !== "") {
+        return raw.eldurStyle;
     }
     if (name === "id" && typeof raw.objectName === "string" && raw.objectName.length > 0) {
         return raw.objectName;
@@ -12978,6 +12995,10 @@ function _removeAttributeAt(item, attrName) {
     } else if (name === "class") {
         _setClassNameAt(raw, "");
         m.classAttr = false;
+    } else if (name === "style") {
+        _setStyleAt(raw, "cssText", "");
+        delete m.attrs.style;
+        m.styleAttr = "removed";
     }
 }
 
@@ -19045,16 +19066,17 @@ function wrap(rawItem) {
         }
     };
 
+    // `float` is the property `cssFloat` names (CSSOM §6.7.1).
     var styleProxy = new Proxy(styleMethods, {
         get: function(target, prop) {
             if (prop in target) {
                 return target[prop];
             }
-            return _cssPropertyName(prop) ? getStyle(rawItem, prop) : undefined;
+            return _cssPropertyName(prop) ? getStyle(rawItem, prop === "cssFloat" ? "float" : prop) : undefined;
         },
         set: function(_t, prop, val) {
             if (typeof prop === "string") {
-                setStyle(rawItem, prop, val);
+                setStyle(rawItem, prop === "cssFloat" ? "float" : prop, val);
             }
             return true;
         }
