@@ -3951,7 +3951,10 @@ var _MEDIA_MEMBERS = {
             raw.eldurPlayer.stop();
             st.paused = true;
             if (st.autoplay && _mediaHasSource(raw, st)) {
-                this.play();
+                // HTML's autoplay plays with no promise (§4.8.11.5): this one
+                // is no page's, and a pause or a load interrupting it is no
+                // unhandled rejection.
+                this.play()["catch"](function() {});
             }
         }
         _mediaFire(raw, "emptied");

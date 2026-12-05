@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>autoplay</title>
+<style>body { margin: 0; }</style></head><body>
+<video id="v" src="clip.webm" autoplay muted></video>
+<script>
+function L(k){console.log("MD "+k)}
+var v = document.getElementById("v");
+// A load's autoplay plays with no promise a page holds (HTML §4.8.11.5): a
+// pause or another load interrupting it is no unhandled rejection.
+v.load();
+v.pause();
+L("paused " + v.paused);
+v.load();
+v.load();
+L("reloaded");
+// What the page asked for is the page's to handle, and it does.
+v.play().catch(function(e) { L("play " + e.name); });
+v.pause();
+setTimeout(function() {
+  L("done");
+  var m = document.createElement("div"); m.id = "mddone"; document.body.appendChild(m);
+}, 300);
+</script></body></html>

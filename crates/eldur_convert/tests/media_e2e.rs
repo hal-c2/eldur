@@ -181,6 +181,17 @@ fn media_devices_answer_as_in_chromium() {
     page("devices").unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// The play a load's autoplay starts is no page's promise: interrupting it is
+/// no unhandled rejection (a report there is an `Error:` line, which fails
+/// the page).
+#[test]
+fn an_interrupted_autoplay_is_no_unhandled_rejection() {
+    if support::no_qt() {
+        return;
+    }
+    page("autoplay").unwrap_or_else(|e| panic!("{e}"));
+}
+
 #[test]
 fn a_video_plays_to_its_end_with_chromiums_events() {
     if support::no_qt() {
