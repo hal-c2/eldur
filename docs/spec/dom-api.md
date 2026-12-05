@@ -328,7 +328,7 @@ The following browser APIs are not supported in QML and emit `Diagnostic` entrie
 - **Web Components & Shadow DOM (`customElements`, `attachShadow`, `ShadowRoot`, `HTMLTemplateElement.content`)**: QML uses its own component system (`Component` / `Qt.createQmlObject`) rather than HTML Shadow DOM encapsulation.
 - **Rich text selection ranges (`document.createRange`, `window.getSelection`, `Range`, `Selection`)**: QML `Text` and `TextField` do not expose DOM `Node`/character offset `Range` trees.
 - **2D/WebGL Canvas (`canvas.getContext`, `WebGLRenderingContext`, `OffscreenCanvas`)**: `eldur_convert` maps `<canvas>` to a placeholder QML `Rectangle` rather than a full HTML5 `CanvasRenderingContext2D` / WebGL surface.
-- **Real-time media beyond local capture (`RTCPeerConnection`, data channels, `getDisplayMedia`, `MediaRecorder`, `HTMLMediaElement.captureStream`, `canvas.captureStream`, Web Audio)**: QtMultimedia has no peer connection, screen-capture stream or audio graph a script could drive; `getDisplayMedia` and `captureStream` reject or throw `NotSupportedError` and warn once (§15).
+- **Real-time media beyond local capture (`getDisplayMedia`, `MediaRecorder`, `HTMLMediaElement.captureStream`, `canvas.captureStream`, Web Audio, and an `RTCPeerConnection`'s media tracks)**: QtMultimedia has no screen-capture stream or audio graph a script could drive; `getDisplayMedia` and `captureStream` reject or throw `NotSupportedError` and warn once (§15). `RTCPeerConnection` and data channels work on Ljós's `Ljos.WebRtc` module and throw `NotSupportedError` where it is missing (§16).
 - **Unsupported JS runtime intrinsics (`BigInt`, `WeakRef`, `FinalizationRegistry`, `Proxy`, private `#fields`)**: Not supported by Qt 6.11's V4 JavaScript engine.
 
 ---
@@ -639,3 +639,76 @@ Known gaps: the controls are not drawn; only the first `<source>` is tried;
 audio-processing constraints are not applied to the device. A page's `<script>` kept for a computed lookup
 is an invisible `Text` holding its source, which a big inline script makes
 costly to lay out.
+
+## 16. Peer connections and data channels
+
+`RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription`,
+`RTCIceCandidate`, `RTCPeerConnectionIceEvent`, `RTCDataChannelEvent`,
+`RTCSctpTransport` and `RTCError` are runtime globals (bare and as `window.`
+members), so a page's feature test (`if (window.RTCPeerConnection)`) finds
+them on every runtime. The connection itself is Ljós's QML module
+`Ljos.WebRtc 1.0` (`PeerConnection`, `DataChannel`), made with
+`Qt.createQmlObject` by the first `new RTCPeerConnection()`. Where the module
+is missing (qml6, a Ljós built without it) that `import` fails: the
+constructor throws a `NotSupportedError` `DOMException`, says once
+`eldur: this runtime has no Ljos.WebRtc module: RTCPeerConnection is not
+supported`, and the page goes on running. `eldur` reports the same with an
+`Unsupported` diagnostic wherever a script constructs one.
+
+**Timing.** Every signal of the QML objects is handled as a task
+(`setTimeout(…, 0)`), so an event is never fired, nor a promise settled,
+inside the call that caused it, and microtasks run after each task, as
+W3C WebRTC §4.4.1 queues them. Ljós tells a state change before it settles
+the operation that changed it, so `signalingstatechange` comes before the
+`setLocalDescription()` promise's reaction, as in a browser. A state
+attribute reads the value its last event was fired for.
+
+**RTCPeerConnection.**
+
+| W3C member | `Ljos.WebRtc` |
+|---|---|
+| `new RTCPeerConnection(config)` | `PeerConnection { iceServers, iceTransportPolicy, bundlePolicy }`; `config` null or undefined is `{}`; `iceServers` are passed on as given |
+| `createOffer(options)`, `createAnswer(options)` | the method's request id; `resolved(id, {type, sdp})` resolves with an `RTCSessionDescription`, `rejected(id, name, message)` rejects with a `DOMException` |
+| `setLocalDescription(desc)`, `setRemoteDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument is the implicit description (null) |
+| `addIceCandidate(candidate)` | `{candidate, sdpMid, sdpMLineIndex, usernameFragment}`; null, no argument, or an empty `candidate` is the end of candidates |
+| `createDataChannel(label, init)` | `createDataChannel(label, init)`, wrapped as an `RTCDataChannel`; `InvalidStateError` on a closed connection, `TypeError` for a label or protocol over 65535 bytes |
+| `close()` | `close()`; no event is fired, nor operation settled, after it (§4.4.1.6), and its channels read `closed` |
+| `signalingState`, `iceGatheringState`, `iceConnectionState`, `connectionState` | the properties of the same names |
+| `localDescription`, `remoteDescription`, `currentLocalDescription`, `pendingLocalDescription`, `currentRemoteDescription`, `pendingRemoteDescription` | the properties of the same names, as `RTCSessionDescription`s or null |
+| `canTrickleIceCandidates` | the property |
+| `sctp` | an `RTCSctpTransport` while `sctpState` is not empty, null before; its `state` and `statechange` follow `sctpState` |
+| `getConfiguration()`, `setConfiguration(config)` | the configuration given, with its defaults; `iceServers`, `iceTransportPolicy` and `bundlePolicy` set again |
+| `onicecandidate`, `icecandidate` | `iceCandidate(candidate)`: an `RTCPeerConnectionIceEvent` whose `candidate` is an `RTCIceCandidate`, or null once gathering is complete |
+| `ondatachannel`, `datachannel` | `dataChannel(channel)`: an `RTCDataChannelEvent`; the channel's `open` follows it |
+| `onnegotiationneeded`, `negotiationneeded` | `negotiationNeeded()` |
+| `on…statechange` | `signalingstatechange`, `icegatheringstatechange`, `iceconnectionstatechange` and `connectionstatechange` follow the properties' change signals |
+
+**RTCDataChannel.** `label`, `ordered`, `maxPacketLifeTime` and
+`maxRetransmits` (null where Ljós says -1), `protocol`, `negotiated`, `id`
+(null until chosen), `readyState`, `bufferedAmount` and
+`bufferedAmountLowThreshold` are the `DataChannel`'s; `binaryType` is the
+page's (`"arraybuffer"` by default; `"blob"` is kept, but the runtime has no
+`Blob`, so binary messages are still `ArrayBuffer`s). `send(data)` sends an
+`ArrayBuffer`, typed array or `DataView` as binary and anything else as text,
+and throws `InvalidStateError` unless the channel is open.
+`close()` closes it. Events: `open` (`opened()`), `message` (a
+`MessageEvent` whose `data` is the text or the bytes), `bufferedamountlow`,
+`error` (an `RTCErrorEvent` whose `error` is an `RTCError` with
+`errorDetail` `"data-channel-failure"`), `closing` and `close`, each also as
+an `on…` property.
+
+**RTCSessionDescription, RTCIceCandidate.** Constructors taking an init,
+with `toJSON()`. A candidate's `foundation`, `component`, `priority`,
+`address`, `protocol`, `port`, `type`, `tcpType`, `relatedAddress` and
+`relatedPort` are parsed from its `candidate` line (RFC 8839 §5.1), null
+where the line has none; `new RTCIceCandidate({})` throws `TypeError`, as
+both `sdpMid` and `sdpMLineIndex` are null.
+
+Not supported yet: media tracks. `addTrack`, `addTransceiver` and
+`removeTrack` throw `NotSupportedError`, `getSenders`, `getReceivers` and
+`getTransceivers` give empty lists, and `track` is never fired;
+`getStats()` rejects with `NotSupportedError`; `iceServers` are handed to
+Ljós, which gathers host candidates only, so STUN and TURN servers are not
+used and two peers connect only on a network they share. Certificates
+(`generateCertificate`, `certificates`), `restartIce()`, `peerIdentity`,
+DTMF and `RTCDataChannel` transfer are absent.
