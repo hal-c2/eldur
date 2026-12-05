@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!--
+ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
+ *
+ *  Use of this source code is governed by a BSD-style license
+ *  that can be found in the LICENSE file in the root of the source
+ *  tree.
+-->
+<!-- Reduced from the WebRTC samples' datachannel/messaging page
+     (https://webrtc.github.io/samples/src/content/datachannel/messaging/):
+     two peer connections in the page and one data channel between them,
+     carrying text both ways. The sample draws its controls from a
+     <messaging-sample> custom element made with LitElement 0.6.2, imported
+     from unpkg, into a shadow root; Eldur has neither. Here the element's
+     markup is written into the page as it renders it, and js/main.js is
+     the sample's main.js with Lit's rendering done by plain DOM writes:
+     the same class, connect(), message handlers and _sendMessage(). main.css
+     is the page's own, unchanged; the site's shared stylesheet, its web
+     font, the web components loader, adapter.js and the analytics script
+     are left out. -->
+<html>
+<head>
+
+    <meta charset="utf-8">
+    <meta name="description" content="WebRTC code samples">
+    <meta name="viewport" content="width=device-width, user-scalable=yes, initial-scale=1, maximum-scale=1">
+
+    <base target="_blank">
+
+    <title>Send messages with datachannel</title>
+
+    <link rel="stylesheet" href="main.css"/>
+
+    <script src="js/main.js" type="module"></script>
+
+</head>
+
+<body>
+
+<div id="container">
+
+    <h1><a href="https://webrtc.github.io/samples/" title="WebRTC samples homepage">WebRTC samples</a> <span>Send messages with datachannel</span>
+    </h1>
+    <section>
+
+        <p>This page show how to send text messages via WebRTC datachannels.</p>
+
+        <p>Enter a message in one text box and press send and it will be transferred to the "remote" peer over a
+            datachannel.</p>
+
+    </section>
+
+    <section id="messaging">
+        <div>
+            <button id="connect">Connect</button>
+            <button id="disconnect" disabled>Disconnect</button>
+        </div>
+
+        <div class="messageBox">
+            <label for="localOutgoing">Local outgoing message:</label>
+            <textarea class="message" id="localOutgoing"
+                      placeholder="Local outgoing message goes here."></textarea>
+            <button disabled id="sendLocal">Send message from local</button>
+        </div>
+        <div class="messageBox">
+            <label for="localIncoming">Local incoming messages:</label>
+            <textarea class="message" id="localIncoming" disabled
+                      placeholder="Local incoming messages arrive here."></textarea>
+        </div>
+
+        <div class="messageBox">
+            <label for="remoteOutgoing">Remote outgoing message:</label>
+            <textarea class="message" id="remoteOutgoing"
+                      placeholder="Remote outgoing message goes here."></textarea>
+            <button disabled id="sendRemote">Send message from remote</button>
+        </div>
+        <div class="messageBox">
+            <label for="remoteIncoming">Remote incoming messages:</label>
+            <textarea class="message" id="remoteIncoming" disabled
+                      placeholder="Remote incoming messages arrive here."></textarea>
+        </div>
+    </section>
+
+    <section>
+        <p>View the console to see logging.</p>
+
+        <p>For more information about RTCDataChannel, see <a
+                href="http://www.html5rocks.com/en/tutorials/webrtc/basics/#toc-rtcdatachannel"
+                title="RTCDataChannel section of HTML5 Rocks article about WebRTC">Getting Started With WebRTC</a>.</p>
+    </section>
+
+    <a href="https://github.com/webrtc/samples/tree/gh-pages/src/content/datachannel/messaging"
+       title="View source for this page on GitHub" id="viewSource">View source on GitHub</a>
+</div>
+
+</body>
+</html>
