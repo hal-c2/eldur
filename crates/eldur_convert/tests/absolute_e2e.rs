@@ -163,16 +163,19 @@ TestCase {
 
     function topAt(item, x, y) {
         if (!item.visible) return ""
+        const r = item.mapToItem(page, Qt.rect(0, 0, item.width, item.height))
+        const inside = x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+        // Qt paints nothing of a clipping item's children outside it.
+        if (item.clip && !inside) return ""
         const kids = []
-        for (let i = 0; i < item.children.length; i++) kids.push(item.children[i])
-        // Stable: of equal `z`, the later is on top.
-        kids.reverse().sort((a, b) => b.z - a.z)
-        for (const kid of kids) {
+        for (let i = 0; i < item.children.length; i++) kids.push([item.children[i], i])
+        // Of equal `z`, the later is on top. The order breaks the tie itself:
+        // QML's `Array.prototype.sort` is not stable.
+        kids.sort((a, b) => b[0].z - a[0].z || b[1] - a[1])
+        for (const [kid] of kids) {
             const found = topAt(kid, x, y)
             if (found !== "") return found
         }
-        const r = item.mapToItem(page, Qt.rect(0, 0, item.width, item.height))
-        const inside = x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
         return inside && item.objectName ? item.objectName : ""
     }
 
