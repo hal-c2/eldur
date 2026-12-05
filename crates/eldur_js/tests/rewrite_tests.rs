@@ -4432,3 +4432,52 @@ function use(s, o) {
     assert!(!js.contains(r#"[("value")]"#), "{js}");
     assert!(!js.contains(r#"[("other")]"#), "{js}");
 }
+
+/// Qt 6.12.0 warns for a name used before its declaration in the text. A
+/// binding only a nested function names first is declared at the top of its
+/// scope and assigned where it was declared; a direct use first is the page's
+/// own `ReferenceError` and stays, as does the page's top level.
+#[test]
+fn bindings_a_closure_names_first_are_declared_at_the_top_of_their_scope() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "late.js",
+        r#"
+const top = () => later();
+const later = () => 1;
+function send(file) {
+  "use strict";
+  const onLoad = () => readSlice(1);
+  const readSlice = o => o;
+  const early = () => counter;
+  var counter = 1;
+  if (file) {
+    const show = () => step;
+    const step = "s";
+  }
+  tooSoon();
+  const tooSoon = () => 1;
+  const plain = 2;
+}
+async function load() {
+  const run = () => after;
+  const after = await Promise.resolve(3);
+  return run();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    for expected in [
+        "\"use strict\";\n  let readSlice; var counter; const onLoad",
+        "readSlice = o => o;",
+        "counter = 1;",
+        "{\n    let step; const show = () => step;\n    step = \"s\";",
+        "const tooSoon = () => 1;",
+        "const plain = 2;",
+        "const later = () => 1;",
+        "let after; const run",
+    ] {
+        assert!(js.contains(expected), "{expected:?} missing from\n{js}");
+    }
+}

@@ -3793,6 +3793,76 @@ function settersAssigned() {
     );
 }
 
+/// A binding a closure names before the binding's declaration, as WebRTC's
+/// datachannel/filetransfer sample's `load` listener calls `readSlice`: valid,
+/// but Qt 6.12.0 warns `qt.qml.usedbeforedeclared` for it. A name used
+/// directly before its declaration (`tooSoon`) is the page's error, a
+/// `ReferenceError`, and keeps its warning. Expected: Playwright's Chromium
+/// 158.0.8127.18, launched with `--disable-gpu`, calling `laterBindings()` on
+/// the same script, 3 runs.
+#[test]
+fn qml6_bindings_closures_name_before_their_declaration() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default();
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+function laterBindings() {
+  "use strict";
+  const out = [];
+  let offset = 0;
+  const onLoad = () => {
+    offset += 2;
+    if (offset < 6) {
+      readSlice(offset);
+    }
+  };
+  const readSlice = o => {
+    out.push("slice " + o);
+    onLoad();
+  };
+  readSlice(0);
+  const early = () => typeof later + " " + counter;
+  var counter = 1;
+  let later = function () { return "later"; };
+  for (let i = 0; i < 2; i++) {
+    const show = () => step + i;
+    const step = "s";
+    out.push(show());
+  }
+  out.push(early());
+  try {
+    tooSoon();
+  } catch (e) {
+    out.push(e.name);
+  }
+  const tooSoon = () => 1;
+  return out.join(",");
+}
+"##,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_LATER", Page.laterBindings());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_LATER slice 0,slice 2,slice 4,s0,s1,function 1,ReferenceError"),
+        "{output}"
+    );
+    for name in ["readSlice", "step", "later", "counter"] {
+        assert!(
+            !output.contains(&format!("Variable \"{name}\" is used before")),
+            "{output}"
+        );
+    }
+}
+
 #[test]
 fn qml6_overflow_scroll_container_scrolltop_scrollleft_scrollto_scrollby() {
     if !has_binary("qml6") {
