@@ -262,6 +262,19 @@ impl Emitter<'_, '_> {
     pub(super) fn out_of_flow_box(&mut self, b: &LayoutBox<'_>, margin: f32) -> Option<Object> {
         let style = &*b.style;
         let fixed = style.position == Position::Fixed;
+        // With no transformed ancestor, a fixed box is placed against the
+        // viewport, but it is a positioned box of the stacking context it is
+        // in like any other (CSS 2.2 §9.9, Appendix E): it goes where an
+        // absolute box in its place would, in a frame that keeps it at the
+        // viewport (`viewport_frame`). Where an item that clips holds that
+        // place, it goes over the window instead, out of its stacking
+        // context: overflow clips no box whose containing block is outside
+        // it (CSS Overflow 3 §3).
+        let escapes = fixed && self.fixed_block.is_none() && self.abs_block.clipped;
+        // A component has no viewport: its fixed boxes are placed against
+        // it, as `component` warns.
+        let viewport =
+            fixed && self.fixed_block.is_none() && !escapes && self.component_node.is_none();
         let auto = |s: &LengthAuto, e: &LengthAuto| {
             matches!(s, LengthAuto::Auto) && matches!(e, LengthAuto::Auto)
         };
@@ -276,7 +289,7 @@ impl Emitter<'_, '_> {
         let scripted = self.runtime_dom;
         let slot = (placed_by_slot || hideable || scripted)
             .then(|| self.ids.claim(&format!("{} slot", hint(self.doc, b))));
-        let block = if fixed {
+        let block = if fixed && !viewport {
             self.fixed_block.as_ref()
         } else {
             Some(&self.abs_block)
@@ -285,7 +298,13 @@ impl Emitter<'_, '_> {
             || (None, ComputedStyle::default().border),
             |c| (c.node, c.border.clone()),
         );
-        self.report_crossed_ancestors(b, node, fixed);
+        // The viewport has no border.
+        let border = if viewport {
+            ComputedStyle::default().border
+        } else {
+            border
+        };
+        self.report_crossed_ancestors(b, node, fixed, viewport);
         self.report_place_in_line(b);
         // One under its block, at a negative `z-index`, stays in it, under
         // what the block holds: its stop's column would put it over that.
@@ -295,21 +314,25 @@ impl Emitter<'_, '_> {
             self.hoist_into
         };
         let hoist = into.filter(|stop| {
-            !fixed
+            (!fixed || viewport)
                 && !self.no_carry
                 && style.z_index.is_none_or(|z| z >= 0)
                 && (node.is_none() || self.abs_block.hoist.as_ref().is_some_and(|h| h.0 == *stop))
         });
-        let block_id = hoist.and(node).map(|_| self.containing_block_id());
+        let block_id = hoist
+            .and(node)
+            .filter(|_| !viewport)
+            .map(|_| self.containing_block_id());
         let static_place = slot.as_ref().filter(|_| placed_by_slot).map(|slot| {
             self.static_places = true;
             StaticPlace {
                 slot: slot.clone(),
                 // Only a containing block in the page is an ancestor of the slot.
+                // A fixed box's is where its slot is in the page unscrolled.
                 from: match (&block_id, node) {
                     (Some(id), _) => id.clone(),
-                    (None, Some(_)) => "parent".to_owned(),
-                    (None, None) => self.page_content(),
+                    (None, Some(_)) if !viewport => "parent".to_owned(),
+                    _ => self.page_content(),
                 },
                 margin,
             }
@@ -392,8 +415,16 @@ impl Emitter<'_, '_> {
             .map(|n| describe(self.doc, n));
         if let Some(stop) = hoist {
             // Out in its stop's column its host is a level of its own.
-            let host = self.hoisted_host(b, obj, block_id.as_deref(), level_value(lift));
+            let frame = match (viewport, block_id.as_deref()) {
+                (true, _) => Frame::Viewport,
+                (false, Some(block)) => Frame::Block(block),
+                (false, None) => Frame::Initial,
+            };
+            let host = self.hoisted_host(b, obj, frame, level_value(lift));
             self.hoisted.push((stop, host));
+        } else if viewport {
+            let frame = self.viewport_frame(b, obj, node.is_none());
+            self.abs_block.overlays.push((comment, frame));
         } else {
             match (fixed, self.fixed_block.as_mut()) {
                 (false, _) => self.abs_block.overlays.push((comment, obj)),
@@ -449,12 +480,12 @@ impl Emitter<'_, '_> {
     /// over or under its siblings, so one that stayed in its block would lift
     /// the block, and all the block holds, over what follows it. The frame
     /// lies where the block is, at its size, so the overlay is placed as
-    /// before; `block` is the block's id, or `None` for the initial one.
+    /// before.
     fn hoisted_host(
         &mut self,
         b: &LayoutBox<'_>,
         mut obj: Object,
-        block: Option<&str>,
+        block: Frame<'_>,
         lift: Value,
     ) -> Object {
         self.static_places = true;
@@ -469,7 +500,7 @@ impl Emitter<'_, '_> {
             required: false,
         });
         match block {
-            Some(block) => {
+            Frame::Block(block) => {
                 for (axis, function, shift) in
                     [("x", "staticX", "shiftX"), ("y", "staticY", "shiftY")]
                 {
@@ -484,7 +515,20 @@ impl Emitter<'_, '_> {
                 frame.set("height", Value::expr(format!("{block}.height")));
                 frame.set("visible", Value::expr(format!("{block}.visible")));
             }
-            None => {
+            Frame::Viewport => {
+                for (axis, function, shift, scroll) in [
+                    ("x", "staticX", "shiftX", "contentX"),
+                    ("y", "staticY", "shiftY", "contentY"),
+                ] {
+                    frame.set(
+                        axis,
+                        Value::expr(viewport_offset(scroll, function, shift, &host)),
+                    );
+                }
+                frame.set("width", Value::expr(format!("{FLICKABLE_ID}.width")));
+                frame.set("height", Value::expr(format!("{FLICKABLE_ID}.height")));
+            }
+            Frame::Initial => {
                 let content = self.page_content();
                 let view = if self.component_node.is_some() {
                     ROOT_ID
@@ -528,6 +572,70 @@ impl Emitter<'_, '_> {
         item.set("z", lift);
         item.push_child(frame);
         item
+    }
+
+    /// A fixed box in the containing block an absolute box in its place
+    /// would be in, where it stacks, held at the viewport as the page
+    /// scrolls. The frame that moves it is a point, so it adds nothing to
+    /// what its block's or the page's extent reads from `childrenRect`, and
+    /// takes the box's level among its block's overlays; the item in it is
+    /// the viewport, which the box is placed and sized against.
+    fn viewport_frame(&mut self, b: &LayoutBox<'_>, mut obj: Object, initial: bool) -> Object {
+        let mut frame = Object::new("Item");
+        let mut shift = Object::new("Translate");
+        if initial {
+            // The initial block is at the page's origin.
+            shift.set("x", Value::expr(format!("{FLICKABLE_ID}.contentX")));
+            shift.set("y", Value::expr(format!("{FLICKABLE_ID}.contentY")));
+        } else {
+            self.static_places = true;
+            self.hoisted_frames = true;
+            let id = self.ids.claim(&format!("{} viewport", hint(self.doc, b)));
+            let block = format!("{id}.parent");
+            shift.set(
+                "x",
+                Value::expr(viewport_offset("contentX", "staticX", "shiftX", &block)),
+            );
+            shift.set(
+                "y",
+                Value::expr(viewport_offset("contentY", "staticY", "shiftY", &block)),
+            );
+            frame.id = Some(id);
+        }
+        // The box's level, which a class or script may change, is the
+        // frame's among its block's overlays.
+        if let (Some(Value::Number(z)), false) = (obj.get("z"), self.writes_z_index) {
+            // A number, which the initial block reads to put the box under
+            // the page or over it.
+            frame.set("z", Value::Number(*z));
+        } else if obj.get("z").is_some() || self.writes_z_index {
+            let id = match &obj.id {
+                Some(id) => id.clone(),
+                None => {
+                    let id = self.ids.claim(&hint(self.doc, b));
+                    obj.id = Some(id.clone());
+                    id
+                }
+            };
+            frame.set("z", Value::expr(format!("{id}.z")));
+        }
+        frame.set("transform", Value::Object(Box::new(shift)));
+        // Marked as a hoisting frame is: it lies over the page and paints
+        // nothing, so the runtime's hit test looks through it, and it stands
+        // the box at its lift (`_zHost`), with a fixed box lifting nothing.
+        let mut view = Object::new("Item");
+        view.members.push(Member::PropertyDecl {
+            ty: "bool".to_owned(),
+            name: HOISTED_PROPERTY.to_owned(),
+            value: Some(Value::Bool(true)),
+            readonly: true,
+            required: false,
+        });
+        view.set("width", Value::expr(format!("{FLICKABLE_ID}.width")));
+        view.set("height", Value::expr(format!("{FLICKABLE_ID}.height")));
+        view.push_child(obj);
+        frame.push_child(view);
+        frame
     }
 
     /// A block of a column that makes no stacking context, raised over what
@@ -602,7 +710,7 @@ impl Emitter<'_, '_> {
             Some(Value::Expr(_)) => Value::expr(format!("{id}.z")),
             _ => Value::Number(1.0),
         };
-        let host = self.hoisted_host(b, obj, Some(&slot_id), lift);
+        let host = self.hoisted_host(b, obj, Frame::Block(&slot_id), lift);
         (slot, host)
     }
 
@@ -641,7 +749,16 @@ impl Emitter<'_, '_> {
 
     /// What hoisting a box cannot carry with it, or a containing block no
     /// emitter gives a place to.
-    fn report_crossed_ancestors(&mut self, b: &LayoutBox<'_>, block: Option<NodeId>, fixed: bool) {
+    /// A fixed box placed against the viewport (`viewport`) is in the item
+    /// of the block an absolute box would be in, so only what is between
+    /// them is left out, and no block it is placed against is skipped.
+    fn report_crossed_ancestors(
+        &mut self,
+        b: &LayoutBox<'_>,
+        block: Option<NodeId>,
+        fixed: bool,
+        viewport: bool,
+    ) {
         let Some(node) = b.node else {
             return;
         };
@@ -653,13 +770,13 @@ impl Emitter<'_, '_> {
             let Some(style) = self.styles.computed(ancestor).map(|s| &s.style) else {
                 continue;
             };
-            let holds = if fixed {
+            let holds = if fixed && !viewport {
                 boxes::is_fixed_containing_block(style)
             } else {
                 boxes::is_containing_block(style)
             };
             if holds {
-                if block != Some(ancestor) {
+                if block != Some(ancestor) && !viewport {
                     self.diags.warning(
                         "css",
                         line,
@@ -863,6 +980,26 @@ impl Emitter<'_, '_> {
     }
 }
 
+/// What the frame of a hoisted overlay lies over.
+#[derive(Clone, Copy)]
+enum Frame<'a> {
+    /// The block with this id.
+    Block(&'a str),
+    /// The initial containing block, which scrolls with the page.
+    Initial,
+    /// The viewport, which does not.
+    Viewport,
+}
+
+/// How far the viewport is from `item` on one axis: where the page is
+/// scrolled to, less where the item is painted in the page.
+fn viewport_offset(scroll: &str, function: &str, shift: &str, item: &str) -> String {
+    let page = format!("{FLICKABLE_ID}.contentItem");
+    format!(
+        "{FLICKABLE_ID}.{scroll} - {ROOT_ID}.{function}({item}, {page}) - {ROOT_ID}.{shift}({item}, {page})"
+    )
+}
+
 /// Where to read a box's static position from.
 pub(super) struct StaticPlace {
     slot: String,
@@ -972,6 +1109,8 @@ pub(super) struct ContainingBlock {
     pub hoist: Option<(usize, Option<String>, String)>,
     /// The id claimed for it.
     pub id: Option<String>,
+    /// It or an item around it clips, and so clips its overlays.
+    pub clipped: bool,
 }
 
 impl ContainingBlock {
@@ -983,6 +1122,7 @@ impl ContainingBlock {
             overlays: Vec::new(),
             hoist: None,
             id: None,
+            clipped: false,
         }
     }
 
@@ -993,6 +1133,7 @@ impl ContainingBlock {
             overlays: Vec::new(),
             hoist: None,
             id: None,
+            clipped: false,
         }
     }
 }

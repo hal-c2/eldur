@@ -385,3 +385,23 @@ fn a_maximum_alone_leaves_a_control_its_own_size() {
     assert_ne!(number(&qml, "implicitWidth"), Some(0.0), "{qml}");
     assert_eq!(number(&qml, "implicitHeight"), Some(48.0), "{qml}");
 }
+
+/// A fixed box in a page stacks where an absolute box in its place would,
+/// held at the viewport by the page's `flickable`; a component has neither,
+/// so its fixed box is placed against the component, with the warning.
+#[test]
+fn a_fixed_box_in_a_component_is_placed_against_it_not_a_viewport() {
+    let out = inline_case(
+        "<div data-eldur-root style=\"position:relative;padding:4px\">Save\
+         <span style=\"position:fixed;top:0;left:0;width:10px;height:10px\">!</span></div>",
+    );
+    let qml = out.document.to_qml();
+    assert!(!qml.contains("flickable"), "{qml}");
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("placed against the component")),
+        "{:?}",
+        out.diagnostics
+    );
+}

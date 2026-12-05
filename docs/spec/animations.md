@@ -48,8 +48,8 @@ lists differ flip at 50%; inline spans and controls do not animate; `commitStyle
 - **Where a Flickable appears.** Only on a box that can overflow. A created box with
   overflow gets an empty `EldurScroller` under its children, once its content does
   overflow, and a `Translate` moves the children: they stay the box's in the DOM.
-- **Page root.** A plain `Flickable` in both `--root window` and `--root item`, with
-  fixed boxes beside it. The viewport takes `overflow` and `scroll-behavior` from the
+- **Page root.** A plain `Flickable` in both `--root window` and `--root item`; fixed
+  boxes are in it, held at the viewport (`layout.md` §5.3). The viewport takes `overflow` and `scroll-behavior` from the
   root element. No horizontal page scrolling.
 - **Scrollbars** overlay, as Playwright's Chromium's do, and show while active.
 - **Input.** A wheel notch is 60px, at once, and chains at the bound. Arrow keys 40px;

@@ -12,7 +12,7 @@ Target: Qt 6.11, QtQuick, QtQuick.Controls (Basic style), QtQuick.Layouts, QtQui
 | `display: flex` | `RowLayout` / `ColumnLayout`, or `Flow` if wrapping | Approx | See §3. |
 | `display: grid`, `table` | `GridLayout`, or `TableView` for large data tables | Approx | See §4, §8. |
 | `position: relative` | Same parent, `transform: Translate` | Full | See §5. |
-| `position: absolute` / `fixed` / `sticky` | Overlay child of the positioned ancestor / window / Flickable binding | Approx | See §5. |
+| `position: absolute` / `fixed` / `sticky` | Overlay child of the positioned ancestor / the same, held at the viewport / Flickable binding | Approx | See §5. |
 | Box with padding, border, background | `Rectangle` + inner layout | Full | See §7. |
 | `img` | `Image` | Full | See §9. |
 
@@ -645,7 +645,7 @@ Flickable {
 
     ColumnLayout { id: page; width: flickable.width }
 
-    Item {                                 // scrolls with the page, unlike `fixed`
+    Item {                                 // scrolls with the page; a `fixed` box takes the scroll back (§5.3)
         id: initialContainingBlock
         width: flickable.width
         height: flickable.height
@@ -670,6 +670,7 @@ An inline box that is absolute does not split its line. Its `y` is the top of th
 |---|---|---|
 | Any depth, initial or positioned containing block | Full | Measured against Chromium in `tests/absolute_e2e.rs`. |
 | Transformed or filtered ancestor, `fixed` in one | Full | |
+| `fixed` with no such ancestor | Full | Placed where an absolute box would be, so it stacks with the page; held at the viewport (§5.3). |
 | Percentages against the padding box; `auto` margins centring | Full | |
 | Absolute in a flex or grid container | Approx | Its slot is the container's start corner. Container alignment of the static position is not applied: warning. |
 | Inline box with no `left` or `right`, after text | Approx | At the start of the line: warning. |
@@ -689,33 +690,43 @@ An inline box that is absolute does not split its line. Its `y` is the top of th
 
 ### 5.3 `position: fixed`
 
-Fixed elements are siblings of the ScrollView inside the `ApplicationWindow`; their `parent` is the window's `contentItem`, which is the containing block (the viewport). They do not scroll. A transformed or filtered ancestor is their containing block instead (§5.2.1).
+A fixed box is a positioned box of the stacking context it is in, like an absolute one (CSS 2.2 §9.9, Appendix E); only its containing block differs: the viewport. So it is emitted where an absolute box in its place would be (§5.2.1), among its positioned ancestor's overlays or the initial block's, or out in its stop's column, and paints by the same rules: a later absolute box in the same block paints over it, and a later block with a `z-index` over its block's level paints over it too (Acid2's black and red bar under the eyes). A frame there takes back what would move it: the scroll and where the block is in the page.
 
 ```qml
-ApplicationWindow {
-    id: root
-    width: 800
-    height: 600
-
-    ScrollView {
-        anchors.fill: parent
-        // page body
-    }
-
-    Rectangle {                              // position: fixed; bottom: 0; left: 0; right: 0
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 48
-        color: "#222"
+Item {                                       // the positioned ancestor, or the initial block
+    id: pic
+    Item {                                   // a point: no block's or page's extent counts it
+        id: barViewport
+        z: 10                                // the box's level, among its block's overlays
+        transform: Translate {
+            x: flickable.contentX - root.staticX(barViewport.parent, flickable.contentItem) - root.shiftX(barViewport.parent, flickable.contentItem)
+            y: flickable.contentY - root.staticY(barViewport.parent, flickable.contentItem) - root.shiftY(barViewport.parent, flickable.contentItem)
+        }
+        Item {                               // the viewport
+            readonly property bool eldurHoisted: true
+            width: flickable.width
+            height: flickable.height
+            Rectangle {                      // position: fixed; top: 0; left: 0; right: 0
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 48
+            }
+        }
     }
 }
 ```
 
+Under the initial block the frame only takes back the scroll. Out in its stop's column, the host's frame is the viewport, placed the same way. `eldurHoisted` has the runtime's hit test look through the viewport item, which paints nothing and lies over the page, and stand the frame at the box's lift (`_zHost`). Measured in `paint_fixed_order`, `paint_fixed_scrolled` (scrolled 300px) and `paint_fixed_clipped` of `tests/absolute/`.
+
 | Feature | Support | Notes |
 |---|---|---|
-| Fixed to viewport | Full | Parent is the window's `contentItem`. Later siblings paint above the ScrollView. |
-| Fixed inside a transformed ancestor | Emulated | In CSS an ancestor with `transform`, `filter` or `perspective` becomes the containing block of its fixed descendants. Treat it as `position: absolute` relative to that ancestor (§5.2). |
+| Fixed to viewport | Full | Stays as the page scrolls; takes no room and adds nothing to the scroll height. |
+| Paint order among the page's boxes | Full | As a positioned box of its stacking context, also inside a `z-index` context. |
+| Fixed inside a transformed or filtered ancestor | Full | In CSS an ancestor with `transform`, `filter` or `perspective` becomes the containing block of its fixed descendants: it is `position: absolute` against that ancestor (§5.2). |
+| Fixed in a positioned block that clips, or in one inside a clipping item | Approx | Overflow clips no box whose containing block is outside it, and the clipping item would hold its frame. The box goes over the window, after the `Flickable`, as it did before boxes stacked: it is not clipped but paints over the whole page, whatever its `z-index`. |
+| A transform between the box and its block other than a relative offset (sticky, an animation) | Approx | The frame takes back `x`/`y` and relative offsets only; such a box moves with it. |
+| A fixed box a script creates | Approx | The runtime puts it over the window (`eldurBlock: "window"`): over the page whatever its `z-index`. |
+| A fixed box's `z-index` written by a script | Approx | It changes its level among its block's overlays; the runtime counts a fixed box as lifting nothing, so a block at `auto` holding it is not re-levelled. |
 
 ### 5.4 `position: sticky`
 
@@ -1229,6 +1240,7 @@ Item {
 - §4: fixed tracks need `min`/`max` pinned; `fr` items get `preferredWidth: 0`; `model.count` in the auto-fit binding was invalid and is now `Repeater.count`; `auto-fill` vs `auto-fit` explained correctly; added `grid-auto-flow: column`.
 - §5.1/5.2: `z` only orders siblings, so `z-index` is Approx. Absolute offsets are from the padding edge (border width added). Removed the bogus `position: float` row.
 - §5.3: a transformed ancestor becomes the containing block for fixed descendants in CSS; the old "lift out of the subtree" advice was wrong.
+- §5.3: a fixed box stacked over the whole page, outside the `Flickable`; it is a positioned box of its stacking context (CSS 2.2 Appendix E) and is now emitted where an absolute box would be, in a frame that holds it at the viewport.
 - §5.4: `scroll.contentItem` is typed `Item`; added the `as Flickable` form (measured). Added a Layout-safe slot + `Translate` form. Dropped the unfounded "lags one frame" claim.
 - §5.5: the float/clear table had broken columns; `clear` needs no spacer since the float group is a separate `RowLayout`.
 - §6: replaced Qt5Compat `OpacityMask` with `MultiEffect` `maskEnabled`/`maskSource` (checked with qmllint and qml6). Corrected the wrong claim that `clip` leaves the item's own background unclipped. A single-child `ScrollView` uses its implicit size, so "unbound contentHeight cannot scroll" was wrong. Added `overflow: scroll` vs `auto` scrollbar policies.

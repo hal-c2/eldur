@@ -18,7 +18,7 @@ const { loadPlaywright } = await import(path.join(root, "tools/visual/playwright
 const { writeRecording, trackPending, settle, requireLogged } = await import(path.join(root, "tools/visual/record.mjs"));
 
 // How far each page is scrolled before measuring.
-const SCROLL = { scrolled: 300, dyn_created_rel_scrolled: 300 };
+const SCROLL = { scrolled: 300, dyn_created_rel_scrolled: 300, paint_fixed_scrolled: 300 };
 
 const { chromium } = await loadPlaywright();
 const browser = await chromium.launch();

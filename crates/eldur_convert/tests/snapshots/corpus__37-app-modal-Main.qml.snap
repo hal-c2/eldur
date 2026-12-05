@@ -37,7 +37,7 @@ ApplicationWindow {
         contentWidth: width
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        contentHeight: page.implicitHeight
+        contentHeight: Math.max(page.implicitHeight, initialContainingBlock.childrenRect.y + initialContainingBlock.childrenRect.height)
 
         EldurScrollInput {
             id: flickableInput
@@ -204,278 +204,295 @@ ApplicationWindow {
                 }
             }
         }
-    }
 
-    // <div id="overlay" class="overlay">
-    Rectangle {
-        id: overlay
-        property Item eldurSlot: overlaySlot
-        property string eldurTag: "div"
-        property string eldurClasses: "overlay"
-        property bool cls_open: false
-        property string eldurWs: "\n"
-        property string eldurWsEnd: "\n"
+        Item {
+            id: initialContainingBlock
+            width: flickable.width
+            height: flickable.height
 
-        color: "#80000000"
-        implicitWidth: overlayContent.implicitWidth
-        implicitHeight: overlayContent.implicitHeight
-        objectName: "overlay"
-        visible: overlay.cls_open ? ((overlaySlot.parent ? overlaySlot.parent.visible : false)) : (((overlaySlot.parent ? overlaySlot.parent.visible : false) && (false)))
-        anchors.left: parent ? (parent.left) : undefined
-        anchors.right: parent ? (parent.right) : undefined
-        anchors.leftMargin: 0
-        anchors.rightMargin: 0
-        anchors.top: parent ? (parent.top) : undefined
-        anchors.bottom: parent ? (parent.bottom) : undefined
-        anchors.topMargin: 0
-        anchors.bottomMargin: 0
-
-        RowLayout {
-            id: overlayContent
-            spacing: 0
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-
+            // <div id="overlay" class="overlay">
             Item {
-                Layout.fillWidth: true
-            }
+                transform: Translate {
+                    x: flickable.contentX
+                    y: flickable.contentY
+                }
 
-            // <div class="dialog">
-            Rectangle {
-                property string eldurTag: "div"
-                property string eldurClasses: "dialog"
-                property string eldurWs: "\n  "
-                property string eldurWsEnd: "\n  "
+                Item {
+                    readonly property bool eldurHoisted: true
 
-                color: "#ffffff"
-                radius: 8
-                implicitWidth: dialogContent.implicitWidth + 48
-                implicitHeight: dialogContent.implicitHeight + 48
-                Layout.fillWidth: true
-                Layout.preferredWidth: 448
-                Layout.maximumWidth: 448
-                Layout.alignment: Qt.AlignVCenter
-                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
+                    width: flickable.width
+                    height: flickable.height
 
-                ColumnLayout {
-                    id: dialogContent
-                    spacing: 0
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 24
-                    anchors.rightMargin: 24
-                    anchors.topMargin: 24
-
-                    // <h2 id="title">
-                    Text {
-                        id: title_
-                        property string eldurTag: "h2"
-                        property string eldurWs: "\n    "
-
-                        text: "Invite someone"
-                        textFormat: Text.PlainText
-                        color: "#000000"
-                        font.family: EldurFonts.family("Arial, sans-serif")
-                        font.pixelSize: 18
-                        font.weight: 700
-                        lineHeight: EldurFonts.normalLine(font)
-                        lineHeightMode: Text.FixedHeight
-                        transform: Translate {
-                            y: EldurFonts.shift("Arial, sans-serif", 18, 700, false, 0)
-                        }
-                        bottomPadding: EldurFonts.slack(font, lineHeight)
-                        wrapMode: Text.WordWrap
-                        objectName: "title"
-                        Layout.fillWidth: true
-                        renderType: Text.NativeRendering
-                    }
-
-                    // <label>
-                    Text {
-                        property var eldurAttrs: ({ "for": "email" })
-                        property string eldurTag: "label"
-                        property string eldurWs: "\n    "
-
-                        text: "Email"
-                        textFormat: Text.PlainText
-                        color: "#000000"
-                        font.family: EldurFonts.family("Arial, sans-serif")
-                        font.pixelSize: 14
-                        lineHeight: EldurFonts.normalLine(font)
-                        lineHeightMode: Text.FixedHeight
-                        transform: Translate {
-                            y: EldurFonts.shift("Arial, sans-serif", 14, 400, false, 0)
-                        }
-                        bottomPadding: EldurFonts.slack(font, lineHeight)
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                        Layout.topMargin: 12
-                        renderType: Text.NativeRendering
-
-                        TapHandler {
-                            onTapped: (eventPoint, button) => {
-                                if (email.enabled) Eldur.afterTap(eventPoint, function () { Eldur.labelled(email); });
-                            }
-                        }
-                    }
-
-                    EldurLines {
-                        id: blockFlow2
-                        property real eldurCarry: Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001
-
-                        color: "#000000"
-                        font.family: EldurFonts.family("Arial, sans-serif")
-                        font.pixelSize: 16
-                        Layout.fillWidth: true
-                        Layout.topMargin: 4
-                        Layout.preferredHeight: implicitHeight
-
-                        // <input id="email">
-                        Item {
-                            implicitWidth: email.implicitWidth
-                            width: email.width
-                            height: email.height + 16
-
-                            TextField {
-                                id: email
-                                property var eldurAttrs: ({ "type": "text" })
-                                property string eldurTag: "input"
-                                property string eldurWs: "\n    "
-
-                                color: "#000000"
-                                font.family: EldurFonts.family("Arial")
-                                font.pixelSize: 13
-                                verticalAlignment: TextInput.AlignVCenter
-                                background: Rectangle {
-                                    color: "#ffffff"
-                                    border.width: 1
-                                    border.color: "#aaaaaa"
-                                }
-                                topPadding: 7
-                                rightPadding: 9
-                                bottomPadding: 7
-                                leftPadding: 9
-                                implicitHeight: 29
-                                implicitWidth: 195
-                                Accessible.name: "Email"
-                                objectName: "email"
-                                width: blockFlow2.width * 1 + 0
-                                renderType: Text.NativeRendering
-
-                                Keys.onPressed: (event) => {
-                                    event.accepted = !Eldur.fire(email, "keydown", event);
-                                }
-                            }
-                        }
-                    }
-
-                    // <div class="actions">
-                    RowLayout {
+                    Rectangle {
+                        id: overlay
+                        property Item eldurSlot: overlaySlot
                         property string eldurTag: "div"
-                        property string eldurClasses: "actions"
-                        property string eldurWs: "\n    "
-                        property string eldurWsEnd: "\n    "
+                        property string eldurClasses: "overlay"
+                        property bool cls_open: false
+                        property string eldurWs: "\n"
+                        property string eldurWsEnd: "\n"
 
-                        spacing: 0
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: Number.POSITIVE_INFINITY
-                        Layout.topMargin: -blockFlow2.eldurCarry
+                        color: "#80000000"
+                        implicitWidth: overlayContent.implicitWidth
+                        implicitHeight: overlayContent.implicitHeight
+                        objectName: "overlay"
+                        visible: overlay.cls_open ? ((overlaySlot.parent ? overlaySlot.parent.visible : false)) : (((overlaySlot.parent ? overlaySlot.parent.visible : false) && (false)))
+                        anchors.left: parent ? (parent.left) : undefined
+                        anchors.right: parent ? (parent.right) : undefined
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 0
+                        anchors.top: parent ? (parent.top) : undefined
+                        anchors.bottom: parent ? (parent.bottom) : undefined
+                        anchors.topMargin: 0
+                        anchors.bottomMargin: 0
 
-                        Item {
-                            Layout.fillWidth: true
-                        }
+                        RowLayout {
+                            id: overlayContent
+                            spacing: 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
 
-                        // <button id="cancel" class="btn secondary">
-                        Button {
-                            id: cancel
-                            property string eldurTag: "button"
-                            property string eldurClasses: "btn secondary"
-                            property string eldurWs: "\n      "
+                            Item {
+                                Layout.fillWidth: true
+                            }
 
-                            text: "Cancel"
-                            palette.buttonText: "#1a56db"
-                            font.family: EldurFonts.family("Arial")
-                            font.pixelSize: 14
-                            background: Rectangle {
+                            // <div class="dialog">
+                            Rectangle {
+                                property string eldurTag: "div"
+                                property string eldurClasses: "dialog"
+                                property string eldurWs: "\n  "
+                                property string eldurWsEnd: "\n  "
+
                                 color: "#ffffff"
-                                radius: 4
-                                border.width: 1
-                                border.color: "#1a56db"
-                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
-                            }
-                            topPadding: 9
-                            rightPadding: 17
-                            bottomPadding: 9
-                            leftPadding: 17
-                            implicitHeight: 34
-                            contentItem: Text {
-                                text: cancel.text
-                                font: cancel.font
-                                color: cancel.palette.buttonText
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                renderType: Text.NativeRendering
-                            }
-                            objectName: "cancel"
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: implicitWidth
-                            Layout.fillHeight: true
+                                radius: 8
+                                implicitWidth: dialogContent.implicitWidth + 48
+                                implicitHeight: dialogContent.implicitHeight + 48
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 448
+                                Layout.maximumWidth: 448
+                                Layout.alignment: Qt.AlignVCenter
 
-                            Keys.onPressed: (event) => {
-                                event.accepted = !Eldur.fire(cancel, "keydown", event);
-                            }
-                        }
+                                ColumnLayout {
+                                    id: dialogContent
+                                    spacing: 0
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.leftMargin: 24
+                                    anchors.rightMargin: 24
+                                    anchors.topMargin: 24
 
-                        // <button id="send" class="btn">
-                        Button {
-                            id: send
-                            property string eldurTag: "button"
-                            property string eldurClasses: "btn"
-                            property string eldurWs: "\n      "
+                                    // <h2 id="title">
+                                    Text {
+                                        id: title_
+                                        property string eldurTag: "h2"
+                                        property string eldurWs: "\n    "
 
-                            text: "Send invite"
-                            palette.buttonText: "#ffffff"
-                            font.family: EldurFonts.family("Arial")
-                            font.pixelSize: 14
-                            background: Rectangle {
-                                color: "#1a56db"
-                                radius: 4
-                                border.width: 1
-                                border.color: "#1a56db"
-                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
-                            }
-                            topPadding: 9
-                            rightPadding: 17
-                            bottomPadding: 9
-                            leftPadding: 17
-                            implicitHeight: 34
-                            contentItem: Text {
-                                text: send.text
-                                font: send.font
-                                color: send.palette.buttonText
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
-                                renderType: Text.NativeRendering
-                            }
-                            objectName: "send"
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: implicitWidth
-                            Layout.fillHeight: true
-                            Layout.leftMargin: 8
+                                        text: "Invite someone"
+                                        textFormat: Text.PlainText
+                                        color: "#000000"
+                                        font.family: EldurFonts.family("Arial, sans-serif")
+                                        font.pixelSize: 18
+                                        font.weight: 700
+                                        lineHeight: EldurFonts.normalLine(font)
+                                        lineHeightMode: Text.FixedHeight
+                                        transform: Translate {
+                                            y: EldurFonts.shift("Arial, sans-serif", 18, 700, false, 0)
+                                        }
+                                        bottomPadding: EldurFonts.slack(font, lineHeight)
+                                        wrapMode: Text.WordWrap
+                                        objectName: "title"
+                                        Layout.fillWidth: true
+                                        renderType: Text.NativeRendering
+                                    }
 
-                            Keys.onPressed: (event) => {
-                                event.accepted = !Eldur.fire(send, "keydown", event);
+                                    // <label>
+                                    Text {
+                                        property var eldurAttrs: ({ "for": "email" })
+                                        property string eldurTag: "label"
+                                        property string eldurWs: "\n    "
+
+                                        text: "Email"
+                                        textFormat: Text.PlainText
+                                        color: "#000000"
+                                        font.family: EldurFonts.family("Arial, sans-serif")
+                                        font.pixelSize: 14
+                                        lineHeight: EldurFonts.normalLine(font)
+                                        lineHeightMode: Text.FixedHeight
+                                        transform: Translate {
+                                            y: EldurFonts.shift("Arial, sans-serif", 14, 400, false, 0)
+                                        }
+                                        bottomPadding: EldurFonts.slack(font, lineHeight)
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 12
+                                        renderType: Text.NativeRendering
+
+                                        TapHandler {
+                                            onTapped: (eventPoint, button) => {
+                                                if (email.enabled) Eldur.afterTap(eventPoint, function () { Eldur.labelled(email); });
+                                            }
+                                        }
+                                    }
+
+                                    EldurLines {
+                                        id: blockFlow2
+                                        property real eldurCarry: Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001
+
+                                        color: "#000000"
+                                        font.family: EldurFonts.family("Arial, sans-serif")
+                                        font.pixelSize: 16
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 4
+                                        Layout.preferredHeight: implicitHeight
+
+                                        // <input id="email">
+                                        Item {
+                                            implicitWidth: email.implicitWidth
+                                            width: email.width
+                                            height: email.height + 16
+
+                                            TextField {
+                                                id: email
+                                                property var eldurAttrs: ({ "type": "text" })
+                                                property string eldurTag: "input"
+                                                property string eldurWs: "\n    "
+
+                                                color: "#000000"
+                                                font.family: EldurFonts.family("Arial")
+                                                font.pixelSize: 13
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                background: Rectangle {
+                                                    color: "#ffffff"
+                                                    border.width: 1
+                                                    border.color: "#aaaaaa"
+                                                }
+                                                topPadding: 7
+                                                rightPadding: 9
+                                                bottomPadding: 7
+                                                leftPadding: 9
+                                                implicitHeight: 29
+                                                implicitWidth: 195
+                                                Accessible.name: "Email"
+                                                objectName: "email"
+                                                width: blockFlow2.width * 1 + 0
+                                                renderType: Text.NativeRendering
+
+                                                Keys.onPressed: (event) => {
+                                                    event.accepted = !Eldur.fire(email, "keydown", event);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // <div class="actions">
+                                    RowLayout {
+                                        property string eldurTag: "div"
+                                        property string eldurClasses: "actions"
+                                        property string eldurWs: "\n    "
+                                        property string eldurWsEnd: "\n    "
+
+                                        spacing: 0
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: Number.POSITIVE_INFINITY
+                                        Layout.topMargin: -blockFlow2.eldurCarry
+
+                                        Item {
+                                            Layout.fillWidth: true
+                                        }
+
+                                        // <button id="cancel" class="btn secondary">
+                                        Button {
+                                            id: cancel
+                                            property string eldurTag: "button"
+                                            property string eldurClasses: "btn secondary"
+                                            property string eldurWs: "\n      "
+
+                                            text: "Cancel"
+                                            palette.buttonText: "#1a56db"
+                                            font.family: EldurFonts.family("Arial")
+                                            font.pixelSize: 14
+                                            background: Rectangle {
+                                                color: "#ffffff"
+                                                radius: 4
+                                                border.width: 1
+                                                border.color: "#1a56db"
+                                            }
+                                            topPadding: 9
+                                            rightPadding: 17
+                                            bottomPadding: 9
+                                            leftPadding: 17
+                                            implicitHeight: 34
+                                            contentItem: Text {
+                                                text: cancel.text
+                                                font: cancel.font
+                                                color: cancel.palette.buttonText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                                renderType: Text.NativeRendering
+                                            }
+                                            objectName: "cancel"
+                                            Layout.fillWidth: true
+                                            Layout.maximumWidth: implicitWidth
+                                            Layout.fillHeight: true
+
+                                            Keys.onPressed: (event) => {
+                                                event.accepted = !Eldur.fire(cancel, "keydown", event);
+                                            }
+                                        }
+
+                                        // <button id="send" class="btn">
+                                        Button {
+                                            id: send
+                                            property string eldurTag: "button"
+                                            property string eldurClasses: "btn"
+                                            property string eldurWs: "\n      "
+
+                                            text: "Send invite"
+                                            palette.buttonText: "#ffffff"
+                                            font.family: EldurFonts.family("Arial")
+                                            font.pixelSize: 14
+                                            background: Rectangle {
+                                                color: "#1a56db"
+                                                radius: 4
+                                                border.width: 1
+                                                border.color: "#1a56db"
+                                            }
+                                            topPadding: 9
+                                            rightPadding: 17
+                                            bottomPadding: 9
+                                            leftPadding: 17
+                                            implicitHeight: 34
+                                            contentItem: Text {
+                                                text: send.text
+                                                font: send.font
+                                                color: send.palette.buttonText
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                                renderType: Text.NativeRendering
+                                            }
+                                            objectName: "send"
+                                            Layout.fillWidth: true
+                                            Layout.maximumWidth: implicitWidth
+                                            Layout.fillHeight: true
+                                            Layout.leftMargin: 8
+
+                                            Keys.onPressed: (event) => {
+                                                event.accepted = !Eldur.fire(send, "keydown", event);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
                             }
                         }
                     }
                 }
-            }
-
-            Item {
-                Layout.fillWidth: true
             }
         }
     }

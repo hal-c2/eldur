@@ -542,7 +542,8 @@ impl Emitter<'_, '_> {
                 // Positioned, it is the containing block of what it holds
                 // out of flow (CSS 2 §10.1), which then follows it.
                 let outer = crate::boxes::is_containing_block(&b.style).then(|| {
-                    let own = super::lists::ContainingBlock::of(Some(node), &b.style);
+                    let mut own = super::lists::ContainingBlock::of(Some(node), &b.style);
+                    own.clipped = self.clipped;
                     let hideable = std::mem::replace(&mut self.hideable_ancestor, false);
                     (std::mem::replace(&mut self.abs_block, own), hideable)
                 });

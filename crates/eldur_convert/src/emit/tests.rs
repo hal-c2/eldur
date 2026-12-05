@@ -1220,7 +1220,7 @@ fn a_transformed_text_keeps_its_baseline_shift_first() {
 }
 
 #[test]
-fn fixed_box_leaves_the_flow_for_the_window() {
+fn fixed_box_leaves_the_flow_and_holds_to_the_viewport() {
     // Chromium: header at (0, 0) 1280×20; p at y 30 (the body's padding
     // only, the header takes no space).
     let (qml, diags) = convert(&page(
@@ -1228,15 +1228,33 @@ fn fixed_box_leaves_the_flow_for_the_window() {
          background:red} p{margin:0}",
         "<header>h</header><p>x</p>",
     ));
-    // The window's children are at indent 4; the header follows the
-    // Flickable, so it does not scroll.
-    let flickable = qml.find("\n    Flickable {").expect("flickable");
-    let flickable_end = flickable + qml[flickable..].find("\n    }\n").expect("end");
-    let header = &qml[flickable_end..];
+    // It stacks as a positioned box of the root's stacking context, so it is
+    // among the initial block's overlays, after the page, in a frame that
+    // takes back the scroll: the frame is a point, so the page's extent
+    // does not count it, and the item in it is the viewport.
+    let initial = qml
+        .find("id: initialContainingBlock")
+        .expect("initial block");
+    let page_end = qml.find("// <header>").expect("header");
+    assert!(initial < page_end, "{qml}");
     assert!(
-        header.starts_with("\n    }\n\n    // <header>\n    Rectangle {"),
+        !qml[initial..].contains("\n    }\n\n    // <header>"),
         "{qml}"
     );
+    let frame = object_after(&qml, "<header>");
+    assert!(
+        frame.contains(
+            "transform: Translate {\n                    x: flickable.contentX\n                    y: flickable.contentY"
+        ),
+        "{frame}"
+    );
+    let view = frame
+        .find("readonly property bool eldurHoisted: true")
+        .expect("view");
+    let view = &frame[view..];
+    assert!(view.contains("width: flickable.width"), "{frame}");
+    assert!(view.contains("height: flickable.height"), "{frame}");
+    let header = &view[view.find("Rectangle {").expect("header")..];
     assert!(header.contains("color: \"#ff0000\""), "{qml}");
     assert!(header.contains("anchors.left: parent.left"), "{qml}");
     assert!(header.contains("anchors.right: parent.right"), "{qml}");
@@ -1244,6 +1262,51 @@ fn fixed_box_leaves_the_flow_for_the_window() {
     assert!(
         !diags.iter().any(|d| d.contains("position: fixed")),
         "{diags:?}"
+    );
+}
+
+#[test]
+fn fixed_box_stacks_in_its_positioned_ancestor() {
+    // Acid2's bar: the later absolute box in the same block paints over it
+    // (CSS 2.2 Appendix E), so both are its overlays, in document order.
+    let (qml, _) = convert(&page(
+        "#pic{position:relative;height:100px} #bar{position:fixed;top:20px;left:20px;\
+         width:100px;height:40px} #eyes{position:absolute;top:30px;left:60px;width:100px;height:20px}",
+        "<div id=pic><div id=bar></div><div id=eyes></div></div><p>x</p>",
+    ));
+    let pic = object_after(&qml, "<div id=\"pic\">");
+    let bar = pic.find("id: bar\n").expect("bar in its block");
+    let eyes = pic.find("id: eyes\n").expect("eyes in its block");
+    assert!(bar < eyes, "{pic}");
+    // Its frame takes back the scroll and where the block is in the page.
+    let frame = &pic[..bar];
+    assert!(
+        frame.contains(
+            "y: flickable.contentY - root.staticY(divViewport.parent, flickable.contentItem) \
+             - root.shiftY(divViewport.parent, flickable.contentItem)"
+        ),
+        "{pic}"
+    );
+    let flickable = qml.find("\n    Flickable {").expect("flickable");
+    let flickable_end = flickable + qml[flickable..].find("\n    }\n").expect("end");
+    assert!(!qml[flickable_end..].contains("id: bar\n"), "{qml}");
+}
+
+#[test]
+fn fixed_box_in_a_clipping_block_goes_over_the_window() {
+    // Overflow clips no box whose containing block is outside it, and the
+    // viewport is: the box leaves the clipping item for the window.
+    let (qml, _) = convert(&page(
+        "#clip{position:relative;overflow:hidden;width:120px;height:60px} \
+         #out{position:fixed;top:40px;left:80px;width:100px;height:60px}",
+        "<div id=clip><div id=out></div></div>",
+    ));
+    let flickable = qml.find("\n    Flickable {").expect("flickable");
+    let flickable_end = flickable + qml[flickable..].find("\n    }\n").expect("end");
+    assert!(
+        qml[flickable_end..].starts_with("\n    }\n\n    // <div id=\"out\">\n    Rectangle {")
+            || qml[flickable_end..].starts_with("\n    }\n\n    // <div id=\"out\">\n    Item {"),
+        "{qml}"
     );
 }
 
