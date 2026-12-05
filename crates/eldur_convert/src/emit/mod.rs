@@ -1143,10 +1143,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     + content.unwrap_or(deco.insets.horizontal())
                     + side(&style.margin.right);
                 if units::round(width) > 0.0 {
-                    obj.set(
-                        "implicitWidth",
-                        Value::Number(f64::from(units::round(width))),
-                    );
+                    obj.set("implicitWidth", Value::Number(units::round(width)));
                     obj.set("Layout.preferredHeight", Value::Number(0.0));
                 }
             }
