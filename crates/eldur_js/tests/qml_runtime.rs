@@ -7725,3 +7725,38 @@ ch.onmessage = function (e) {
         "{output}"
     );
 }
+
+/// A string sent on a data channel adds its UTF-8 length to `bufferedAmount`,
+/// a lone surrogate counting as the three bytes of U+FFFD that replace it.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`), sending the same
+/// strings on an open channel between two local peer connections, added
+/// 5, 3, 4, 4, 3 and 65536.
+#[test]
+fn qml6_a_data_channel_counts_the_utf8_bytes_of_what_it_sends() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"var pc = new RTCPeerConnection();
+var ch = pc.createDataChannel("bytes");
+ch.onopen = function () {
+  var added = [];
+  ["\ud800é", "\udc00", "a\ud800", "😀", "€", "x".repeat(65536)].forEach(function (s) {
+    var at = ch.bufferedAmount;
+    ch.send(s);
+    added.push(ch.bufferedAmount - at);
+  });
+  log("added " + added.join(" "));
+};"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        ["added 5 3 4 4 3 65536"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

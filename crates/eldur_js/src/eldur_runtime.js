@@ -5055,7 +5055,14 @@ function _rtcNullable(v) {
     return v === undefined || v === null ? null : v;
 }
 
+// A page sending data sends one long string after another; the regular
+// expression runs natively, many times faster than the loop.
+var _RTC_ASCII = /^[\x00-\x7f]*$/;
+
 function _rtcUtf8Length(s) {
+    if (_RTC_ASCII.test(s)) {
+        return s.length;
+    }
     var n = 0;
     for (var i = 0; i < s.length; ++i) {
         var c = s.charCodeAt(i);
@@ -5063,10 +5070,12 @@ function _rtcUtf8Length(s) {
             n += 1;
         } else if (c < 0x800) {
             n += 2;
-        } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+        } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length
+            && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) < 0xe000) {
             n += 4;
             i += 1;
         } else {
+            // A lone surrogate is sent as U+FFFD.
             n += 3;
         }
     }
