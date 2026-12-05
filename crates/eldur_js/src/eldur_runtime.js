@@ -910,6 +910,9 @@ var _kidsListed = 0;
 // Each item `wrap` looks up the node of: the table keys an item by its printed
 // address.
 var _wrapsLooked = 0;
+// Each item's record `_meta` looks up in the table: a node a script holds
+// names its own (`__eldurMeta`).
+var _recordsLooked = 0;
 // Each step up from an item to its DOM parent (`_domUp`): a check that walks
 // up to the document on every lookup shows here as the page's depth.
 var _itemsClimbed = 0;
@@ -6786,6 +6789,7 @@ function _meta(item) {
             wrapper: null
         };
     }
+    ++_recordsLooked;
     var entry = _itemMeta.get(raw);
     if (!entry) {
         var initialClasses = [];
@@ -15186,12 +15190,28 @@ function _moHookTree(w) {
     var first = { appendChild: 1, insertBefore: 1, replaceChild: 1 };
     own.concat(sibling).forEach(function(name) {
         var op = w[name];
+        // A method that names its arguments makes no object for them on a
+        // call, and Acid3 puts a node in and takes it out thousands of times
+        // in a turn with no observer.
+        if (name === "appendChild" || name === "removeChild") {
+            w[name] = function(a) {
+                return _mo.regs.size === 0 || _mo.depth > 0 ? op.call(this, a) : observed(this, [a]);
+            };
+            return;
+        }
+        if (name === "insertBefore" || name === "replaceChild") {
+            w[name] = function(a, b) {
+                return _mo.regs.size === 0 || _mo.depth > 0 ? op.call(this, a, b) : observed(this, [a, b]);
+            };
+            return;
+        }
         w[name] = function() {
             if (_mo.regs.size === 0 || _mo.depth > 0) {
                 return op.apply(this, arguments);
             }
-            var self = this;
-            var args = arguments;
+            return observed(this, arguments);
+        };
+        function observed(self, args) {
             var raw = w._item;
             var parent = sibling.indexOf(name) >= 0 && !(name === "remove" && typeof args[0] === "number")
                 ? _logicalParent(raw) : raw;
@@ -15201,7 +15221,7 @@ function _moHookTree(w) {
             }
             var taken = name === "removeChild" || name === "remove" ? [] : _moTaken(first[name] ? [args[0]] : args);
             return _moChildOp(parent, taken, function() { return op.apply(self, args); });
-        };
+        }
     });
 }
 
@@ -20724,6 +20744,8 @@ function _wrapNew(rawItem, m) {
     if (_isMedia(rawItem)) {
         _mediaMixin(wrapper);
     }
+    // A node a script hands back names its item's record without a lookup.
+    Object.defineProperty(wrapper, "__eldurMeta", { value: m });
     Object.setPrototypeOf(wrapper, _DRAWN_NODE_PROTO);
     _moHookTree(wrapper);
     m.wrapper = wrapper;
@@ -20793,7 +20815,7 @@ function _isLazy(node) {
 }
 
 function _lzMake(tag, data) {
-    var w = Object.create(_lzProto());
+    var w = Object.create(_lzProtoMade || _lzProto());
     w.__lz = { tag: tag, data: data, attrs: [], kids: [], parent: null, pend: null };
     return w;
 }
@@ -20815,6 +20837,9 @@ function _lzProto() {
     // Every member a drawn node has; touching one draws the node.
     var sample = wrap(_root);
     Object.getOwnPropertyNames(sample).forEach(function(key) {
+        if (key === "__eldurMeta") {
+            return;
+        }
         Object.defineProperty(proto, key, {
             configurable: true,
             enumerable: true,
@@ -21213,7 +21238,8 @@ function _pendCan(raw, node, ref, known) {
     if (!ref.__eldurWrapper || ref.__lz) {
         return false;
     }
-    return _parentOf(ref._item) === raw;
+    var seen = _parentSeen(ref._item, ref.__eldurMeta);
+    return (seen ? seen.parent : _logicalParent(ref._item)) === raw;
 }
 
 function _pendPut(raw, node, ref, wrapper) {

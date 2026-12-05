@@ -2416,6 +2416,10 @@ document.replaceChild = function(node, child) {
     var draw = document.createElement;
     document.createElement = function(name) {
         var local = String(name);
+        // A tag a record stands for is a valid name, and a loop makes one a pass.
+        if (_LZ_TAG_SET[local] === true && _root) {
+            return _lzMake(local, "");
+        }
         if (!_jValidElementLocalName(local)) {
             throw _domError("InvalidCharacterError", "'" + local + "' is not a valid element name");
         }
