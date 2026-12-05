@@ -267,22 +267,15 @@ fn parse_xml(bytes: &[u8]) -> ParsedXml {
         true
     }
 
-    loop {
-        let event = match reader.read_resolved_event() {
-            Ok((resolved, event)) => {
-                let ns = match (&event, resolved) {
-                    (Event::Start(_) | Event::Empty(_), ResolveResult::Bound(ns)) => {
-                        Some(Some(ns.0.to_owned()))
-                    }
-                    (Event::Start(_) | Event::Empty(_), ResolveResult::Unbound) => Some(None),
-                    (Event::Start(_) | Event::Empty(_), ResolveResult::Unknown(_)) => break,
-                    _ => None,
-                };
-                (ns, event)
+    while let Ok((resolved, event)) = reader.read_resolved_event() {
+        let ns = match (&event, resolved) {
+            (Event::Start(_) | Event::Empty(_), ResolveResult::Bound(ns)) => {
+                Some(Some(ns.0.to_owned()))
             }
-            Err(_) => break,
+            (Event::Start(_) | Event::Empty(_), ResolveResult::Unbound) => Some(None),
+            (Event::Start(_) | Event::Empty(_), ResolveResult::Unknown(_)) => break,
+            _ => None,
         };
-        let (ns, event) = event;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Text(t) => text_run.push_str(&t.xml10_content()),
