@@ -1048,14 +1048,14 @@ ApplicationWindow {
 
                                             TapHandler {
                                                 onTapped: (eventPoint, button) => {
-                                                    if (volume.enabled) { volume.forceActiveFocus(); }
+                                                    if (volume_.enabled) { volume_.forceActiveFocus(); }
                                                 }
                                             }
                                         }
 
                                         // <input id="volume">
                                         Slider {
-                                            id: volume
+                                            id: volume_
                                             property string name: "volume"
                                             property real eldurCarry: Math.ceil(Layout.topMargin + 16) - Layout.topMargin - 16 + 0.000001
 
@@ -1068,8 +1068,8 @@ ApplicationWindow {
                                             implicitHeight: 16
                                             padding: 0
                                             background: Rectangle {
-                                                y: (volume.height - height) / 2
-                                                width: volume.width
+                                                y: (volume_.height - height) / 2
+                                                width: volume_.width
                                                 height: 8
                                                 radius: 4
                                                 color: "#efefef"
@@ -1077,7 +1077,7 @@ ApplicationWindow {
                                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                                 Rectangle {
-                                                    width: volume.visualPosition * parent.width
+                                                    width: volume_.visualPosition * parent.width
                                                     height: parent.height
                                                     radius: 4
                                                     color: "#0075ff"
@@ -1085,8 +1085,8 @@ ApplicationWindow {
                                                 }
                                             }
                                             handle: Rectangle {
-                                                x: volume.visualPosition * (volume.width - width)
-                                                y: (volume.height - height) / 2
+                                                x: volume_.visualPosition * (volume_.width - width)
+                                                y: (volume_.height - height) / 2
                                                 width: 16
                                                 height: 16
                                                 radius: 8
@@ -1115,7 +1115,7 @@ ApplicationWindow {
                                             bottomPadding: EldurFonts.slack(font, lineHeight)
                                             wrapMode: Text.WordWrap
                                             Layout.fillWidth: true
-                                            Layout.topMargin: 6 - volume.eldurCarry
+                                            Layout.topMargin: 6 - volume_.eldurCarry
                                             Layout.preferredHeight: implicitHeight
                                             renderType: Text.NativeRendering
                                         }
@@ -1265,7 +1265,7 @@ ApplicationWindow {
                                             plan2.checked = false;
                                             plan3.checked = false;
                                             seats.value = 2;
-                                            volume.value = 40;
+                                            volume_.value = 40;
                                             terms.checked = false;
                                         }
                                     }

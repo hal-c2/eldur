@@ -35,6 +35,7 @@ TYPES = {
                           "CheckBox", "RadioButton", "ProgressBar", "SpinBox",
                           "ComboBox", "Slider", "ScrollView", "GroupBox",
                           "ButtonGroup", "ScrollBar", "Popup", "Label"],
+    "QtMultimedia": ["MediaPlayer", "VideoOutput", "AudioOutput"],
 }
 
 
