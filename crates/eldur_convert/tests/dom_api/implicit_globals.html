@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><title>Implicit globals</title></head>
+<body>
+<form><input></form>
+<script>
+// A name a sloppy script assigns without declaring it is a property of the
+// window, there for every later script.
+function find() { test = document.getElementsByTagName('form')[0]; return test.elements.length; }
+console.log('T in a function ' + find() + ' ' + (window.test === test));
+counter = 1;
+counter += 1;
+counter++;
+console.log('T top level ' + counter + ' ' + window.counter + ' ' + ('counter' in window));
+</script>
+<script>
+console.log('T next script ' + counter + ' ' + test.tagName + ' ' + typeof later);
+window.later = 'set';
+console.log('T window first ' + later);
+later = 'bare';
+console.log('T then bare ' + window.later);
+console.log('T done');
+</script></body></html>

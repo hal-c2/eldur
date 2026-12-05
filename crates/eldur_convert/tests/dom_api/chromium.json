@@ -107,6 +107,14 @@
     "T removed false",
     "T done"
   ],
+  "implicit_globals": [
+    "T in a function 1 true",
+    "T top level 3 3 true",
+    "T next script 3 FORM undefined",
+    "T window first set",
+    "T then bare bare",
+    "T done"
+  ],
   "inline_block_parent": [
     "T parent DIV row true",
     "T siblings true true 2",
