@@ -270,6 +270,46 @@ Reading geometry (`getBoundingClientRect`, `offset*`, `client*`, `scroll*`,
 
 4. **Dispatch by path**: if a listener could hear another element (a bubbling listener on an element with element children, a listener on `document`, `window`, `body` or an unresolved element) or a script wants an inline node, the page is `dispatch_by_path`. Every listener, property and attribute handler of that page then goes through `Eldur.listen`/`Eldur.setOn`, in Chromium's order (a property or attribute keeps the place where it was first set). A handler attribute on an inline node has a root property `eldurNode<key>`, set from `Eldur.inlineNode(key)` at start. Other pages keep the static bindings above: nothing above the target listens, so nothing needs a path.
 
+### 7.4 Unhandled Promise Rejections
+
+The runtime's `Promise` (the page's `Promise`, and what every lowered `async`
+function returns) tracks whether a rejected promise has a handler, as HTML's
+"notify about rejected promises" does (HTML §8.1.7.3). A `then`, `catch` or
+`finally` on a promise handles it, and so does a promise taking on its
+outcome, whose own rejection is then the one told of: a chain reports once.
+
+- **`unhandledrejection`.** At the end of the microtask checkpoint, each
+  promise rejected there that is still unhandled is told of in a task of its
+  own, after the tasks already queued (a `setTimeout(f, 0)` set before runs
+  first). A cancelable `PromiseRejectionEvent` with `promise` and `reason` is
+  fired at `window`, reaching `window.onunhandledrejection` and the window's
+  listeners. Microtasks a listener queues run after it, before the report.
+- **The report.** Unless a listener called `preventDefault()` (or the `on`
+  handler returned `false`), the console gets
+  `Uncaught (in promise) <String(reason)>`, then the reason's `stack` where it
+  has one. A reason whose `toString` or `stack` throws is reported as
+  `Uncaught (in promise) exception (value could not be formatted)`; Chromium
+  shows a preview of the object there, and an object reason prints as
+  `String()` gives it (`[object Object]`), not Chromium's preview. A
+  listener that throws is reported as `Uncaught <error>` and the rejection is
+  still reported; the listeners after it on the window do not run (as with
+  any event, §7.3), where Chromium's do.
+- **`rejectionhandled`.** A promise told of that gets a handler later fires a
+  `rejectionhandled` (not cancelable) at `window` in a task, also when its
+  `unhandledrejection` was prevented. One a listener handled while it was
+  being told of fires none.
+- **Pages.** A promise is the page's that was the document when it was made:
+  it is told of at that page's `window`, also when that page is covered, and
+  of a promise whose page has gone nothing is told or reported.
+- **`new PromiseRejectionEvent(type, { promise, reason, ... })`** is the
+  window's constructor; `promise` is required (`TypeError` as Chromium's), a
+  value that is not a promise is taken as `Promise.resolve` takes it, and
+  `instanceof PromiseRejectionEvent` holds.
+- **Not tracked.** V4's own `Promise` is not the page's: a promise only a
+  QML API returns is not tracked. The page's own code cannot make one, since
+  `Promise` is the runtime's and V4 cannot parse an `async` function, so every
+  one is lowered onto the runtime's (§9).
+
 ## 8. Timers, Storage, Network, Observers & Browser Globals
 
 | Browser Global / API | Lowering in `page.js` | Implementation in `eldur_runtime.js` | Status |
