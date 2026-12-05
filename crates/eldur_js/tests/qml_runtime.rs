@@ -2595,6 +2595,87 @@ function verify() {
     );
 }
 
+/// `<progress>`'s `max`, `value` and `position` are doubles, the value
+/// clamped to `[0, max]` while its attribute keeps what was written. The
+/// expected lines are Chromium 158.0.8127.18's (Playwright's, `--disable-gpu`)
+/// for the same script on `<progress id=a max=0 value=0>` and
+/// `<progress id=c>`. The datachannel datatransfer sample adds to `value` and
+/// finishes when it equals `max`, which a string `max` never did.
+#[test]
+fn qml6_progress_max_value_and_position_are_clamped_doubles() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("a", 1, "progA", TargetKind::Progress)
+        .with_id("c", 2, "progC", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+var lines = [];
+function L() {
+    lines.push([].slice.call(arguments).map(function(x) { return typeof x + ":" + x; }).join(" "));
+}
+function verify() {
+    var a = document.getElementById("a"), c = document.getElementById("c");
+    var dynA = document.querySelector("#a");
+    L("init", a.max, a.value, a.position, c.max, c.value, c.position);
+    a.max = 1000; L("max", a.max, a.getAttribute("max"), a.position);
+    a.value += 10; L("+=", a.value, a.getAttribute("value"), a.position);
+    a.value = 2000; L("over", a.value, a.getAttribute("value"), a.position);
+    a.value = -5; L("neg", a.value, a.getAttribute("value"), a.position);
+    a.max = 0; L("max0", a.max, a.getAttribute("max"));
+    a.max = -3; L("maxneg", a.max, a.getAttribute("max"));
+    a.setAttribute("max", "abc"); L("maxabc", a.max);
+    a.setAttribute("max", "50"); a.setAttribute("value", " 7"); L("attrs", a.max, a.value, a.position);
+    a.setAttribute("value", "7.5e1"); L("exp", a.value);
+    try { a.max = NaN; } catch (e) { L("nan", e.name, e.message); }
+    try { a.value = Infinity; } catch (e) { L("inf", e.name, e.message); }
+    a.max = "12"; L("strmax", a.max);
+    c.value = 0.3; L("c", c.max, c.value, c.position, c.getAttribute("value"));
+    a.removeAttribute("value"); L("noval", a.value, a.position);
+    // What the bar draws follows, through the static and the dynamic path.
+    a.max = 20; a.value = 0; a.value += 10; dynA.value += 10;
+    L("full", a.value === a.max, dynA.value === dynA.max);
+    return lines.join("\n");
+}
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: progA; objectName: "a"; property string eldurTag: "progress"; property var eldurAttrs: ({ "max": "0", "value": "0" }); from: 0; to: 1; value: 0 }
+    ProgressBar { id: progC; objectName: "c"; property string eldurTag: "progress"; property var eldurAttrs: ({}); from: 0; to: 1; indeterminate: true }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_PROGRESS\n" + Page.verify());
+        console.log("ELDUR_PROGRESS_RAW", progA.to, progA.value, progA.indeterminate, progC.to, progC.value, progC.indeterminate);
+        Qt.quit();
+    }
+}"#,
+    );
+    let expected = "ELDUR_PROGRESS
+string:init number:1 number:0 number:0 number:1 number:0 number:-1
+string:max number:1000 string:1000 number:0
+string:+= number:10 string:10 number:0.01
+string:over number:1000 string:2000 number:1
+string:neg number:0 string:0 number:0
+string:max0 number:1000 string:1000
+string:maxneg number:1000 string:1000
+string:maxabc number:1
+string:attrs number:50 number:7 number:0.14
+string:exp number:50
+string:nan string:TypeError string:Failed to set the 'max' property on 'HTMLProgressElement': The provided double value is non-finite.
+string:inf string:TypeError string:Failed to set the 'value' property on 'HTMLProgressElement': The provided double value is non-finite.
+string:strmax number:12
+string:c number:1 number:0.3 number:0.3 string:0.3
+string:noval number:0 number:-1
+string:full boolean:true boolean:true";
+    assert!(output.contains(expected), "{output}");
+    assert!(
+        output.contains("ELDUR_PROGRESS_RAW 20 20 false 1 0.3 false"),
+        "{output}"
+    );
+}
+
 #[test]
 fn qml6_reflected_attributes_and_control_name_property() {
     if !has_binary("qml6") {

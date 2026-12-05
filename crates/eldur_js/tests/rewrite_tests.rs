@@ -175,7 +175,7 @@ function syncForm() {
     roleCombo.currentIndex = 1;
     volSlider.value = 75;
     volSlider.value++;
-    loadBar.value = Number(String(volSlider.value));
+    Eldur.wrap(loadBar).value = String(volSlider.value);
     avatarImg.source = "icon.png";
     !(saveBtn.enabled = false);
     Eldur.wrap(saveBtn).hidden = false;

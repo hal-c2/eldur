@@ -969,8 +969,13 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     TargetKind::CheckBox | TargetKind::RadioButton => {
                         format_assignment(&format!("{id}.value"), op, &rhs_str)
                     }
+                    // A `<progress>` keeps what was written in its attribute and
+                    // clamps what it reads, which only the runtime knows.
+                    TargetKind::Progress => {
+                        format_assignment(&format!("Eldur.wrap({id}).value"), op, &rhs_str)
+                    }
                     // DOM values are strings; QML refuses one for a number.
-                    TargetKind::Range | TargetKind::Progress
+                    TargetKind::Range
                         if op == AssignmentOperator::Assign
                             && rhs_str.trim().parse::<f64>().is_err() =>
                     {
@@ -979,9 +984,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     TargetKind::Range if op == AssignmentOperator::Addition => {
                         format!("{id}.value = Number(String({id}.value) + ({rhs_str}))")
                     }
-                    TargetKind::Range | TargetKind::Progress => {
-                        format_assignment(&format!("{id}.value"), op, &rhs_str)
-                    }
+                    TargetKind::Range => format_assignment(&format!("{id}.value"), op, &rhs_str),
                     _ => format_assignment(&format!("{id}.text"), op, &rhs_str),
                 },
                 "selectedIndex" => format_assignment(&format!("{id}.currentIndex"), op, &rhs_str),
@@ -1548,7 +1551,8 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let prop = member.property.name.as_str();
             let lhs = match prop {
                 "value" => match target.kind {
-                    TargetKind::Range | TargetKind::Progress => format!("{id}.value"),
+                    TargetKind::Range => format!("{id}.value"),
+                    TargetKind::Progress => format!("Eldur.wrap({id}).value"),
                     _ => format!("{id}.text"),
                 },
                 "selectedIndex" => format!("{id}.currentIndex"),
