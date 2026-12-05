@@ -10968,6 +10968,11 @@ function _setTextAt(item, value) {
     }
     // A value that cannot be a string replaces nothing, so the nodes' text stays.
     var str = value === null || value === undefined ? "" : String(value);
+    // The text a node of a line already holds draws the same line; Acid3
+    // writes its tests' count to its result line before every test.
+    if (raw.vtext && raw.data === str) {
+        return;
+    }
     // A button's own Text node redraws the button's text with what it holds
     // but does not draw kept (`_btnDraw`); only a write to the button is whole.
     if (!(raw.vtext && raw.btnOf)) {
@@ -13182,6 +13187,14 @@ function getAttribute(item, attrName) {
 function removeAttribute(item, attrName) {
     if (item && !_isDomTarget(item) && typeof item.removeAttribute === "function") {
         return item.removeAttribute(attrName);
+    }
+    // DOM's removal by name of an attribute an element lacks returns before
+    // any record or reaction, and Acid3 takes the class off a span of its
+    // result line before every test: laying the line out again cost a
+    // dispatch ~10 ms.
+    var raw0 = _unwrap(item);
+    if (raw0 && raw0.__eldurInline && !raw0.vtext && _vGetAttr(raw0, String(attrName)) === null) {
+        return;
     }
     _ceAttributeWrite(_unwrap(item), attrName, true, function() {
         _moAttr(item, attrName, "remove", function() { _removeAttributeAt(item, attrName); });

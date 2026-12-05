@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><title>Writes that change nothing</title>
+<style>.hidden { visibility: hidden }</style></head>
+<body><p id="result"><span id="score">JS</span><span id="slash" class="hidden">/</span><span id="total">?</span></p>
+<script>
+// Before each of its tests Acid3 takes a class off a span of its result line
+// that has none after the first, and gives a text node of it the value it
+// already holds. A removal of an attribute an element does not have changes
+// nothing, and so does a write of the text a node holds: neither lays out the
+// line again (`Eldur._vGen`). A write of the same text is still a write to an
+// observer, and a real removal and a real change are drawn.
+function L(s) { console.log('T ' + s); }
+var score = document.getElementById('score'), slash = document.getElementById('slash');
+var total = document.getElementById('total').firstChild;
+var records = 0;
+new MutationObserver(function (list) { records += list.length; }).observe(document.body, { subtree: true, characterData: true, attributes: true });
+slash.removeAttribute('class');
+total.data = 100;
+L('first ' + slash.hasAttribute('class') + ' ' + total.data + ' ' + document.getElementById('result').textContent);
+var gen = Eldur._vGen;
+for (var i = 0; i < 20; ++i) {
+  slash.removeAttribute('class');
+  total.data = 100;
+}
+L(Eldur._vGen === gen ? 'a write of what is there lays out nothing' : 'a write of what is there lays out ' + (Eldur._vGen - gen) / 40 + ' times');
+var wide = score.offsetWidth;
+score.firstChild.data = 'JS JS JS';
+L('changed ' + (score.offsetWidth > wide) + ' ' + document.getElementById('result').textContent);
+setTimeout(function () {
+  L('observed ' + records);
+  L('done');
+}, 0);
+</script></body></html>

@@ -380,3 +380,20 @@ fn sibling_reads() {
         ],
     );
 }
+
+/// Acid3's result line before each test: a removal of a class a span lacks and
+/// a write of the text a node holds lay out nothing, while the write is still
+/// observed and a real change is drawn.
+#[test]
+fn score_writes() {
+    check_counts(
+        "score_writes",
+        &[
+            "T first false 100 JS/100",
+            "T a write of what is there lays out nothing",
+            "T changed true JS JS JS/100",
+            "T observed 23",
+            "T done",
+        ],
+    );
+}
