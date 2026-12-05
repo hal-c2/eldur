@@ -1,0 +1,18 @@
+<!doctype html><html><head><title>A written map</title></head><body><p id=a>a</p>
+<script>document.write('<map name=""><area href="" shape="rect" coords="2,2,4,4" alt="<\'>"><iframe src="empty.png">FAIL<\/iframe><iframe src="empty.txt">FAIL<\/iframe><iframe src="empty.html" id="selectors"><\/iframe><form action="" name="form"><input type=HIDDEN><\/form><table><tr><td><p><\/tbody> <\/table><\/map>');</script>
+<p id=z>z</p>
+<script>
+// What document.write puts in a map is in the tree as the parser builds it:
+// an iframe's fallback text is its child.
+document.createElement(['span'][0]);
+function name(n) { return n ? (n.nodeType == 3 ? '#' + JSON.stringify(n.data.slice(0, 8)) : n.nodeName) : 'null'; }
+var it = document.createNodeIterator(document.body, 0x01 | 0x04, function (n) { return n.nodeType == 3 && (/^\s*$/.test(n.data) || n.parentNode.nodeName == 'SCRIPT') ? 2 : 1; }, true);
+var out = [], n;
+while ((n = it.nextNode())) out.push(name(n));
+console.log('T walk ' + out.join(' '));
+var m = document.getElementsByTagName('map')[0];
+console.log('T map last ' + name(m.lastChild) + ' kids ' + m.childNodes.length);
+var f = document.getElementsByTagName('iframe')[0];
+console.log('T iframe kid ' + name(f.firstChild) + ' ' + document.getElementsByTagName('iframe').length);
+console.log('T done');
+</script></body></html>

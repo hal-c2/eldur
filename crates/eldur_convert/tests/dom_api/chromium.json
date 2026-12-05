@@ -180,5 +180,11 @@
     "T removed [] null",
     "T emptied [] []",
     "T done"
+  ],
+  "written_map": [
+    "T walk BODY P #\"a\" SCRIPT MAP AREA IFRAME #\"FAIL\" IFRAME #\"FAIL\" IFRAME FORM INPUT TABLE TBODY TR TD P P #\"z\" SCRIPT",
+    "T map last TABLE kids 6",
+    "T iframe kid #\"FAIL\" 3",
+    "T done"
   ]
 }
