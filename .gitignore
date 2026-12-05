@@ -8,3 +8,7 @@ mise.local.toml
 *.pending-snap
 *.snap.new
 /.work/
+
+# Python bytecode the tools leave beside their scripts
+__pycache__/
+*.pyc
