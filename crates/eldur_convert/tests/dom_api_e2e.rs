@@ -217,3 +217,8 @@ fn frame_image_height() {
 fn drawn_style_sheets() {
     check("drawn_style_sheets");
 }
+
+#[test]
+fn written_map_walk() {
+    check("written_map_walk");
+}

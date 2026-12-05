@@ -275,5 +275,12 @@
     "T map last TABLE kids 6",
     "T iframe kid #\"FAIL\" 3",
     "T done"
+  ],
+  "written_map_walk": [
+    "T forward BODY P #\"A\" MAP AREA IFRAME #\"FAIL\" IFRAME #\"FAIL\" IFRAME FORM INPUT TABLE TBODY TR TD P P #\"Z\"",
+    "T back #\"Z\" P P TD TR TBODY TABLE INPUT FORM IFRAME #\"FAIL\" IFRAME #\"FAIL\" IFRAME AREA MAP #\"A\" P BODY",
+    "T map last TABLE TBODY TR TD P",
+    "T frames 3 #\"FAIL\" null",
+    "T done"
   ]
 }

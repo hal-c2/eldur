@@ -9935,6 +9935,19 @@ function _rawKids(raw, withText, withPseudo, asRuns) {
         if (_layerPart(child)) {
             continue;
         }
+        var group = _floatGroupParts(child);
+        if (group) {
+            for (var fl = 0; fl < group.row.children.length; ++fl) {
+                out.push(_floatOfRow(group.row.children[fl]));
+            }
+            if (group.column) {
+                var beside = _rawKids(group.column, withText, withPseudo, asRuns);
+                for (var fb = 0; fb < beside.length; ++fb) {
+                    out.push(beside[fb]);
+                }
+            }
+            continue;
+        }
         if (_isAnonLines(child)) {
             var inLines = _rawKids(child, withText, withPseudo, asRuns);
             for (var al = 0; al < inLines.length; ++al) {
@@ -10021,6 +10034,65 @@ function _domUp(raw) {
     return _logicalParent(raw) || raw.parent || null;
 }
 
+// The converter's static float group (`float_group` in emit/flow.rs): an
+// anonymous Item holding a Flow of a run of floats, each in an anonymous box
+// for its margins, and the column of the blocks beside them. The floats come
+// first in the DOM; none of the three is a node of the page.
+function _isAnonItem(raw) {
+    return !!raw && typeof raw.eldurTag !== "string" && !raw.objectName && !_meta(raw).createdTag;
+}
+
+function _isFloatRow(raw) {
+    return _isAnonItem(raw) && typeof raw.flow === "number" && typeof raw.spacing === "number"
+        && raw.columnSpacing === undefined && !!raw.parent && _floatGroupParts(raw.parent) !== null;
+}
+
+function _floatGroupParts(raw) {
+    if (!_isAnonItem(raw) || typeof raw.spacing === "number" || !raw.children
+        || raw.children.length < 1 || raw.children.length > 2) {
+        return null;
+    }
+    var row = null;
+    var column = null;
+    for (var i = 0; i < raw.children.length; ++i) {
+        var kid = raw.children[i];
+        if (!_isAnonItem(kid)) {
+            return null;
+        }
+        if (typeof kid.flow === "number" && kid.columnSpacing === undefined && !row) {
+            row = kid;
+        } else if (typeof kid.spacing === "number" && typeof kid.flow !== "number" && !column) {
+            column = kid;
+        } else {
+            return null;
+        }
+    }
+    return row ? { row: row, column: column } : null;
+}
+
+// A float of a group's row: the element its margin box holds.
+function _floatOfRow(box) {
+    if (_isAnonItem(box) && box.children && box.children.length === 1 && !_isAnonItem(box.children[0])) {
+        return box.children[0];
+    }
+    return box;
+}
+
+// The float group an item of it is in, when `p` is its row, a float's
+// margin box, or its column.
+function _floatGroupAbove(p) {
+    if (!_isAnonItem(p) || !p.parent) {
+        return null;
+    }
+    if (_floatGroupParts(p.parent)) {
+        return p.parent;
+    }
+    if (_isFloatRow(p.parent)) {
+        return p.parent.parent;
+    }
+    return null;
+}
+
 // An anonymous block's lines are not a node of the page.
 function _isAnonLines(raw) {
     return typeof raw.firstBaseline === "number" && !raw.objectName && !_meta(raw).createdTag
@@ -10066,6 +10138,10 @@ function _logicalParent(raw) {
     var pm = _meta(p);
     if (_isAnonLines(p)) {
         return _logicalParent(p);
+    }
+    var floatGroup = _floatGroupAbove(p);
+    if (floatGroup) {
+        return _logicalParent(floatGroup);
     }
     if (_lineWrapperBox(p) === raw) {
         return _logicalParent(p);
@@ -20766,12 +20842,15 @@ function _vHostElement(model) {
 }
 
 // The model whose top-level nodes are `raw`'s children, when all of them are.
-function _vOwnModel(raw) {
+// A plain Text's model is made where the page's inline rules can redraw it;
+// a script walking its children (`reaching`) needs its text node even on a
+// page without them.
+function _vOwnModel(raw, reaching) {
     var model = _vModelOf(raw);
     if (model) {
         return model.select || _vIsTagged(raw) ? model : null;
     }
-    if (_vHasRules() && _isPlainTextItem(raw) && _vIsTagged(raw) && !_meta(raw).createdTag
+    if ((reaching || _vHasRules()) && _isPlainTextItem(raw) && _vIsTagged(raw) && !_meta(raw).createdTag
         && !_meta(raw).vSplit) {
         return _vEnsureModel(raw);
     }
@@ -28300,7 +28379,7 @@ function _rawChildNodes(raw) {
     if (_drawsOwnText(raw)) {
         return _btnNodes(raw).slice();
     }
-    var own = _vOwnModel(raw) || _vCreatedTextModel(raw);
+    var own = _vOwnModel(raw, true) || _vCreatedTextModel(raw);
     if (own && !_meta(raw).flow) {
         return own.kids.filter(_vIsRendered);
     }
@@ -28346,6 +28425,10 @@ function _walkItems(node, visitor) {
             }
         }
     }
+    var group = _floatGroupParts(node);
+    if (group) {
+        return _walkItems(group.row, visitor) || (!!group.column && _walkItems(group.column, visitor));
+    }
     if (node.children) {
         var onLine = _isLines(node) && _vSlotLine(node);
         for (var i = 0; i < node.children.length; ++i) {
@@ -28377,6 +28460,9 @@ function _isInternalHelperNode(node) {
         return true;
     }
     if (_lineWrapperBox(node)) {
+        return true;
+    }
+    if (_floatGroupParts(node) || _floatGroupAbove(node)) {
         return true;
     }
     // The window's content item holds the page; Qt names it, so the test
