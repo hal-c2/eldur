@@ -1436,6 +1436,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             "MutationObserver" => Some("Eldur.MutationObserver"),
             "Node" => Some("Eldur.Node"),
             "NodeFilter" => Some("Eldur.NodeFilter"),
+            "SVGLength" => Some("Eldur.SVGLength"),
             "Range" => Some("Eldur.Range"),
             "ResizeObserver" => Some("Eldur.ResizeObserver"),
             "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
