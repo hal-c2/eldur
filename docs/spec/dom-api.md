@@ -324,7 +324,7 @@ outcome, whose own rejection is then the one told of: a chain reports once.
 | `performance.now()` | `Eldur.performance.now()` | `Date.now() - _startTime` | Supported & tested |
 | `localStorage` | `Eldur.localStorage` | `getItem`, `setItem`, `removeItem`, `clear`, `key`, `length` backed by `QtQuick.LocalStorage` SQLite (with in-memory fallback) | Supported & tested |
 | `sessionStorage` | `Eldur.sessionStorage` | Same API backed by in-memory object | Supported & tested |
-| `fetch(url, opts?)` | `Eldur.fetch(url, opts)` | `Promise` wrapping QML `XMLHttpRequest`; supports `.ok`, `.status`, `.statusText`, `.headers.get()`, `.text()`, `.json()` | Supported & tested |
+| `fetch(url, opts?)` | `Eldur.fetch(url, opts)` | `Promise` wrapping QML `XMLHttpRequest`; supports `.ok`, `.status`, `.statusText`, `.headers.get()`, `.text()`, `.json()`, `.blob()`, `.arrayBuffer()`, `.bytes()`; a `Blob` body is sent as its bytes; a `blob:` URL is read from its Blob (§17) | Supported & tested |
 | `alert(msg)` | `Eldur.alert(msg)` | Logs `[alert] <msg>` via `console.warn` and invokes optional alert hook | Supported & tested |
 | `confirm(msg)` / `prompt(msg, def?)` | `Eldur.confirm(msg)` / `Eldur.prompt(msg, def)` | Logs unsupported warning and returns `false` / `null` (emits `Unsupported` diagnostic) | Stubbed & tested |
 | `atob(s)` / `btoa(s)` | `Eldur.atob(s)` / `Eldur.btoa(s)` | Standard Web API Latin1 Base64 encode/decode | Supported & tested |
@@ -725,12 +725,19 @@ attribute reads the value its last event was fired for.
 
 **RTCDataChannel.** `label`, `ordered`, `maxPacketLifeTime` and
 `maxRetransmits` (null where Ljós says -1), `protocol`, `negotiated`, `id`
-(null until chosen), `readyState`, `bufferedAmount` and
-`bufferedAmountLowThreshold` are the `DataChannel`'s; `binaryType` is the
-page's (`"arraybuffer"` by default; `"blob"` is kept, but the runtime has no
-`Blob`, so binary messages are still `ArrayBuffer`s). `send(data)` sends an
-`ArrayBuffer`, typed array or `DataView` as binary and anything else as text,
-and throws `InvalidStateError` unless the channel is open.
+(null until chosen), `readyState` and `bufferedAmountLowThreshold` are the
+`DataChannel`'s. `binaryType` is the page's: `"arraybuffer"` by default, or
+`"blob"`, when a binary message's `data` is a `Blob` (§17) of its bytes with
+no type; another value is ignored with Chromium's warning (`The provided
+value 'x' is not a valid enum value of type BinaryType.`). `send(data)`
+sends a `Blob`, `ArrayBuffer`, typed array or `DataView` as binary and
+anything else as text, and throws `InvalidStateError` unless the channel is
+open. A Blob's bytes are sent at once, so messages go in the order they were
+sent; Chromium reads a sent Blob first and may send text given after it
+before it. `bufferedAmount` counts what `send` was given this turn at once
+(its bytes, a text's UTF-8), as W3C WebRTC §6.2 says; from the next task it
+is the `DataChannel`'s own count, which Ljós's driver updates as it sends, so
+when it drains is Ljós's.
 `close()` closes it. Events: `open` (`opened()`), `message` (a
 `MessageEvent` whose `data` is the text or the bytes), `bufferedamountlow`,
 `error` (an `RTCErrorEvent` whose `error` is an `RTCError` with
@@ -752,3 +759,59 @@ Ljós, which gathers host candidates only, so STUN and TURN servers are not
 used and two peers connect only on a network they share. Certificates
 (`generateCertificate`, `certificates`), `restartIce()`, `peerIdentity`,
 DTMF and `RTCDataChannel` transfer are absent.
+
+## 17. Files and object URLs
+
+`Blob`, `File`, `FileReader`, `ProgressEvent` and `URL` are runtime globals,
+bare and as `window.` members; `URL` is the engine's own with the object URL
+methods added. What they do was compared with Chromium 158 (Playwright's) by
+`crates/eldur_js/tests/qml_runtime.rs` and `crates/eldur_convert/tests/object_urls_e2e.rs`, each case's expected lines captured
+from Chromium running the same script.
+
+**Blob.** `new Blob(parts, {type, endings})` takes strings (as UTF-8, a lone
+surrogate as U+FFFD; `endings: "native"` makes their line breaks `\n`),
+`ArrayBuffer`s, typed arrays, `DataView`s and Blobs, copying their bytes as
+they are then. `type` is lower-cased, and empty if it has a character outside
+U+0020–U+007E. `size`; `slice(start, end, contentType)` with negative
+positions from the end, rounded as WebIDL's `[Clamp] long long` rounds;
+`text()` (UTF-8, a byte order mark sniffed as Chromium does), `arrayBuffer()`
+and `bytes()` settle in a task. A bad `parts` or `endings` throws Chromium's
+`TypeError`. `stream()` is absent: the runtime has no `ReadableStream`.
+
+**File.** `new File(bits, name, {type, lastModified, endings})`, a Blob with
+`name`, `lastModified` (now, by default) and an empty `webkitRelativePath`.
+
+**FileReader.** `readAsArrayBuffer`, `readAsText(blob, encoding)`,
+`readAsDataURL` (`data:<type or application/octet-stream>;base64,…`),
+`readAsBinaryString` and `abort()`; `readyState` (`EMPTY`, `LOADING`,
+`DONE`), `result` and `error`. As in Chromium, `loadstart` is fired in a task,
+then `progress`, `load` and `loadend` in a task each, queued after what
+`loadstart`'s listeners queued; each is a `ProgressEvent` with
+`lengthComputable`, `loaded` and `total`. An `on…` handler runs in its place
+among the listeners, where it was first set. A read while one is in progress
+throws `InvalidStateError`; `abort()` during a read fires `abort` and
+`loadend` at once and ends the read's tasks; a read begun in a `load`
+listener ends the `loadend` of the one before. `readAsText` decodes UTF-8,
+UTF-16LE/BE and windows-1252 by any of their labels (Encoding §4.2), a byte
+order mark winning over the label; another label reads as UTF-8 and says so
+once.
+
+**Object URLs.** `URL.createObjectURL(blob)` is
+`blob:<location.origin>/<uuid>` (`blob:null/…` for a page from a file), kept
+until `URL.revokeObjectURL`. Where it can be used:
+
+| Use | In Eldur |
+|---|---|
+| `fetch(url)` | the Blob's bytes, status 200, `content-type` its type and `content-length` its size, in a task; a revoked URL rejects with `TypeError: Failed to fetch` |
+| `<img src>`, `img.src` | QML's Image knows no `blob:` scheme, so it is shown from a `data:` URL of the Blob's bytes, while `src` and `getAttribute("src")` keep the object URL. A write of a literal URL that is no object URL is still the Image's `source`. A page's `<img>` is an Image inside the item that keeps its CSS size, and a script's `src` reaches that Image |
+| `<a href>` followed | nothing can open it: says once `cannot open a blob: URL`, rather than handing it to the desktop; `download` is kept as an attribute only. The runtime follows a link a script made on Enter, in a page whose scripts hear input; a press follows only what the converter emitted for the markup's own `href`, and a script's `click()` follows no link |
+| `<video src>`, `<audio src>` | QtMultimedia has no source for one: says so once, and the player reports its error |
+
+**FormData.** `append` and `set` keep a Blob as a `File`, named `"blob"`, the
+File's own name or the name given; other values are strings. A `FormData`
+body is not encoded as `multipart/form-data` by `fetch`.
+
+Not supported: `Response`, `Request` and `Headers` constructors (a `fetch`
+response is a plain object), `Blob.stream()`, `<input type=file>`, a link's
+download of an object URL, media from an object URL, and encodings other than
+UTF-8, UTF-16 and windows-1252.
