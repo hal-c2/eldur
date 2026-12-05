@@ -4894,10 +4894,12 @@ function _jStyleSheetsText(doc) {
 function _jCascade(el, frame) {
     var doc = el._doc;
     var cache = doc._cascadeCache;
-    if (!cache || cache.version !== doc._version) {
+    // Which `@media` blocks hold changes with the frame's size as well.
+    var viewport = frame ? _frameSize(frame).join("x") : "";
+    if (!cache || cache.version !== doc._version || cache.viewport !== viewport) {
         var rules = [];
         _jStyleSheetsText(doc).forEach(function(css) { _jRules(css, frame, rules); });
-        cache = doc._cascadeCache = { version: doc._version, rules: rules };
+        cache = doc._cascadeCache = { version: doc._version, viewport: viewport, rules: rules };
     }
     var winners = {};
     function offer(name, value, important, weight) {
