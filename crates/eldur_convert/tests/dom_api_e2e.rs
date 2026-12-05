@@ -137,3 +137,8 @@ fn input_changes() {
 fn implicit_globals() {
     check("implicit_globals");
 }
+
+#[test]
+fn style_attribute() {
+    check("style_attribute");
+}

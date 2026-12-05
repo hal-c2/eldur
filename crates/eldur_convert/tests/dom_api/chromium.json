@@ -169,5 +169,16 @@
     "T * HTML HEAD TITLE BODY H1 DIV.a P P DIV.b SCRIPT",
     "T first true",
     "T done"
+  ],
+  "style_attribute": [
+    "T start [] green",
+    "T body right right float: right;",
+    "T div right [] 2px float: right; margin-left: 2px;",
+    "T div set left float: left; margin-left: 2px;",
+    "T none none",
+    "T written color: red; true",
+    "T removed [] null",
+    "T emptied [] []",
+    "T done"
   ]
 }
