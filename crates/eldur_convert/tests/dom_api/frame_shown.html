@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><title>Frames shown as they are</title></head>
+<body>
+<!-- A frame shows a text file as its text and an image as an image,
+     whatever they hold: the markup in them is not parsed. -->
+<iframe id="t" src="_frame_shown.txt"></iframe>
+<iframe id="i" src="_frame_shown.png"></iframe>
+<script>
+var count = 0;
+document.getElementById('t').onload = done;
+document.getElementById('i').onload = done;
+function done() {
+  if (++count < 2) return;
+  var t = document.getElementById('t').contentDocument;
+  var pre = t.body.firstChild;
+  console.log('T text ' + t.contentType + ' ' + t.getElementsByTagName('p').length + ' ' + pre.nodeName + ' ' + JSON.stringify(pre.textContent));
+  var i = document.getElementById('i').contentDocument;
+  var img = i.body.firstChild;
+  console.log('T image ' + i.contentType + ' ' + i.getElementsByTagName('p').length + ' ' + img.nodeName + ' ' + /_frame_shown\.png$/.test(img.src));
+  console.log('T done');
+}
+</script>
+</body>
+</html>
