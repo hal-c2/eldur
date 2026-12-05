@@ -866,6 +866,16 @@ pub(crate) fn wire(
                 };
                 add_handler(obj, "onActiveFocusChanged", &[], vec![body]);
             }
+            // A file input's come from the runtime, once it has read the files.
+            ("input" | "change", _) if binding.target.kind == TargetKind::File => add_handler(
+                obj,
+                "Component.onCompleted",
+                &[],
+                vec![format!(
+                    "Eldur.listen({id}, {event:?}, Page.{});",
+                    binding.function
+                )],
+            ),
             // These wait for the next frame, which only the runtime keeps.
             (
                 "scroll" | "transitionrun" | "transitionstart" | "transitionend"
