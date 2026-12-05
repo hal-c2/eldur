@@ -110,6 +110,11 @@
     "T loaded bad,html,object,svg,xhtml",
     "T done"
   ],
+  "frame_shown": [
+    "T text text/plain 0 PRE \"<p>FAIL</p> & <b>more</b>\\n\"",
+    "T image image/png 0 IMG true",
+    "T done"
+  ],
   "handler_attributes": [
     "T attr heard.push(this.id + \" \" + event.type) function",
     "T clicked b click",

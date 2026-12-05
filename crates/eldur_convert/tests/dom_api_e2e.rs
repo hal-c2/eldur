@@ -187,3 +187,8 @@ fn frame_loads() {
 fn handler_attributes() {
     check("handler_attributes");
 }
+
+#[test]
+fn frame_shown() {
+    check("frame_shown");
+}

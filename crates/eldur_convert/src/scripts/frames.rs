@@ -10,7 +10,8 @@
 //! attributes' text (`Eldur.handlerSource`).
 //!
 //! What a frame loads is named by its `src` (an object's `data`) as the
-//! markup has it or as a script sets it by a literal
+//! markup has it, which is shown as a browser shows it (text and images as
+//! HTML's text and image documents), or as a script sets it by a literal
 //! ([`eldur_js::frame_requests`]). A literal is not known to be a frame's,
 //! so only what reads as markup is kept.
 
@@ -41,7 +42,8 @@ pub(super) fn inputs(
     if scripts.is_empty() {
         return Vec::new();
     }
-    let mut requests: Vec<String> = Vec::new();
+    // Each request, and whether the markup names it as a frame's.
+    let mut requests: Vec<(String, bool)> = Vec::new();
     let mut static_frames = false;
     for node in doc.descendants(doc.root()) {
         let Some(element) = doc.element(node) else {
@@ -57,23 +59,35 @@ pub(super) fn inputs(
         };
         if let Some(named) = named {
             static_frames = true;
-            requests.push(named.to_owned());
+            requests.push((named.to_owned(), true));
         }
     }
     for script in scripts {
-        requests.extend(eldur_js::frame_requests(script));
+        requests.extend(
+            eldur_js::frame_requests(script)
+                .into_iter()
+                .map(|r| (r, false)),
+        );
     }
     let mut seen = std::collections::HashSet::new();
-    requests.retain(|r| !r.trim().is_empty() && seen.insert(r.clone()));
+    requests.retain(|(r, _)| !r.trim().is_empty() && seen.insert(r.clone()));
 
     let mut out = Vec::new();
-    for request in &requests {
-        let Some(resource) = resources.read(&eldur_css::resolve_url(base_href, request), url)
-        else {
-            continue;
-        };
-        let Some(loaded) = load(request, &resource.bytes) else {
-            continue;
+    for (request, framed) in &requests {
+        let loaded = if *framed && let Some(shown) = image_document(request) {
+            shown
+        } else {
+            let Some(resource) = resources.read(&eldur_css::resolve_url(base_href, request), url)
+            else {
+                continue;
+            };
+            let shown = framed
+                .then(|| text_document(request, &resource.bytes))
+                .flatten();
+            let Some(loaded) = shown.or_else(|| load(request, &resource.bytes)) else {
+                continue;
+            };
+            loaded
         };
         out.push(ScriptInput {
             source: format!(
@@ -125,16 +139,11 @@ pub(super) fn inputs(
 /// (an image, a script, a style sheet).
 fn load(request: &str, bytes: &[u8]) -> Option<String> {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let extension = extension(request);
     let lead = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
     if bytes[lead] != b'<' {
         return None;
     }
-    let path = request.split(['?', '#']).next().unwrap_or(request);
-    let extension = path
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .filter(|ext| !ext.contains('/'))
-        .unwrap_or_default();
     let xml = match extension.as_str() {
         "html" | "htm" => false,
         "xhtml" | "xht" | "svg" | "xml" => true,
@@ -475,9 +484,108 @@ fn doctype_ids(content: &str) -> (String, String, String) {
     (name.to_owned(), public, system)
 }
 
+fn extension(request: &str) -> String {
+    let path = request.split(['?', '#']).next().unwrap_or(request);
+    path.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| !ext.contains('/'))
+        .unwrap_or_default()
+}
+
+/// A document of HTML's that shows a resource as it is, whatever it holds:
+/// nothing in it runs.
+fn shown(content_type: &str, body: &str) -> String {
+    format!(
+        "{{type: {}, html: {}}}",
+        Value::String(content_type.to_owned()),
+        Value::String(format!("<html><head></head><body>{body}</body></html>"))
+    )
+}
+
+/// HTML's text document for a file a server gives a text type: its text in a
+/// `pre`.
+fn text_document(request: &str, bytes: &[u8]) -> Option<String> {
+    let content_type = text_type(&extension(request))?;
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    Some(shown(
+        content_type,
+        &format!(
+            "<pre>{}</pre>",
+            escape_html(&String::from_utf8_lossy(bytes))
+        ),
+    ))
+}
+
+/// HTML's image document for a file a server gives an image type: an `img`
+/// of it, which needs nothing read here.
+fn image_document(request: &str) -> Option<String> {
+    let content_type = image_type(&extension(request))?;
+    Some(shown(
+        content_type,
+        &format!("<img src=\"{}\">", escape_html(request)),
+    ))
+}
+
+/// The type a server gives a file of this extension that a browser shows as
+/// text.
+fn text_type(extension: &str) -> Option<&'static str> {
+    Some(match extension {
+        "txt" | "text" => "text/plain",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        _ => return None,
+    })
+}
+
+/// The type a server gives an image file of this extension.
+fn image_type(extension: &str) -> Option<&'static str> {
+    Some(match extension {
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        _ => return None,
+    })
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_file_is_its_text_in_a_pre_and_an_image_its_img() {
+        let text = text_document("empty.txt?1", b"<p>FAIL</p> & more").expect("text");
+        assert_eq!(
+            text,
+            r#"{type: "text/plain", html: "<html><head></head><body><pre>&lt;p&gt;FAIL&lt;/p&gt; &amp; more</pre></body></html>"}"#
+        );
+        let image = image_document("support-b.png").expect("image");
+        assert_eq!(
+            image,
+            r#"{type: "image/png", html: "<html><head></head><body><img src=\"support-b.png\"></body></html>"}"#
+        );
+        assert!(text_document("a.html", b"<p>x</p>").is_none());
+        assert!(image_document("a.svg").is_none());
+    }
 
     #[test]
     fn an_xml_tree_stops_at_its_first_error() {
