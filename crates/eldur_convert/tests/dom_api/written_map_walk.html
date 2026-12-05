@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><title>Walking what a script wrote into a map</title>
+<style>iframe { float: left; height: 0; width: 0; }</style></head>
+<body>
+<p id="a">A</p>
+<script type="text/javascript">document.write('<map name=""><area href="" shape="rect" coords="2,2,4,4" alt="<\'>"><iframe src="_frame_none.png">FAIL<\/iframe><iframe src="_frame_none.txt">FAIL<\/iframe><iframe src="_frame_none.html" id="x"><\/iframe><form action="" name="form"><input type=HIDDEN><\/form><table><tr><td><p><\/tbody> <\/table><\/map>');</script>
+<p id="z">Z</p>
+<script>
+// Every node of the body, in order, and back again; the frames' fallback
+// text is each one's one child.
+function name(n) {
+  return n === null ? 'null' : n.nodeType === 3 ? '#' + JSON.stringify(n.data) : n.nodeName;
+}
+var allButWS = function (node) {
+  return node.nodeType == 3 && node.data.match(/^\s*$/) ? 2 : 1;
+};
+var i = document.createNodeIterator(document.body, 0x01 | 0x04 | 0x08 | 0x10 | 0x20, allButWS, true);
+var seen = [];
+for (var n = i.nextNode(); n; n = i.nextNode()) {
+  if (n.nodeName === 'SCRIPT' || (n.parentNode && n.parentNode.nodeName === 'SCRIPT')) continue;
+  seen.push(name(n));
+}
+console.log('T forward ' + seen.join(' '));
+var back = [];
+for (var m = i.previousNode(); m; m = i.previousNode()) {
+  if (m.nodeName === 'SCRIPT' || (m.parentNode && m.parentNode.nodeName === 'SCRIPT')) continue;
+  back.push(name(m));
+}
+console.log('T back ' + back.join(' '));
+var map = document.getElementsByTagName('map')[0];
+var w = document.createTreeWalker(document.body, 0x01 | 0x04 | 0x08 | 0x10 | 0x20, function (node) {
+  return node.nodeType == 3 && node.data.match(/^\s*$/) ? 3 : 1;
+}, true);
+w.currentNode = map;
+console.log('T map last ' + name(w.lastChild()) + ' ' + name(w.lastChild()) + ' ' + name(w.nextNode()) + ' ' + name(w.nextNode()) + ' ' + name(w.nextNode()));
+console.log('T frames ' + document.getElementsByTagName('iframe').length + ' ' + name(document.getElementsByTagName('iframe')[0].firstChild) + ' ' + name(document.getElementsByTagName('iframe')[2].firstChild));
+console.log('T done');
+</script>
+</body>
+</html>
