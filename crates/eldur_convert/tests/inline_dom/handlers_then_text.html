@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:16px/20px sans-serif} #result{font:bold 40px/48px sans-serif} .hidden{visibility:hidden}</style></head><body>
+<h1 onclick="this.title = 'clicked'">Head<span>ing</span></h1>
+<p id="result"><span id="score">JS</span><span id="slash" class="hidden">/</span><span>?</span></p>
+<script>
+// A page whose markup has handler attributes starts twice, once to bind them
+// and once for its scripts: what a script then writes in a line is drawn.
+var span = document.getElementById("score");
+span.nextSibling.removeAttribute("class");
+span.nextSibling.nextSibling.firstChild.data = 100;
+span.firstChild.data = 5;
+console.log("LC " + JSON.stringify(document.getElementById("result").textContent));
+</script></body></html>

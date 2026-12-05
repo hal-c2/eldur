@@ -1034,6 +1034,12 @@
    }
   ]
  },
+ "handlers_then_text": {
+  "log": [
+   "LC \"5/100\""
+  ],
+  "clicks": []
+ },
  "legend_sizes": {
   "log": [
    "LC width 304 20",
