@@ -591,15 +591,20 @@ parent, and no QML item.
   reached.
 
 `Eldur._itemsMade` counts the items `createElement` and `createTextNode`
-made. `Eldur._itemsVisited` counts the tree items walked. The
-`tests/dom_speed/` pages assert both: a pass of test 26 makes no item and
-visits no part of the tree. `tests/dom_api/deferred_nodes.html` checks every
+made. `Eldur._itemsVisited` counts the tree items walked, and
+`Eldur._itemsClimbed` the steps from an item up to its DOM parent. The
+`tests/dom_speed/` pages assert all three: a pass of test 26 makes no item,
+visits no part of the tree and climbs at most two items. `tests/dom_api/deferred_nodes.html` checks every
 read above against Chromium.
 
 **Lookups remember what they found.** `getElementById` and `document.body`
 keep their last answer until the tree changes. Every structural write bumps
 `_treeGen`, which empties the memo. A remembered item must still be live and
-connected to the page; otherwise it is looked up again.
+connected to the page; otherwise it is looked up again. Whether it is
+connected is checked once a turn, not on every lookup: Qt destroys items only
+between turns, and within a turn the runtime's own writes bump `_treeGen`. On
+Acid3's page the climb to the document cost a lookup more than the rest of
+it.
 
 **What it does not cover.** Block elements, elements made with a namespace,
 and nodes put into a table, a control or a written inline model are drawn at

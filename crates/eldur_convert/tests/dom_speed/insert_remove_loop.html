@@ -9,11 +9,12 @@
 // out again, thousands of times in one turn. Drawn, each pass made two QML
 // items and restyled the page, and the loop outlasted ljos's turn. The
 // runtime counts instead of timing: no QML item is made for a node that goes
-// in and out within a turn, a pass steps over a few items, not the page, and
-// its lookups walk no part of the page's tree once they have found what they
-// look for.
+// in and out within a turn, a pass steps over a few items, not the page, its
+// lookups walk no part of the page's tree once they have found what they look
+// for, and it climbs from what they found to the document once a turn, not on
+// every lookup (on Acid3's page a step up costs tens of microseconds).
 function L(s) { console.log('T ' + s); }
-var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, failed = 0;
+var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, climbed = Eldur._itemsClimbed, failed = 0;
 for (var i = 0; i < 2000; i += 1) {
   var d = document.createTextNode('iteration ' + i + ' at ' + new Date(0));
   document.createElement('a').appendChild(d);
@@ -31,6 +32,8 @@ var each = (Eldur._itemsWalked - walked) / 2000;
 L(each <= 10 ? 'a pass walks at most 10 items' : 'a pass walks ' + each + ' items');
 var tree = (Eldur._itemsVisited - visited) / 2000;
 L(tree < 1 ? 'a pass visits less than one item of the tree' : 'a pass visits ' + tree + ' items of the tree');
+var up = (Eldur._itemsClimbed - climbed) / 2000;
+L(up <= 2 ? 'a pass climbs at most 2 items' : 'a pass climbs ' + up + ' items');
 L('result ' + document.querySelector('.buckets').previousSibling.nodeName + ' ' + document.getElementsByTagName('a').length);
 L('done');
 </script></body></html>

@@ -51,8 +51,9 @@ fn check(name: &str) {
 }
 
 /// A page of `tests/dom_speed/`, which reads the runtime's own counts
-/// (`Eldur._itemsMade`, `Eldur._itemsWalked`, `Eldur._itemsVisited`) and so has no Chromium
-/// recording: its lines are the ones given.
+/// (`Eldur._itemsMade`, `Eldur._itemsWalked`, `Eldur._itemsVisited`,
+/// `Eldur._itemsClimbed`) and so has no Chromium recording: its lines are the
+/// ones given.
 fn check_counts(name: &str, want: &[&str]) {
     if support::no_qt() || support::missing(&["qml6", "timeout"]) {
         return;
@@ -257,6 +258,7 @@ fn insert_remove_loop() {
             "T made 0",
             "T a pass walks at most 10 items",
             "T a pass visits less than one item of the tree",
+            "T a pass climbs at most 2 items",
             "T result H1 0",
             "T done",
         ],
