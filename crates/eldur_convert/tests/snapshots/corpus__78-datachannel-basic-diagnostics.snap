@@ -1,0 +1,6 @@
+---
+source: crates/eldur_convert/tests/corpus.rs
+expression: "diagnostics.join(\"\\n\")"
+---
+warning[js]: inline script #1:64: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
+warning[js]: inline script #1:76: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
