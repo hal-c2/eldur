@@ -3,13 +3,17 @@
 <style>iframe { width: 100px; height: 50px; border: 0; }</style></head>
 <body><h1 id="score">0</h1>
 <iframe id="f"></iframe>
+<div style="width: 300px"><iframe id="g" style="width: 100px; height: 40px; border: 3px solid; padding: 2px"></iframe><iframe id="h" style="width: 50%; height: 40px; border: 3px solid"></iframe><iframe id="k" style="width: 100px; height: 40px; border: 3px solid; padding: 2px; box-sizing: border-box"></iframe><iframe id="z" style="float: left; width: 0; height: 0; border: 2px inset"></iframe></div>
 <script>
 // Acid3's selector tests add a rule to a frame's style sheet and read the
 // computed style it gives, many times a turn, while the page shows its score.
 // A frame's style depends on the page's layout only through its viewport,
 // which only a media query on its size asks for: reads of a sheet without
 // one lay the page out (`Eldur._pageSettles`) not once, and a sheet with one
-// is laid out for, as a browser does, and sees the size the frame has.
+// is laid out for, as a browser does, and sees the size the frame has. A
+// frame whose own style fixes its size in pixels, as Acid3's does, has that
+// size wherever it sits: a query reads it without laying the page out. The
+// size is the frame's content box (Chromium's values).
 function L(s) { console.log('T ' + s); }
 var f = document.getElementById('f');
 var d = f.contentDocument;
@@ -32,8 +36,17 @@ L('right ' + right);
 L('page settles ' + (Eldur._pageSettles - settles));
 style.appendChild(d.createTextNode('@media (min-width: 60px) { p { text-transform: uppercase; } }\n'));
 style.appendChild(d.createTextNode('@media (min-width: 200px) { p { white-space: pre; } }\n'));
+settles = Eldur._pageSettles;
 L('sized ' + cs(p, '').textTransform + ' ' + cs(p, '').whiteSpace);
 f.setAttribute('style', 'width: 300px');
 L('wider ' + cs(p, '').textTransform + ' ' + cs(p, '').whiteSpace);
+L('size reads settle the page ' + (Eldur._pageSettles - settles));
+function size(id) {
+  var w = document.getElementById(id).contentDocument.defaultView;
+  return w.innerWidth + 'x' + w.innerHeight;
+}
+L('sizes ' + size('g') + ' ' + size('h') + ' ' + size('k') + ' ' + size('z'));
+document.getElementById('z').setAttribute('style', 'float: left; height: 100px; width: 100px; border: 2px inset');
+L('acid ' + size('z'));
 L('done');
 </script></body></html>

@@ -4887,9 +4887,73 @@ function _jFromTree(doc, parent, n) {
 }
 
 // The frame's viewport: its item's size, which its `style` sets.
+// A frame's viewport is its content box.
 function _frameSize(raw) {
+    var fixed = _frameFixedSize(raw);
+    if (fixed) {
+        return fixed;
+    }
     _layoutForRead();
-    return [typeof raw.width === "number" ? raw.width : 0, typeof raw.height === "number" ? raw.height : 0];
+    var w = typeof raw.width === "number" ? raw.width : 0;
+    var h = typeof raw.height === "number" ? raw.height : 0;
+    if (_gHasCascade() && !raw.__eldurInline && typeof raw.visible === "boolean") {
+        var e = _gEdges(raw, _gStyle(raw), raw.parent ? raw.parent.width : 0);
+        w -= e.pl + e.pr + e.bl + e.br;
+        h -= e.pt + e.pb + e.bt + e.bb;
+    }
+    return [Math.max(0, w), Math.max(0, h)];
+}
+
+// A frame whose own style sizes it in absolute lengths has that size wherever
+// it sits, outside a flex or grid container that may stretch or shrink it: a
+// media query on it (Acid3's test 46, three times a turn) is answered without
+// settling and laying out the page. Null when its size depends on layout, on
+// a running animation, or on an ancestor not displayed.
+function _frameFixedSize(raw) {
+    if (!_gHasCascade() || !raw || raw.__eldurInline || typeof raw.visible !== "boolean") {
+        return null;
+    }
+    _pendSync();
+    var s = _gFreshStyle(raw);
+    if (!/^(block|inline|inline-block|flow-root|list-item)$/.test(String(s.display))
+        || _meta(raw).gOverlay || /[1-9]/.test(String(s["transition-duration"] || ""))
+        || !/^(none)?$/.test(String(s["animation-name"] || "").trim())) {
+        return null;
+    }
+    var px = function(prop, none) {
+        var text = String(s[prop] === undefined ? "" : s[prop]);
+        if (text.indexOf("%") !== -1 || /content|stretch|fit/.test(text)) {
+            return NaN;
+        }
+        var v = _gPx(text, NaN, s.fontSize, s.rootSize);
+        return v === null ? none : v;
+    };
+    if (/%/.test([s["padding-top"], s["padding-right"], s["padding-bottom"], s["padding-left"]].join(" "))) {
+        return null;
+    }
+    var e = _gEdges(raw, s, NaN);
+    var size = [];
+    var axes = [["width", e.pl + e.pr + e.bl + e.br], ["height", e.pt + e.pb + e.bt + e.bb]];
+    for (var i = 0; i < 2; ++i) {
+        var name = axes[i][0];
+        // CSS 2 §10.4: the maximum applies first and the minimum wins over it.
+        var v = Math.max(px("min-" + name, 0), Math.min(px("max-" + name, Infinity), px(name, NaN)));
+        if (s["box-sizing"] === "border-box") {
+            v -= axes[i][1];
+        }
+        if (!isFinite(v) || !isFinite(axes[i][1])) {
+            return null;
+        }
+        size.push(Math.max(0, v));
+    }
+    var m = _meta(raw);
+    for (var up = m.gStyleParent, first = true; up; up = _meta(up).gStyleParent, first = false) {
+        var display = String(_gStyle(up).display);
+        if (display === "none" || (first && /flex|grid/.test(display))) {
+            return null;
+        }
+    }
+    return size;
 }
 
 function _isFrameTag(tag) {
