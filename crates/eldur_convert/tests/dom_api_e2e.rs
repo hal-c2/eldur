@@ -12,7 +12,25 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use eldur_convert::{Options, convert_str};
+use eldur_convert::{Input, Options, Resource, Resources, convert};
+
+/// The files beside the pages, which a page names by a plain relative name
+/// (its frames' documents, `_name.ext`); nothing else is served.
+struct Beside<'a>(&'a Path);
+
+impl Resources for Beside<'_> {
+    fn read(&mut self, url: &str, _base: &str) -> Option<Resource> {
+        let name = url.split(['?', '#']).next().unwrap_or(url);
+        if !name.starts_with('_') || name.contains(['/', '\\']) {
+            return None;
+        }
+        let bytes = std::fs::read(self.0.join(name)).ok()?;
+        Some(Resource {
+            resolved: name.to_owned(),
+            bytes,
+        })
+    }
+}
 
 fn check(name: &str) {
     if support::no_qt() || support::missing(&["qml6", "timeout"]) {
@@ -29,7 +47,14 @@ fn check(name: &str) {
         .iter()
         .map(|l| l.as_str().expect("line").to_owned())
         .collect();
-    let out = convert_str(&html, &Options::default());
+    let out = convert(
+        &Input {
+            html,
+            url: format!("{name}.html"),
+        },
+        &Options::default(),
+        &mut Beside(&here),
+    );
     let dir = std::env::temp_dir().join(format!("eldur-dom-api-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
@@ -151,4 +176,9 @@ fn written_map() {
 #[test]
 fn window_declarations() {
     check("window_declarations");
+}
+
+#[test]
+fn frame_loads() {
+    check("frame_loads");
 }

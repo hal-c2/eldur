@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><title>Frames a script loads</title></head>
+<body>
+<script>
+// A frame or object a script points at a document loads it after the script
+// and fires load at the element. Its contentDocument is that document: SVG,
+// XML (none when it is not well formed), XHTML, whose script runs with this
+// window as its parent, or HTML.
+var seen = [];
+function notify(what) { seen.push(what); }
+var loaded = [];
+function done(which) {
+  loaded.push(which);
+  if (loaded.length == 5) report();
+}
+var holder = document.createElement('p');
+var svgFrame = document.createElement('iframe');
+svgFrame.onload = function () { done('svg'); };
+svgFrame.src = '_frame_loads.svg';
+holder.appendChild(svgFrame);
+var obj = document.createElement('object');
+obj.onload = function () { done('object'); };
+obj.data = '_frame_loads.svg';
+holder.appendChild(obj);
+var bad = document.createElement('iframe');
+bad.onload = function () { done('bad'); };
+bad.src = '_frame_loads_bad.xml';
+holder.appendChild(bad);
+var xh = document.createElement('iframe');
+xh.onload = function () { done('xhtml'); };
+xh.src = '_frame_loads.xhtml';
+holder.appendChild(xh);
+var html = document.createElement('iframe');
+html.onload = function () { done('html'); };
+html.src = '_frame_loads.html';
+holder.appendChild(html);
+document.body.appendChild(holder);
+console.log('T before ' + loaded.length + ' ' + seen.length);
+function report() {
+  var svg = svgFrame.contentDocument;
+  var root = svg.documentElement;
+  console.log('T svg ' + root.nodeName + ' ' + root.namespaceURI + ' ' + svg.contentType + ' ' + svg.childNodes.length + ' ' + root.childNodes.length);
+  var text = svg.getElementsByTagName('text')[0];
+  console.log('T text ' + text.textContent + ' ' + text.namespaceURI + ' ' + svg.getElementById('path').getAttribute('d'));
+  text.parentNode.removeChild(text);
+  console.log('T removed ' + svg.getElementsByTagName('text').length);
+  console.log('T svg docs ' + (svgFrame.getSVGDocument() === svg) + ' ' + (obj.contentDocument === svg) + ' ' + (obj.getSVGDocument() === obj.contentDocument) + ' ' + obj.contentDocument.documentElement.nodeName);
+  var b = bad.contentDocument;
+  console.log('T bad ' + (b.documentElement.nodeName === 'root' && b.getElementsByTagName('test').length > 0));
+  var x = xh.contentDocument;
+  console.log('T xhtml [' + seen.join(',') + '] ' + x.documentElement.namespaceURI + ' ' + x.contentType + ' ' + x.getElementsByTagName('strong')[0].textContent + ' ' + x.title);
+  var h = html.contentDocument;
+  console.log('T html ' + h.title + ' ' + h.doctype.publicId + ' ' + h.body.firstChild.nodeName + ' ' + h.contentType + ' ' + html.getSVGDocument());
+  console.log('T loaded ' + loaded.sort().join(','));
+  console.log('T done');
+}
+</script></body></html>

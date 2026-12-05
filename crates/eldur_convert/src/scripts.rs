@@ -16,6 +16,8 @@ use crate::boxes::{describe, node_line};
 use crate::diag::Diagnostics;
 use crate::emit::{Form, Target};
 
+mod frames;
+
 /// The scripts of a page and what they refer to. The default is a page
 /// without scripts.
 #[derive(Default)]
@@ -327,6 +329,10 @@ pub(crate) fn collect(
         }
     }
 
+    // What the page's frames can load is handed to the runtime first.
+    let frame_inputs = frames::inputs(doc, url, base_href.as_deref(), resources, &inputs);
+    inputs.splice(0..0, frame_inputs);
+
     read_imported_modules(&mut inputs, &mut files, url, resources);
 
     let mut analysis = eldur_js::analyze(&inputs);
@@ -378,7 +384,10 @@ pub(crate) fn collect(
         analysis.runtime_dom = true;
     }
     if analysis.walks_document {
-        wanted.extend(doc.descendants(doc.root()).filter(|&n| doc.element(n).is_some()));
+        wanted.extend(
+            doc.descendants(doc.root())
+                .filter(|&n| doc.element(n).is_some()),
+        );
     }
     let live_tables = live_tables(doc, &inputs, &wanted);
     for &table in &live_tables {
@@ -737,7 +746,10 @@ fn runs_as_classic_script(attrs: &str) -> bool {
             continue;
         }
         let start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b'=' | b'>' | b'/') {
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && !matches!(bytes[i], b'=' | b'>' | b'/')
+        {
             i += 1;
         }
         let name = attrs[start..i].to_ascii_lowercase();
@@ -1336,7 +1348,10 @@ mod tests {
 
     #[test]
     fn other_scripts_and_raw_text_are_left_alone() {
-        assert_eq!(expand_document_writes("<script>document.write(x)</script>"), None);
+        assert_eq!(
+            expand_document_writes("<script>document.write(x)</script>"),
+            None
+        );
         assert_eq!(
             expand_document_writes("<script src=a.js>document.write('a')</script>"),
             None
