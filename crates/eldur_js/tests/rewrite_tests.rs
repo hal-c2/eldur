@@ -4616,7 +4616,10 @@ fn a_pages_parent_top_and_frames_are_its_window() {
 fn the_runtime_is_not_named_access() {
     let mut scripts = [
         classic("frames", "Eldur.frameDocument(\"a.html\", {});\n"),
-        classic("page.js", "var n = \"x\"; document.getElementById(n + 1).id = n;\n"),
+        classic(
+            "page.js",
+            "var n = \"x\"; document.getElementById(n + 1).id = n;\n",
+        ),
     ];
     let ids = ["Eldur"].map(str::to_owned).into_iter().collect();
     let analysis = analyze(&scripts);
