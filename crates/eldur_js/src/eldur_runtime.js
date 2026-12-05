@@ -1303,6 +1303,7 @@ function _resetPageState() {
     _linesLaidOut = false;
     _layoutDirty = [];
     _gSettleNext = -1;
+    EldurFonts.settleOpen(false);
     _tableHosts = [];
     _pseudoRules = null;
     _pseudoPending = [];
@@ -18202,12 +18203,19 @@ function _swapRawItemCarried(oldRaw, component, fallbackQmlSrc) {
     // A Text that was its own model leaves it behind: the meta goes on to an item
     // that is no Text, and the nodes go on as they are carried. `null`, not
     // absent: the markup's model would be read again from `eldurInline`.
+    // Generated text drawn in that model goes with it: the new item is given
+    // the element's own text, and the pseudo-elements are put in again.
+    var pseudoLeft = false;
     if (m.vModel) {
         var leftAt = _vModels.indexOf(m.vModel);
         if (leftAt !== -1) {
             _vModels.splice(leftAt, 1);
         }
         m.vModel = null;
+        if (m.pseudo && m.pseudo.model) {
+            m.pseudo = null;
+            pseudoLeft = true;
+        }
     }
     var savedText = (childElements.length === 0 && m.createdTag !== "input" && m.createdTag !== "textarea")
         ? (m.explicitText !== undefined ? m.explicitText : getText(oldRaw))
@@ -18358,6 +18366,9 @@ function _swapRawItemCarried(oldRaw, component, fallbackQmlSrc) {
         if (savedText !== "" || m.explicitText !== undefined) {
             setText(next, savedText);
         }
+    }
+    if (pseudoLeft) {
+        _pseudoTouch();
     }
 
     // Text nodes join the template's own Text rather than a column below it.
@@ -36933,6 +36944,7 @@ function _gSettle() {
     }
     if (_gSettleNext !== -1 && _gDirty && (_gWrites !== _gSettleWrites || !_gSettleOwnDirt)) {
         _gSettleNext = -1;
+        EldurFonts.settleOpen(false);
     }
     if (_gSettleNext === -1) {
         if (!_gDirty) {
@@ -36979,6 +36991,8 @@ function _gSettle() {
         throw err;
     } finally {
         _gRunning = false;
+        // Lines wait for a stopped settle to lay out (eldur_fonts.js).
+        EldurFonts.settleOpen(_gSettleNext !== -1);
     }
     // An animation a pass starts applies in the style that pass resolves
     // (CSS Animations 1 §3), so the first paint already shows a paused one's

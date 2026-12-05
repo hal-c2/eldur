@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><title>Sliced settle</title>
+<style>
+body { margin: 10px; font: 14px Arial; }
+.tags span { display: inline-block; margin: 2px; padding: 1px 6px; font-size: 12px; }
+.tags span + span { margin-left: 6px; }
+.chk { display: block; margin: 4px 0; }
+.chk.done::before { content: "\2713  "; color: green; }
+</style></head>
+<body>
+<div class="tags" id="tags"></div>
+<div id="list"></div>
+<script>
+// Eldur's settle at the end of a turn stops between its phases here (slice 0)
+// and goes on in later dispatches. Lines whose own layout comes in between see
+// the styles half applied, and an element that becomes a box then keeps the
+// text its pseudo-elements gave it: the answers a read gets after the settle
+// are a whole settle's all the same.
+if (typeof Eldur !== 'undefined') Eldur._settleSliceSet(0);
+function L(s) { console.log('T ' + s); }
+function r(id) {
+  var q = document.getElementById(id).getBoundingClientRect();
+  return id + ' ' + Math.round(q.x) + ',' + Math.round(q.y) + ',' + Math.round(q.width) + ',' + Math.round(q.height);
+}
+var tags = document.getElementById('tags');
+['red', 'green', 'blue'].forEach(function (x) {
+  tags.insertAdjacentHTML('beforeend', '<span id="tag-' + x + '">' + x + '</span>');
+});
+var list = document.getElementById('list');
+['Buy milk', 'Walk dog', 'Write code'].forEach(function (t, i) {
+  var d = document.createElement('label');
+  d.className = 'chk' + (i === 1 ? ' done' : '');
+  d.id = 'k' + i;
+  d.textContent = t;
+  list.appendChild(d);
+});
+setTimeout(function () {
+  L('made ' + r('tag-green') + ' ' + r('k1') + ' ' + r('k2'));
+  tags.removeChild(document.getElementById('tag-red'));
+  document.getElementById('k1').classList.remove('done');
+  document.getElementById('k2').classList.add('done');
+  setTimeout(function () {
+    L('changed ' + r('tag-green') + ' ' + r('tag-blue') + ' ' + r('k1') + ' ' + r('k2'));
+    L('done');
+  }, 100);
+}, 100);
+</script>
+</body></html>
