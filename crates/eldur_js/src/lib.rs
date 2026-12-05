@@ -232,6 +232,10 @@ pub struct Analysis {
     /// A lookup by a tag or selector a script computes, which may find the
     /// page's own `<script>` elements, as an id it computes cannot.
     pub computed_tag_lookups: bool,
+    /// Some script walks the document or looks it up by a tag, class or
+    /// selector only known at run time: every element, empty or in the head,
+    /// may be what it reaches.
+    pub walks_document: bool,
     /// Some script gives an element an id no literal names.
     pub writes_computed_id: bool,
     /// Every attribute other than `id`, `class` and `style` a script sets or

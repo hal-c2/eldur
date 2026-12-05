@@ -6,6 +6,12 @@ info[css]: main.css:15: unknown property `resize`
 warning[js]: js/main.js:69: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
 warning[js]: js/main.js:74: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
 info[css]: index.html:22: <head> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:24: <meta> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:25: <meta> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:26: <meta> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:28: <base> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:30: <title> is `display: none` and used by a script: it is kept invisible, as a block when shown
+info[css]: index.html:32: <link> is `display: none` and used by a script: it is kept invisible, as a block when shown
 info[css]: index.html:34: <script> is `display: none` and used by a script: it is kept invisible, as a block when shown
 info[html]: index.html:60: <label> is inline, part of its paragraph's text: tapping it does not reach its control
 info[html]: index.html:66: <label> is inline, part of its paragraph's text: tapping it does not reach its control
