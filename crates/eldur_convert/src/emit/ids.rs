@@ -128,6 +128,17 @@ mod tests {
         assert!(!ids.try_exact("width"));
     }
 
+    /// `<video id="video">`'s output is read in its MediaPlayer's scope,
+    /// whose `videoOutput` it would hide.
+    #[test]
+    fn a_media_parts_id_never_shadows_its_players_property() {
+        let mut ids = Ids::default();
+        assert_eq!(ids.claim("video output"), "videoOutput_");
+        assert_eq!(ids.claim("audio output"), "audioOutput_");
+        assert_eq!(ids.claim("playback rate"), "playbackRate_");
+        assert_eq!(ids.claim("fill mode"), "fillMode_");
+    }
+
     #[test]
     fn a_number_taken_another_way_is_skipped_however_the_ids_go() {
         let mut ids = Ids::default();

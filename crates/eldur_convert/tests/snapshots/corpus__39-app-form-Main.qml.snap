@@ -117,7 +117,7 @@ ApplicationWindow {
                         property bool cls_invalid: false
                         property string eldurWs: "\n  "
                         property string eldurWsEnd: "\n  "
-                        property real eldurCarry: visible ? error.eldurCarry : 0
+                        property real eldurCarry: visible ? error_.eldurCarry : 0
 
                         spacing: 0
                         objectName: "f-name"
@@ -201,7 +201,7 @@ ApplicationWindow {
 
                         // <div class="error">
                         Text {
-                            id: error
+                            id: error_
                             property string eldurTag: "div"
                             property string eldurClasses: "error"
                             property string eldurWs: "\n    "
