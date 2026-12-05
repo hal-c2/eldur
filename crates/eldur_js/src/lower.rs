@@ -1004,6 +1004,14 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                 "src" if target.kind == TargetKind::Media => {
                     format_assignment(&format!("Eldur.wrap({id}).src"), op, &rhs_str)
                 }
+                // An object URL is no URL QML's Image loads: the runtime
+                // shows its Blob. A literal one is any other URL.
+                "src"
+                    if !crate::resolve::extract_string_literal(right)
+                        .is_some_and(|url| !url.starts_with("blob:")) =>
+                {
+                    format_assignment(&format!("Eldur.wrap({id}).src"), op, &rhs_str)
+                }
                 "src" => format_assignment(&format!("{id}.source"), op, &rhs_str),
                 "placeholder" => format_assignment(&format!("{id}.placeholderText"), op, &rhs_str),
                 "readOnly" => format_assignment(&format!("{id}.readOnly"), op, &rhs_str),
@@ -1270,6 +1278,13 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             "RTCError" => Some("Eldur.RTCError"),
             "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
             "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
+            "Blob" => Some("Eldur.Blob"),
+            "File" => Some("Eldur.File"),
+            "FileReader" => Some("Eldur.FileReader"),
+            "ProgressEvent" => Some("Eldur.ProgressEvent"),
+            // The engine's URL with the object URL methods; the runtime
+            // cannot name its own `URL` without hiding the engine's.
+            "URL" => Some("Eldur.window.URL"),
             "customElements" => Some("Eldur.customElements"),
             "getComputedStyle" => Some("Eldur.getComputedStyle"),
             "scrollTo" => Some("Eldur.scrollTo"),
