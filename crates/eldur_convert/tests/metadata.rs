@@ -76,10 +76,14 @@ fn runtime_dom_access_tags_every_element_object() {
         ),
         "index.html",
     );
+    // A computed selector can match any element, the head's and the
+    // script's included, so the page keeps them all.
     assert_eq!(
         lines_with(&qml, "eldurTag"),
         [
             r#"property string eldurTag: "html""#,
+            r#"property string eldurTag: "head""#,
+            r#"property string eldurTag: "style""#,
             r#"property string eldurTag: "body""#,
             r#"property string eldurTag: "div""#,
             r#"property string eldurTag: "p""#,
