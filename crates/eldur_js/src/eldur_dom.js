@@ -613,7 +613,7 @@ function _jEnsurePreInsertionValidity(node, parent, child) {
     if (_jIsInclusiveAncestor(node, parent)) {
         throw _domError("HierarchyRequestError", "the new child is an ancestor of the parent");
     }
-    if (child !== null && child._parent !== parent) {
+    if (child !== null && child._parent !== parent && !(parent === document && child === document.documentElement)) {
         throw _domError("NotFoundError", "the reference node is not a child of this node");
     }
     var nt = node._type;
@@ -632,20 +632,20 @@ function _jEnsurePreInsertionValidity(node, parent, child) {
 // `child`, `replaced` (if any) leaving.
 function _jCheckDocumentChild(doc, node, child, replaced) {
     var kids = doc._kids.filter(function(k) { return k !== replaced; });
-    var hasElement = kids.some(function(k) { return k._type === 1; });
-    var hasDoctype = kids.some(function(k) { return k._type === 10; });
+    var hasElement = kids.some(function(k) { return k.nodeType === 1; });
+    var hasDoctype = kids.some(function(k) { return k.nodeType === 10; });
     var at = child === null ? kids.length : kids.indexOf(child);
     if (replaced !== null && child === replaced) {
         at = doc._kids.indexOf(replaced);
         kids = doc._kids.slice(0, at).concat(doc._kids.slice(at + 1));
-        hasElement = kids.some(function(k) { return k._type === 1; });
-        hasDoctype = kids.some(function(k) { return k._type === 10; });
+        hasElement = kids.some(function(k) { return k.nodeType === 1; });
+        hasDoctype = kids.some(function(k) { return k.nodeType === 10; });
     }
-    var doctypeAfter = kids.slice(at).some(function(k) { return k._type === 10; });
-    var elementBefore = kids.slice(0, at).some(function(k) { return k._type === 1; });
+    var doctypeAfter = kids.slice(at).some(function(k) { return k.nodeType === 10; });
+    var elementBefore = kids.slice(0, at).some(function(k) { return k.nodeType === 1; });
     var fail = function() { throw _domError("HierarchyRequestError", "a document cannot hold this"); };
     if (node._type === 11) {
-        var elements = node._kids.filter(function(k) { return k._type === 1; }).length;
+        var elements = node._kids.filter(function(k) { return k.nodeType === 1; }).length;
         if (elements > 1 || node._kids.some(function(k) { return k._type === 3; })) {
             fail();
         }
@@ -695,7 +695,7 @@ function _jInsert(node, parent, child) {
         }
         _jAdopt(n, parent._type === 9 ? parent : parent._doc);
         var index = child === null ? parent._kids.length : parent._kids.indexOf(child);
-        parent._kids.splice(index, 0, n);
+        _jSpliceKids(parent, index, 0, n);
         n._parent = parent;
     }
     _jChanged(parent);
@@ -727,7 +727,7 @@ function _jRemove(node) {
     if (doc && doc._iterators) {
         doc._iterators.forEach(function(it) { _jIteratorPreRemove(it, node); });
     }
-    parent._kids.splice(index, 1);
+    _jSpliceKids(parent, index, 1);
     node._parent = null;
     _jChanged(parent);
 }
@@ -2270,30 +2270,33 @@ _drawnDoctype._name = "html";
 _drawnDoctype._publicId = "";
 _drawnDoctype._systemId = "";
 
-// The nodes a script put beside the root element (comments, processing
-// instructions), as [node, before the root element].
-var _drawnDocumentExtras = [];
+// The drawn document's children, the root element standing as
+// `_DRAWN_ROOT`: what a script puts beside it (comments, processing
+// instructions, the doctype) moves here, the element stays where QML has it.
+var _DRAWN_ROOT = {};
+var _drawnDocumentList = [_drawnDoctype, _DRAWN_ROOT];
 
 function _drawnDocumentChildren() {
-    var kids = [];
-    if (_drawnDoctype._parent === document) {
-        kids.push(_drawnDoctype);
-    }
-    _drawnDocumentExtras.forEach(function(e) {
-        if (e[1]) {
-            kids.push(e[0]);
-        }
-    });
     var root = document.documentElement;
-    if (root) {
-        kids.push(root);
-    }
-    _drawnDocumentExtras.forEach(function(e) {
-        if (!e[1]) {
-            kids.push(e[0]);
+    var kids = [];
+    _drawnDocumentList.forEach(function(k) {
+        if (k !== _DRAWN_ROOT) {
+            kids.push(k);
+        } else if (root) {
+            kids.push(root);
         }
     });
     return kids;
+}
+
+// Puts `node` at `index` of `parent`'s children, or takes `remove` out there.
+function _jSpliceKids(parent, index, remove, node) {
+    var list = parent === document ? _drawnDocumentList : parent._kids;
+    if (node === undefined) {
+        list.splice(index, remove);
+    } else {
+        list.splice(index, remove, node);
+    }
 }
 
 _drawnDoctype._parent = document;
@@ -2301,6 +2304,7 @@ _withConstants(document, _NODE_CONSTANTS);
 (function() {
     var getters = {
         nodeType: function() { return 9; },
+        _type: function() { return 9; },
         nodeName: function() { return "#document"; },
         nodeValue: function() { return null; },
         textContent: function() { return null; },
@@ -2361,6 +2365,35 @@ document._html = true;
 document._ranges = [];
 document._iterators = [];
 document.hasChildNodes = function() { return true; };
+
+// What a script puts beside the root element. The drawn root stays: a drawn
+// node is an element or a text, which a document holding an element refuses.
+function _drawnDocumentArg(node, nullable, reference) {
+    if (reference && node && node === document.documentElement) {
+        return node;
+    }
+    if (node !== null && typeof node === "object" && !_isJNode(node) && (node.nodeType === 1 || node.nodeType === 3)) {
+        throw _domError("HierarchyRequestError", "a document cannot hold this");
+    }
+    return _jNodeArg(node, nullable);
+}
+document.appendChild = function(node) {
+    return _jPreInsert(_drawnDocumentArg(node), document, null);
+};
+document.insertBefore = function(node, child) {
+    return _jPreInsert(_drawnDocumentArg(node), document, child === undefined ? null : _drawnDocumentArg(child, true, true));
+};
+document.removeChild = function(child) {
+    var c = _drawnDocumentArg(child);
+    if (c._parent !== document) {
+        throw _domError("NotFoundError", "the node is not a child of this node");
+    }
+    _jRemove(c);
+    return c;
+};
+document.replaceChild = function(node, child) {
+    return _jReplace(_drawnDocumentArg(child), _drawnDocumentArg(node), document);
+};
 
 // The drawn document's `createElement` refuses what DOM's does.
 (function() {

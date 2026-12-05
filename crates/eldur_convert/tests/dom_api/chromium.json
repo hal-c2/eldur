@@ -7,6 +7,17 @@
     "T onload function",
     "T done"
   ],
+  "document_children": [
+    "T insert true 8,10,1 true true true true",
+    "T remove true 10,1 null",
+    "T append 10,1,8 true true",
+    "T refused HierarchyRequestError HierarchyRequestError HierarchyRequestError 10,1,8",
+    "T replace true true null",
+    "T gone NotFoundError",
+    "T range false true 0 2 8,10,1 true",
+    "T after 10,1",
+    "T done"
+  ],
   "document_write": [
     "T p P a 1",
     "T scripts 2 1",

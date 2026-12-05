@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><title>The document's children</title></head>
+<body>
+<script>
+// A script puts comments beside the root element and takes them out again;
+// the document holds one doctype and one element, nothing else of theirs.
+function kinds() {
+  return Array.prototype.map.call(document.childNodes, function (n) { return n.nodeType; }).join(',');
+}
+var c = document.createComment('before');
+console.log('T insert ' + (document.insertBefore(c, document.firstChild) === c) + ' ' + kinds() + ' ' + (document.firstChild === c) + ' ' + (c.parentNode === document) + ' ' + c.isConnected + ' ' + (c.nextSibling === document.doctype));
+console.log('T remove ' + (document.removeChild(c) === c) + ' ' + kinds() + ' ' + c.parentNode);
+document.appendChild(c);
+console.log('T append ' + kinds() + ' ' + (document.lastChild === c) + ' ' + (c.previousSibling === document.documentElement));
+var errors = [];
+[document.createElement('div'), document.createTextNode('t'), document.implementation.createDocumentType('html', '', '')].forEach(function (n) {
+  try { document.appendChild(n); errors.push('none'); } catch (e) { errors.push(e.name); }
+});
+console.log('T refused ' + errors.join(' ') + ' ' + kinds());
+var d = document.createComment('replaced');
+console.log('T replace ' + (document.replaceChild(d, c) === c) + ' ' + (document.lastChild === d) + ' ' + c.parentNode);
+document.removeChild(d);
+try { document.removeChild(d); } catch (e) { console.log('T gone ' + e.name); }
+var r = document.createRange();
+r.insertNode(document.createComment('ranged'));
+r.setEnd(r.endContainer, r.endOffset + 1);
+console.log('T range ' + r.collapsed + ' ' + (r.startContainer === document) + ' ' + r.startOffset + ' ' + r.endOffset + ' ' + kinds() + ' ' + document.hasChildNodes());
+document.removeChild(document.firstChild);
+console.log('T after ' + kinds());
+console.log('T done');
+</script></body></html>
