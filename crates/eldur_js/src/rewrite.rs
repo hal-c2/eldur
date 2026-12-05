@@ -34,6 +34,9 @@ use crate::{
     ScriptInput, ScriptKind, Severity,
 };
 
+/// The names a script holds the window by.
+const WINDOW_NAMES: &[&str] = &["window", "self", "top", "parent", "frames", "globalThis"];
+
 struct ValidScript<'a> {
     idx: usize,
     input: &'a ScriptInput,
@@ -333,13 +336,25 @@ pub(crate) fn rewrite(
                 scoping
                     .iter_bindings_in(scoping.root_scope_id())
                     .filter(|&sym| {
-                        scoping.symbol_flags(sym).intersects(
-                            SymbolFlags::FunctionScopedVariable | SymbolFlags::Function,
-                        )
+                        scoping
+                            .symbol_flags(sym)
+                            .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
                     })
                     .map(|sym| scoping.symbol_name(sym).to_string()),
             );
         }
+    }
+    // Read by name, those bindings need nothing more; only a script that
+    // holds the window as an object reads them off it.
+    let names_the_window = valid_scripts.iter().any(|v| {
+        v.parsed
+            .scoping
+            .root_unresolved_references()
+            .keys()
+            .any(|name| WINDOW_NAMES.contains(&name.as_str()))
+    });
+    if !names_the_window {
+        window_declarations.clear();
     }
     shared
         .window_globals

@@ -1482,7 +1482,9 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             "pageYOffset" => Some("Eldur.window.pageYOffset"),
             "devicePixelRatio" => Some("Eldur.window.devicePixelRatio"),
             "document" => Some("Eldur.document"),
-            "window" | "globalThis" | "self" => Some("Eldur.window"),
+            // A page is the top-level browsing context: its parent, its top
+            // and its frames collection are its window.
+            "window" | "globalThis" | "self" | "parent" | "top" | "frames" => Some("Eldur.window"),
             _ => None,
         };
         if let Some(rep) = mapped {

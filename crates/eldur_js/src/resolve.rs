@@ -79,6 +79,9 @@ pub(crate) fn is_global_window(expr: &Expression<'_>, scoping: &Scoping) -> bool
     is_global_ident(e, "window", scoping)
         || is_global_ident(e, "globalThis", scoping)
         || is_global_ident(e, "self", scoping)
+        || is_global_ident(e, "parent", scoping)
+        || is_global_ident(e, "top", scoping)
+        || is_global_ident(e, "frames", scoping)
 }
 
 /// Adds the names `program` sets as properties of the window (`window.X = v`,
