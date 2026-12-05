@@ -1411,3 +1411,118 @@ fn a_covered_pages_back_onto_the_top_pages_entry_leaves_each_its_address() {
     }
     assert!(problems.is_empty(), "{}", problems.join("\n  "));
 }
+
+// A promise is its page's: its unhandled rejection is told of at that page's
+// window, covered or not, and of one whose page has gone nothing is told.
+const REJ_UNDER: &str = r##"<!doctype html><html><head><meta charset="utf-8"></head><body>
+<p id="under">under</p>
+<script>
+function L(){console.log("RJ "+[].slice.call(arguments).join(" "))}
+window.addEventListener("unhandledrejection", function(e) { L("under heard", e.reason, e.target === window); });
+window.addEventListener("hashchange", function() { Promise.reject("under covered"); });
+</script>
+</body></html>"##;
+
+const REJ_OVER: &str = r##"<!doctype html><html><head><meta charset="utf-8"></head><body>
+<p id="over">over</p>
+<script>
+function L(){console.log("RJ "+[].slice.call(arguments).join(" "))}
+window.addEventListener("unhandledrejection", function(e) { L("over heard", e.reason); });
+// Rejected from outside once the page has gone.
+new Promise(function(resolve, reject) { window.rejectOver = reject; });
+Promise.reject("over own");
+</script>
+</body></html>"##;
+
+const REJ_TEST: &str = r##"
+import QtQuick
+import QtTest
+import "eldur_runtime.js" as R
+
+Item {
+    id: host
+    width: 800
+    height: 600
+
+TestCase {
+    name: "Rejections"
+    when: windowShown
+
+    function make(file) {
+        const component = Qt.createComponent(file)
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 800, height: 600 })
+        waitForRendering(page)
+        return page
+    }
+    function test_rejections() {
+        const under = make("Under.qml")
+        const over = make("Over.qml")
+        wait(50)
+        console.log("RJ covered")
+        R.dispatchEvent(under, new R.Event("hashchange"))
+        wait(50)
+        over.destroy()
+        wait(50)
+        console.log("RJ going")
+        R.window.rejectOver("over gone")
+        wait(100)
+        console.log("RJ gone")
+    }
+}
+}
+"##;
+
+#[test]
+fn an_unhandled_rejection_is_told_of_at_its_own_pages_window() {
+    if support::no_qt() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("eldur-rejections-{}", std::process::id()));
+    write_pages(&dir, &[("Under", REJ_UNDER), ("Over", REJ_OVER)]);
+    std::fs::write(dir.join("tst_rejections.qml"), REJ_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_rejections.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let mut problems: Vec<String> = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    if !output.status.success() {
+        problems.push(format!("qmltestrunner exited with {}", output.status));
+    }
+    let said: Vec<_> = text
+        .lines()
+        .filter_map(|l| {
+            l.find("RJ ")
+                .or_else(|| l.find("Uncaught"))
+                .map(|at| l[at..].trim_end())
+        })
+        .collect();
+    let wanted = [
+        "RJ over heard over own",
+        "Uncaught (in promise) over own",
+        "RJ covered",
+        // The page on top does not hear the covered page's rejection.
+        "RJ under heard under covered true",
+        "Uncaught (in promise) under covered",
+        "RJ going",
+        "RJ gone",
+    ];
+    if said != wanted {
+        problems.push(format!(
+            "said\n    {}\n  wanted\n    {}",
+            said.join("\n    "),
+            wanted.join("\n    ")
+        ));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n  "));
+}
