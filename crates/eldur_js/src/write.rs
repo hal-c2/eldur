@@ -41,10 +41,7 @@ pub fn written_markup(source: &str) -> Option<String> {
             _ => return None,
         };
         for arg in &call.arguments {
-            let Some(expr) = arg_expression(arg) else {
-                return None;
-            };
-            constant_string(expr, &mut out)?;
+            constant_string(arg_expression(arg)?, &mut out)?;
         }
         if line {
             out.push('\n');
@@ -95,11 +92,13 @@ mod tests {
     #[test]
     fn fixed_writes_give_their_markup() {
         assert_eq!(
-            written_markup(r#"document.write('<map name=""><area alt="<\'>"><\/map>');"#).as_deref(),
+            written_markup(r#"document.write('<map name=""><area alt="<\'>"><\/map>');"#)
+                .as_deref(),
             Some(r#"<map name=""><area alt="<'>"></map>"#)
         );
         assert_eq!(
-            written_markup("document.write('<p>' + \"a\" + `b`); document.writeln('<br>')").as_deref(),
+            written_markup("document.write('<p>' + \"a\" + `b`); document.writeln('<br>')")
+                .as_deref(),
             Some("<p>ab<br>\n")
         );
     }
@@ -112,6 +111,9 @@ mod tests {
         assert_eq!(written_markup("document.write(`${x}`)"), None);
         assert_eq!(written_markup("document.write('a' - 'b')"), None);
         assert_eq!(written_markup(""), None);
-        assert_eq!(written_markup("document.write('<SCRIPT>f()<\\/script>')"), None);
+        assert_eq!(
+            written_markup("document.write('<SCRIPT>f()<\\/script>')"),
+            None
+        );
     }
 }
