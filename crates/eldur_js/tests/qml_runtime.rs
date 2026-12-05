@@ -6597,3 +6597,322 @@ function report() { return seen.join(" ; "); }
         "{output}"
     );
 }
+
+/// What a page said about its rejected promises, in order: what it logged
+/// with `log(…)`, and each console report from its `Uncaught` on (its first
+/// line; a stack follows on the next ones). `body` runs as a page's script
+/// does, and the page has 400 ms to settle.
+fn rejection_trace(body: &str) -> (Vec<String>, String, JsOutput) {
+    let script = format!(
+        "function log(s) {{ console.log(\"REJ \" + s); }}\nfunction start() {{\n{body}\n}}\n"
+    );
+    let (output, out) = run_page(
+        &FakeResolver::default(),
+        &script,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        done.start();
+    }
+    Timer {
+        id: done
+        interval: 400
+        onTriggered: Qt.quit()
+    }
+}"#,
+    );
+    let said = output
+        .lines()
+        .filter_map(|l| {
+            l.find("REJ ")
+                .map(|at| l[at + 4..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect();
+    (said, output, out)
+}
+
+/// A promise rejected with no handler, as Chromium tells of it: an
+/// `unhandledrejection` event at the window, in a task after the microtask
+/// checkpoint that found it, then `Uncaught (in promise) <reason>` on the
+/// console unless a listener prevented it; `rejectionhandled` when one already
+/// told of is handled later.
+///
+/// Each case's expected lines were captured from Chromium 158 (Playwright's)
+/// running the same script in a page: what it logged, and for each exception
+/// CDP's `Runtime.exceptionThrown` text with the first line of the
+/// exception's description, which is what DevTools' console prints. `null`'s
+/// description there is its type; the console prints `null`.
+#[test]
+fn qml6_unhandled_rejections_are_told_as_chromium_tells_them() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "values",
+            r#"Promise.reject(new Error("boom"));
+Promise.reject(42);
+Promise.reject(undefined);
+Promise.reject("nope");
+Promise.reject(null);"#,
+            &[
+                "Uncaught (in promise) Error: boom",
+                "Uncaught (in promise) 42",
+                "Uncaught (in promise) undefined",
+                "Uncaught (in promise) nope",
+                "Uncaught (in promise) null",
+            ],
+        ),
+        (
+            "handled",
+            r#"Promise.reject(new Error("h")).catch(function () { log("caught"); });
+var p = Promise.reject(1);
+queueMicrotask(function () { p.catch(function () { log("catch"); }); });
+Promise.allSettled([Promise.reject(2)]).then(function (r) { log("settled " + r[0].status); });
+Promise.race([Promise.reject(3), new Promise(function () {})]).then(null, function (e) { log("race " + e); });"#,
+            &["caught", "catch", "settled rejected", "race 3"],
+        ),
+        (
+            "prevented",
+            r#"log("before " + (window.onunhandledrejection === null) + " " + ("onunhandledrejection" in window));
+window.onunhandledrejection = function (e) {
+  log(["on", e.type, e.cancelable, e.bubbles, e.isTrusted, e.reason.message, e.promise === p, e instanceof PromiseRejectionEvent, e.target === window].join(" "));
+  e.preventDefault();
+};
+log("after " + (typeof window.onunhandledrejection));
+var p = Promise.reject(new Error("prev"));"#,
+            &[
+                "before true true",
+                "after function",
+                "on unhandledrejection true false true prev true true true",
+            ],
+        ),
+        (
+            "order",
+            r#"window.addEventListener("unhandledrejection", function (e) { log("listener " + e.defaultPrevented); });
+window.onunhandledrejection = function (e) { log("on"); };
+log("sync");
+var p = Promise.reject(new Error("o"));
+p.then(function () {});
+queueMicrotask(function () { log("micro"); });
+setTimeout(function () { log("timeout"); }, 0);"#,
+            &[
+                "sync",
+                "micro",
+                "timeout",
+                "listener false",
+                "on",
+                "Uncaught (in promise) Error: o",
+            ],
+        ),
+        (
+            "late",
+            r#"window.addEventListener("unhandledrejection", function (e) { log("unhandled " + e.reason.message); });
+window.addEventListener("rejectionhandled", function (e) {
+  log(["handled", e.reason.message, e.cancelable, e.promise === p, e instanceof PromiseRejectionEvent].join(" "));
+});
+var p = Promise.reject(new Error("late"));
+setTimeout(function () {
+  log("timeout");
+  p.catch(function () { log("catch"); });
+  log("after catch");
+}, 50);"#,
+            &[
+                "unhandled late",
+                "Uncaught (in promise) Error: late",
+                "timeout",
+                "after catch",
+                "catch",
+                "handled late false true true",
+            ],
+        ),
+        (
+            "late prevented",
+            r#"window.addEventListener("unhandledrejection", function (e) { e.preventDefault(); log("unhandled"); });
+window.addEventListener("rejectionhandled", function (e) { log("rejectionhandled"); });
+var p = Promise.reject(new Error("lp"));
+setTimeout(function () { p.catch(function () {}); }, 50);"#,
+            &["unhandled", "rejectionhandled"],
+        ),
+        (
+            "handled in listener",
+            r#"window.addEventListener("unhandledrejection", function (e) { e.promise.catch(function () { log("caught in listener"); }); log("unhandled"); });
+window.addEventListener("rejectionhandled", function (e) { log("rejectionhandled"); });
+Promise.reject(new Error("hl"));"#,
+            &[
+                "unhandled",
+                "caught in listener",
+                "Uncaught (in promise) Error: hl",
+            ],
+        ),
+        (
+            "chain",
+            r#"window.addEventListener("unhandledrejection", function (e) { log("unhandled " + e.reason.message + " " + (e.promise === q)); });
+var p = Promise.reject(new Error("c"));
+var q = p.then(function () { return 1; });"#,
+            &["unhandled c true", "Uncaught (in promise) Error: c"],
+        ),
+        (
+            "async throw",
+            r#"async function f() { throw new TypeError("x"); }
+f();"#,
+            &["Uncaught (in promise) TypeError: x"],
+        ),
+        (
+            "await reject",
+            r#"async function g() { await Promise.reject(new RangeError("aw")); }
+g();"#,
+            &["Uncaught (in promise) RangeError: aw"],
+        ),
+        (
+            "async caught",
+            r#"async function h() { try { await Promise.reject(new Error("in")); } catch (e) { log("caught " + e.message); } }
+h();
+async function k() { throw new Error("k"); }
+k().catch(function (e) { log("k caught"); });"#,
+            &["caught in", "k caught"],
+        ),
+        (
+            "finally",
+            r#"Promise.reject(new Error("fin")).finally(function () { log("finally"); });"#,
+            &["finally", "Uncaught (in promise) Error: fin"],
+        ),
+        (
+            "timer",
+            r#"setTimeout(function () { Promise.reject(new Error("timer")); log("after reject"); }, 0);
+setTimeout(function () { log("next task"); }, 0);"#,
+            &[
+                "after reject",
+                "next task",
+                "Uncaught (in promise) Error: timer",
+            ],
+        ),
+        (
+            "throwing listener",
+            r#"window.addEventListener("unhandledrejection", function (e) { log("h1"); throw new Error("in handler"); });
+Promise.reject("z");"#,
+            &[
+                "h1",
+                "Uncaught Error: in handler",
+                "Uncaught (in promise) z",
+            ],
+        ),
+        (
+            "all",
+            r#"Promise.all([Promise.reject(new Error("a")), Promise.reject(new Error("b"))]);"#,
+            &["Uncaught (in promise) Error: a"],
+        ),
+        (
+            "getUserMedia",
+            r#"navigator.mediaDevices.getUserMedia({}).catch(function (e) { log("gum caught " + e.name); });
+navigator.mediaDevices.getUserMedia({}).then(function () { log("got"); });"#,
+            &[
+                "gum caught TypeError",
+                "Uncaught (in promise) TypeError: Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested",
+            ],
+        ),
+        (
+            "constructor",
+            r#"log(typeof PromiseRejectionEvent + " " + (window.PromiseRejectionEvent === PromiseRejectionEvent));
+var e = new PromiseRejectionEvent("unhandledrejection", { promise: Promise.resolve(1), reason: 7, cancelable: true });
+log([e.type, e.reason, e.cancelable, e.bubbles, e.isTrusted, e instanceof PromiseRejectionEvent, typeof e.promise.then].join(" "));
+try { new PromiseRejectionEvent("x"); } catch (err) { log(err.name + ": " + err.message); }
+try { new PromiseRejectionEvent("x", {}); } catch (err) { log(err.name + ": " + err.message); }
+var own = Promise.resolve(2);
+log("same " + (new PromiseRejectionEvent("x", { promise: own }).promise === own) + " " + new PromiseRejectionEvent("x", { promise: own }).reason);
+var heard = 0;
+window.addEventListener("unhandledrejection", function (ev) { heard++; log("heard " + ev.reason); });
+window.dispatchEvent(new PromiseRejectionEvent("unhandledrejection", { promise: own, reason: "synthetic" }));
+log("dispatched " + heard);"#,
+            &[
+                "function true",
+                "unhandledrejection 7 true false false true function",
+                "TypeError: Failed to construct 'PromiseRejectionEvent': 2 arguments required, but only 1 present.",
+                "TypeError: Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.",
+                "same true undefined",
+                "heard synthetic",
+                "dispatched 1",
+            ],
+        ),
+    ];
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|(name, body, want)| {
+                scope.spawn(move || {
+                    let (said, output, out) = rejection_trace(body);
+                    let mut problems = Vec::new();
+                    if said != *want {
+                        problems.push(format!("said {said:#?}\nwanted {want:#?}"));
+                    }
+                    if output.contains("eldur:") || output.contains("ReferenceError") {
+                        problems.push("the runtime complained".to_owned());
+                    }
+                    (!problems.is_empty()).then(|| {
+                        format!(
+                            "case {name}: {}\n{output}\npage.js:\n{}",
+                            problems.join("\n"),
+                            out.page_js
+                        )
+                    })
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .filter_map(|run| run.join().expect("case thread"))
+            .collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// An error's report carries its stack, as Chromium's does, here V4's.
+#[test]
+fn qml6_an_unhandled_rejections_report_carries_the_errors_stack() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = rejection_trace(
+        r#"function thrower() { throw new Error("deep"); }
+new Promise(function () { thrower(); });"#,
+    );
+    assert_eq!(said, ["Uncaught (in promise) Error: deep"], "{output}");
+    let after: Vec<&str> = output
+        .lines()
+        .skip_while(|l| !l.contains("Uncaught (in promise) Error: deep"))
+        .skip(1)
+        .take(2)
+        .collect();
+    assert!(
+        after
+            .iter()
+            .any(|l| l.contains("thrower") && l.contains("page.js")),
+        "no stack after the report: {after:?}\n{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A reason whose `toString` throws is still reported, and the page goes on.
+/// Chromium's console shows the object there (`Object`); the runtime has no
+/// preview of an object, so it says it could not format the value, as it
+/// does for an exception (`_ceReport`).
+#[test]
+fn qml6_a_rejection_reason_that_cannot_be_formatted_is_still_reported() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, _) = rejection_trace(
+        r#"Promise.reject({ toString: function () { throw new Error("ts"); } });
+setTimeout(function () { log("still running"); }, 100);"#,
+    );
+    assert_eq!(
+        said,
+        [
+            "Uncaught (in promise) exception (value could not be formatted)",
+            "still running"
+        ],
+        "{output}"
+    );
+}
