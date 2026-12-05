@@ -17,7 +17,7 @@ use eldur_qml::{Member, Object, Value};
 use super::accessible::{self, Reading};
 use super::flow::{Emitted, MarginSet};
 
-use super::units::{color, number, round};
+use super::units::{color, number, qml_color, round};
 use super::{Emitter, Target};
 use crate::boxes::{Content, Inline, LayoutBox, describe};
 
@@ -30,6 +30,17 @@ const METER_BORDER: Rgba = Rgba::new(0xcb, 0xcb, 0xcb, 0xff);
 const PLACEHOLDER: Rgba = Rgba::new(0x75, 0x75, 0x75, 0xff);
 const NATIVE_BORDER: Rgba = Rgba::new(0x76, 0x76, 0x76, 0xff);
 const TRACK: Rgba = Rgba::new(0xef, 0xef, 0xef, 0xff);
+/// A file input's selector button: 1px padding and a 2px border on each
+/// side, and its `margin-inline-end` before the names (Chromium's UA sheet).
+const FILE_BUTTON_ROOM: f32 = 6.0;
+const FILE_BUTTON_SIDES: f64 = 16.0;
+const FILE_BUTTON_GAP: f64 = 4.0;
+/// The size a file input's zero is measured at (see `file_input`).
+const FILE_MEASURE: f64 = 1000.0;
+/// Chromium's disabled selector button, read from its pixels.
+const FILE_DISABLED_FILL: Rgba = Rgba::new(0xee, 0xee, 0xee, 0xff);
+const FILE_DISABLED_BORDER: Rgba = Rgba::new(0xd0, 0xd0, 0xd0, 0xff);
+const FILE_DISABLED_TEXT: &str = "#ababab";
 /// Scrollbar room a `<textarea>` keeps beside its `cols`.
 const TEXTAREA_SCROLLBAR: f32 = 15.0;
 /// Room for the drop-down arrow, which CSS padding does not include.
@@ -43,7 +54,12 @@ pub(crate) enum Control {
     Range,
     CheckBox,
     Radio,
-    Button { submit: bool, reset: bool },
+    Button {
+        submit: bool,
+        reset: bool,
+    },
+    /// `<input type=file>`: a button that opens a `FileDialog`.
+    File,
     Select,
     Progress,
     Meter,
@@ -58,6 +74,7 @@ impl Control {
             Self::CheckBox => TargetKind::CheckBox,
             Self::Radio => TargetKind::RadioButton,
             Self::Button { .. } => TargetKind::Button,
+            Self::File => TargetKind::File,
             Self::Select => TargetKind::ComboBox,
             Self::Progress | Self::Meter => TargetKind::Progress,
         }
@@ -68,7 +85,7 @@ impl Control {
     }
 
     fn is_clickable(self) -> bool {
-        self.is_toggle() || matches!(self, Self::Button { .. })
+        self.is_toggle() || matches!(self, Self::Button { .. } | Self::File)
     }
 }
 
@@ -97,6 +114,7 @@ pub(crate) fn classify(doc: &Document, node: NodeId) -> Option<Control> {
                     submit: false,
                     reset: false,
                 },
+                "file" => Control::File,
                 _ => Control::Text,
             })
         }
@@ -580,6 +598,7 @@ impl Emitter<'_, '_> {
                 button
             }
             Control::Select => self.combo_box(node, style, &id, reset, line),
+            Control::File => self.file_input(node, style, &id, reset, line),
             Control::Progress | Control::Meter => self.progress(node, style, control, &id, line),
         };
         self.force_paint = false;
@@ -1379,6 +1398,242 @@ impl Emitter<'_, '_> {
             );
         }
         obj
+    }
+
+    /// `<input type=file>`: the `::file-selector-button` and the names chosen
+    /// beside it, in a `Button` that opens a `FileDialog`. Its
+    /// `eldurChoose(urls)` is what the dialog's `onAccepted` calls; a headless
+    /// test calls it with the files it chooses.
+    fn file_input(
+        &mut self,
+        node: NodeId,
+        style: &ComputedStyle,
+        id: &str,
+        form: Option<NodeId>,
+        line: Option<u32>,
+    ) -> Object {
+        let element = self.doc.element(node);
+        let multiple = element.is_some_and(|e| e.has_attr("multiple"));
+        self.imports.insert("QtQuick.Dialogs");
+        let mut obj = Object::new("Button");
+        obj.members.push(Member::PropertyDecl {
+            ty: "var".to_owned(),
+            name: "eldurChosen".to_owned(),
+            value: Some(Value::expr("[]")),
+            readonly: false,
+            required: false,
+        });
+        // A test finds it by its id, on a page with no script to want it too.
+        if let Some(html_id) = element.and_then(|e| e.id()) {
+            obj.set("objectName", Value::string(html_id));
+        }
+        obj.set(
+            "text",
+            Value::string(if multiple {
+                "Choose Files"
+            } else {
+                "Choose File"
+            }),
+        );
+        obj.set("palette.buttonText", color(style.color));
+        set_font(&mut obj, style);
+        let vertical = self.apply_box(&mut obj, style, line);
+        // The selector button's 1px padding and 2px border above and below
+        // its line; a set height is the content box's, which holds them.
+        let fixed = matches!(&style.height, Size::Length(h) if h.as_px().is_some());
+        let room = if fixed { 0.0 } else { FILE_BUTTON_ROOM };
+        self.line_height_implicit(&mut obj, style, vertical + room);
+        // Chromium's is 34 zeros wide, at the CSS size. Qt keeps an advance
+        // to 1/64 px at the size it draws, which at 13px is a pixel short over
+        // 34 of them: measured at a size that large, the error is gone.
+        let zero = self.ids.claim(&format!("{id} zero"));
+        let mut measure = Object::new("FontMetrics").with_id(zero.clone());
+        measure.set("font.family", Value::expr(format!("{id}.font.family")));
+        measure.set("font.weight", Value::expr(format!("{id}.font.weight")));
+        measure.set("font.italic", Value::expr(format!("{id}.font.italic")));
+        measure.set("font.pixelSize", Value::Number(FILE_MEASURE));
+        obj.push_child(measure);
+        obj.set(
+            "implicitWidth",
+            Value::expr(format!(
+                "Math.ceil({}) + leftPadding + rightPadding",
+                super::measured(
+                    &zero,
+                    &format!(
+                        "34 * {zero}.advanceWidth(\"0\") * {} / {FILE_MEASURE}",
+                        style.font_size
+                    )
+                )
+            )),
+        );
+
+        let picker_id = self.ids.claim(&format!("{id} picker"));
+        let label_id = self.ids.claim(&format!("{id} picker label"));
+        let mut label = Object::new("Text").with_id(label_id.clone());
+        label.set("anchors.centerIn", Value::expr("parent"));
+        label.set("text", Value::expr(format!("{id}.text")));
+        label.set("font", Value::expr(format!("{id}.font")));
+        label.set(
+            "color",
+            Value::expr(format!(
+                "{id}.enabled ? {id}.palette.buttonText : \"{FILE_DISABLED_TEXT}\""
+            )),
+        );
+        let scale = text_scale(style);
+        // Chromium's theme draws the selector's border box a pixel in from
+        // the input's top and bottom (its 2px border is a 1px line).
+        let mut picker = Object::new("Rectangle").with_id(picker_id.clone());
+        picker.set("y", Value::Number(1.0));
+        picker.set(
+            "width",
+            Value::expr(format!(
+                "Math.round({label_id}.implicitWidth * {scale}) + {FILE_BUTTON_SIDES}"
+            )),
+        );
+        picker.set("height", Value::expr("parent.height - 2"));
+        picker.set("radius", Value::Number(3.0));
+        picker.set("border.width", Value::Number(1.0));
+        picker.set(
+            "color",
+            Value::expr(format!(
+                "{id}.enabled ? \"{}\" : \"{}\"",
+                qml_color(TRACK).to_qml_string(),
+                qml_color(FILE_DISABLED_FILL).to_qml_string()
+            )),
+        );
+        picker.set(
+            "border.color",
+            Value::expr(format!(
+                "{id}.enabled ? \"{}\" : \"{}\"",
+                qml_color(NATIVE_BORDER).to_qml_string(),
+                qml_color(FILE_DISABLED_BORDER).to_qml_string()
+            )),
+        );
+        picker.push_child(label);
+
+        let mut names = Object::new("Text");
+        names.set(
+            "x",
+            Value::expr(format!("{picker_id}.width + {FILE_BUTTON_GAP}")),
+        );
+        names.set(
+            "width",
+            Value::expr("Math.max(0, parent.width - x)".to_string()),
+        );
+        names.set("height", Value::expr("parent.height"));
+        names.set("verticalAlignment", Value::expr("Text.AlignVCenter"));
+        names.set("elide", Value::expr("Text.ElideRight"));
+        names.set("font", Value::expr(format!("{id}.font")));
+        names.set("color", Value::expr(format!("{id}.palette.buttonText")));
+        names.set(
+            "text",
+            Value::expr(format!(
+                "{id}.eldurChosen.length === 0 ? \"No file chosen\" : {id}.eldurChosen.length === 1 ? {id}.eldurChosen[0] : {id}.eldurChosen.length + \" files\""
+            )),
+        );
+        let mut content = Object::new("Item");
+        content.push_child(picker);
+        content.push_child(names);
+        obj.set("contentItem", object_value(content));
+
+        let chooser = self.ids.claim(&format!("{id} chooser"));
+        let mut dialog = Object::new("FileDialog").with_id(chooser.clone());
+        dialog.set(
+            "fileMode",
+            Value::expr(if multiple {
+                "FileDialog.OpenFiles"
+            } else {
+                "FileDialog.OpenFile"
+            }),
+        );
+        if let Some(filters) = self.file_filters(node, line) {
+            dialog.set(
+                "nameFilters",
+                Value::List(filters.into_iter().map(Value::String).collect()),
+            );
+        }
+        dialog.members.push(Member::Handler {
+            name: "onAccepted".to_owned(),
+            params: Vec::new(),
+            body: vec![format!("{id}.eldurChoose({chooser}.selectedFiles);")],
+        });
+        obj.push_child(dialog);
+        crate::scripts::add_handler(
+            &mut obj,
+            "onClicked",
+            &[],
+            vec![format!("{chooser}.open();")],
+        );
+        // A page's script reads the files themselves: the runtime reads them
+        // and then shows their names. Without one, the names are all there is.
+        let choose = if self.wanted.contains(&node) {
+            // A file's time to the millisecond, as a browser gives it: Qt's
+            // XHR says it only to the second.
+            self.imports.insert("Qt.labs.folderlistmodel");
+            let mut folder = Object::new("FolderListModel");
+            folder.set("showDirs", Value::Bool(false));
+            folder.set("showHidden", Value::Bool(true));
+            let mut maker = Object::new("Component");
+            maker.push_child(folder);
+            obj.members.push(Member::PropertyDecl {
+                ty: "Component".to_owned(),
+                name: "eldurFolder".to_owned(),
+                value: Some(object_value(maker)),
+                readonly: false,
+                required: false,
+            });
+            // What a script's `click()` opens.
+            obj.members.push(Member::Function {
+                name: "eldurOpen".to_owned(),
+                params: Vec::new(),
+                body: vec![format!("{chooser}.open();")],
+            });
+            format!("Eldur.chooseFiles({id}, urls);")
+        } else {
+            format!(
+                "{id}.eldurChosen = Array.prototype.map.call(urls, function(u) {{ const s = String(u); return decodeURIComponent(s.slice(s.lastIndexOf(\"/\") + 1)); }});"
+            )
+        };
+        obj.members.push(Member::Function {
+            name: "eldurChoose".to_owned(),
+            params: vec!["urls".to_owned()],
+            body: vec![choose],
+        });
+        // The runtime's files follow: a reset says nothing a script hears.
+        if let Some(form) = form {
+            self.forms
+                .entry(form)
+                .or_default()
+                .reset
+                .push(format!("{id}.eldurChosen = [];"));
+        }
+        obj
+    }
+
+    /// `accept`'s extensions as the dialog's filter, and every file besides,
+    /// as a browser's chooser offers. A MIME type is not something the
+    /// dialog filters by.
+    fn file_filters(&mut self, node: NodeId, line: Option<u32>) -> Option<Vec<String>> {
+        let accept = self.doc.element(node)?.attr("accept")?;
+        let mut patterns = Vec::new();
+        for entry in accept.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            if let Some(ext) = entry.strip_prefix('.') {
+                patterns.push(format!("*.{ext}"));
+            } else {
+                self.diags.info(
+                    "html",
+                    line,
+                    format!("`accept=\"{entry}\"`: the file chooser filters only by extension, so it offers every file for it"),
+                );
+            }
+        }
+        if patterns.is_empty() {
+            return None;
+        }
+        Some(vec![
+            format!("Accepted files ({})", patterns.join(" ")),
+            "All files (*)".to_owned(),
+        ])
     }
 
     fn combo_box(

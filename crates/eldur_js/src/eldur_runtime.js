@@ -3685,6 +3685,263 @@ function _blobAsFile(value, name) {
     return f;
 }
 
+// A file input's FileList: one object for the input's life, whose files
+// change in place when others are chosen.
+function FileList() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(FileList.prototype, {
+    length: { configurable: true, enumerable: true, get: function() { return this._files.length; } },
+    item: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(index) {
+            var at = Number(index) >>> 0;
+            return at < this._files.length ? this._files[at] : null;
+        }
+    }
+});
+Object.defineProperty(FileList.prototype, Symbol.toStringTag, { configurable: true, value: "FileList" });
+Object.defineProperty(FileList.prototype, Symbol.iterator, {
+    configurable: true, writable: true,
+    value: function() { return this._files.slice()[Symbol.iterator](); }
+});
+
+function _isFileInput(raw) {
+    return Boolean(raw) && typeof raw.eldurChoose === "function" && raw.eldurChosen !== undefined;
+}
+
+function _fileListOf(raw) {
+    var m = _meta(raw);
+    if (!m.fileList) {
+        m.fileList = Object.create(FileList.prototype);
+        Object.defineProperty(m.fileList, "_files", { value: [], writable: true });
+    }
+    // A form's reset empties what the input shows, and so its files.
+    if (m.fileList._files.length > 0 && raw.eldurChosen.length === 0) {
+        _fileListSet(m.fileList, []);
+    }
+    return m.fileList;
+}
+
+function _fileListSet(list, files) {
+    for (var old = 0; old < list._files.length; ++old) {
+        delete list[old];
+    }
+    list._files = files.slice();
+    for (var i = 0; i < files.length; ++i) {
+        Object.defineProperty(list, i, { configurable: true, enumerable: true, value: files[i] });
+    }
+}
+
+// The types Chromium (158, on Linux) gives a chosen file by its extension;
+// a file of any other extension has none. Chromium asks the system's MIME
+// database too, so a few differ between systems.
+var _FILE_TYPES = {
+    txt: "text/plain", md: "text/markdown", csv: "text/csv", tsv: "text/tab-separated-values",
+    ics: "text/calendar", vtt: "text/vtt", log: "text/x-log",
+    html: "text/html", htm: "text/html", shtml: "text/html", xml: "text/xml",
+    xht: "application/xhtml+xml", xhtml: "application/xhtml+xml", mhtml: "multipart/related",
+    css: "text/css", js: "text/javascript", mjs: "text/javascript", cjs: "text/javascript",
+    c: "text/x-csrc", h: "text/x-chdr", cpp: "text/x-c++src", java: "text/x-java",
+    py: "text/x-python", rs: "text/rust", sh: "text/x-shellscript",
+    ts: "text/vnd.trolltech.linguist", tsx: "application/x-tiled-tsx",
+    json: "application/json", yaml: "application/yaml", yml: "application/yaml",
+    toml: "application/toml", srt: "application/x-subrip", wasm: "application/wasm",
+    pdf: "application/pdf", rtf: "application/rtf", epub: "application/epub+zip",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    xls: "application/vnd.ms-excel",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ppt: "application/vnd.ms-powerpoint",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    png: "image/png", gif: "image/gif", jpeg: "image/jpeg", jpg: "image/jpeg", jfif: "image/jpeg",
+    pjpeg: "image/jpeg", pjp: "image/jpeg", svg: "image/svg+xml", svgz: "image/svg+xml",
+    webp: "image/webp", avif: "image/avif", apng: "image/apng", bmp: "image/bmp",
+    ico: "image/vnd.microsoft.icon", tif: "image/tiff", tiff: "image/tiff",
+    heic: "image/heif", heif: "image/heif", jxl: "image/jxl",
+    mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+    weba: "audio/webm", aac: "audio/aac", flac: "audio/flac", m4a: "audio/x-m4a",
+    mid: "audio/midi", midi: "audio/midi",
+    mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", ogv: "video/ogg", mpeg: "video/mpeg",
+    mpg: "video/mpeg", "3gp": "video/3gpp", avi: "video/vnd.avi", mkv: "video/matroska",
+    mov: "video/quicktime", wmv: "video/x-ms-wmv", flv: "video/x-flv",
+    ttf: "font/ttf", woff: "font/woff", woff2: "font/woff2",
+    otf: "application/vnd.oasis.opendocument.formula-template",
+    zip: "application/zip", gz: "application/gzip", tar: "application/x-tar",
+    tgz: "application/x-compressed-tar", bz2: "application/x-bzip2", xz: "application/x-xz",
+    zst: "application/zstd", "7z": "application/x-7z-compressed", rar: "application/vnd.rar",
+    bin: "application/octet-stream", exe: "application/x-msdownload"
+};
+
+function _fileTypeOf(name) {
+    var dot = name.lastIndexOf(".");
+    if (dot === -1) {
+        return "";
+    }
+    var ext = name.slice(dot + 1).toLowerCase();
+    return Object.prototype.hasOwnProperty.call(_FILE_TYPES, ext) ? _FILE_TYPES[ext] : "";
+}
+
+function _fileNameOf(url) {
+    var last = url.slice(url.lastIndexOf("/") + 1);
+    try {
+        return decodeURIComponent(last);
+    } catch (e) {
+        return last;
+    }
+}
+
+// Qt reads a local file only when QML_XHR_ALLOW_FILE_READ=1 is set: refused,
+// its `send()` throws or the request never ends.
+function _fileReadAllowed(folder) {
+    var probe = new XMLHttpRequest();
+    try {
+        probe.open("GET", folder, false);
+        probe.send();
+    } catch (e) {
+        return false;
+    }
+    return probe.readyState === XMLHttpRequest.DONE;
+}
+
+var _fileReadWarned = false;
+
+// When a file was last changed, to the millisecond, from a FolderListModel
+// of its folder (the input's `eldurFolder`); null without one.
+function _fileModified(raw, url, folder, done) {
+    var maker = raw.eldurFolder;
+    var model = maker && typeof maker.createObject === "function"
+        ? maker.createObject(raw, { folder: folder })
+        : null;
+    if (!model) {
+        done(null);
+        return;
+    }
+    var finished = false;
+    var finish = function() {
+        if (finished) {
+            return;
+        }
+        finished = true;
+        var at = model.indexOf(url);
+        var when = at === -1 ? null : model.get(at, "fileModified");
+        model.destroy();
+        done(when ? Number(when.getTime()) : null);
+    };
+    // Status Ready is 1; the folder is read off the thread, so a model can
+    // be Ready, still empty, before it is Loading.
+    var look = function() {
+        if (model.status === 1 && model.indexOf(url) !== -1) {
+            finish();
+        }
+    };
+    model.statusChanged.connect(look);
+    model.countChanged.connect(look);
+    look();
+    setTimeout(finish, 1000);
+}
+
+function _fileRead(raw, url, done) {
+    var folder = url.slice(0, url.lastIndexOf("/") + 1);
+    var bytes = undefined;
+    var header = null;
+    var modified = undefined;
+    var settle = function() {
+        if (bytes === undefined || modified === undefined) {
+            return;
+        }
+        if (bytes === null) {
+            console.warn("eldur: could not read the chosen file " + url);
+            done(null);
+            return;
+        }
+        var when = modified !== null ? modified : header !== null && !isNaN(Date.parse(header))
+            ? Date.parse(header) : Date.now();
+        var name = _fileNameOf(url);
+        var file = Object.create(File.prototype);
+        _blobInit(file, bytes, _fileTypeOf(name));
+        file._blob.name = name;
+        file._blob.lastModified = when;
+        done(file);
+    };
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", url, true);
+    xhr.responseType = "arraybuffer";
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState !== XMLHttpRequest.DONE) {
+            return;
+        }
+        // Qt says 200 for a file with bytes; an empty one and one it could
+        // not open both end with status 0, told apart by the length it says.
+        var status = Number(xhr.status) || 0;
+        var length = xhr.getResponseHeader("content-length");
+        var body = xhr.response;
+        if (status === 200 && body && body.byteLength > 0) {
+            bytes = new Uint8Array(body);
+        } else {
+            bytes = status === 200 || length === "0" ? new Uint8Array(0) : null;
+        }
+        header = xhr.getResponseHeader("last-modified");
+        settle();
+    };
+    xhr.send();
+    _fileModified(raw, url, folder, function(ms) {
+        modified = ms;
+        settle();
+    });
+}
+
+// The files a file input's dialog chose (`urls`, its `selectedFiles`), read
+// from the disk into its `files`, then announced as a browser does: `input`,
+// then `change`. Choosing none empties it. A file that cannot be read is
+// left out; when Qt may read none, nothing is chosen.
+function chooseFiles(item, urls) {
+    var raw = _unwrap(item);
+    if (!_isFileInput(raw)) {
+        return;
+    }
+    var chosen = [];
+    for (var i = 0; urls && i < urls.length; ++i) {
+        chosen.push(String(urls[i]));
+    }
+    if (chosen.length > 0 && !_fileReadAllowed(chosen[0].slice(0, chosen[0].lastIndexOf("/") + 1))) {
+        if (!_fileReadWarned) {
+            _fileReadWarned = true;
+            console.warn("eldur: a page reads the files it is given only when Qt may read local files; "
+                + "run it with QML_XHR_ALLOW_FILE_READ=1 set");
+        }
+        return;
+    }
+    var page = _pageOf(raw);
+    var gen = _pageGen;
+    var files = new Array(chosen.length);
+    var left = chosen.length;
+    var announce = function() {
+        if (gen !== _pageGen) {
+            return;
+        }
+        _asPage(page, function() {
+            var read = files.filter(function(f) { return f !== null; });
+            _fileListSet(_fileListOf(raw), read);
+            raw.eldurChosen = read.map(function(f) { return f.name; });
+            _dispatchDynamic(raw, "input", null);
+            _dispatchDynamic(raw, "change", null);
+        });
+    };
+    if (left === 0) {
+        announce();
+        return;
+    }
+    chosen.forEach(function(url, at) {
+        _fileRead(raw, url, function(file) {
+            files[at] = file;
+            if (--left === 0) {
+                announce();
+            }
+        });
+    });
+}
+
 function ProgressEvent(type, init) {
     if (!new.target) {
         throw new TypeError("Failed to construct 'ProgressEvent': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
@@ -12925,6 +13182,18 @@ var _DOCUMENT_HEARS = {
     focus: true, blur: true, invalid: true, toggle: true
 };
 
+// What the user does crosses a shadow root (UI Events' "Composed" column);
+// what a control reports of it (`change`, `select`) does not.
+var _COMPOSED = {
+    click: true, dblclick: true, auxclick: true, contextmenu: true, input: true, beforeinput: true,
+    keydown: true, keyup: true, keypress: true, focus: true, blur: true, focusin: true, focusout: true,
+    mousedown: true, mouseup: true, mousemove: true, mouseover: true, mouseout: true,
+    pointerdown: true, pointerup: true, pointermove: true, pointerover: true, pointerout: true,
+    pointercancel: true, gotpointercapture: true, lostpointercapture: true,
+    touchstart: true, touchend: true, touchmove: true, touchcancel: true, wheel: true,
+    compositionstart: true, compositionupdate: true, compositionend: true
+};
+
 function event(type, targetItem, qtEvent) {
     var rawTarget = _unwrap(targetItem);
     var ev = qtEvent || {};
@@ -13012,6 +13281,7 @@ function event(type, targetItem, qtEvent) {
         deltaY: deltaY,
         deltaMode: 0,
         bubbles: _BUBBLES[String(type)] === true,
+        composed: _COMPOSED[String(type)] === true,
         cancelable: true,
         defaultPrevented: false,
         eventPhase: 0,
@@ -13056,6 +13326,7 @@ function _uiEvent(type, opts) {
     if (o.relatedTarget !== undefined) { e.relatedTarget = o.relatedTarget; }
     e.bubbles = o.bubbles !== undefined ? Boolean(o.bubbles) : false;
     e.cancelable = o.cancelable !== undefined ? Boolean(o.cancelable) : false;
+    e.composed = Boolean(o.composed);
     if (typeof o.key === "string") { e.key = o.key; }
     if (typeof o.code === "string") { e.code = o.code; }
     if (typeof o.keyCode === "number") { e.keyCode = o.keyCode; }
@@ -18196,6 +18467,12 @@ function wrap(rawItem) {
         set required(v) { _reflectFlag(m, "required", v); },
         get readOnly() { return getAttribute(rawItem, "readonly") !== null; },
         get multiple() { return getAttribute(rawItem, "multiple") !== null; },
+        get files() {
+            if (_isFileInput(rawItem)) {
+                return _fileListOf(rawItem);
+            }
+            return _nodeTag(rawItem) === "input" ? null : undefined;
+        },
         get minLength() { var n = parseInt(getAttribute(rawItem, "minlength"), 10); return isNaN(n) ? -1 : n; },
         get maxLength() { var n = parseInt(getAttribute(rawItem, "maxlength"), 10); return isNaN(n) ? -1 : n; },
         get defaultValue() {
@@ -18494,6 +18771,11 @@ function wrap(rawItem) {
             if (rawItem.eldurTag === "option") {
                 return _vOptionValue(rawItem);
             }
+            // The first file's name, under a path no page may learn.
+            if (_isFileInput(rawItem)) {
+                var chosen = _fileListOf(rawItem)._files;
+                return chosen.length > 0 ? "C:\\fakepath\\" + chosen[0].name : "";
+            }
             if (_isProgress(rawItem)) {
                 return _progressValue(rawItem);
             }
@@ -18546,6 +18828,16 @@ function wrap(rawItem) {
         set value(v) {
             if (rawItem.eldurTag === "option") {
                 _vSetAttr(rawItem, "value", String(v));
+                return;
+            }
+            // A script may forget the files chosen, never choose any.
+            if (_isFileInput(rawItem)) {
+                if (String(v) !== "") {
+                    throw _domError("InvalidStateError", "Failed to set the 'value' property on 'HTMLInputElement': "
+                        + "This input element accepts a filename, which may only be programmatically set to the empty string.");
+                }
+                _fileListSet(_fileListOf(rawItem), []);
+                rawItem.eldurChosen = [];
                 return;
             }
             if (_isProgress(rawItem)) {
@@ -19036,7 +19328,11 @@ function wrap(rawItem) {
                 _vClick(rawItem);
                 return;
             }
-            _dispatchDynamic(rawItem, "click", null);
+            var go = _dispatchDynamic(rawItem, "click", null);
+            // A file input's click opens its dialog, unless a listener said no.
+            if (go && _isFileInput(rawItem) && rawItem.enabled && typeof rawItem.eldurOpen === "function") {
+                rawItem.eldurOpen();
+            }
         },
         scrollTo: function(xOrOpts, y) {
             if (xOrOpts && typeof xOrOpts === "object") {

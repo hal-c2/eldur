@@ -48,6 +48,10 @@ args=(convert "$page" -o "$out")
 [[ -n "${usage_viewport:-}" ]] && args+=(--viewport "$usage_viewport")
 "$eldur" "${args[@]}"
 
+# A file input's files are read through Qt's XMLHttpRequest, which reads a
+# local file only when this is set; a page then gets the files it is given.
+export QML_XHR_ALLOW_FILE_READ="${QML_XHR_ALLOW_FILE_READ:-1}"
+
 case "$runtime" in
   none) echo "dev: converted to $out/Main.qml; --runtime none, not running it" ;;
   ljos) cd "$out" && exec ljos run Main.qml ;;
