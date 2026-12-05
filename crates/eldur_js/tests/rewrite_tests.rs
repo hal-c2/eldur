@@ -4609,3 +4609,17 @@ fn a_pages_parent_top_and_frames_are_its_window() {
     // A binding of its own is not the window.
     assert!(out.page_js.contains("return parent.q;"), "{}", out.page_js);
 }
+
+/// The runtime a converter's own script calls is no element, however a page
+/// looks names up.
+#[test]
+fn the_runtime_is_not_named_access() {
+    let mut scripts = [
+        classic("frames", "Eldur.frameDocument(\"a.html\", {});\n"),
+        classic("page.js", "var n = \"x\"; document.getElementById(n + 1).id = n;\n"),
+    ];
+    let ids = ["Eldur"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    resolve_named_elements(&mut scripts, &ids, &analysis);
+    assert_eq!(scripts[0].source, "Eldur.frameDocument(\"a.html\", {});\n");
+}
