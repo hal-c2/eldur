@@ -255,6 +255,14 @@ fn restyle_selectors() {
     check("restyle_selectors");
 }
 
+/// A moved node leaves a parent as well as joining one: the old parent's
+/// other children are restyled by their places, and the parent by
+/// `:empty`, as a table row moved to another section is in `apps/table_dom`.
+#[test]
+fn restyle_moves() {
+    check("restyle_moves");
+}
+
 /// Acid3's test 26 in small: thousands of nodes in and out of the drawn page
 /// in one turn make no QML item and walk a few items a pass.
 #[test]
