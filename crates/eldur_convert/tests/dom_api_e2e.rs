@@ -112,3 +112,8 @@ fn inline_block_parent() {
 fn reflected_attributes() {
     check("reflected_attributes");
 }
+
+#[test]
+fn document_children() {
+    check("document_children");
+}
