@@ -233,6 +233,18 @@
     "T meta boxes cans false",
     "T done"
   ],
+  "restyle_moves": [
+    "T rows r1:rgba(0, 0, 0, 0) r2:rgb(221, 221, 238) r3:rgba(0, 0, 0, 0)",
+    "T lists l1:1px/0px l2:0px/0px l3:0px/6px | m1:1px/6px",
+    "T box 0px sibs 4px",
+    "T row moved r1:rgba(0, 0, 0, 0) r2:rgba(0, 0, 0, 0) r3:rgb(221, 221, 238)",
+    "T last moved l1:1px/0px l2:0px/6px | m1:1px/0px l3:0px/6px",
+    "T first moved l2:1px/6px | l1:1px/0px m1:0px/0px l3:0px/6px",
+    "T emptied 8px",
+    "T sibling moved 16px",
+    "T later r1:rgba(0, 0, 0, 0) r2:rgba(0, 0, 0, 0) r3:rgb(221, 221, 238) l2:1px/6px | l1:1px/0px m1:0px/0px l3:0px/6px 8px 16px",
+    "T done"
+  ],
   "restyle_selectors": [
     "T desc rgb(0, 0, 0) rgb(0, 0, 0) 400",
     "T desc on rgb(0, 128, 0) rgb(0, 128, 0) 700",

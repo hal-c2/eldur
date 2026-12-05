@@ -1,0 +1,55 @@
+<!doctype html>
+<html><head><title>Restyle after moves</title>
+<style>
+#t tbody tr:nth-child(even) { background-color: rgb(221, 221, 238); }
+li:last-child { padding-bottom: 6px; }
+li:first-child { padding-top: 1px; }
+div.e:empty { padding-right: 8px; }
+.a + p { margin-top: 4px; }
+</style></head>
+<body>
+<table id="t">
+<tbody id="b"><tr id="r1"><td>a</td></tr><tr id="r2"><td>b</td></tr><tr id="r3"><td>c</td></tr></tbody>
+<tfoot id="f"><tr id="fr"><td>f</td></tr></tfoot>
+</table>
+<ul id="one"><li id="l1">1</li><li id="l2">2</li><li id="l3">3</li></ul>
+<ul id="two"><li id="m1">m</li></ul>
+<div class="e" id="box"><span id="only">only</span></div>
+<div id="sibs"><p class="a" id="s1">1</p><p id="s2">2</p></div>
+<div id="away"></div>
+<script>
+// A node a script moves leaves a parent as well as joining one: what the old
+// parent's other children match by their places, and its emptiness, change
+// with it (a restyle that marked only where the node went kept them).
+function L(s) { console.log('T ' + s); }
+function cs(id) { return getComputedStyle(document.getElementById(id)); }
+function rows() {
+  return ['r1', 'r2', 'r3'].map(function (id) { return id + ':' + cs(id).backgroundColor; }).join(' ');
+}
+function lis(id) {
+  var out = [];
+  var items = document.getElementById(id).children;
+  for (var i = 0; i < items.length; ++i) {
+    var s = getComputedStyle(items[i]);
+    out.push(items[i].id + ':' + s.paddingTop + '/' + s.paddingBottom);
+  }
+  return out.join(' ');
+}
+L('rows ' + rows());
+L('lists ' + lis('one') + ' | ' + lis('two'));
+L('box ' + cs('box').paddingRight + ' sibs ' + cs('s2').marginTop);
+document.getElementById('f').appendChild(document.getElementById('r1'));
+L('row moved ' + rows());
+document.getElementById('two').appendChild(document.getElementById('l3'));
+L('last moved ' + lis('one') + ' | ' + lis('two'));
+document.getElementById('two').insertBefore(document.getElementById('l1'), document.getElementById('m1'));
+L('first moved ' + lis('one') + ' | ' + lis('two'));
+document.getElementById('away').appendChild(document.getElementById('only'));
+L('emptied ' + cs('box').paddingRight);
+document.getElementById('away').appendChild(document.getElementById('s1'));
+L('sibling moved ' + cs('s2').marginTop);
+setTimeout(function () {
+  L('later ' + rows() + ' ' + lis('one') + ' | ' + lis('two') + ' ' + cs('box').paddingRight + ' ' + cs('s2').marginTop);
+  L('done');
+}, 0);
+</script></body></html>

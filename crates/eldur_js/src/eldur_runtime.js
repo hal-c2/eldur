@@ -22423,6 +22423,12 @@ function _sTextChanged(node) {
 function _sKidsChanged(parent, node) {
     if (node && typeof node === "object") {
         _sMark(node, _S_SELF | _S_DOWN);
+        // A node moved from another parent is still under it here: the
+        // children it leaves take new places too.
+        var from = _elementParent(node);
+        if (from && typeof from === "object" && from !== parent) {
+            _sKidsChanged(from);
+        }
     }
     if (!parent || typeof parent !== "object") {
         return;
