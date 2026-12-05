@@ -857,6 +857,8 @@ function _setRoot(root) {
 // Every root `init` was given whose page may still be up, oldest first; `_root`
 // is the newest of them still alive.
 var _roots = [];
+// The root the last `init` set up: a page started again is the same page.
+var _startedRoot = null;
 // Each page's input layer, by its root: the layer is made on the root.
 var _inLayers = new Map();
 // The window's own count of presses, which no page has: a browser counts the
@@ -1152,7 +1154,13 @@ function init(rootItem, baseUrl, documentUrl) {
     }
     // The layer belongs to the page it was made on, and may have gone with it.
     _in = _inLayers.get(_root) || null;
-    _vModels = [];
+    // A page with handler attributes starts twice: its start hook binds them,
+    // then its scripts start. The text models made in between are the ones
+    // its elements hold, so they stay the page's: left out of `_vModels`, what
+    // a script then writes in their lines would never be drawn.
+    if (!(_root && _root === _startedRoot)) {
+        _vModels = [];
+    }
     _vRules = null;
     _vStateRules = null;
     _gCascadeRules = null;
@@ -1191,6 +1199,7 @@ function init(rootItem, baseUrl, documentUrl) {
         _tableSetUp();
         _pseudoLoad();
     }
+    _startedRoot = _root;
 }
 
 // This file is one library per QML engine, so every page made in the engine

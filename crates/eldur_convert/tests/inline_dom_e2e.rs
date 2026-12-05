@@ -690,3 +690,8 @@ fn a_button_holding_lines_keeps_them_as_chromium_does() {
         ],
     );
 }
+
+#[test]
+fn text_a_script_writes_after_handler_attributes_are_bound_is_drawn() {
+    page_drawing_within("handlers_then_text", &[], &[("result", &["5/100"], &["JS/?"])]);
+}
