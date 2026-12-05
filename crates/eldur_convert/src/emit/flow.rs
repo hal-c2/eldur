@@ -801,6 +801,11 @@ impl Emitter<'_, '_> {
             let overflowed = self.overflowed_floats.take().filter(|_| floats_overflow);
             if emitted.collapse_through {
                 self.place_hoisted(stop, &mut layout);
+                // A strut that widens a shrink-to-fit column; it takes no
+                // part in the margins around it.
+                if !emitted.obj.members.is_empty() {
+                    layout.push_child(emitted.obj);
+                }
                 // Hidden in this combination, it has no margins; the ones
                 // that show it differ, so the next margin follows its state.
                 if child.node.is_some_and(|n| self.collapsed.contains(&n)) {
@@ -1696,6 +1701,15 @@ impl Emitter<'_, '_> {
                     obj.set("Layout.alignment", Value::expr(a));
                 }
             }
+            _ if style.float != Float::None && style.max_width == Size::None => {
+                // Shrink-to-fit (CSS 2 §10.3.5): as wide as its content, no
+                // wider than the column.
+                obj.set("Layout.fillWidth", true);
+                obj.set("Layout.maximumWidth", Value::expr("implicitWidth"));
+                if let Some(a) = alignment {
+                    obj.set("Layout.alignment", Value::expr(a));
+                }
+            }
             _ => {
                 obj.set("Layout.fillWidth", true);
                 // A fill item with a maximum width is centred by the
@@ -1859,7 +1873,7 @@ impl Emitter<'_, '_> {
     /// `Layout.topMargin` of the item after a hidden box `id`: `shown`
     /// while that is visible, else `hidden`.
     fn set_margin(&mut self, obj: &mut Object, name: &str, px: f32) {
-        if px > 0.0 {
+        if px > 0.0 || px < 0.0 && covers_negative_margin(obj, name, px) {
             obj.set(name, number(px));
         } else if px < 0.0 {
             self.diags.info(
@@ -2244,6 +2258,26 @@ pub(crate) fn length_value_nonneg(l: &Length) -> Value {
 /// and the line is at least `line-height` tall (CSS 2.2 §10.8). `None`
 /// for a block-level box, one whose baseline is its text's, or one whose
 /// height or alignment is not known here.
+/// A layout gives an item a cell of its height and margins and clamps the
+/// cell at 0: a negative margin is exact while the item's own height covers
+/// it, which then overlaps the item with what is before or after it.
+fn covers_negative_margin(obj: &Object, name: &str, px: f32) -> bool {
+    let fixed = |key: &str| match obj.get(key) {
+        Some(Value::Number(n)) => Some(*n),
+        None => Some(0.0),
+        _ => None,
+    };
+    let Some(Value::Number(height)) = obj.get("Layout.preferredHeight") else {
+        return false;
+    };
+    let other = match name {
+        "Layout.topMargin" => fixed("Layout.bottomMargin"),
+        "Layout.bottomMargin" => fixed("Layout.topMargin"),
+        _ => None,
+    };
+    other.is_some_and(|other| height + other + f64::from(px) >= 0.0)
+}
+
 fn line_strut(
     doc: &eldur_dom::Document,
     b: &LayoutBox<'_>,
