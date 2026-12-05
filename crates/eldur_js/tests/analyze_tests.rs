@@ -119,6 +119,7 @@ fn tracks_listeners_and_property_writes_across_variables_functions_and_loops() {
         computed_lookups: _,
         computed_tag_lookups: _,
         walks_document: _,
+        reads_style_sheets: _,
     } = analyze(&[s1, s2]);
     // Nothing here can add, remove or rename an element, but
     // `setAttribute("class", …)` can take any class off one.
@@ -1772,6 +1773,16 @@ fn a_walk_or_a_lookup_by_a_computed_name_may_reach_any_element() {
     ));
     assert!(!walks("var e = pick(); e.getElementsByTagName('p');"));
     assert!(!walks("var id = pick(); document.getElementById(id);"));
+}
+
+#[test]
+fn reading_the_documents_style_sheets_needs_its_style_elements() {
+    let reads = |source: &str| analyze(&[classic("s", source)]).reads_style_sheets;
+    assert!(reads("var n = document.styleSheets.length;"));
+    assert!(reads("var h = window.document.styleSheets[0].href;"));
+    // A frame's document holds its own elements.
+    assert!(!reads("var d = frame.contentDocument; d.styleSheets[0];"));
+    assert!(!reads("var document = pick(); document.styleSheets;"));
 }
 
 /// What a script points a frame or an object at by a literal: a `src` or

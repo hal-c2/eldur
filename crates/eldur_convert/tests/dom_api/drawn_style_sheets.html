@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>The style sheets of the drawn document</title>
+<style type="text/css">p { color: green; } em { font-style: normal; }</style>
+<style media="print">p { color: red; }</style>
+<style type="text/plain">not a sheet</style>
+</head>
+<body>
+<p>Text</p>
+<script>
+// A page's own `<style>` elements of a CSS type are its style sheets, none
+// of them from a URL.
+var sheets = document.styleSheets;
+console.log('T count ' + sheets.length);
+console.log('T first ' + sheets[0].href + ' ' + sheets[0].ownerNode.tagName + ' ' + sheets[0].cssRules.length + ' ' + sheets[0].type);
+console.log('T rule ' + sheets[0].cssRules[1].cssText + ' | ' + sheets[0].cssRules[0].selectorText);
+console.log('T second ' + sheets[1].media.mediaText + ' ' + (sheets.item(1) === sheets[1]) + ' ' + (sheets.item(2) === null));
+console.log('T done');
+</script>
+</body>
+</html>

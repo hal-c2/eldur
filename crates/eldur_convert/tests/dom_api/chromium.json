@@ -60,6 +60,13 @@
     "T constructed NotFoundError 8 m 15 14 true",
     "T done"
   ],
+  "drawn_style_sheets": [
+    "T count 2",
+    "T first null STYLE 2 text/css",
+    "T rule em { font-style: normal; } | p",
+    "T second print true true",
+    "T done"
+  ],
   "form_controls": [
     "T detached 1 true true true",
     "T renamed 1 true true",
@@ -96,6 +103,17 @@
     "T sibling 12 auto",
     "T inline 20 20",
     "T restyled 30",
+    "T done"
+  ],
+  "frame_image_height": [
+    "T styled 10 3 7",
+    "T text changed 20",
+    "T text appended 30",
+    "T rule inserted 40 3 3",
+    "T em 80",
+    "T rule deleted 30",
+    "T detached 12 0",
+    "T set 50 30",
     "T done"
   ],
   "frame_loads": [

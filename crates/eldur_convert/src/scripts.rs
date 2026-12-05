@@ -389,6 +389,15 @@ pub(crate) fn collect(
                 .filter(|&n| doc.element(n).is_some()),
         );
     }
+    if analysis.reads_style_sheets {
+        // A sheet is the element's only while its `type` is CSS's, and
+        // carries its `media` and `title`.
+        analysis.reads_attributes = true;
+        wanted.extend(doc.descendants(doc.root()).filter(|&n| {
+            doc.element(n)
+                .is_some_and(|e| e.is_html() && e.local_name() == "style")
+        }));
+    }
     let live_tables = live_tables(doc, &inputs, &wanted);
     for &table in &live_tables {
         wanted.extend(doc.descendants(table).filter(|&n| {
