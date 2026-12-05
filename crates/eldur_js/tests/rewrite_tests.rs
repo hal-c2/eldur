@@ -4358,3 +4358,28 @@ const is = ev instanceof PromiseRejectionEvent;
     }
     "#);
 }
+
+/// A file input's `value` names its first file, and only the empty string may
+/// be written to it: both are the runtime's, which keeps the files. Its
+/// `text` is the label of its button.
+#[test]
+fn a_file_inputs_value_is_the_runtimes() {
+    let resolver = FakeResolver::default().with_id("pick", 1, "pickIn", TargetKind::File);
+    let script = classic(
+        "file_value.js",
+        r#"
+function forget() {
+    const pick = document.getElementById("pick");
+    const had = pick.value;
+    pick.value = "";
+    return had;
+}
+"#,
+    );
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    let js = &out.page_js;
+    assert!(js.contains("const had = Eldur.wrap(pickIn).value;"), "{js}");
+    assert!(js.contains("Eldur.wrap(pickIn).value = \"\""), "{js}");
+    assert!(!js.contains("pickIn.text"), "{js}");
+}

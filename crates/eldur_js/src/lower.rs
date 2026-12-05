@@ -775,6 +775,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                 TargetKind::Progress | TargetKind::CheckBox | TargetKind::RadioButton => {
                     format!("{id}.value")
                 }
+                TargetKind::File => format!("Eldur.wrap({id}).value"),
                 _ => format!("{id}.text"),
             },
             "selectedIndex" => format!("{id}.currentIndex"),
@@ -970,8 +971,9 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                         format_assignment(&format!("{id}.value"), op, &rhs_str)
                     }
                     // A `<progress>` keeps what was written in its attribute and
-                    // clamps what it reads, which only the runtime knows.
-                    TargetKind::Progress => {
+                    // clamps what it reads, and a file input's is its files':
+                    // only the runtime knows either.
+                    TargetKind::Progress | TargetKind::File => {
                         format_assignment(&format!("Eldur.wrap({id}).value"), op, &rhs_str)
                     }
                     // DOM values are strings; QML refuses one for a number.
@@ -1552,7 +1554,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let lhs = match prop {
                 "value" => match target.kind {
                     TargetKind::Range => format!("{id}.value"),
-                    TargetKind::Progress => format!("Eldur.wrap({id}).value"),
+                    TargetKind::Progress | TargetKind::File => format!("Eldur.wrap({id}).value"),
                     _ => format!("{id}.text"),
                 },
                 "selectedIndex" => format!("{id}.currentIndex"),
