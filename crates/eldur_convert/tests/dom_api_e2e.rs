@@ -182,3 +182,8 @@ fn window_declarations() {
 fn frame_loads() {
     check("frame_loads");
 }
+
+#[test]
+fn handler_attributes() {
+    check("handler_attributes");
+}

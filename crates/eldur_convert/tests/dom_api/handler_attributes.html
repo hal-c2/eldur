@@ -1,0 +1,25 @@
+<!doctype html>
+<html><head><title>Handlers a script sets as attributes</title></head>
+<body>
+<button id="b">B</button>
+<script>
+// An on… attribute a script sets is the element's handler: its text is the
+// body of a function of `event`, called with the element as `this`. Set on
+// a frame, it hears the frame's load.
+var heard = [];
+var b = document.getElementById('b');
+b.setAttribute('onclick', 'heard.push(this.id + " " + event.type)');
+console.log('T attr ' + b.getAttribute('onclick') + ' ' + typeof b.onclick);
+b.click();
+console.log('T clicked ' + heard.join(','));
+var f = document.createElement('iframe');
+f.setAttribute('onload', 'heard.push(this.nodeName + " " + event.type); report()');
+f.src = '_frame_loads.html';
+document.body.appendChild(f);
+function report() {
+  console.log('T loaded ' + heard.join(','));
+  console.log('T done');
+}
+</script>
+</body>
+</html>
