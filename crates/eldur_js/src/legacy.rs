@@ -7,12 +7,24 @@
 //! strict form of the same value before anything else reads the script, so
 //! the rest of the rewrite sees ordinary literals. Lines never move: no
 //! replacement holds a line break.
+//!
+//! A named function expression's name is an immutable binding inside it, to
+//! which a sloppy write does nothing; QML's engine lets it through. Such a
+//! write becomes the value the assignment has.
+
+use std::collections::HashSet;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{NumericLiteral, StringLiteral};
+use oxc_ast::ast::{
+    AssignmentExpression, AssignmentTarget, Function, FunctionType, IdentifierReference,
+    NumericLiteral, Program, SimpleAssignmentTarget, StringLiteral, UpdateExpression,
+};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
-use oxc_span::Span;
+use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
+use oxc_span::{GetSpan, Span};
+use oxc_syntax::operator::UpdateOperator;
+use oxc_syntax::scope::ScopeFlags;
 
 use crate::ScriptInput;
 use crate::parse::source_type_for;
@@ -20,8 +32,10 @@ use crate::parse::source_type_for;
 /// `input` with its legacy octal escapes and numbers in strict form, or
 /// `None` when it has none (or does not parse: the parse proper reports that).
 pub(crate) fn strict_literals(input: &ScriptInput) -> Option<String> {
-    // Cheap test first: neither form can occur without one of these.
-    if !input.source.contains('\\') && !has_leading_zero_number(&input.source) {
+    // Cheap tests first: no form can occur without one of these.
+    let literals = input.source.contains('\\') || has_leading_zero_number(&input.source);
+    let names = input.source.contains("function");
+    if !literals && !names {
         return None;
     }
     let allocator = Allocator::default();
@@ -33,7 +47,14 @@ pub(crate) fn strict_literals(input: &ScriptInput) -> Option<String> {
         source: &input.source,
         edits: Vec::new(),
     };
-    finder.visit_program(&ret.program);
+    if literals {
+        finder.visit_program(&ret.program);
+    }
+    if names {
+        finder
+            .edits
+            .extend(name_writes(&input.source, &ret.program));
+    }
     if finder.edits.is_empty() {
         return None;
     }
@@ -51,6 +72,111 @@ pub(crate) fn strict_literals(input: &ScriptInput) -> Option<String> {
     }
     out.push_str(&input.source[at..]);
     Some(out)
+}
+
+/// The edits that make each sloppy write to a named function expression's
+/// own name the value the write has, without the write.
+fn name_writes(source: &str, program: &Program<'_>) -> Vec<(Span, String)> {
+    let scoping = SemanticBuilder::new()
+        .build(program)
+        .semantic
+        .into_scoping();
+    let mut names = NameWrites {
+        source,
+        scoping: &scoping,
+        names: HashSet::new(),
+        strict: vec![
+            scoping
+                .scope_flags(scoping.root_scope_id())
+                .contains(ScopeFlags::StrictMode),
+        ],
+        edits: Vec::new(),
+    };
+    names.visit_program(program);
+    names.edits
+}
+
+struct NameWrites<'s> {
+    source: &'s str,
+    scoping: &'s Scoping,
+    /// The bindings of named function expressions' names.
+    names: HashSet<SymbolId>,
+    /// Whether the code being visited is strict, innermost function last.
+    strict: Vec<bool>,
+    edits: Vec<(Span, String)>,
+}
+
+impl NameWrites<'_> {
+    /// Whether `id` is a sloppy write to a function expression's name.
+    fn is_name(&self, id: &IdentifierReference<'_>) -> bool {
+        !self.strict.last().copied().unwrap_or(false)
+            && id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+                .is_some_and(|s| self.names.contains(&s))
+    }
+
+    /// `from..to` as `text`, keeping the line breaks it held.
+    fn replace(&mut self, from: u32, to: u32, text: String) {
+        let breaks: String = self.source[from as usize..to as usize]
+            .chars()
+            .filter(|&c| c == '\n')
+            .collect();
+        self.edits.push((Span::new(from, to), text + &breaks));
+    }
+}
+
+impl<'a> Visit<'a> for NameWrites<'_> {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if it.r#type == FunctionType::FunctionExpression
+            && let Some(id) = &it.id
+            && let Some(symbol) = id.symbol_id.get()
+        {
+            self.names.insert(symbol);
+        }
+        let strict = it.scope_id.get().is_some_and(|scope| {
+            self.scoping
+                .scope_flags(scope)
+                .contains(ScopeFlags::StrictMode)
+        });
+        self.strict.push(strict);
+        walk::walk_function(self, it, flags);
+        self.strict.pop();
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left
+            && self.is_name(id)
+        {
+            let right = it.right.span();
+            let op = it.operator.as_str().trim_end_matches('=');
+            let open = if op.is_empty() {
+                "(".to_string()
+            } else {
+                format!("({} {op} (", id.name)
+            };
+            self.replace(it.span.start, right.start, open);
+            let close = if op.is_empty() { ")" } else { "))" };
+            self.edits
+                .push((Span::new(right.end, right.end), close.to_string()));
+        }
+        walk::walk_assignment_expression(self, it);
+    }
+
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &it.argument
+            && self.is_name(id)
+        {
+            // The value read, as a number; nothing is stored.
+            let text = match (it.prefix, it.operator) {
+                (false, _) => format!("(+{})", id.name),
+                (true, UpdateOperator::Increment) => format!("(+{} + 1)", id.name),
+                (true, UpdateOperator::Decrement) => format!("(+{} - 1)", id.name),
+            };
+            self.replace(it.span.start, it.span.end, text);
+        }
+    }
 }
 
 fn has_leading_zero_number(source: &str) -> bool {
@@ -184,6 +310,38 @@ mod tests {
         assert_eq!(strict_string(r#""\0""#), None);
         assert_eq!(strict_string(r#""\0x\n\\1\x41""#), None);
         assert_eq!(strict_string(r#""a\\""#), None);
+    }
+
+    fn classic(source: &str) -> Option<String> {
+        strict_literals(&ScriptInput {
+            source: source.to_string(),
+            name: "inline script #1".to_string(),
+            kind: crate::ScriptKind::Classic,
+            line_offset: 1,
+            imports: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_write_to_a_function_expressions_name_becomes_its_value() {
+        assert_eq!(
+            classic("(function f() { f = 1; f += g(2); f++; --f; })").as_deref(),
+            Some("(function f() { (1); (f + (g(2))); (+f); (+f - 1); })")
+        );
+        // Its line breaks stay where they were.
+        assert_eq!(
+            classic("(function f() { f =\n 1; })").as_deref(),
+            Some("(function f() { (\n1); })")
+        );
+    }
+
+    #[test]
+    fn other_writes_to_such_a_name_stay() {
+        // A declaration's name, one the body declares again, strict code's.
+        assert_eq!(classic("function f() { f = 1; }"), None);
+        assert_eq!(classic("(function f() { var f; f = 1; })"), None);
+        assert_eq!(classic("(function f() { 'use strict'; f = 1; })"), None);
+        assert_eq!(classic("'use strict'; (function f() { f = 1; })"), None);
     }
 
     #[test]

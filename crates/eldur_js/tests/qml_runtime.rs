@@ -9171,3 +9171,41 @@ function verify() {
         "{output}"
     );
 }
+
+/// A named function expression's name is a read-only binding inside it: a
+/// sloppy classic script's write to it does nothing, and the assignment has
+/// its right side's value. QML compiles `page.js` as strict code, where the
+/// write throws. Chromium: `1 function:5 4 function` (Acid3 test 93).
+#[test]
+fn qml6_a_write_to_a_function_expressions_own_name_does_nothing() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, _) = run_page(
+        &FakeResolver::default(),
+        r#"
+function verify() {
+    var out = [];
+    out.push((function f(arg) { if (arg) return 1; f = function () { return 2; }; return f(true); })(false));
+    var g = function h() { var r = (h = 5); h += 1; h ||= 7; return [typeof h, r].join(":"); };
+    out.push(g());
+    out.push((function k() { var k = 3; k = 4; return k; })());
+    out.push((function m() { return function () { m =
+        9; return typeof m; }; })()());
+    return out.join(" ");
+}
+"#,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_OK_FNAME", Page.verify());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_OK_FNAME 1 function:5 4 function"),
+        "{output}"
+    );
+}
