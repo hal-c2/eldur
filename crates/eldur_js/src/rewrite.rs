@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use oxc_allocator::Allocator;
@@ -12,6 +12,7 @@ use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
 use oxc_span::GetSpan;
 use oxc_syntax::operator::BinaryOperator;
 use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::symbol::SymbolFlags;
 
 use crate::analyze::collect_unresolvable_module_diagnostics;
 use crate::lower::{
@@ -114,6 +115,9 @@ struct PageBuilder<'a> {
     /// group is known.
     cycle_done_markers: Vec<(usize, String)>,
     module_exports: HashMap<usize, ModuleExports>,
+    /// The classic scripts' top-level `var` and `function` names, which the
+    /// window reaches by an accessor page.js registers.
+    window_declarations: BTreeSet<String>,
     /// Module index -> the top-level function returning its namespace, for
     /// `import()` of a module the page inlines.
     module_namespaces: HashMap<usize, String>,
@@ -295,6 +299,9 @@ pub(crate) fn rewrite(
     // declares it once for every script. So does a name QML's global object
     // has; a browser name it lacks reaches the window property or throws.
     let mut declared_globals: HashSet<&str> = QML_GLOBAL_NAMES.iter().copied().collect();
+    // A classic script's top-level `var` and `function` are properties of
+    // the window too; `let`, `const` and `class` are not.
+    let mut window_declarations: BTreeSet<String> = BTreeSet::new();
     for v in &valid_scripts {
         collect_window_property_writes(
             &v.parsed.program,
@@ -321,6 +328,16 @@ pub(crate) fn rewrite(
                 scoping
                     .iter_bindings_in(scoping.root_scope_id())
                     .map(|sym| scoping.symbol_name(sym)),
+            );
+            window_declarations.extend(
+                scoping
+                    .iter_bindings_in(scoping.root_scope_id())
+                    .filter(|&sym| {
+                        scoping.symbol_flags(sym).intersects(
+                            SymbolFlags::FunctionScopedVariable | SymbolFlags::Function,
+                        )
+                    })
+                    .map(|sym| scoping.symbol_name(sym).to_string()),
             );
         }
     }
@@ -363,6 +380,7 @@ pub(crate) fn rewrite(
         lazy_modules: lazy_modules(&valid_scripts, scripts),
         module_runs: HashMap::new(),
         cycle_placeholders: HashMap::new(),
+        window_declarations,
         diagnostics,
     };
 
@@ -1326,6 +1344,23 @@ impl<'a> PageBuilder<'a> {
 
         debug_assert_no_top_declaration(&self.out.init_stmts);
         let mut all_init_lines: Vec<String> = Vec::new();
+        if !self.window_declarations.is_empty() {
+            // page.js's top-level bindings are a QML library's, not the
+            // global object's: the window reads and writes them through these.
+            let accessors: Vec<String> = self
+                .window_declarations
+                .iter()
+                .map(|name| {
+                    format!(
+                        "    {name}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
+                    )
+                })
+                .collect();
+            all_init_lines.push(format!(
+                "Eldur.declareWindowNames({{\n{}\n}});",
+                accessors.join(",\n")
+            ));
+        }
         all_init_lines.extend(self.out.init_stmts);
         for queue in [
             &self.shared.lifecycle.ready_queue,

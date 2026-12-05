@@ -29425,12 +29425,36 @@ var window = {
 });
 // HTML's named access: the window answers to the id of an element, after its own
 // properties, and a name nothing has is undefined.
+// A classic script's top-level var and function declarations are window
+// properties; page.js's top level is a QML library's, so it hands the window an
+// accessor for each (declareWindowNames). The window's own properties come first.
+var _windowDeclarations = Object.create(null);
+function declareWindowNames(accessors) {
+    _windowDeclarations = Object.create(null);
+    for (var name in accessors) {
+        _windowDeclarations[name] = accessors[name];
+    }
+}
 window = new Proxy(window, {
     get: function(target, name) {
         if (name in target || typeof name !== "string") {
             return target[name];
         }
+        if (name in _windowDeclarations) {
+            return _windowDeclarations[name]();
+        }
         return document.getElementById(name) || undefined;
+    },
+    set: function(target, name, value) {
+        if (!(name in target) && typeof name === "string" && name in _windowDeclarations) {
+            _windowDeclarations[name](value);
+            return true;
+        }
+        target[name] = value;
+        return true;
+    },
+    has: function(target, name) {
+        return name in target || (typeof name === "string" && name in _windowDeclarations);
     }
 });
 

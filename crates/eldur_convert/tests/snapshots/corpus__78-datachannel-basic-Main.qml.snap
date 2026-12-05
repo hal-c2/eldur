@@ -27,7 +27,7 @@ ApplicationWindow {
     height: 800
 
     Component.onCompleted: {
-        Eldur.init(root);
+        Page.__eldur_init(root);
     }
 
     Flickable {

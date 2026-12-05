@@ -98,6 +98,18 @@
     "T restyled 30",
     "T done"
   ],
+  "frame_loads": [
+    "T before 0 0",
+    "T svg svg http://www.w3.org/2000/svg image/svg+xml 1 3",
+    "T text X http://www.w3.org/2000/svg M0 0l0 42",
+    "T removed 0",
+    "T svg docs true false true svg",
+    "T bad false",
+    "T xhtml [xhtml 1] http://www.w3.org/1999/xhtml application/xhtml+xml  XHTML Test  Test",
+    "T html Empty -//W3C//DTD HTML 4.0//EN P text/html null",
+    "T loaded bad,html,object,svg,xhtml",
+    "T done"
+  ],
   "has_child_nodes": [
     "T page true false true false",
     "T table false",
@@ -179,6 +191,12 @@
     "T written color: red; true",
     "T removed [] null",
     "T emptied [] []",
+    "T done"
+  ],
+  "window_declarations": [
+    "T calls a,b 2",
+    "T types function true undefined undefined undefined",
+    "T later 10 true",
     "T done"
   ],
   "written_map": [
