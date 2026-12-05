@@ -1,0 +1,7 @@
+---
+source: crates/eldur_convert/tests/corpus.rs
+expression: "diagnostics.join(\"\\n\")"
+---
+warning[js]: js/main.js:64: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
+warning[js]: js/main.js:80: RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError
+warning[js]: js/main.js:42: markup is not literal: only the elements written literally take the page's styles; the rest use generic items (dynamic-markup)
