@@ -1294,6 +1294,7 @@ function _resetPageState() {
     _linesKnown = null;
     _linesLaidOut = false;
     _layoutDirty = [];
+    _gSettleNext = -1;
     _tableHosts = [];
     _pseudoRules = null;
     _pseudoPending = [];
@@ -1995,6 +1996,10 @@ function _asPage(page, fn, self, args) {
     // The cascade's pending work is each page's own: what the page on top
     // has pending waits for it, and what this page's callback leaves it settles
     // before the page on top is back, under this page's rules.
+    // A settle stopped between dispatches is the page on top's to finish.
+    if (_gSettleNext !== -1) {
+        _gSettle();
+    }
     var topDirty = _gDirty;
     _gDirty = false;
     // Kept where a nested swap, and `_pageGone`, look for it.
@@ -9101,7 +9106,7 @@ function _layoutChanged(item) {
         return;
     }
     if (_layoutDirty.length === 0) {
-        Qt.callLater(_settleLayouts);
+        Qt.callLater(_settleLayoutsLater);
     }
     _layoutDirty.push(item);
 }
@@ -9517,6 +9522,9 @@ function _layoutForReadNow() {
         _pseudoFlush(false);
     }
     _aRead();
+    if (_gSettleNext !== -1) {
+        _gSettle();
+    }
     if (_layoutDirty.length === 0) {
         // Lines lay out once when complete, which may be after a page's script.
         if (_linesLaidOut) {
@@ -13326,7 +13334,10 @@ function whenBlurred(raw, type, run) {
 }
 
 function _focusSettle() {
-    _gSettle();
+    if (!_gSettleSome()) {
+        Qt.callLater(_focusSettle);
+        return;
+    }
     // Held from before the turn's click moved it, or found now: Qt can keep
     // activeFocus on a hidden item until the frame.
     var found = _root ? _focusIn(_root) : null;
@@ -35225,8 +35236,8 @@ function _aFrame() {
         return;
     }
     _aClock = Date.now() - _startTime;
-    if (_gDirty || !_aScanned) {
-        _gDirty = true;
+    if (_gDirty || !_aScanned || _gSettleNext !== -1) {
+        _gDirty = _gDirty || !_aScanned;
         _gSettle();
     }
     _aSample();
@@ -35721,8 +35732,8 @@ function _aRead() {
     if (!_gActive() || _aBusy || _gRunning) {
         return;
     }
-    if (_gDirty || !_aScanned) {
-        _gDirty = true;
+    if (_gDirty || !_aScanned || _gSettleNext !== -1) {
+        _gDirty = _gDirty || !_aScanned;
         _gSettle();
     }
     if (_aDirty || _aAll.some(function(a) { return a._hold === null && a._start !== null; })) {
@@ -36795,67 +36806,157 @@ function _gControls() {
     return out;
 }
 
+// The phase a settle stopped before, to go on from; -1 when none waits. The
+// job that settles at the end of a turn is runtime work no read asked for, so
+// it stops when its dispatch has used `_settleSliceMs` and goes on in the
+// next; a read, an animation frame or a page swap finishes it at once.
+var _gSettleNext = -1;
+// When the dispatch running a settle stops it (`Date.now()`), 0 for never.
+var _gSettleUntil = 0;
+// The writes and pending work a stopped settle left: a write after it makes
+// what its phases did stale, while what its own phases wrote waits, as in one
+// that runs through, for the next settle.
+var _gSettleWrites = 0;
+var _gSettleOwnDirt = false;
+var _settleSliceMs = 8;
+// How many times a settle stopped to go on in a later dispatch.
+var _settleSlices = 0;
+
+// Tests set the slice: 0 stops after every phase.
+function _settleSliceSet(ms) {
+    var was = _settleSliceMs;
+    _settleSliceMs = Number(ms);
+    return was;
+}
+
 function _gSettle() {
-    if (_gRunning || !_gHasCascade() || !_gDirty) {
+    if (_gRunning || !_gHasCascade()) {
         return;
     }
-    ++_pageSettles;
-    if (!_gActive()) {
-        // Templates paint a closed page's elements; only their margins are left.
-        _gRunning = true;
+    if (_gSettleNext !== -1 && _gDirty && (_gWrites !== _gSettleWrites || !_gSettleOwnDirt)) {
+        _gSettleNext = -1;
+    }
+    if (_gSettleNext === -1) {
+        if (!_gDirty) {
+            return;
+        }
+        ++_pageSettles;
+        if (!_gActive()) {
+            // Templates paint a closed page's elements; only their margins are left.
+            _gRunning = true;
+            _gDirty = false;
+            ++_gGen;
+            _pseudoBoxes();
+            // A class change can change what a custom property is, and with it
+            // what a script's `var()` display shows as (#85); the margin pass
+            // then collapses around the boxes as they now show.
+            _varDisplaysFollow(_root);
+            _gMarginPass();
+            // Templates paint the states, but what a script reads comes from the rules.
+            _gWatchStates();
+            _gClosedHiddenBoxes();
+            _tableRepaintAll();
+            _gRunning = false;
+            return;
+        }
         _gDirty = false;
         ++_gGen;
-        _pseudoBoxes();
-        // A class change can change what a custom property is, and with it
-        // what a script's `var()` display shows as (#85); the margin pass
-        // then collapses around the boxes as they now show.
-        _varDisplaysFollow(_root);
-        _gMarginPass();
-        // Templates paint the states, but what a script reads comes from the rules.
-        _gWatchStates();
-        _gClosedHiddenBoxes();
-        _tableRepaintAll();
-        _gRunning = false;
-        return;
+        if (_gReadDepth === 0) {
+            _gReplaced.clear();
+        }
+        _gSettleNext = 0;
     }
     _gRunning = true;
-    _gDirty = false;
-    ++_gGen;
-    if (_gReadDepth === 0) {
-        _gReplaced.clear();
-    }
-    _gPrune();
-    _gClosedHiddenBoxes();
-    _gStaticChanges();
-    _vBoxesLeaveModels();
-    _pseudoBoxes();
-    var snapshot = _gLive.slice();
-    for (var i = 0; i < snapshot.length; ++i) {
-        if (_isConnected(snapshot[i])) {
-            _gFillsLine(snapshot[i]);
+    try {
+        while (_gSettlePhase(_gSettleNext++)) {
+            if (_gSettleUntil !== 0 && Date.now() >= _gSettleUntil) {
+                _gSettleWrites = _gWrites;
+                _gSettleOwnDirt = _gDirty;
+                return;
+            }
         }
+        _gSettleNext = -1;
+    } catch (err) {
+        _gSettleNext = -1;
+        throw err;
+    } finally {
+        _gRunning = false;
     }
-    _gPrune();
-    snapshot = _gLive.slice();
-    for (var j = 0; j < snapshot.length; ++j) {
-        if (_gIsBox(snapshot[j]) && _isConnected(snapshot[j])) {
-            _gSyncFlowForm(snapshot[j]);
-        }
-    }
-    _gControls().forEach(_gSyncControlFlow);
-    _gPrune();
-    _gWatchStates();
-    _gPaintFormStates();
-    _tableRepaintAll();
-    _aScan();
-    _gReposition();
-    _gRunning = false;
     // An animation a pass starts applies in the style that pass resolves
     // (CSS Animations 1 §3), so the first paint already shows a paused one's
     // moment rather than waiting for the ticker's first frame.
     if (_aDirty && _aAll.length > 0) {
         _aSample();
     }
+}
+
+// Runs phase `n` of an open page's settle; whether another follows it.
+function _gSettlePhase(n) {
+    switch (n) {
+    case 0:
+        _gPrune();
+        _gClosedHiddenBoxes();
+        _gStaticChanges();
+        return true;
+    case 1:
+        _vBoxesLeaveModels();
+        _pseudoBoxes();
+        return true;
+    case 2:
+        var live = _gLive.slice();
+        for (var i = 0; i < live.length; ++i) {
+            if (_isConnected(live[i])) {
+                _gFillsLine(live[i]);
+            }
+        }
+        return true;
+    case 3:
+        _gPrune();
+        var boxes = _gLive.slice();
+        for (var j = 0; j < boxes.length; ++j) {
+            if (_gIsBox(boxes[j]) && _isConnected(boxes[j])) {
+                _gSyncFlowForm(boxes[j]);
+            }
+        }
+        _gControls().forEach(_gSyncControlFlow);
+        _gPrune();
+        return true;
+    case 4:
+        _gWatchStates();
+        _gPaintFormStates();
+        _tableRepaintAll();
+        _aScan();
+        return true;
+    case 5:
+        _gLayoutRoots();
+        return true;
+    default:
+        _gPlaceOutOfFlowAll();
+        return false;
+    }
+}
+
+// Settles within this dispatch's slice; whether nothing is left.
+function _gSettleSome() {
+    _gSettleUntil = Date.now() + _settleSliceMs;
+    try {
+        _gSettle();
+    } finally {
+        _gSettleUntil = 0;
+    }
+    if (_gSettleNext === -1) {
+        return true;
+    }
+    ++_settleSlices;
+    return false;
+}
+
+function _settleLayoutsLater() {
+    if (!_gSettleSome()) {
+        Qt.callLater(_settleLayoutsLater);
+        return;
+    }
+    _settleLayouts();
 }
 
 // A model only holds what computes to inline. What it was given can stop being
@@ -36946,6 +37047,11 @@ function _gFloats(raw) {
 
 function _gReposition() {
     var outs = _gLayoutRoots();
+    _gPlaceOutOfFlowAll();
+    return outs;
+}
+
+function _gPlaceOutOfFlowAll() {
     for (var i = 0; i < _gLive.length; ++i) {
         var raw = _gLive[i];
         if (raw.eldurBlock !== undefined && _isConnected(raw) && _gStyle(raw).display !== "none") {
@@ -36958,7 +37064,6 @@ function _gReposition() {
         }
     });
     _gSyncScrollers();
-    return outs;
 }
 
 // A created box scrolls without its children changing parent, which layout and
