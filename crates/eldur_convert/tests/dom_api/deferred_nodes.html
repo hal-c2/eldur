@@ -1,0 +1,100 @@
+<!doctype html>
+<html><head><title>Read after write</title>
+<style>
+a.hot { color: rgb(255, 0, 0); }
+#host > :first-child { font-weight: 700; }
+#p1 + b { font-style: italic; }
+.wide { display: inline-block; width: 50px; height: 20px; }
+</style></head>
+<body><h1 id="h">Head</h1><div id="host"><p id="p1">one</p><p id="p2">two</p></div><p id="tail">tail</p>
+<script>
+// What a script reads right after it puts its own text and inline elements in
+// the page, in the same turn: their places among the page's nodes, their
+// text, their computed style and their size. A runtime may put off drawing
+// them; what a script sees may not show it.
+function L(s) { console.log('T ' + s); }
+function names(list) {
+  return Array.prototype.map.call(list, function (n) { return n.nodeName + (n.nodeType === 3 ? ':' + n.data : ''); }).join(',');
+}
+var host = document.getElementById('host');
+var p1 = document.getElementById('p1');
+var p2 = document.getElementById('p2');
+
+var t = document.createTextNode('hello');
+var a = document.createElement('a');
+a.appendChild(t);
+L('fresh ' + a.parentNode + ' ' + t.parentNode.nodeName + ' ' + a.firstChild.data + ' ' + a.childNodes.length + ' ' + a.nodeName + ' ' + t.nodeType);
+
+host.insertBefore(a, p2);
+L('in ' + (a.parentNode === host) + ' ' + (p2.previousSibling === a) + ' ' + (a.nextSibling === p2)
+  + ' ' + (a.previousSibling === p1) + ' ' + (p1.nextSibling === a) + ' ' + (t.parentNode.parentNode === host));
+L('kids ' + names(host.childNodes) + ' ' + host.children.length + ' ' + host.firstChild.nodeName + ' ' + host.lastChild.nodeName);
+L('text ' + host.textContent + ' ' + a.textContent);
+L('html ' + host.innerHTML);
+
+a.setAttribute('class', 'hot');
+L('class ' + a.className + ' ' + a.getAttribute('class') + ' ' + (document.querySelector('#host > a.hot') === a));
+L('style ' + getComputedStyle(a).color);
+
+// Before what is first, and appended last.
+var first = document.createElement('b');
+first.appendChild(document.createTextNode('B'));
+host.insertBefore(first, p1);
+var last = document.createTextNode('end');
+host.appendChild(last);
+L('ends ' + (host.firstChild === first) + ' ' + (host.lastChild === last) + ' ' + names(host.childNodes));
+L('weight ' + getComputedStyle(first).fontWeight + ' ' + getComputedStyle(p1).fontWeight);
+
+// A sibling combinator sees what went in beside the paragraph.
+var after = document.createElement('b');
+after.textContent = 'after';
+host.insertBefore(after, p2);
+L('sibling ' + getComputedStyle(after).fontStyle + ' ' + (after.previousSibling === a));
+
+// Removed again in the same turn.
+host.removeChild(a);
+L('out ' + a.parentNode + ' ' + (p1.nextSibling === after) + ' ' + a.firstChild.data + ' ' + names(host.childNodes));
+host.removeChild(last);
+L('out2 ' + last.parentNode + ' ' + (host.lastChild === p2));
+
+// Text changed after it went in.
+var said = document.createTextNode('said');
+host.appendChild(said);
+said.data = 'changed';
+L('data ' + host.textContent + ' ' + said.length);
+
+// An id it is given before and after it goes in.
+var named = document.createElement('span');
+named.setAttribute('id', 'named');
+document.body.insertBefore(named, document.getElementById('tail'));
+L('id ' + (document.getElementById('named') === named) + ' ' + document.getElementsByTagName('span').length);
+named.id = 'renamed';
+L('renamed ' + (document.getElementById('named') === null) + ' ' + (document.getElementById('renamed') === named));
+
+// Its size, read in the same turn.
+var wide = document.createElement('span');
+wide.className = 'wide';
+host.insertBefore(wide, p2);
+L('size ' + wide.offsetWidth + ' ' + wide.offsetHeight + ' ' + wide.getBoundingClientRect().width);
+
+// The same node is the same object wherever it is found from.
+var moved = document.createElement('i');
+moved.appendChild(document.createTextNode('m'));
+host.appendChild(moved);
+L('same ' + (host.lastChild === moved) + ' ' + (host.querySelector('i') === moved) + ' ' + (moved.firstChild.parentNode === moved));
+p1.appendChild(moved);
+L('moved ' + (moved.parentNode === p1) + ' ' + (host.lastChild === said) + ' ' + p1.textContent);
+
+// A listener on a node that is not drawn yet.
+var heard = '';
+var clicked = document.createElement('span');
+clicked.addEventListener('click', function () { heard += 'click'; });
+host.appendChild(clicked);
+clicked.click();
+L('event ' + heard);
+
+setTimeout(function () {
+  L('later ' + names(host.childNodes) + ' ' + (p1.lastChild === moved) + ' ' + (a.parentNode === null) + ' ' + getComputedStyle(first).fontWeight);
+  L('done');
+}, 0);
+</script></body></html>

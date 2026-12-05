@@ -2,6 +2,11 @@
 .import QtQuick.LocalStorage 2.0 as QmlLocalStorage
 .import "eldur_fonts.js" as EldurFonts
 
+// Counts the changes that can change what a lookup of the page's elements
+// finds (a node in or out, an attribute or a text written): the lookups that
+// remember what they found (`_treeCached`) look again once it moves.
+var _treeGen = 0;
+
 // Eldur JavaScript runtime shim (eldur_runtime.js)
 //
 // Imported by generated page.js files via:
@@ -896,6 +901,9 @@ var _itemMeta = new _ItemTable();
 // test takes out to see what each step costs between them. Tests read both;
 // nothing else does.
 var _itemsWalked = 0;
+// Every item a walk of the tree (`_walkItems`) visits: a lookup that walks the
+// page shows here as the page's size.
+var _itemsVisited = 0;
 var _itemsSwept = 0;
 var _warnedMissingTemplates = {};
 var _componentProbeCache = new Map();
@@ -6698,6 +6706,11 @@ Object.defineProperties(RTCPeerConnection.prototype, _rtcOnProperties(["icecandi
 function _unwrap(item) {
     if (item && typeof item === "object") {
         if (item.__eldurWrapper) {
+            // Whatever the runtime does with a node, the page has what a
+            // script put in it by then.
+            if (_pend.length !== 0 && _pendFast === 0) {
+                _pendFlush();
+            }
             return item._item;
         }
         if ((item === window || item === document) && _root) {
@@ -9433,6 +9446,7 @@ function _settleLayouts() {
 // after an insert already counts it. The settle above works upwards, so the
 // widths the top hands back down are polished afterwards.
 function _layoutForRead() {
+    _pendSync();
     if (_gReadDepth === 0) {
         _gReplaced.clear();
     }
@@ -9502,6 +9516,8 @@ function _polishDown(item) {
 // way of removing a node comes here, so the custom elements it takes along
 // hear of it whichever way it went.
 function _detachNode(raw) {
+    _pendSync();
+    ++_treeGen;
     var leaving = _ceLeaving(raw);
     _takeOut(raw);
     // Removed, a box is no longer its inline element's, even one parked while
@@ -9787,6 +9803,7 @@ function _ownScroller(raw) {
 }
 
 function _childContainer(raw) {
+    _pendSync();
     if (!raw) {
         return null;
     }
@@ -9853,6 +9870,7 @@ function _isLayoutSpacer(item) {
 }
 
 function _rawElementChildren(raw) {
+    _pendSync();
     if (raw && raw.__eldurInline) {
         return raw.children;
     }
@@ -9887,6 +9905,7 @@ function _tableCaptions(raw) {
 // With `asRuns`, a run of text cut from an inline model is itself in the list
 // where its nodes would be: it is what a line places.
 function _rawKids(raw, withText, withPseudo, asRuns) {
+    _pendSync();
     var container = _childContainer(raw);
     if (!container || !container.children) {
         return [];
@@ -10213,6 +10232,9 @@ function getText(item) {
     // A node of a document the scene does not draw has its own text.
     if (_isJNode(item)) {
         return item.textContent;
+    }
+    if (_isLazy(item)) {
+        return _lzText(item);
     }
     var raw = _unwrap(item);
     if (!raw) {
@@ -10904,7 +10926,7 @@ function _setTextAt(item, value) {
     if (m.isFragment || _holdsLines(raw)) {
         _clearLines(raw);
         if (str !== "") {
-            _insertChildren(raw, [_unwrap(document.createTextNode(str))], null);
+            _insertChildren(raw, [_unwrap(_createTextNodeNow(str))], null);
         }
         return;
     }
@@ -12906,6 +12928,9 @@ function _syncNumericControlAttr(raw, name, val) {
 }
 
 function setAttribute(item, attrName, attrValue) {
+    if (_isLazy(item) && _lzSetAttr(item, attrName, attrValue)) {
+        return;
+    }
     if (item && !_isDomTarget(item) && typeof item.setAttribute === "function") {
         return item.setAttribute(attrName, attrValue);
     }
@@ -16467,7 +16492,7 @@ function _coerceNode(nodeOrString) {
     if (typeof nodeOrString === "object" || typeof nodeOrString === "function") {
         return _unwrap(nodeOrString);
     }
-    return _unwrap(document.createTextNode(String(nodeOrString)));
+    return _unwrap(_createTextNodeNow(String(nodeOrString)));
 }
 
 // Set while an element rebuilt as another item carries its nodes over: they
@@ -16944,7 +16969,7 @@ function _takeRuns(text, model) {
         runs = model.kids.slice();
         _vModels.splice(_vModels.indexOf(model), 1);
     } else if (text.text !== "") {
-        runs = [_unwrap(document.createTextNode(text.text))];
+        runs = [_unwrap(_createTextNodeNow(text.text))];
     }
     runs = runs.map(_vRunToItem);
     var m = _meta(text);
@@ -17008,7 +17033,7 @@ function _inlineBecomesLines(raw) {
     // The text is a node of the line from now on.
     delete m.explicitText;
     if (text !== "") {
-        var node = _unwrap(document.createTextNode(text));
+        var node = _unwrap(_createTextNodeNow(text));
         _insertInFlow(next, [node], null);
         _dressLineText(next, node);
     }
@@ -17386,6 +17411,8 @@ function _putDrawnText(raw, nodes, atStart, ref, going) {
 var _VOID_TAG = /^(area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)$/;
 
 function _insertChildren(raw, nodes, ref, going, atStart) {
+    _pendSync();
+    ++_treeGen;
     // A void element draws none of its children: what a script puts in one
     // leaves where it was and is not drawn (Known gap: it holds no nodes).
     if (_VOID_TAG.test(_nodeTag(raw))) {
@@ -17481,7 +17508,7 @@ function _insertChildrenAt(raw, nodes, ref) {
         // The space the script's ref or the end held now comes before these.
         var spaces = ref && !_isLines(ref.parent) ? _wsBefore(ref) : ref ? [] : _wsEnd(raw);
         if (spaces.length > 0) {
-            usable.unshift(_unwrap(document.createTextNode(_wsText(spaces))));
+            usable.unshift(_unwrap(_createTextNodeNow(_wsText(spaces))));
             usable[0] = _forRealItems([usable[0]])[0];
             spaces.length = 0;
         }
@@ -19222,6 +19249,10 @@ function wrap(rawItem) {
         style: styleProxy,
         get elements() { return _formElements(rawItem); },
         get length() {
+            // CharacterData's: the text's length.
+            if (_isDomText(rawItem)) {
+                return String(this.data).length;
+            }
             var sel = _vSelectModel(rawItem);
             if (sel) {
                 return _vOptions(sel).length;
@@ -20103,13 +20134,24 @@ function wrap(rawItem) {
             return kids.length > 0 ? wrap(kids[kids.length - 1]) : null;
         },
         hasChildNodes: function() {
+            if (_pendParents.size !== 0 && _pendParents.has(rawItem)) {
+                return true;
+            }
             return _rawChildNodes(rawItem).length > 0;
         },
         get firstChild() {
+            if (_pendParents.size !== 0 && _pendFast === 0 && _pendParents.has(rawItem)) {
+                var pk = _pendKids(rawItem);
+                return _pendOut(pk[0]);
+            }
             var kids = _rawChildNodes(rawItem);
             return kids.length > 0 ? wrap(kids[0]) : null;
         },
         get lastChild() {
+            if (_pendParents.size !== 0 && _pendFast === 0 && _pendParents.has(rawItem)) {
+                var pk = _pendKids(rawItem);
+                return _pendOut(pk[pk.length - 1]);
+            }
             var kids = _rawChildNodes(rawItem);
             return kids.length > 0 ? wrap(kids[kids.length - 1]) : null;
         },
@@ -20141,12 +20183,19 @@ function wrap(rawItem) {
             return null;
         },
         get nextSibling() {
+            // Nodes waiting to be drawn may be beside it; nothing is drawn to say so.
+            if (_pend.length !== 0 && _pendFast === 0) {
+                return _pendSibling(rawItem, 1);
+            }
             var nextIn = _logicalParent(rawItem);
             var nextKids = nextIn ? _rawChildNodes(nextIn) : [];
             var nextAt = nextKids.indexOf(rawItem);
             return nextAt !== -1 && nextAt + 1 < nextKids.length ? wrap(nextKids[nextAt + 1]) : null;
         },
         get previousSibling() {
+            if (_pend.length !== 0 && _pendFast === 0) {
+                return _pendSibling(rawItem, -1);
+            }
             var prevIn = _logicalParent(rawItem);
             var prevKids = prevIn ? _rawChildNodes(prevIn) : [];
             var prevAt = prevKids.indexOf(rawItem);
@@ -20243,6 +20292,10 @@ function wrap(rawItem) {
             return false;
         },
         appendChild: function(child) {
+            if (_pendCan(rawItem, child, null)) {
+                _pendPut(rawItem, child, null);
+                return child;
+            }
             _drawnPreInsert(rawItem, child);
             var rawNodes = _expandInsertRawNodes([child]);
             if (_vTryInsert(rawItem, rawNodes, null)) {
@@ -20252,6 +20305,11 @@ function wrap(rawItem) {
             return child;
         },
         removeChild: function(child) {
+            // Taken out before it was drawn, it never is.
+            if (_isLazy(child) && child.__lz.pend && child.__lz.pend.parent === rawItem) {
+                _pendDrop(child.__lz.pend);
+                return child;
+            }
             var rawChild = _unwrap(child);
             if (rawChild && (rawChild.__eldurInline || rawChild.parent !== undefined)) {
                 _detachNode(rawChild);
@@ -20271,6 +20329,10 @@ function wrap(rawItem) {
             }
         },
         insertBefore: function(newChild, refChild) {
+            if (_pendCan(rawItem, newChild, refChild)) {
+                _pendPut(rawItem, newChild, refChild);
+                return newChild;
+            }
             _drawnPreInsert(rawItem, newChild);
             var rawNodes = _expandInsertRawNodes([newChild]);
             var rawRef = _unwrap(refChild);
@@ -20567,6 +20629,483 @@ function wrap(rawItem) {
     _moHookTree(wrapper);
     m.wrapper = wrapper;
     return wrapper;
+}
+
+// ---------------------------------------------------------------------------
+// Nodes a script makes, before they are drawn (docs/spec/dom-api.md §13.1).
+//
+// A QML item costs a millisecond to make in ljos, and putting one in the page
+// restyles it, so a script that puts a node in and takes it out again
+// thousands of times in one turn (Acid3's test 26) would outlast the turn.
+// A text node, and an inline element of the tags below, is first a record a
+// script holds as the node: its text, its attributes in order, its children
+// and its parent. Put in a drawn element, it is a pending insertion there,
+// which the end of the turn carries out (`_pendFlush`), and so does anything
+// that reads what it would change: a walk of the page, a style or a size, any
+// node a script hands the runtime. Taken out before then, it never was drawn.
+// What a script reads of the record itself (its text, its family, its
+// attributes) and of the siblings around it is answered without drawing; any
+// other member draws the node first, the same object then holding the drawn
+// node's members, so a script keeps one object for it whatever it does.
+// ---------------------------------------------------------------------------
+
+// QML items `createElement` and `createTextNode` made for a script's nodes.
+// Tests read it; nothing else does.
+var _itemsMade = 0;
+
+var _LZ_TAGS = /^(a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)$/;
+// Attributes a record keeps as written: no handler to compile, no style to parse.
+var _LZ_ATTR = /^(?!on)(?!style$)[a-z][a-z0-9_-]*$/;
+// The drawn elements a record waits to go into: their children are nodes
+// in order and nothing else, as a box's.
+var _PEND_HOSTS = /^(body|div|p|section|article|main|header|footer|nav|aside|blockquote|li|h[1-6]|address|figure|figcaption|dd|dt|center|span|a|b|i|em|strong|small|code|cite|abbr|q|s|u|mark|kbd|samp|var|sub|sup|bdi|bdo|dfn|time|data)$/;
+
+var _lzProtoMade = null;
+// Insertions not carried out yet, in the order a script asked for them:
+// { parent: drawn element, node: record, before: drawn child or null }.
+var _pend = [];
+// How many of them wait in each drawn element.
+var _pendParents = new Map();
+// Inside a read that sees the records where they are, nothing is carried out.
+var _pendFast = 0;
+// While they are carried out, an insertion is no record's.
+var _pendHold = 0;
+
+function _pendSync() {
+    if (_pend.length !== 0 && _pendFast === 0) {
+        _pendFlush();
+    }
+}
+
+function _isLazy(node) {
+    return Boolean(node) && typeof node === "object" && Boolean(node.__lz);
+}
+
+function _lzMake(tag, data) {
+    var w = Object.create(_lzProto());
+    w.__lz = { tag: tag, data: data, attrs: [], kids: [], parent: null, pend: null };
+    return w;
+}
+
+// The member a record answers itself, or the drawn node's, read after drawing it.
+function _lzDrawn(w) {
+    _lzDraw(w);
+    if (w.__lz) {
+        throw new Error("Eldur: a created node could not be drawn");
+    }
+    return w;
+}
+
+function _lzProto() {
+    if (_lzProtoMade) {
+        return _lzProtoMade;
+    }
+    var proto = Object.create(_DRAWN_NODE_PROTO);
+    // Every member a drawn node has; touching one draws the node.
+    var sample = wrap(_root);
+    Object.getOwnPropertyNames(sample).forEach(function(key) {
+        Object.defineProperty(proto, key, {
+            configurable: true,
+            enumerable: true,
+            get: function() { return _lzDrawn(this)[key]; },
+            set: function(v) { _lzDrawn(this)[key] = v; }
+        });
+    });
+    function own(key, get, set) {
+        Object.defineProperty(proto, key, {
+            configurable: true,
+            enumerable: true,
+            get: get,
+            set: set || function(v) { _lzDrawn(this)[key] = v; }
+        });
+    }
+    function method(key, fn) {
+        Object.defineProperty(proto, key, {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: fn
+        });
+    }
+    Object.defineProperty(proto, "__eldurWrapper", { configurable: true, enumerable: false, value: true });
+    own("_item", function() { return _lzDrawn(this)._item; }, function() {});
+    own("nodeType", function() { return this.__lz.tag === "#text" ? 3 : 1; });
+    own("nodeName", function() {
+        var t = this.__lz.tag;
+        return t === "#text" ? t : t.toUpperCase();
+    });
+    own("tagName", function() {
+        var t = this.__lz.tag;
+        return t === "#text" ? _lzDrawn(this).tagName : t.toUpperCase();
+    });
+    own("localName", function() {
+        var t = this.__lz.tag;
+        return t === "#text" ? _lzDrawn(this).localName : t;
+    });
+    own("parentNode", function() { return this.__lz.parent; });
+    own("parentElement", function() { return this.__lz.parent; });
+    own("firstChild", function() {
+        var kids = this.__lz.kids;
+        return kids.length > 0 ? kids[0] : null;
+    });
+    own("lastChild", function() {
+        var kids = this.__lz.kids;
+        return kids.length > 0 ? kids[kids.length - 1] : null;
+    });
+    own("nextSibling", function() { return _lzSibling(this, 1); });
+    own("previousSibling", function() { return _lzSibling(this, -1); });
+    method("hasChildNodes", function() { return this.__lz.kids.length > 0; });
+    own("data", function() {
+        return this.__lz.tag === "#text" ? this.__lz.data : _lzDrawn(this).data;
+    }, function(v) {
+        if (this.__lz && this.__lz.tag === "#text") {
+            this.__lz.data = String(v);
+            return;
+        }
+        _lzDrawn(this).data = v;
+    });
+    own("nodeValue", function() {
+        return this.__lz.tag === "#text" ? this.__lz.data : null;
+    }, function(v) {
+        if (this.__lz && this.__lz.tag === "#text") {
+            this.__lz.data = v === null ? "" : String(v);
+            return;
+        }
+        _lzDrawn(this).nodeValue = v;
+    });
+    own("length", function() {
+        return this.__lz.tag === "#text" ? this.__lz.data.length : _lzDrawn(this).length;
+    });
+    own("textContent", function() { return _lzText(this); }, function(v) {
+        if (this.__lz) {
+            _lzSetText(this, v);
+            return;
+        }
+        _lzDrawn(this).textContent = v;
+    });
+    own("className", function() {
+        return this.__lz.tag === "#text" ? _lzDrawn(this).className : _lzAttr(this, "class") || "";
+    });
+    own("id", function() {
+        return this.__lz.tag === "#text" ? _lzDrawn(this).id : _lzAttr(this, "id") || "";
+    });
+    method("getAttribute", function(name) {
+        if (this.__lz && this.__lz.tag !== "#text" && _LZ_ATTR.test(String(name).toLowerCase())) {
+            var v = _lzAttr(this, String(name).toLowerCase());
+            return v === undefined ? null : v;
+        }
+        return _lzDrawn(this).getAttribute(name);
+    });
+    method("hasAttribute", function(name) {
+        if (this.__lz && this.__lz.tag !== "#text" && _LZ_ATTR.test(String(name).toLowerCase())) {
+            return _lzAttr(this, String(name).toLowerCase()) !== undefined;
+        }
+        return _lzDrawn(this).hasAttribute(name);
+    });
+    method("setAttribute", function(name, value) {
+        if (!_lzSetAttr(this, name, value)) {
+            _lzDrawn(this).setAttribute(name, value);
+        }
+    });
+    method("appendChild", function(child) {
+        if (this.__lz && this.__lz.tag !== "#text" && _isLazy(child) && !_lzHolds(child, this)) {
+            _lzLeave(child);
+            child.__lz.parent = this;
+            this.__lz.kids.push(child);
+            return child;
+        }
+        return _lzDrawn(this).appendChild(child);
+    });
+    method("remove", function() {
+        if (this.__lz && _lzLeave(this)) {
+            return;
+        }
+        _lzDrawn(this).remove();
+    });
+    _lzProtoMade = proto;
+    return proto;
+}
+
+function _lzAttr(w, name) {
+    var attrs = w.__lz.attrs;
+    for (var i = 0; i < attrs.length; ++i) {
+        if (attrs[i][0] === name) {
+            return attrs[i][1];
+        }
+    }
+    return undefined;
+}
+
+// Whether the record took the attribute; one it does not keep draws the node.
+function _lzSetAttr(w, name, value) {
+    if (!w.__lz || w.__lz.tag === "#text") {
+        return false;
+    }
+    var key = String(name);
+    if (!_LZ_ATTR.test(key)) {
+        // An upper-case name an element of the page lowers (DOM's "set an attribute").
+        key = key.toLowerCase();
+        if (!_LZ_ATTR.test(key)) {
+            return false;
+        }
+    }
+    var attrs = w.__lz.attrs;
+    var v = String(value);
+    for (var i = 0; i < attrs.length; ++i) {
+        if (attrs[i][0] === key) {
+            attrs[i][1] = v;
+            return true;
+        }
+    }
+    attrs.push([key, v]);
+    return true;
+}
+
+function _lzText(w) {
+    var lz = w.__lz;
+    if (lz.tag === "#text") {
+        return lz.data;
+    }
+    var out = "";
+    for (var i = 0; i < lz.kids.length; ++i) {
+        out += _lzText(lz.kids[i]);
+    }
+    return out;
+}
+
+function _lzSetText(w, v) {
+    var lz = w.__lz;
+    var s = v === null || v === undefined ? "" : String(v);
+    if (lz.tag === "#text") {
+        lz.data = s;
+        return;
+    }
+    lz.kids.forEach(function(k) { k.__lz.parent = null; });
+    lz.kids = [];
+    if (s !== "") {
+        var t = _lzMake("#text", s);
+        t.__lz.parent = w;
+        lz.kids.push(t);
+    }
+}
+
+// Whether `w` is `other` or holds it.
+function _lzHolds(w, other) {
+    for (var at = other; at && at.__lz; at = at.__lz.parent) {
+        if (at === w) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Takes the record out of where it is, if that is a record or a pending
+// insertion; whether it was in neither or is out now.
+function _lzLeave(w) {
+    var lz = w.__lz;
+    if (lz.pend) {
+        _pendDrop(lz.pend);
+        return true;
+    }
+    if (!lz.parent) {
+        return true;
+    }
+    if (lz.parent.__lz) {
+        var kids = lz.parent.__lz.kids;
+        kids.splice(kids.indexOf(w), 1);
+        lz.parent = null;
+        return true;
+    }
+    return false;
+}
+
+function _lzSibling(w, step) {
+    var p = w.__lz.parent;
+    if (!p) {
+        return null;
+    }
+    var list = p.__lz ? p.__lz.kids : _pendKids(p._item);
+    var at = list.indexOf(w);
+    var next = at === -1 ? null : list[at + step];
+    return next ? _pendOut(next) : null;
+}
+
+// Draws the record, with the records it holds; one in a pending insertion
+// is drawn as the insertions are carried out.
+function _lzDraw(w) {
+    if (!w.__lz) {
+        return;
+    }
+    var top = w;
+    while (top.__lz.parent && top.__lz.parent.__lz) {
+        top = top.__lz.parent;
+    }
+    if (top.__lz.pend) {
+        _pendFlush();
+        return;
+    }
+    _lzBuild(top);
+}
+
+function _lzBuild(w) {
+    var lz = w.__lz;
+    var made = lz.tag === "#text" ? _createTextNodeNow(lz.data) : _createElementNow(lz.tag);
+    w.__lz = null;
+    // The drawn node's members are this object's from now on; it is the one
+    // a script holds, and the one the drawn node gives back.
+    Object.setPrototypeOf(w, made);
+    _meta(made._item).wrapper = w;
+    for (var i = 0; i < lz.attrs.length; ++i) {
+        made.setAttribute(lz.attrs[i][0], lz.attrs[i][1]);
+    }
+    for (var k = 0; k < lz.kids.length; ++k) {
+        var kid = lz.kids[k];
+        kid.__lz.parent = null;
+        _lzBuild(kid);
+        w.appendChild(kid);
+    }
+}
+
+// A drawn element's children with the records waiting to go in among them.
+function _pendKids(raw) {
+    // A loop that reads around what it put in reads the same few lists over.
+    var memo = _treeMemo("kids");
+    var drawn = memo.get(raw);
+    if (drawn === undefined) {
+        ++_pendFast;
+        try {
+            drawn = _rawChildNodes(raw).slice();
+        } finally {
+            --_pendFast;
+        }
+        memo.set(raw, drawn);
+    }
+    var list = drawn.slice();
+    if (!_pendParents.has(raw)) {
+        return list;
+    }
+    for (var i = 0; i < _pend.length; ++i) {
+        var rec = _pend[i];
+        if (rec.parent === raw) {
+            var at = rec.before ? list.indexOf(rec.before) : -1;
+            list.splice(at === -1 ? list.length : at, 0, rec.node);
+        }
+    }
+    return list;
+}
+
+function _pendOut(node) {
+    return node && node.__lz ? node : wrap(node);
+}
+
+// The sibling of a drawn node, a waiting record among them.
+function _pendSibling(raw, step) {
+    var memo = _treeMemo("up");
+    var p = memo.get(raw);
+    if (p === undefined) {
+        ++_pendFast;
+        try {
+            p = _logicalParent(raw);
+        } finally {
+            --_pendFast;
+        }
+        memo.set(raw, p);
+    }
+    if (!p) {
+        return null;
+    }
+    var list = _pendKids(p);
+    var at = list.indexOf(raw);
+    var next = at === -1 ? null : list[at + step];
+    return next ? _pendOut(next) : null;
+}
+
+// Whether `node` can wait to go into `raw`, before `ref`.
+function _pendCan(raw, node, ref) {
+    if (_pendHold !== 0 || _mo.regs.size !== 0 || !_isLazy(node) || !raw || raw.__eldurInline) {
+        return false;
+    }
+    if (!_PEND_HOSTS.test(_nodeTag(raw)) || _isTextNode(raw) || _meta(raw).isFragment) {
+        return false;
+    }
+    if (ref === null || ref === undefined) {
+        return true;
+    }
+    if (!ref.__eldurWrapper || ref.__lz) {
+        return false;
+    }
+    var refRaw = ref._item;
+    var p;
+    ++_pendFast;
+    try {
+        p = _logicalParent(refRaw);
+    } finally {
+        --_pendFast;
+    }
+    return p === raw;
+}
+
+function _pendPut(raw, node, ref) {
+    _lzLeave(node);
+    var rec = { parent: raw, node: node, before: ref ? ref._item : null };
+    node.__lz.parent = wrap(raw);
+    node.__lz.pend = rec;
+    _pend.push(rec);
+    _pendParents.set(raw, (_pendParents.get(raw) || 0) + 1);
+    if (_pend.length === 1) {
+        Qt.callLater(_pendFlush);
+    }
+}
+
+function _pendDrop(rec) {
+    var at = _pend.indexOf(rec);
+    if (at !== -1) {
+        _pend.splice(at, 1);
+    }
+    var n = (_pendParents.get(rec.parent) || 1) - 1;
+    if (n === 0) {
+        _pendParents.delete(rec.parent);
+    } else {
+        _pendParents.set(rec.parent, n);
+    }
+    rec.node.__lz.pend = null;
+    rec.node.__lz.parent = null;
+}
+
+// Whether a waiting record, or one it holds, has this id.
+function _pendHasId(id) {
+    function has(w) {
+        if (w.__lz.tag === "#text") {
+            return false;
+        }
+        if (_lzAttr(w, "id") === id) {
+            return true;
+        }
+        return w.__lz.kids.some(has);
+    }
+    return _pend.some(function(rec) { return has(rec.node); });
+}
+
+// Carries out the waiting insertions, in order, as a script asked for them.
+function _pendFlush() {
+    if (_pend.length === 0 || _pendHold !== 0) {
+        return;
+    }
+    var list = _pend;
+    _pend = [];
+    _pendParents = new Map();
+    list.forEach(function(rec) {
+        rec.node.__lz.pend = null;
+        rec.node.__lz.parent = null;
+    });
+    ++_pendHold;
+    try {
+        list.forEach(function(rec) {
+            wrap(rec.parent).insertBefore(rec.node, rec.before ? wrap(rec.before) : null);
+        });
+    } finally {
+        --_pendHold;
+    }
 }
 
 // Inline nodes (docs/spec/dom-api.md). A run of inline content is one `Text`,
@@ -20959,6 +21498,7 @@ function _vDetachKids(c) {
 }
 
 function _vSetModel(node, model) {
+    ++_treeGen;
     node.model = model;
     if (node.kids) {
         for (var i = 0; i < node.kids.length; ++i) {
@@ -21120,6 +21660,7 @@ function _vGetAttr(v, name) {
 }
 
 function _vSetAttr(v, name, value) {
+    ++_treeGen;
     var m = _meta(v);
     var key = String(name).toLowerCase();
     var str = String(value);
@@ -27621,7 +28162,7 @@ function _vToReal(v, moving) {
         if (moving) {
             _vRemove(v);
         }
-        var plain = _unwrap(document.createTextNode(v.data));
+        var plain = _unwrap(_createTextNodeNow(v.data));
         var said = _itemMeta.get(v);
         if (said && said.wrapper) {
             // Whoever holds the node still means this text, which is a text node.
@@ -27643,7 +28184,7 @@ function _vToReal(v, moving) {
     _ce.making = true;
     var made;
     try {
-        made = _unwrap(document.createElement(v.eldurTag));
+        made = _unwrap(_createElementNow(v.eldurTag));
     } finally {
         _ce.making = wasMaking;
     }
@@ -27713,6 +28254,7 @@ function _vToReal(v, moving) {
 }
 
 function _vRemove(node) {
+    ++_treeGen;
     if (node.btnOf) {
         _btnTakeOut(node);
         return;
@@ -28284,6 +28826,8 @@ function _btnKeepsNodes(raw, nodes, ref, going) {
 }
 
 function _vTryInsert(raw, nodes, ref, going) {
+    _pendSync();
+    ++_treeGen;
     if (_btnKeepsNodes(raw, nodes, ref, going)) {
         return false;
     }
@@ -28332,6 +28876,8 @@ function _vFormHeld(nodes) {
 // `going` takes along, hears it left before it hears it came. A node replaced
 // by itself stays (`_vInsert` steps past it as the ref).
 function _vPut(host, nodes, ref, going) {
+    _pendSync();
+    ++_treeGen;
     if (going && nodes.indexOf(going) !== -1) {
         going = null;
     }
@@ -28373,6 +28919,7 @@ function _vCreatedTextModel(raw) {
 // The children and, with text, the child nodes of `raw`; shared since both
 // must agree where a model's nodes stand among a box's items.
 function _rawChildNodes(raw) {
+    _pendSync();
     if (raw.__eldurInline) {
         return raw.kids ? _vWithBoxes(raw, _vIsRendered) : [];
     }
@@ -28406,9 +28953,11 @@ function _rawChildNodes(raw) {
 }
 
 function _walkItems(node, visitor) {
+    _pendSync();
     if (!node) {
         return false;
     }
+    ++_itemsVisited;
     // An out-of-flow box is in the tree at its slot, and only then.
     if (node.eldurBox) {
         node = node.eldurBox;
@@ -28610,6 +29159,33 @@ function _taggedHtml() {
         });
     }
     return found;
+}
+
+// What lookups found, while the page has not changed since (`_treeGen`) and
+// is the document still (another page's items, or none once it is gone): by
+// kind (`ids`, `kids`, `up`), each a map from what was looked up.
+var _treeSeen = {};
+var _treeSeenGen = -1;
+var _treeSeenRoot = null;
+
+function _treeMemo(kind) {
+    if (_treeSeenGen !== _treeGen || _treeSeenRoot !== _root) {
+        _treeSeen = {};
+        _treeSeenGen = _treeGen;
+        _treeSeenRoot = _root;
+    }
+    return _treeSeen[kind] || (_treeSeen[kind] = new Map());
+}
+
+// An item Qt destroyed since, or one taken out of the page by a write the
+// count does not see, is not found.
+function _treeCached(key) {
+    var hit = _treeMemo("ids").get(key);
+    return hit === undefined || hit === null || (_live(hit) && _isConnected(hit)) ? hit : undefined;
+}
+
+function _treeRemember(key, raw) {
+    _treeMemo("ids").set(key, raw);
 }
 
 function _nodeId(node) {
@@ -29267,6 +29843,46 @@ function _hitFrom(x, y) {
     return _hitAt(_root.contentItem || _root, x, y);
 }
 
+// The QML item of a script's new element or text node, drawn now.
+function _createElementNow(tag) {
+    var qmlSrc = _genericElementSource(tag, "text");
+    var created = Qt.createQmlObject(qmlSrc, _qobjectParent(), "eldur_el_" + tag);
+    ++_itemsMade;
+    _meta(created).createdTag = tag;
+    if (tag === "table") {
+        _tableAdoptMade(created);
+    }
+    if (_gActive()) {
+        _gLive.push(created);
+    }
+    if (tag === "input") {
+        _meta(created).lastGenericInputSource = qmlSrc;
+    }
+    if (tag === "textarea") {
+        scrollArea(created);
+    }
+    _connectControls(created);
+    if (created && created.parent !== undefined) {
+        created.parent = null;
+    }
+    var made = wrap(created);
+    _ceCreated(created, tag);
+    return made;
+}
+
+function _createTextNodeNow(text) {
+    var created = Qt.createQmlObject("import QtQuick; Text { " + _NATIVE_TEXT + "}", _qobjectParent(), "eldur_text");
+    ++_itemsMade;
+    if (created) {
+        created.text = String(text);
+        _meta(created).createdTag = "#text";
+        if (created.parent !== undefined) {
+            created.parent = null;
+        }
+    }
+    return wrap(created);
+}
+
 var document = {
     get scrollingElement() { return document.documentElement; },
     elementFromPoint: function(x, y) {
@@ -29285,14 +29901,35 @@ var document = {
     get URL() { return _locState.href; },
     get documentURI() { return _locState.href; },
     get body() {
-        var html = _taggedHtml();
-        var kids = html ? _rawElementChildren(html) : [];
-        for (var i = 0; i < kids.length; ++i) {
-            if (kids[i].eldurTag === "body") {
-                return wrap(kids[i]);
+        if (_pend.length !== 0 && _pendFast === 0) {
+            // No node a script makes is the body.
+            ++_pendFast;
+            try {
+                return document.body;
+            } finally {
+                --_pendFast;
             }
         }
-        return _root ? wrap(_root.contentItem || _root) : null;
+        var hit = _treeCached("body");
+        if (hit !== undefined) {
+            return wrap(hit);
+        }
+        var html = _taggedHtml();
+        var kids = html ? _rawElementChildren(html) : [];
+        var body = null;
+        for (var i = 0; i < kids.length && !body; ++i) {
+            if (kids[i].eldurTag === "body") {
+                body = kids[i];
+            }
+        }
+        if (!body && _root) {
+            body = _root.contentItem || _root;
+        }
+        if (!body) {
+            return null;
+        }
+        _treeRemember("body", body);
+        return wrap(body);
     },
     get documentElement() {
         var html = _taggedHtml();
@@ -29364,9 +30001,25 @@ var document = {
         if (targetId === "") {
             return null;
         }
+        // What waits to be drawn changes no lookup but one of its own ids.
+        if (_pend.length !== 0 && _pendFast === 0 && !_pendHasId(targetId)) {
+            ++_pendFast;
+            try {
+                return document.getElementById(targetId);
+            } finally {
+                --_pendFast;
+            }
+        }
+        var hit = _treeCached("#" + targetId);
+        if (hit !== undefined && hit !== null && _nodeId(hit) === targetId) {
+            return wrap(hit);
+        }
         var found = _elementsUnder(null, function(node) {
             return _nodeId(node) === targetId;
         }, true);
+        if (found.length > 0) {
+            _treeRemember("#" + targetId, found[0]);
+        }
         return found.length > 0 ? wrap(found[0]) : null;
     },
     querySelector: function(selector) {
@@ -29388,39 +30041,13 @@ var document = {
             return wrap(_vElement(String(tagName).toLowerCase(), [], null, null));
         }
         var tag = String(tagName).toLowerCase();
-        var qmlSrc = _genericElementSource(tag, "text");
-        var created = Qt.createQmlObject(qmlSrc, _qobjectParent(), "eldur_el_" + tag);
-        _meta(created).createdTag = tag;
-        if (tag === "table") {
-            _tableAdoptMade(created);
+        if (_root && arguments.length < 2 && _LZ_TAGS.test(tag)) {
+            return _lzMake(tag, "");
         }
-        if (_gActive()) {
-            _gLive.push(created);
-        }
-        if (tag === "input") {
-            _meta(created).lastGenericInputSource = qmlSrc;
-        }
-        if (tag === "textarea") {
-            scrollArea(created);
-        }
-        _connectControls(created);
-        if (created && created.parent !== undefined) {
-            created.parent = null;
-        }
-        var made = wrap(created);
-        _ceCreated(created, tag);
-        return made;
+        return _createElementNow(tag);
     },
     createTextNode: function(text) {
-        var created = Qt.createQmlObject("import QtQuick; Text { " + _NATIVE_TEXT + "}", _qobjectParent(), "eldur_text");
-        if (created) {
-            created.text = String(text);
-            _meta(created).createdTag = "#text";
-            if (created.parent !== undefined) {
-                created.parent = null;
-            }
-        }
-        return wrap(created);
+        return _root ? _lzMake("#text", String(text)) : _createTextNodeNow(text);
     },
     createDocumentFragment: function() {
         var created = Qt.createQmlObject("import QtQuick; Item {}", _qobjectParent(), "eldur_frag");
@@ -29717,6 +30344,7 @@ function _gRules() {
 
 function _gTouch() {
     ++_gWrites;
+    ++_treeGen;
     _holdFocus();
     _obsPoke();
     if (!_gHasCascade()) {
