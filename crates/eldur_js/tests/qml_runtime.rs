@@ -7798,6 +7798,10 @@ ch.onmessage = function (e) {
 /// reaches a high-water mark, and sends again on `bufferedamountlow`, which
 /// fires once the channel has sent down to `bufferedAmountLowThreshold`.
 ///
+/// How many `bufferedamountlow` events come once everything is sent depends
+/// on how far the channel has drained when each one is handled, so the test
+/// counts what does not: each pause that leaves data unsent is ended by one.
+///
 /// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran `bulk` on a
 /// channel between two local peer connections whose far side echoed each
 /// message back, four times, logging these lines each time.
@@ -7811,13 +7815,15 @@ fn qml6_a_data_channel_sends_again_when_its_buffer_runs_low() {
         r#"function bulk(ch) {
   var chunk = 16384, total = 64 * chunk, high = 8 * chunk, low = chunk;
   var data = "X".repeat(chunk);
-  var sent = 0, received = 0, pauses = 0, lows = 0, early = 0;
+  var sent = 0, received = 0, pauses = 0, resumes = 0, lows = 0, early = 0;
   function send() {
     while (sent < total) {
       ch.send(data);
       sent += chunk;
       if (ch.bufferedAmount >= high) {
-        pauses++;
+        if (sent < total) {
+          pauses++;
+        }
         return;
       }
     }
@@ -7836,12 +7842,15 @@ fn qml6_a_data_channel_sends_again_when_its_buffer_runs_low() {
     if (lows === 1) {
       log("low " + e.type + " " + (e.target === ch) + " " + (e instanceof Event) + " " + (ch.bufferedAmount <= low));
     }
+    if (sent < total) {
+      resumes++;
+    }
     send();
   });
   ch.addEventListener("message", function (e) {
     received += e.data.length;
     if (received === total) {
-      log("received " + received + " sent " + sent + " paused " + (pauses > 1) + " lows " + (lows - pauses) + " early " + early + " left " + ch.bufferedAmount);
+      log("received " + received + " sent " + sent + " paused " + (pauses > 1) + " resumed " + (resumes === pauses) + " early " + early + " left " + ch.bufferedAmount);
     }
   });
 }
@@ -7855,7 +7864,7 @@ bulk(new RTCPeerConnection().createDataChannel("bulk"));"#,
             "threshold 16384",
             "first turn 131072 131072",
             "low bufferedamountlow true true true",
-            "received 1048576 sent 1048576 paused true lows 0 early 0 left 0",
+            "received 1048576 sent 1048576 paused true resumed true early 0 left 0",
         ],
         "{output}\npage.js:\n{}",
         out.page_js
