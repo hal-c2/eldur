@@ -7588,9 +7588,12 @@ log([new Event("a") instanceof Event, new CustomEvent("a") instanceof Event,
 /// A stand-in `Ljos.WebRtc` for qml6, with what the runtime uses of Ljós's
 /// (its `docs/ARCHITECTURE.md`): a peer connection whose data channels open
 /// at once and echo what is sent, in order, as Ljós's `message(data, binary)`
-/// would deliver it from a peer. `sendBinary` takes what Ljós's takes, an
-/// ArrayBuffer or a view, and throws a `TypeError` for anything else; and
-/// `bufferedAmount` is what Ljós's driver last told, 0 here.
+/// would deliver it from a peer, one message a tick. `sendBinary` takes what
+/// Ljós's takes, an ArrayBuffer or a view, and throws a `TypeError` for
+/// anything else. As Ljós's driver does, it tells `bufferedAmount`, the bytes
+/// sent and not yet delivered, after the turn that sent them, and signals
+/// `bufferedAmountLow` when delivering takes it from above
+/// `bufferedAmountLowThreshold` to it or below.
 const FAKE_LJOS_WEBRTC: &[(&str, &str)] = &[
     (
         "Ljos/WebRtc/qmldir",
@@ -7643,6 +7646,7 @@ QtObject {
     property int bufferedAmount: 0
     property int bufferedAmountLowThreshold: 0
     property var queue: []
+    property int queued: 0
     signal opened()
     signal message(var data, bool binary)
     signal bufferedAmountLow()
@@ -7654,17 +7658,50 @@ QtObject {
         interval: 0
         onTriggered: { channel.readyState = "open"; channel.opened(); }
     }
-    property Timer pump: Timer {
+    property Timer teller: Timer {
         interval: 0
+        onTriggered: channel.bufferedAmount = channel.queued
+    }
+    // A repeating Timer of interval 0 never fires.
+    property Timer pump: Timer {
+        interval: 1
+        repeat: true
         onTriggered: {
-            var q = channel.queue;
-            channel.queue = [];
-            q.forEach(function (m) { channel.message(m[0], m[1]); });
+            var m = channel.queue.shift();
+            if (m === undefined) {
+                stop();
+                return;
+            }
+            var was = channel.queued;
+            channel.queued -= m[2];
+            channel.bufferedAmount = channel.queued;
+            channel.message(m[0], m[1]);
+            var low = channel.bufferedAmountLowThreshold;
+            if (was > low && channel.queued <= low)
+                channel.bufferedAmountLow();
         }
     }
-    function send(text) {
-        queue.push([String(text), false]);
+    function put(data, binary, size) {
+        queue.push([data, binary, size]);
+        queued += size;
+        teller.start();
         pump.start();
+    }
+    function utf8Length(s) {
+        var n = 0;
+        for (var i = 0; i < s.length; ++i) {
+            var c = s.charCodeAt(i);
+            if (c < 0x80) n += 1;
+            else if (c < 0x800) n += 2;
+            else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length
+                     && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) < 0xe000) { n += 4; ++i; }
+            else n += 3;
+        }
+        return n;
+    }
+    function send(text) {
+        var s = String(text);
+        put(s, false, utf8Length(s));
     }
     function sendBinary(data) {
         var copy;
@@ -7675,8 +7712,7 @@ QtObject {
         } else {
             throw new TypeError("sendBinary takes an ArrayBuffer or a view of one");
         }
-        queue.push([copy, true]);
-        pump.start();
+        put(copy, true, copy.byteLength);
     }
     function close() {}
 }
@@ -7754,6 +7790,75 @@ ch.onmessage = function (e) {
     assert!(
         output.contains("The provided value 'bogus' is not a valid enum value of type BinaryType."),
         "{output}"
+    );
+}
+
+/// A page that sends more than a data channel holds at once, as WebRTC's
+/// datachannel/datatransfer sample does: it sends until `bufferedAmount`
+/// reaches a high-water mark, and sends again on `bufferedamountlow`, which
+/// fires once the channel has sent down to `bufferedAmountLowThreshold`.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran `bulk` on a
+/// channel between two local peer connections whose far side echoed each
+/// message back, four times, logging these lines each time.
+#[test]
+fn qml6_a_data_channel_sends_again_when_its_buffer_runs_low() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"function bulk(ch) {
+  var chunk = 16384, total = 64 * chunk, high = 8 * chunk, low = chunk;
+  var data = "X".repeat(chunk);
+  var sent = 0, received = 0, pauses = 0, lows = 0, early = 0;
+  function send() {
+    while (sent < total) {
+      ch.send(data);
+      sent += chunk;
+      if (ch.bufferedAmount >= high) {
+        pauses++;
+        return;
+      }
+    }
+  }
+  ch.addEventListener("open", function () {
+    ch.bufferedAmountLowThreshold = low;
+    log("threshold " + ch.bufferedAmountLowThreshold);
+    send();
+    log("first turn " + sent + " " + ch.bufferedAmount);
+  });
+  ch.addEventListener("bufferedamountlow", function (e) {
+    lows++;
+    if (ch.bufferedAmount > low) {
+      early++;
+    }
+    if (lows === 1) {
+      log("low " + e.type + " " + (e.target === ch) + " " + (e instanceof Event) + " " + (ch.bufferedAmount <= low));
+    }
+    send();
+  });
+  ch.addEventListener("message", function (e) {
+    received += e.data.length;
+    if (received === total) {
+      log("received " + received + " sent " + sent + " paused " + (pauses > 1) + " lows " + (lows - pauses) + " early " + early + " left " + ch.bufferedAmount);
+    }
+  });
+}
+bulk(new RTCPeerConnection().createDataChannel("bulk"));"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "threshold 16384",
+            "first turn 131072 131072",
+            "low bufferedamountlow true true true",
+            "received 1048576 sent 1048576 paused true lows 0 early 0 left 0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
     );
 }
 
