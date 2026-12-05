@@ -89,6 +89,16 @@ fn calc_expr(node: &CalcNode, percent_base: &str) -> String {
     }
 }
 
+/// `Math.min(a, b)` or, with `pick` "max", `Math.max(a, b)`, folded to a
+/// number when both are numbers.
+pub(crate) fn bound(pick: &str, a: String, b: String) -> String {
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) if pick == "min" => fmt_number(x.min(y)),
+        (Ok(x), Ok(y)) => fmt_number(x.max(y)),
+        _ => format!("Math.{pick}({a}, {b})"),
+    }
+}
+
 /// Shortest round-tripping form, integers without `.0`.
 pub(crate) fn fmt_number(v: f64) -> String {
     if v.fract() == 0.0 && v.abs() < 1e15 {

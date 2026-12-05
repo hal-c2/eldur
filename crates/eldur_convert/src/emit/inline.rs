@@ -15,7 +15,7 @@ use eldur_qml::{Member, Object, Value};
 
 use super::controls::{line_box, normal_line, text_scale};
 use super::decoration::{border_width, is_visible};
-use super::units::{fmt_number, number, round};
+use super::units::{bound, fmt_number, has_percentage, length_expr, number, round};
 use super::{Emitter, Level};
 use crate::boxes::{BoxKind, Inline, LayoutBox, Span, node_line};
 
@@ -278,13 +278,51 @@ fn run_boxes<'b, 'a>(
         .collect()
 }
 
-/// The percentage and pixels of a `width` that follows the containing block.
-fn percent_width(style: &ComputedStyle) -> Option<(f32, f32)> {
-    match style.width {
-        Size::Length(Length::Linear(l)) if l.percent != 0.0 && l.vw == 0.0 && l.vh == 0.0 => {
-            Some((l.percent, l.px))
-        }
-        _ => None,
+/// `l` plus `extra` px as a number or a binding, its percentages of `base`,
+/// the width of the line's containing block (CSS 2.2 §10.2). Any
+/// `<length-percentage>` takes this path: a `calc()` that can come out
+/// negative, such as `calc(50% - 20px)`, computes to one clamped at zero, a
+/// `max()`, which is no plain percentage.
+fn length_plus(l: &Length, base: &str, extra: f32) -> String {
+    if let Some(px) = l.as_px() {
+        return fmt_number(round(px + extra));
+    }
+    match l {
+        Length::Linear(lp) if lp.vw == 0.0 && lp.vh == 0.0 => format!(
+            "{base} * {} + {}",
+            fmt_number(f64::from(lp.percent) / 100.0),
+            fmt_number(round(lp.px + extra))
+        ),
+        _ if round(extra) == 0.0 => length_expr(l, base),
+        _ => format!("{} + {}", length_expr(l, base), fmt_number(round(extra))),
+    }
+}
+
+/// `width` held between `max-width` and `min-width`, `min-width` winning
+/// (CSS 2.2 §10.4), each plus `extra` px, their percentages of `base`.
+fn bounded_width(style: &ComputedStyle, width: String, base: &str, extra: f32) -> String {
+    let mut width = width;
+    if let Size::Length(max) = &style.max_width {
+        width = bound("min", length_plus(max, base, extra), width);
+    }
+    if let Size::Length(min) = &style.min_width
+        && min.as_px() != Some(0.0)
+    {
+        width = bound("max", length_plus(min, base, extra), width);
+    }
+    width
+}
+
+/// A horizontal margin of an atomic inline: px, or a binding when it is not
+/// one, its percentages of `base`. Negative margins are held at zero, as a
+/// line places nothing over its neighbours.
+fn side_margin(m: &LengthAuto, base: &str) -> (f32, Option<String>) {
+    match m {
+        LengthAuto::Length(l) => match l.as_px() {
+            Some(px) => (px.max(0.0), None),
+            None => (0.0, Some(format!("Math.max(0, {})", length_expr(l, base)))),
+        },
+        LengthAuto::Auto => (0.0, None),
     }
 }
 
@@ -656,6 +694,8 @@ struct Part {
     obj: Object,
     hint: String,
     margins: [f32; 4],
+    /// The left and right margins that are bindings, not px.
+    side_margins: [Option<String>; 2],
     own: bool,
 }
 
@@ -977,7 +1017,14 @@ impl Emitter<'_, '_> {
                     let mut placed = if part.own {
                         obj
                     } else {
-                        self.place_atomic(obj, &part.hint, part.margins, 0.0, wrap, mark)
+                        self.place_atomic(
+                            obj,
+                            &part.hint,
+                            part.margins,
+                            part.side_margins,
+                            wrap,
+                            mark,
+                        )
                     };
                     if let Some(pseudo) = pseudo {
                         placed.members.insert(0, pseudo);
@@ -1209,13 +1256,12 @@ impl Emitter<'_, '_> {
             BoxSizing::ContentBox => (insets.horizontal(), insets.vertical()),
             BoxSizing::BorderBox => (0.0, 0.0),
         };
-        let horizontal = |m: &LengthAuto| match m {
-            LengthAuto::Length(l) => l.as_px().unwrap_or(0.0).max(0.0),
-            LengthAuto::Auto => 0.0,
-        };
+        let base = format!("{flow_id}.width");
+        let (left, left_by) = side_margin(&style.margin.left, &base);
+        let (right, right_by) = side_margin(&style.margin.right, &base);
         let margins = [
-            horizontal(&style.margin.left),
-            horizontal(&style.margin.right),
+            left,
+            right,
             emitted.top.value().max(0.0),
             emitted.bottom.value().max(0.0),
         ];
@@ -1262,55 +1308,48 @@ impl Emitter<'_, '_> {
                 obj,
                 hint: super::hint(self.doc, a),
                 margins: [0.0; 4],
+                side_margins: [None, None],
                 own: true,
             };
         }
-        let px = |s: &Size| match s {
-            Size::Length(l) => l.as_px(),
-            _ => None,
-        };
-        match px(&style.width) {
-            Some(w) if obj.type_name == "Text" => {
-                // A Text's implicit width is its text's, and read-only, and
-                // the lines flow a Text as a run: a box of its width holds it,
-                // which the lines place whole, on its Text's baseline.
-                obj = self.fixed_text_box(obj, a, w + extra_w);
-                &mut obj
-            }
-            Some(w) => {
-                self.wrapping_fixed(&mut obj, style);
-                obj.set("implicitWidth", number(w + extra_w));
-                obj.set("width", number(w + extra_w))
-            }
-            None if percent_width(style).is_some() => {
-                self.wrapping_fixed(&mut obj, style);
-                let (percent, px) = percent_width(style).unwrap_or_default();
-                let mut share = format!(
-                    "{flow_id}.width * {} + {}",
-                    fmt_number(f64::from(percent) / 100.0),
-                    fmt_number(round(px + extra_w))
-                );
-                if let Size::Length(l) = &style.max_width
-                    && let Some(max) = l.as_px()
-                {
-                    share = format!("Math.min({}, {share})", fmt_number(round(max + extra_w)));
+        match &style.width {
+            Size::Length(w) => {
+                let width = bounded_width(style, length_plus(w, &base, extra_w), &base, extra_w);
+                match width.parse::<f32>() {
+                    Ok(w) if obj.type_name == "Text" => {
+                        // A Text's implicit width is its text's, and read-only, and
+                        // the lines flow a Text as a run: a box of its width holds it,
+                        // which the lines place whole, on its Text's baseline.
+                        obj = self.fixed_text_box(obj, a, w);
+                    }
+                    Ok(w) => {
+                        self.wrapping_fixed(&mut obj, style);
+                        obj.set("implicitWidth", number(w));
+                        obj.set("width", number(w));
+                    }
+                    Err(_) => {
+                        self.wrapping_fixed(&mut obj, style);
+                        obj.set("width", Value::expr(width));
+                    }
                 }
-                obj.set("width", Value::expr(share))
             }
-            None => {
+            _ => {
                 // Shrink to fit, but no wider than the line.
-                let mut limit = format!("{flow_id}.width");
+                let mut limit = base.clone();
                 if margins[0] + margins[1] > 0.0 {
                     limit = format!("{limit} - {}", fmt_number(round(margins[0] + margins[1])));
                 }
-                if let Some(max) = px(&style.max_width) {
-                    limit = format!("{}, {limit}", fmt_number(round(max + extra_w)));
+                for by in [&left_by, &right_by].into_iter().flatten() {
+                    limit = format!("{limit} - {by}");
+                }
+                if let Size::Length(max) = &style.max_width {
+                    limit = format!("{}, {limit}", length_plus(max, &base, extra_w));
                 }
                 // A field keeps its width on a line too narrow; only content can shrink.
                 let fixed = matches!(
                     obj.type_name.as_str(),
                     "TextField" | "TextArea" | "ComboBox" | "CheckBox" | "RadioButton" | "Slider"
-                ) && px(&style.max_width).is_none();
+                ) && !matches!(style.max_width, Size::Length(_));
                 // A button's label wraps unless the white-space it inherits forbids it.
                 let label_fixed = obj.type_name == "Button"
                     && matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre);
@@ -1318,23 +1357,40 @@ impl Emitter<'_, '_> {
                     limit = self.wrapping_label(&mut obj, style, limit);
                 }
                 let fixed = fixed || label_fixed;
-                obj.set(
-                    "width",
-                    Value::expr(if fixed {
-                        "implicitWidth".to_owned()
-                    } else {
-                        format!("Math.min(implicitWidth, {limit})")
-                    }),
-                )
+                let width = if fixed {
+                    "implicitWidth".to_owned()
+                } else {
+                    format!("Math.min(implicitWidth, {limit})")
+                };
+                // `min-width` wins over the line, as over `max-width`.
+                let width = match &style.min_width {
+                    Size::Length(min) if min.as_px() != Some(0.0) => {
+                        bound("max", length_plus(min, &base, extra_w), width)
+                    }
+                    _ => width,
+                };
+                obj.set("width", Value::expr(width));
             }
-        };
-        if let Some(h) = px(&style.height) {
-            obj.set("height", number(h + extra_h));
+        }
+        // A percentage of a height that depends on the content is `auto`
+        // (CSS 2.2 §10.5); the cascade has resolved those of a definite one.
+        if let Size::Length(h) = &style.height
+            && !has_percentage(h)
+        {
+            let height = length_plus(h, "parent.height", extra_h);
+            obj.set(
+                "height",
+                match height.parse::<f64>() {
+                    Ok(h) => Value::Number(h),
+                    Err(_) => Value::expr(height),
+                },
+            );
         }
         Part {
             obj,
             hint: super::hint(self.doc, a),
             margins,
+            side_margins: [left_by, right_by],
             own: false,
         }
     }
@@ -1457,8 +1513,7 @@ impl Emitter<'_, '_> {
         format!("Math.max({limit}, Math.ceil({widest} * {scale}) + leftPadding + rightPadding)")
     }
 
-    /// `obj` in its margin box, moved down by `shift`: a Flow places
-    /// items by their outer size. A `mark`ed item says it places a box
+    /// `obj` in its margin box: a Flow places items by their outer size. A `mark`ed item says it places a box
     /// (`eldurPlacesBox`): a layer the box has puts its picture beside the
     /// box, so how many children the item has does not say so.
     fn place_atomic(
@@ -1466,13 +1521,20 @@ impl Emitter<'_, '_> {
         mut obj: Object,
         hint: &str,
         margins: [f32; 4],
-        shift: f32,
+        side_margins: [Option<String>; 2],
         wrap: bool,
         mark: bool,
     ) -> Object {
         let [left, right, top, bottom] = margins;
-        let shift = if round(shift) == 0.0 { 0.0 } else { shift };
-        if !wrap && left == 0.0 && right == 0.0 && top == 0.0 && bottom == 0.0 && shift == 0.0 {
+        let [left_by, right_by] = side_margins;
+        if !wrap
+            && left == 0.0
+            && right == 0.0
+            && top == 0.0
+            && bottom == 0.0
+            && left_by.is_none()
+            && right_by.is_none()
+        {
             return obj;
         }
         let id = match &obj.id {
@@ -1483,18 +1545,25 @@ impl Emitter<'_, '_> {
                 id
             }
         };
+        let sides = [&left_by, &right_by];
         let plus = |expr: String, n: f32| {
-            if n == 0.0 {
+            let expr = if n == 0.0 {
                 expr
             } else {
                 format!("{expr} + {}", fmt_number(round(n)))
-            }
+            };
+            sides
+                .into_iter()
+                .flatten()
+                .fold(expr, |sum, by| format!("{sum} + {by}"))
         };
-        if left != 0.0 {
+        if let Some(by) = &left_by {
+            obj.set("x", Value::expr(by.clone()));
+        } else if left != 0.0 {
             obj.set("x", number(left));
         }
-        if top + shift != 0.0 {
-            obj.set("y", number(top + shift));
+        if top != 0.0 {
+            obj.set("y", number(top));
         }
         let mut wrapper = Object::new("Item");
         wrapper.set(
@@ -1505,9 +1574,14 @@ impl Emitter<'_, '_> {
             "width",
             Value::expr(plus(format!("{id}.width"), left + right)),
         );
+        let height = format!("{id}.height");
         wrapper.set(
             "height",
-            Value::expr(plus(format!("{id}.height"), top + bottom + shift)),
+            Value::expr(if top + bottom == 0.0 {
+                height
+            } else {
+                format!("{height} + {}", fmt_number(round(top + bottom)))
+            }),
         );
         if mark {
             wrapper.members.insert(
