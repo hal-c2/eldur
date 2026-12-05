@@ -102,3 +102,28 @@ fn ua_size_of_progress_and_meter() {
         assert_eq!(style.vertical_align, VerticalAlign::Length(-4.0), "{id}");
     }
 }
+
+#[test]
+fn ua_box_of_a_file_input() {
+    // Chromium: a file input draws no box of its own (its button has one),
+    // `white-space: pre`; the fields beside it keep `2px inset` and
+    // `1px 2px`.
+    let (doc, styles) = styles("<!DOCTYPE html><input id=file type=FILE><input id=text>");
+    let file = &styles
+        .get(doc.element_by_id("file").expect("element"))
+        .expect("styled")
+        .style;
+    assert_eq!(file.border.top.width, 0.0);
+    assert_eq!(file.border.left.style, eldur_css::BorderStyle::None);
+    assert_eq!(file.padding.top, Length::px(0.0));
+    assert_eq!(file.padding.left, Length::px(0.0));
+    assert_eq!(file.background_color, Rgba::new(0, 0, 0, 0));
+    assert_eq!(file.white_space, eldur_css::WhiteSpace::Pre);
+    assert_eq!(file.box_sizing, BoxSizing::ContentBox);
+    let text = &styles
+        .get(doc.element_by_id("text").expect("element"))
+        .expect("styled")
+        .style;
+    assert_eq!(text.border.top.width, 2.0);
+    assert_eq!(text.padding.left, Length::px(2.0));
+}

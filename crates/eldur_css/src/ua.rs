@@ -431,6 +431,15 @@ input[type="radio" i] {
     margin: 3px 3px 0 5px;
 }
 
+/* Its button (`::file-selector-button`) has the box, which the converter
+   draws; the name beside it keeps its spaces. */
+input[type="file" i] {
+    border: 0 none;
+    padding: 0;
+    background-color: transparent;
+    white-space: pre;
+}
+
 input[type="range" i] {
     border: 0 none;
     padding: 0;
