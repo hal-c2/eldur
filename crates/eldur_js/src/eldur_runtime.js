@@ -9910,6 +9910,11 @@ function _rawKids(raw, withText, withPseudo, asRuns) {
             }
             continue;
         }
+        var wrapped = _isLines(container) ? _lineWrapperBox(child) : null;
+        if (wrapped) {
+            out.push(wrapped);
+            continue;
+        }
         // A control's own parts (Button.background, .contentItem, …) are
         // children of it but not elements; a Button also has `spacing`.
         if (child === container.background || child === container.contentItem
@@ -10022,6 +10027,9 @@ function _logicalParent(raw) {
     var p = raw.parent;
     var pm = _meta(p);
     if (_isAnonLines(p)) {
+        return _logicalParent(p);
+    }
+    if (_lineWrapperBox(p) === raw) {
         return _logicalParent(p);
     }
     if (pm.hostBox) {
@@ -23654,6 +23662,26 @@ function _placedBox(item) {
     return only && _vSlottedSelf(only) ? only : null;
 }
 
+// The element box `item` places on its line, when `item` is no element: the
+// item conversion wraps an atomic inline in for its margins or its
+// vertical-align, marked or not. A script sees the box where the item is.
+function _lineWrapperBox(item) {
+    if (!item || !_isLines(item.parent) || item.objectName || typeof item.eldurTag === "string"
+        || String(item).indexOf("QQuickItem") !== 0) {
+        return null;
+    }
+    var m = _itemMeta.get(item);
+    if (m && m.createdTag) {
+        return null;
+    }
+    var box = _placedBox(item);
+    if (!box) {
+        var kids = Array.prototype.filter.call(item.children, function(k) { return k && !_layerPart(k); });
+        box = kids.length === 1 ? kids[0] : null;
+    }
+    return box && (typeof box.eldurTag === "string" || box.objectName || _meta(box).createdTag) ? box : null;
+}
+
 // A layer's source and effect, which Qt makes beside the item it belongs to.
 function _layerPart(item) {
     return item.sourceItem !== undefined || item.fragmentShader !== undefined || item.blurMax !== undefined;
@@ -28129,6 +28157,9 @@ function _isInternalHelperNode(node) {
     }
     var m = _meta(node);
     if (m.hostBox || m.isFragment) {
+        return true;
+    }
+    if (_lineWrapperBox(node)) {
         return true;
     }
     // The window's content item holds the page; Qt names it, so the test
