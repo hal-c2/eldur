@@ -905,6 +905,8 @@ var _itemsWalked = 0;
 // page shows here as the page's size.
 var _itemsVisited = 0;
 var _itemsSwept = 0;
+// Each list of an element's children made (`_rawChildNodes`).
+var _kidsListed = 0;
 // Each step up from an item to its DOM parent (`_domUp`): a check that walks
 // up to the document on every lookup shows here as the page's depth.
 var _itemsClimbed = 0;
@@ -20235,7 +20237,7 @@ function _wrapNew(rawItem, m) {
                 var pk = _pendKids(rawItem);
                 return _pendOut(pk[0]);
             }
-            var kids = _rawChildNodes(rawItem);
+            var kids = _kidsSeen(rawItem) || _rawChildNodes(rawItem);
             return kids.length > 0 ? wrap(kids[0]) : null;
         },
         get lastChild() {
@@ -20243,7 +20245,7 @@ function _wrapNew(rawItem, m) {
                 var pk = _pendKids(rawItem);
                 return _pendOut(pk[pk.length - 1]);
             }
-            var kids = _rawChildNodes(rawItem);
+            var kids = _kidsSeen(rawItem) || _rawChildNodes(rawItem);
             return kids.length > 0 ? wrap(kids[kids.length - 1]) : null;
         },
         get nextElementSibling() {
@@ -20275,22 +20277,11 @@ function _wrapNew(rawItem, m) {
         },
         get nextSibling() {
             // Nodes waiting to be drawn may be beside it; nothing is drawn to say so.
-            if (_pend.length !== 0 && _pendFast === 0) {
-                return _pendSibling(rawItem, 1);
-            }
-            var nextIn = _logicalParent(rawItem);
-            var nextKids = nextIn ? _rawChildNodes(nextIn) : [];
-            var nextAt = nextKids.indexOf(rawItem);
-            return nextAt !== -1 && nextAt + 1 < nextKids.length ? wrap(nextKids[nextAt + 1]) : null;
+            // Nothing waits beside it then, and a read waits for no one.
+            return _pendFast === 0 ? _pendSibling(rawItem, 1, m) : _drawnSibling(rawItem, 1);
         },
         get previousSibling() {
-            if (_pend.length !== 0 && _pendFast === 0) {
-                return _pendSibling(rawItem, -1);
-            }
-            var prevIn = _logicalParent(rawItem);
-            var prevKids = prevIn ? _rawChildNodes(prevIn) : [];
-            var prevAt = prevKids.indexOf(rawItem);
-            return prevAt > 0 ? wrap(prevKids[prevAt - 1]) : null;
+            return _pendFast === 0 ? _pendSibling(rawItem, -1, m) : _drawnSibling(rawItem, -1);
         },
         setAttribute: function(k, v) { setAttribute(rawItem, k, v); },
         getAttribute: function(k) { return getAttribute(rawItem, k); },
@@ -21100,16 +21091,14 @@ function _pendKidsNow(raw) {
 // A drawn element's drawn children, which its callers only read.
 function _pendDrawnKids(raw) {
     // A loop that reads around what it put in reads the same few lists over.
-    var memo = _treeMemo("kids");
-    var drawn = memo.get(raw);
-    if (drawn === undefined) {
+    var drawn = _kidsSeen(raw);
+    if (drawn === null) {
         ++_pendFast;
         try {
-            drawn = _rawChildNodes(raw).slice();
+            drawn = _rawChildNodes(raw);
         } finally {
             --_pendFast;
         }
-        memo.set(raw, drawn);
     }
     return drawn;
 }
@@ -21119,17 +21108,18 @@ function _pendOut(node) {
 }
 
 // The sibling of a drawn node, a waiting record among them.
-function _pendSibling(raw, step) {
-    var memo = _treeMemo("up");
-    var p = memo.get(raw);
-    if (p === undefined) {
+function _pendSibling(raw, step, known) {
+    var seen = _parentSeen(raw, known);
+    var p;
+    if (seen) {
+        p = seen.parent;
+    } else {
         ++_pendFast;
         try {
             p = _logicalParent(raw);
         } finally {
             --_pendFast;
         }
-        memo.set(raw, p);
     }
     if (!p) {
         return null;
@@ -21164,6 +21154,14 @@ function _pendSibling(raw, step) {
         }
     }
     return next ? _pendOut(next) : null;
+}
+
+// A drawn node's drawn neighbour, listing its parent's children anew.
+function _drawnSibling(raw, step) {
+    var p = _logicalParent(raw);
+    var kids = p ? _rawChildNodes(p) : [];
+    var at = kids.indexOf(raw);
+    return at !== -1 && at + step >= 0 && at + step < kids.length ? wrap(kids[at + step]) : null;
 }
 
 // Whether `node` can wait to go into `raw`, before `ref`.
@@ -29569,6 +29567,7 @@ function _vCreatedTextModel(raw) {
 // must agree where a model's nodes stand among a box's items.
 function _rawChildNodes(raw) {
     _pendSync();
+    ++_kidsListed;
     if (raw.__eldurInline) {
         return raw.kids ? _vWithBoxes(raw, _vIsRendered) : [];
     }
@@ -29939,6 +29938,37 @@ function _parentNodeOf(raw, known) {
         return null;
     }
     return seen.wrapper || (seen.wrapper = wrap(seen.parent));
+}
+
+// An element's children, as `_rawChildNodes` lists them, which callers only
+// read; null where a list is not kept. Within a turn, while nothing moved an
+// item since (as `_parentSeen`), they are the same: Acid3 reads a node's
+// neighbours over and over, and each read listed the parent's children again.
+var _kidsSeenMap = new Map();
+var _kidsSeenAt = null;
+
+function _kidsSeen(raw) {
+    if (!raw || raw.__eldurInline || (_gGoingInto && _gGoingInto.node === raw) || _dialogs.moved > 0) {
+        return null;
+    }
+    var at = _kidsSeenAt;
+    if (!at || !_parentSeenFresh(at)) {
+        _kidsSeenMap = new Map();
+        _kidsSeenAt = { tree: _treeGen, g: _gGen, v: _vGen, turn: _treeTurn, root: _root };
+    }
+    var kids = _kidsSeenMap.get(raw);
+    if (kids === undefined) {
+        // Records waiting to go in move no drawn item: they need not be drawn first.
+        ++_pendFast;
+        try {
+            kids = _rawChildNodes(raw);
+        } finally {
+            --_pendFast;
+        }
+        _kidsSeenMap.set(raw, kids);
+        _treeForgetLater();
+    }
+    return kids;
 }
 
 function _treeRemember(key, raw) {
