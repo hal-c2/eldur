@@ -319,7 +319,8 @@ fn lookup_walks() {
 }
 
 /// Acid3's selector tests in small: a frame's computed style lays the page out
-/// only when one of its media queries asks for the frame's size.
+/// only when one of its media queries asks for the frame's size, and not even
+/// then when the frame's own style fixes its size; the size is its content box.
 #[test]
 fn frame_style_reads() {
     check_counts(
@@ -329,6 +330,9 @@ fn frame_style_reads() {
             "T page settles 0",
             "T sized uppercase normal",
             "T wider uppercase pre",
+            "T size reads settle the page 0",
+            "T sizes 100x40 150x40 90x30 0x0",
+            "T acid 100x100",
             "T done",
         ],
     );
