@@ -908,6 +908,9 @@ var _itemsSwept = 0;
 // Each step up from an item to its DOM parent (`_domUp`): a check that walks
 // up to the document on every lookup shows here as the page's depth.
 var _itemsClimbed = 0;
+// Each time an item's DOM parent is worked out from the items around it
+// (`_logicalParent`), which reads a dozen of their properties.
+var _parentsWorkedOut = 0;
 var _warnedMissingTemplates = {};
 var _componentProbeCache = new Map();
 
@@ -936,7 +939,7 @@ var _objectTag = Object.prototype.toString;
 // anything else, which is never printed: a script's object may print as it
 // likes, and two of them alike would share a record.
 function _itemAddress(key) {
-    if (!key || typeof key !== "object" || _objectTag.call(key) !== "[object V4QObjectWrapper]") {
+    if (!key || typeof key !== "object" || _objectTag.call(key) !== _V4_QOBJECT_TAG) {
         return "";
     }
     var text;
@@ -1003,7 +1006,17 @@ _ItemTable.prototype._adoptDestroyed = function(key) {
     }
 };
 
+// What is not a QV4 QObject is never kept by address (`_itemAddress`), nor
+// is a destroyed one: it is in the Map or nowhere. Under an engine whose
+// QObjects are plain objects every record is, and saying so first saves a
+// lookup most of its cost.
+var _V4_QOBJECT_TAG = "[object V4QObjectWrapper]";
+
 _ItemTable.prototype.get = function(key) {
+    if (!key || typeof key !== "object" || _objectTag.call(key) !== _V4_QOBJECT_TAG) {
+        _itemsWalked += this._others.size;
+        return this._others.get(key);
+    }
     var slot = this._slot(key);
     if (slot) {
         return slot.value;
@@ -1018,6 +1031,10 @@ _ItemTable.prototype.get = function(key) {
 };
 
 _ItemTable.prototype.has = function(key) {
+    if (!key || typeof key !== "object" || _objectTag.call(key) !== _V4_QOBJECT_TAG) {
+        _itemsWalked += this._others.size;
+        return this._others.has(key);
+    }
     if (this._slot(key) !== null) {
         return true;
     }
@@ -10154,6 +10171,7 @@ function _isAnonLines(raw) {
 }
 
 function _logicalParent(raw) {
+    ++_parentsWorkedOut;
     if (_gGoingInto && _gGoingInto.node === raw) {
         return _gGoingInto.parent;
     }
@@ -19124,7 +19142,16 @@ function wrap(rawItem) {
         return rawItem;
     }
     var m = _meta(rawItem);
+    if (m.wrapper) {
+        m.raw = rawItem;
+        return m.wrapper;
+    }
+    return _wrapNew(rawItem, m);
+}
 
+// The wrapper's members close over its item; a script reads its nodes over
+// and over, and making their closures each time cost more than the read.
+function _wrapNew(rawItem, m) {
     function _computeScrollDimension(axis) {
         var isY = axis === "y";
         var contentProp = isY ? "contentHeight" : "contentWidth";
@@ -19253,9 +19280,6 @@ function wrap(rawItem) {
         }
     }
     m.raw = rawItem;
-    if (m.wrapper) {
-        return m.wrapper;
-    }
     m._setRaw = function(nextRaw) {
         rawItem = nextRaw;
         m.raw = nextRaw;
@@ -20160,12 +20184,10 @@ function wrap(rawItem) {
             return false;
         },
         get parentNode() {
-            var p = _logicalParent(rawItem);
-            return p ? wrap(p) : null;
+            return _parentNodeOf(rawItem, m);
         },
         get parentElement() {
-            var p = _logicalParent(rawItem);
-            return p ? wrap(p) : null;
+            return _parentNodeOf(rawItem, m);
         },
         // Each page's `document` is this one while it runs (see `_asPage`).
         get ownerDocument() { return document; },
@@ -20728,6 +20750,10 @@ var _pendParents = new Map();
 var _pendFast = 0;
 // While they are carried out, an insertion is no record's.
 var _pendHold = 0;
+// Whether the end of the turn is asked to carry them out.
+var _pendLater = false;
+// One more each time a record goes in or out of the list.
+var _pendGen = 0;
 
 function _pendSync() {
     if (_pend.length !== 0 && _pendFast === 0) {
@@ -21024,8 +21050,20 @@ function _lzBuild(w) {
     }
 }
 
-// A drawn element's children with the records waiting to go in among them.
+// A drawn element's children with the records waiting to go in among them,
+// which its callers only read.
 function _pendKids(raw) {
+    // A script reads both of a record's neighbours in a row.
+    var seen = _treeMemo("pendKids").get(raw);
+    if (seen !== undefined && seen.gen === _pendGen) {
+        return seen.list;
+    }
+    var list = _pendKidsNow(raw);
+    _treeMemo("pendKids").set(raw, { gen: _pendGen, list: list });
+    return list;
+}
+
+function _pendKidsNow(raw) {
     // A loop that reads around what it put in reads the same few lists over.
     var memo = _treeMemo("kids");
     var drawn = memo.get(raw);
@@ -21083,7 +21121,13 @@ function _pendCan(raw, node, ref) {
     if (_pendHold !== 0 || _mo.regs.size !== 0 || !_isLazy(node) || !raw || raw.__eldurInline) {
         return false;
     }
-    if (!_PEND_HOSTS.test(_nodeTag(raw)) || _isTextNode(raw) || _meta(raw).isFragment) {
+    // What an item is never changes, and working out its tag can cost more
+    // than the rest of an insertion.
+    var m = _meta(raw);
+    if (m.pendHost === undefined) {
+        m.pendHost = _PEND_HOSTS.test(_nodeTag(raw)) && !_isTextNode(raw) && !m.isFragment;
+    }
+    if (!m.pendHost) {
         return false;
     }
     if (ref === null || ref === undefined) {
@@ -21092,30 +21136,32 @@ function _pendCan(raw, node, ref) {
     if (!ref.__eldurWrapper || ref.__lz) {
         return false;
     }
-    var refRaw = ref._item;
-    var p;
-    ++_pendFast;
-    try {
-        p = _logicalParent(refRaw);
-    } finally {
-        --_pendFast;
-    }
-    return p === raw;
+    return _parentOf(ref._item) === raw;
 }
 
 function _pendPut(raw, node, ref) {
     _lzLeave(node);
+    ++_pendGen;
     var rec = { parent: raw, node: node, before: ref ? ref._item : null };
     node.__lz.parent = wrap(raw);
     node.__lz.pend = rec;
     _pend.push(rec);
     _pendParents.set(raw, (_pendParents.get(raw) || 0) + 1);
-    if (_pend.length === 1) {
-        Qt.callLater(_pendFlush);
+    // A loop that puts a node in and takes it out again would ask Qt for the
+    // end of the turn each pass, which costs more than the insertion.
+    if (!_pendLater) {
+        _pendLater = true;
+        Qt.callLater(_pendFlushLater);
     }
 }
 
+function _pendFlushLater() {
+    _pendLater = false;
+    _pendFlush();
+}
+
 function _pendDrop(rec) {
+    ++_pendGen;
     var at = _pend.indexOf(rec);
     if (at !== -1) {
         _pend.splice(at, 1);
@@ -21132,16 +21178,28 @@ function _pendDrop(rec) {
 
 // Whether a waiting record, or one it holds, has this id.
 function _pendHasId(id) {
-    function has(w) {
-        if (w.__lz.tag === "#text") {
-            return false;
-        }
-        if (_lzAttr(w, "id") === id) {
+    for (var i = 0; i < _pend.length; ++i) {
+        if (_lzHasId(_pend[i].node, id)) {
             return true;
         }
-        return w.__lz.kids.some(has);
     }
-    return _pend.some(function(rec) { return has(rec.node); });
+    return false;
+}
+
+function _lzHasId(w, id) {
+    var lz = w.__lz;
+    if (lz.tag === "#text") {
+        return false;
+    }
+    if (_lzAttr(w, "id") === id) {
+        return true;
+    }
+    for (var i = 0; i < lz.kids.length; ++i) {
+        if (_lzHasId(lz.kids[i], id)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Carries out the waiting insertions, in order, as a script asked for them.
@@ -21150,6 +21208,7 @@ function _pendFlush() {
         return;
     }
     var list = _pend;
+    ++_pendGen;
     _pend = [];
     _pendParents = new Map();
     list.forEach(function(rec) {
@@ -29739,16 +29798,96 @@ function _treeCached(key) {
         return undefined;
     }
     seen.set(key, hit);
-    if (!_treeInLater) {
-        _treeInLater = true;
-        Qt.callLater(_treeInForget);
-    }
+    _treeForgetLater();
     return hit;
 }
 
 function _treeInForget() {
     _treeInLater = false;
+    ++_treeTurn;
     delete _treeSeen["in"];
+}
+
+function _treeForgetLater() {
+    if (!_treeInLater) {
+        _treeInLater = true;
+        Qt.callLater(_treeInForget);
+    }
+}
+
+// Turns end where Qt may destroy or move items behind the runtime's back.
+var _treeTurn = 0;
+
+// A script climbs to the same parents over and over (Acid3's test 26 three
+// times a pass), and working one out reads a dozen properties of the items
+// around it. Within a turn, while no write, settle or inline model has moved
+// an item since (`_treeGen`, `_gGen`, `_vGen`), the parent found is still it.
+function _parentSeen(raw, known) {
+    if (!raw || (_gGoingInto && _gGoingInto.node === raw) || _dialogs.moved > 0) {
+        return null;
+    }
+    // A wrapper holds its item's record: finding it again is most of a read
+    // that is remembered. Only an item that passed the checks below has one.
+    var seen = known ? known.parentSeen : null;
+    if (seen && _parentSeenFresh(seen)) {
+        return seen;
+    }
+    if (raw.__eldurInline || !_isQObject(raw)) {
+        return null;
+    }
+    var m = known || _meta(raw);
+    seen = m.parentSeen;
+    if (seen && _parentSeenFresh(seen)) {
+        return seen;
+    }
+    // Records waiting to go in move no drawn item: they need not be drawn first.
+    var parent;
+    ++_pendFast;
+    try {
+        parent = _logicalParent(raw);
+    } finally {
+        --_pendFast;
+    }
+    m.parentSeen = { parent: parent, wrapper: null, tree: _treeGen, g: _gGen, v: _vGen, turn: _treeTurn, root: _root };
+    _treeForgetLater();
+    return m.parentSeen;
+}
+
+function _parentSeenFresh(seen) {
+    return seen.tree === _treeGen && seen.g === _gGen && seen.v === _vGen && seen.turn === _treeTurn && seen.root === _root;
+}
+
+function _parentOf(raw) {
+    var seen = _parentSeen(raw);
+    return seen ? seen.parent : _logicalParent(raw);
+}
+
+// A script asks for the same few nodes (`body`, an id) over and over: what a
+// lookup found this turn, while the page has not changed since, is the node,
+// as the script holds it.
+function _treeNodeKnown(key) {
+    var known = _treeMemo("nodes").get(key);
+    return known && known.turn === _treeTurn ? known : null;
+}
+
+function _treeNodeFound(key, raw) {
+    var node = wrap(raw);
+    _treeMemo("nodes").set(key, { raw: raw, wrapper: node, turn: _treeTurn });
+    _treeForgetLater();
+    return node;
+}
+
+// The parent's node, as a script reads it: wrapping it again is most of a read.
+function _parentNodeOf(raw, known) {
+    var seen = _parentSeen(raw, known);
+    if (!seen) {
+        var parent = _logicalParent(raw);
+        return parent ? wrap(parent) : null;
+    }
+    if (!seen.parent) {
+        return null;
+    }
+    return seen.wrapper || (seen.wrapper = wrap(seen.parent));
 }
 
 function _treeRemember(key, raw) {
@@ -30491,6 +30630,10 @@ var document = {
     get URL() { return _locState.href; },
     get documentURI() { return _locState.href; },
     get body() {
+        var known = _treeNodeKnown("body");
+        if (known) {
+            return known.wrapper;
+        }
         if (_pend.length !== 0 && _pendFast === 0) {
             // No node a script makes is the body.
             ++_pendFast;
@@ -30502,7 +30645,7 @@ var document = {
         }
         var hit = _treeCached("body");
         if (hit !== undefined) {
-            return wrap(hit);
+            return hit ? _treeNodeFound("body", hit) : null;
         }
         var html = _taggedHtml();
         var kids = html ? _rawElementChildren(html) : [];
@@ -30519,7 +30662,7 @@ var document = {
             return null;
         }
         _treeRemember("body", body);
-        return wrap(body);
+        return _treeNodeFound("body", body);
     },
     get documentElement() {
         var html = _taggedHtml();
@@ -30592,25 +30735,40 @@ var document = {
             return null;
         }
         // What waits to be drawn changes no lookup but one of its own ids.
-        if (_pend.length !== 0 && _pendFast === 0 && !_pendHasId(targetId)) {
+        var pendFast = _pend.length !== 0 && _pendFast === 0 && !_pendHasId(targetId);
+        if (_pend.length !== 0 && _pendFast === 0 && !pendFast) {
+            _pendSync();
+        }
+        // A loop asks for the same few ids: what this turn found for one, while
+        // the page has not changed since and it still has that id, is its node.
+        var key = "#" + targetId;
+        var known = _treeNodeKnown(key);
+        if (known && known.raw.objectName === targetId) {
+            return known.wrapper;
+        }
+        if (pendFast) {
             ++_pendFast;
-            try {
-                return document.getElementById(targetId);
-            } finally {
+        }
+        try {
+            var hit = _treeCached(key);
+            if (hit === undefined || hit === null || _nodeId(hit) !== targetId) {
+                var found = _elementsUnder(null, function(node) {
+                    return _nodeId(node) === targetId;
+                }, true);
+                hit = found.length > 0 ? found[0] : null;
+                if (hit) {
+                    _treeRemember(key, hit);
+                }
+            }
+        } finally {
+            if (pendFast) {
                 --_pendFast;
             }
         }
-        var hit = _treeCached("#" + targetId);
-        if (hit !== undefined && hit !== null && _nodeId(hit) === targetId) {
-            return wrap(hit);
+        if (!hit) {
+            return null;
         }
-        var found = _elementsUnder(null, function(node) {
-            return _nodeId(node) === targetId;
-        }, true);
-        if (found.length > 0) {
-            _treeRemember("#" + targetId, found[0]);
-        }
-        return found.length > 0 ? wrap(found[0]) : null;
+        return _treeNodeFound(key, hit);
     },
     querySelector: function(selector) {
         var matches = _queryTree(null, selector, true);
@@ -30626,13 +30784,13 @@ var document = {
         return _byTagName(null, tagName);
     },
     createElement: function(tagName) {
-        // An option never is a QML object: its control lists it.
-        if (_vHasRules() && /^(option|optgroup)$/i.test(String(tagName))) {
-            return wrap(_vElement(String(tagName).toLowerCase(), [], null, null));
-        }
         var tag = String(tagName).toLowerCase();
         if (_root && arguments.length < 2 && _LZ_TAGS.test(tag)) {
             return _lzMake(tag, "");
+        }
+        // An option never is a QML object: its control lists it.
+        if ((tag === "option" || tag === "optgroup") && _vHasRules()) {
+            return wrap(_vElement(tag, [], null, null));
         }
         return _createElementNow(tag);
     },
