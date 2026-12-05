@@ -1034,6 +1034,10 @@ impl AnalysisVisitor<'_, '_> {
             "remove" if dom_receiver && args.is_empty() => {
                 self.record_mutated(&member.object, true);
             }
+            "createNodeIterator" | "createTreeWalker" => {
+                self.analysis.runtime_dom = true;
+                self.analysis.walks_document = true;
+            }
             "closest"
             | "matches"
             | "webkitMatchesSelector"
@@ -1063,6 +1067,8 @@ impl AnalysisVisitor<'_, '_> {
                 {
                     self.analysis.computed_tag_lookups = true;
                 }
+                self.analysis.walks_document |=
+                    method != "getElementById" && literal_arg(0).is_none();
             }
             _ => {}
         }

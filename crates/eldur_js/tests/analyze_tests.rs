@@ -118,6 +118,7 @@ fn tracks_listeners_and_property_writes_across_variables_functions_and_loops() {
         writes_computed_attribute: _,
         computed_lookups: _,
         computed_tag_lookups: _,
+        walks_document: _,
     } = analyze(&[s1, s2]);
     // Nothing here can add, remove or rename an element, but
     // `setAttribute("class", …)` can take any class off one.
@@ -1752,4 +1753,23 @@ fn making_a_peer_connection_says_it_needs_ljos_webrtc() {
         [Some(3), Some(4)],
         "{rtc:#?}"
     );
+}
+
+#[test]
+fn a_walk_or_a_lookup_by_a_computed_name_may_reach_any_element() {
+    let walks = |source: &str| analyze(&[classic("s", source)]).walks_document;
+    assert!(walks(
+        "document.createNodeIterator(document.body, 1, null, true);"
+    ));
+    assert!(walks(
+        "document.createTreeWalker(document.body, 1, null, true);"
+    ));
+    assert!(walks("var t = pick(); document.getElementsByTagName(t);"));
+    assert!(walks("var s = pick(); document.querySelectorAll(s);"));
+    // A literal name finds what the convert finds; an id is a name only one has.
+    assert!(!walks(
+        "document.getElementsByTagName('p'); document.querySelector('.a');"
+    ));
+    assert!(!walks("var e = pick(); e.getElementsByTagName('p');"));
+    assert!(!walks("var id = pick(); document.getElementById(id);"));
 }

@@ -57,6 +57,7 @@ ApplicationWindow {
 
             // <head>
             ColumnLayout {
+                id: head
                 property string eldurTag: "head"
                 property string eldurWsEnd: "\n\n    \n\n    \n\n"
 
@@ -64,6 +65,154 @@ ApplicationWindow {
                 visible: false
                 Layout.fillWidth: true
                 Layout.maximumWidth: Number.POSITIVE_INFINITY
+
+                // <meta>
+                Text {
+                    id: meta
+                    property var eldurAttrs: ({ "charset": "utf-8" })
+                    property string eldurTag: "meta"
+                    property string eldurWs: "\n\n    "
+
+                    text: ""
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.preferredHeight: text === "" ? 0 : -1
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
+
+                // <meta>
+                Text {
+                    id: meta2
+                    property var eldurAttrs: ({ "name": "description", "content": "WebRTC code samples" })
+                    property string eldurTag: "meta"
+                    property string eldurWs: "\n\n    \n    "
+
+                    text: ""
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.preferredHeight: text === "" ? 0 : -1
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
+
+                // <meta>
+                Text {
+                    id: meta3
+                    property var eldurAttrs: ({ "name": "viewport", "content": "width=device-width, user-scalable=yes, initial-scale=1, maximum-scale=1" })
+                    property string eldurTag: "meta"
+                    property string eldurWs: "\n\n    \n    \n    "
+
+                    text: ""
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.preferredHeight: text === "" ? 0 : -1
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
+
+                // <base>
+                Text {
+                    id: base
+                    property var eldurAttrs: ({ "target": "_blank" })
+                    property string eldurTag: "base"
+                    property string eldurWs: "\n\n    \n    \n    \n\n    "
+
+                    text: ""
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.preferredHeight: text === "" ? 0 : -1
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
+
+                // <title>
+                Text {
+                    id: title_
+                    property string eldurTag: "title"
+                    property string eldurWs: "\n\n    "
+
+                    text: "Send messages with datachannel"
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
+
+                // <link>
+                Text {
+                    id: link
+                    property var eldurAttrs: ({ "rel": "stylesheet", "href": "main.css" })
+                    property string eldurTag: "link"
+                    property string eldurWs: "\n\n    "
+
+                    text: ""
+                    textFormat: Text.PlainText
+                    color: "#000000"
+                    font.family: EldurFonts.family("serif")
+                    font.pixelSize: 16
+                    lineHeight: EldurFonts.normalLine(font)
+                    lineHeightMode: Text.FixedHeight
+                    transform: Translate {
+                        y: EldurFonts.shift("serif", 16, 400, false, 0)
+                    }
+                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                    wrapMode: Text.WordWrap
+                    visible: false
+                    Layout.preferredHeight: text === "" ? 0 : -1
+                    Layout.fillWidth: true
+                    renderType: Text.NativeRendering
+                }
 
                 // <script>
                 Text {
@@ -93,6 +242,7 @@ ApplicationWindow {
 
             // <body>
             ColumnLayout {
+                id: body
                 property string eldurTag: "body"
                 property string eldurWs: "\n\n"
                 property string eldurWsEnd: "\n\n\n\n"
@@ -120,6 +270,7 @@ ApplicationWindow {
 
                     // <h1>
                     Text {
+                        id: h1
                         property string eldurTag: "h1"
                         readonly property string eldurInline: "{\"bare\":false,\"hoisted\":false,\"html\":false,\"k\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 0)\",\"display\":\"block\",\"family\":\"serif\",\"italic\":false,\"size\":32.0,\"strike\":false,\"underline\":false,\"us\":32.0,\"visible\":true,\"weight\":700},\"kids\":[{\"attrs\":[[\"href\",\"https://webrtc.github.io/samples/\"],[\"title\",\"WebRTC samples homepage\"]],\"c\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 238)\",\"display\":\"inline\",\"family\":\"serif\",\"italic\":false,\"size\":32.0,\"strike\":false,\"underline\":true,\"us\":32.0,\"visible\":true,\"weight\":700},\"kids\":[{\"text\":\"WebRTC samples\"}],\"tag\":\"a\"},{\"text\":\" \"},{\"attrs\":[],\"c\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 0)\",\"display\":\"inline\",\"family\":\"serif\",\"italic\":false,\"size\":32.0,\"strike\":false,\"underline\":false,\"us\":32.0,\"visible\":true,\"weight\":700},\"kids\":[{\"text\":\"Send messages with datachannel\"}],\"tag\":\"span\"},{\"text\":\"\\n    \"}],\"pre\":false,\"strike\":false,\"underline\":false}"
                         property string eldurWs: "\n\n    "
@@ -167,6 +318,7 @@ ApplicationWindow {
 
                         // <p>
                         Text {
+                            id: p
                             property string eldurTag: "p"
                             property string eldurWs: "\n\n        "
 
@@ -188,6 +340,7 @@ ApplicationWindow {
 
                         // <p>
                         Text {
+                            id: p2
                             property string eldurTag: "p"
                             property string eldurWs: "\n\n        "
 
@@ -224,109 +377,118 @@ ApplicationWindow {
                         Layout.topMargin: 16 - (section.visible ? 0.56 : 0)
 
                         // <div>
-                        EldurLines {
-                            id: divFlow
+                        Item {
+                            id: div
                             property string eldurTag: "div"
                             property string eldurWs: "\n        "
                             property string eldurWsEnd: "\n        "
                             property real eldurCarry: visible ? (Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001) : 0
 
-                            color: "#000000"
-                            font.family: EldurFonts.family("serif")
-                            font.pixelSize: 16
+                            implicitWidth: divFlow.implicitWidth
+                            implicitHeight: divFlow.implicitHeight
                             Layout.fillWidth: true
                             Layout.preferredHeight: implicitHeight
 
-                            // <button id="connect">
-                            Button {
-                                id: connect
-                                property string eldurTag: "button"
-                                property string eldurWs: "\n            "
-
-                                text: "Connect"
-                                palette.buttonText: "#000000"
-                                font.family: EldurFonts.family("Arial")
-                                font.pixelSize: 13
-                                background: Rectangle {
-                                    color: "#efefef"
-                                    radius: 3
-                                    border.width: 1
-                                    border.color: "#767676"
-                                    antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
-                                }
-                                topPadding: 3
-                                rightPadding: 8
-                                bottomPadding: 3
-                                leftPadding: 8
-                                implicitHeight: topPadding + bottomPadding + Math.max(1, connectLabel.lineCount) * 15
-                                contentItem: Text {
-                                    id: connectLabel
-                                    text: connect.text
-                                    font: connect.font
-                                    color: connect.palette.buttonText
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    wrapMode: Text.WordWrap
-                                    renderType: Text.NativeRendering
-                                }
-                                implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
-                                objectName: "connect"
-                                width: Math.min(implicitWidth, Math.max(divFlow.width, Math.ceil((connectWords.font && (Math.max(...connect.text.split(/\s+/).map(w => connectWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
-
-                                FontMetrics {
-                                    id: connectWords
-                                    font: connect.font
-                                }
-                            }
-
-                            EldurRun {
-                                text: " "
+                            EldurLines {
+                                id: divFlow
                                 color: "#000000"
-                                font.family: "serif"
+                                font.family: EldurFonts.family("serif")
                                 font.pixelSize: 16
-                            }
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
 
-                            // <button id="disconnect">
-                            Button {
-                                id: disconnect
-                                property var eldurAttrs: ({ "disabled": "" })
-                                property string eldurTag: "button"
-                                property string eldurWs: "\n            "
+                                // <button id="connect">
+                                Button {
+                                    id: connect
+                                    property string eldurTag: "button"
+                                    property string eldurWs: "\n            "
 
-                                text: "Disconnect"
-                                palette.buttonText: "#000000"
-                                font.family: EldurFonts.family("Arial")
-                                font.pixelSize: 13
-                                background: Rectangle {
-                                    color: "#efefef"
-                                    radius: 3
-                                    border.width: 1
-                                    border.color: "#767676"
-                                    antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
+                                    text: "Connect"
+                                    palette.buttonText: "#000000"
+                                    font.family: EldurFonts.family("Arial")
+                                    font.pixelSize: 13
+                                    background: Rectangle {
+                                        color: "#efefef"
+                                        radius: 3
+                                        border.width: 1
+                                        border.color: "#767676"
+                                        antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
+                                    }
+                                    topPadding: 3
+                                    rightPadding: 8
+                                    bottomPadding: 3
+                                    leftPadding: 8
+                                    implicitHeight: topPadding + bottomPadding + Math.max(1, connectLabel.lineCount) * 15
+                                    contentItem: Text {
+                                        id: connectLabel
+                                        text: connect.text
+                                        font: connect.font
+                                        color: connect.palette.buttonText
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.WordWrap
+                                        renderType: Text.NativeRendering
+                                    }
+                                    implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
+                                    objectName: "connect"
+                                    width: Math.min(implicitWidth, Math.max(divFlow.width, Math.ceil((connectWords.font && (Math.max(...connect.text.split(/\s+/).map(w => connectWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+
+                                    FontMetrics {
+                                        id: connectWords
+                                        font: connect.font
+                                    }
                                 }
-                                topPadding: 3
-                                rightPadding: 8
-                                bottomPadding: 3
-                                leftPadding: 8
-                                implicitHeight: topPadding + bottomPadding + Math.max(1, disconnectLabel.lineCount) * 15
-                                contentItem: Text {
-                                    id: disconnectLabel
-                                    text: disconnect.text
-                                    font: disconnect.font
-                                    color: disconnect.palette.buttonText
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                    wrapMode: Text.WordWrap
-                                    renderType: Text.NativeRendering
-                                }
-                                implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
-                                enabled: false
-                                objectName: "disconnect"
-                                width: Math.min(implicitWidth, Math.max(divFlow.width, Math.ceil((disconnectWords.font && (Math.max(...disconnect.text.split(/\s+/).map(w => disconnectWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
 
-                                FontMetrics {
-                                    id: disconnectWords
-                                    font: disconnect.font
+                                EldurRun {
+                                    text: " "
+                                    color: "#000000"
+                                    font.family: "serif"
+                                    font.pixelSize: 16
+                                }
+
+                                // <button id="disconnect">
+                                Button {
+                                    id: disconnect
+                                    property var eldurAttrs: ({ "disabled": "" })
+                                    property string eldurTag: "button"
+                                    property string eldurWs: "\n            "
+
+                                    text: "Disconnect"
+                                    palette.buttonText: "#000000"
+                                    font.family: EldurFonts.family("Arial")
+                                    font.pixelSize: 13
+                                    background: Rectangle {
+                                        color: "#efefef"
+                                        radius: 3
+                                        border.width: 1
+                                        border.color: "#767676"
+                                        antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
+                                    }
+                                    topPadding: 3
+                                    rightPadding: 8
+                                    bottomPadding: 3
+                                    leftPadding: 8
+                                    implicitHeight: topPadding + bottomPadding + Math.max(1, disconnectLabel.lineCount) * 15
+                                    contentItem: Text {
+                                        id: disconnectLabel
+                                        text: disconnect.text
+                                        font: disconnect.font
+                                        color: disconnect.palette.buttonText
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        wrapMode: Text.WordWrap
+                                        renderType: Text.NativeRendering
+                                    }
+                                    implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
+                                    enabled: false
+                                    objectName: "disconnect"
+                                    width: Math.min(implicitWidth, Math.max(divFlow.width, Math.ceil((disconnectWords.font && (Math.max(...disconnect.text.split(/\s+/).map(w => disconnectWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+
+                                    FontMetrics {
+                                        id: disconnectWords
+                                        font: disconnect.font
+                                    }
                                 }
                             }
                         }
@@ -338,13 +500,13 @@ ApplicationWindow {
                             property string eldurClasses: "messageBox"
                             property string eldurWs: "\n\n        "
                             property string eldurWsEnd: "\n        "
-                            property real eldurCarry: visible ? (Math.ceil(Layout.topMargin) - Layout.topMargin + blockFlow.eldurCarry + 0.000001) : divFlow.eldurCarry
+                            property real eldurCarry: visible ? (Math.ceil(Layout.topMargin) - Layout.topMargin + blockFlow.eldurCarry + 0.000001) : div.eldurCarry
 
                             spacing: 0
                             Layout.fillWidth: false
                             Layout.preferredWidth: parent ? (parent.width) : 0
                             Layout.maximumWidth: Number.POSITIVE_INFINITY
-                            Layout.topMargin: -divFlow.eldurCarry
+                            Layout.topMargin: -div.eldurCarry
 
                             Text {
                                 readonly property string eldurInline: "{\"bare\":false,\"hoisted\":true,\"html\":false,\"k\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 0)\",\"display\":\"block\",\"family\":\"serif\",\"italic\":false,\"kw\":3,\"size\":16.0,\"strike\":false,\"underline\":false,\"us\":16.0,\"visible\":true,\"weight\":400},\"kids\":[{\"attrs\":[[\"for\",\"localOutgoing\"]],\"c\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 0)\",\"display\":\"inline\",\"family\":\"serif\",\"italic\":false,\"kw\":3,\"size\":16.0,\"strike\":false,\"underline\":false,\"us\":16.0,\"visible\":true,\"weight\":400},\"kids\":[{\"text\":\"Local outgoing message:\"}],\"tag\":\"label\"}],\"pre\":false,\"strike\":false,\"underline\":false}"
@@ -769,6 +931,7 @@ ApplicationWindow {
 
                         // <p>
                         Text {
+                            id: p3
                             property string eldurTag: "p"
                             property string eldurWs: "\n        "
 
@@ -790,6 +953,7 @@ ApplicationWindow {
 
                         // <p>
                         Text {
+                            id: p4
                             property string eldurTag: "p"
                             readonly property string eldurInline: "{\"bare\":false,\"hoisted\":false,\"html\":false,\"k\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 0)\",\"display\":\"block\",\"family\":\"serif\",\"italic\":false,\"kw\":3,\"size\":16.0,\"strike\":false,\"underline\":false,\"us\":16.0,\"visible\":true,\"weight\":400},\"kids\":[{\"text\":\"For more information about RTCDataChannel, see \"},{\"attrs\":[[\"href\",\"http://www.html5rocks.com/en/tutorials/webrtc/basics/#toc-rtcdatachannel\"],[\"title\",\"RTCDataChannel section of HTML5 Rocks article about WebRTC\"]],\"c\":{\"bg\":\"rgba(0, 0, 0, 0)\",\"color\":\"rgb(0, 0, 238)\",\"display\":\"inline\",\"family\":\"serif\",\"italic\":false,\"kw\":3,\"size\":16.0,\"strike\":false,\"underline\":true,\"us\":16.0,\"visible\":true,\"weight\":400},\"kids\":[{\"text\":\"Getting Started With WebRTC\"}],\"tag\":\"a\"},{\"text\":\".\"}],\"pre\":false,\"strike\":false,\"underline\":false}"
                             property string eldurWs: "\n\n        "

@@ -377,6 +377,9 @@ pub(crate) fn collect(
         analysis.dispatch_by_path = true;
         analysis.runtime_dom = true;
     }
+    if analysis.walks_document {
+        wanted.extend(doc.descendants(doc.root()).filter(|&n| doc.element(n).is_some()));
+    }
     let live_tables = live_tables(doc, &inputs, &wanted);
     for &table in &live_tables {
         wanted.extend(doc.descendants(table).filter(|&n| {
