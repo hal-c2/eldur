@@ -60,6 +60,19 @@
     "T constructed NotFoundError 8 m 15 14 true",
     "T done"
   ],
+  "form_controls": [
+    "T detached 1 true true true",
+    "T renamed 1 true true",
+    "T held 1",
+    "T page 1 kept",
+    "T option false false",
+    "T default true true true",
+    "T select 1 true",
+    "T undefault false 0",
+    "T object true true 0",
+    "T object set other.html true",
+    "T done"
+  ],
   "frame_document": [
     "T doc 9 HTML 2 BODY",
     "T window true true true true",
