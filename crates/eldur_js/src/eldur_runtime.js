@@ -30196,15 +30196,38 @@ function _elementsUnder(startNode, keep, firstOnly) {
     if (!rootNode) {
         return results;
     }
+    var all = _elementsIn(rootNode, !startNode);
+    for (var i = 0; i < all.length; ++i) {
+        if (keep(all[i])) {
+            results.push(all[i]);
+            if (firstOnly) {
+                break;
+            }
+        }
+    }
+    return results;
+}
+
+// Every element under `rootNode` in document order, walked once while the
+// tree and its boxes stay as they are: a script that asks for elements by
+// tag, or steps an iterator through the page, asks over and over.
+function _elementsIn(rootNode, withRoot) {
+    _pendSync();
+    var memo = _treeMemo(withRoot ? "under+" : "under");
+    var known = memo.get(rootNode);
+    if (known && known.gGen === _gGen && known.vGen === _vGen) {
+        return known.list;
+    }
+    var list = [];
     _walkItems(rootNode, function(node) {
         // A script's text node is an item too, but no element: `*` is not to find it.
-        if ((node !== rootNode || !startNode) && !_isInternalHelperNode(node) && !_isTextNode(node) && keep(node)) {
-            results.push(node);
-            return firstOnly;
+        if ((node !== rootNode || withRoot) && !_isInternalHelperNode(node) && !_isTextNode(node)) {
+            list.push(node);
         }
         return false;
     });
-    return results;
+    memo.set(rootNode, { gGen: _gGen, vGen: _vGen, list: list });
+    return list;
 }
 
 function _queryTree(startNode, selector, firstOnly) {

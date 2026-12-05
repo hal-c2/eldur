@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><title>Lookups walk once</title></head>
+<body><h1>Head</h1>
+<div id="rows"><p class="r">a</p><p class="r">b</p><p class="r">c</p><p class="r">d</p><p class="r">e</p>
+<p class="r">f</p><p class="r">g</p><p class="r">h</p><p class="r">i</p><p class="r">j</p></div>
+<map name="m"></map>
+<script>
+// Acid3's test 4 steps a node iterator through the page and asks for elements
+// by tag between steps: each such lookup walked every item of the page. The
+// elements of a page that has not changed are the same, so a lookup after the
+// first walks none of its tree (`Eldur._itemsVisited`), and finds what a write
+// put in or took out, by tag and by class.
+function L(s) { console.log('T ' + s); }
+document.getElementsByTagName('p')[0];
+var visited = Eldur._itemsVisited;
+var found = 0;
+for (var i = 0; i < 50; ++i) {
+  if (document.getElementsByTagName('map')[0].name === 'm' && document.getElementsByTagName('h1')[0].firstChild.data === 'Head') {
+    found += 1;
+  }
+}
+var each = (Eldur._itemsVisited - visited) / 50;
+L('found ' + found);
+L(each < 1 ? 'a lookup again visits less than one item of the tree' : 'a lookup again visits ' + each + ' items of the tree');
+var steps = 0;
+var it = document.createNodeIterator(document.body, 0x01, null, true);
+visited = Eldur._itemsVisited;
+for (var n = it.nextNode(); n; n = it.nextNode()) {
+  steps += 1;
+  document.getElementsByTagName('p')[0];
+}
+var per = (Eldur._itemsVisited - visited) / steps;
+L('steps ' + steps);
+L(per < 1 ? 'a step and a lookup visit less than one item of the tree' : 'a step and a lookup visit ' + per + ' items of the tree');
+var rows = document.getElementById('rows');
+var p = document.createElement('p');
+p.textContent = 'new';
+rows.insertBefore(p, rows.firstChild);
+L('first ' + document.getElementsByTagName('p')[0].textContent + ' ' + document.getElementsByTagName('p').length);
+p.className = 'r';
+L('by class ' + document.getElementsByClassName('r')[0].textContent + ' ' + document.getElementsByClassName('r').length);
+rows.removeChild(p);
+L('again ' + document.getElementsByTagName('p')[0].textContent + ' ' + document.getElementsByTagName('p').length + ' ' + document.querySelectorAll('.r').length);
+L('done');
+</script></body></html>

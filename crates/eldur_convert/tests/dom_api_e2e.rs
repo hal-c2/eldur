@@ -297,3 +297,22 @@ fn restyle_counts() {
         ],
     );
 }
+
+/// Acid3's test 4 in small: lookups by tag between a node iterator's steps
+/// walk the page once while it does not change, and see what a write changed.
+#[test]
+fn lookup_walks() {
+    check_counts(
+        "lookup_walks",
+        &[
+            "T found 50",
+            "T a lookup again visits less than one item of the tree",
+            "T steps 15",
+            "T a step and a lookup visit less than one item of the tree",
+            "T first new 11",
+            "T by class new 11",
+            "T again a 10 10",
+            "T done",
+        ],
+    );
+}
