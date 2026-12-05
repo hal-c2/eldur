@@ -9209,3 +9209,53 @@ function verify() {
         "{output}"
     );
 }
+
+/// The margin of what follows an item the layout holds at a height (a
+/// script's new inline element shut to no height, a box sized by its rules)
+/// passes on that height's rounding, whatever the item holds. Read through
+/// the item's lines, the margin followed a height the layout itself gives
+/// them, which Ljós reports as a binding loop when the item's implicit
+/// height comes after the binding (Acid3's test 26 before its buckets).
+#[test]
+fn qml6_a_margin_after_an_item_held_at_a_height_does_not_follow_what_it_holds() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, _) = run_page(
+        &FakeResolver::default(),
+        "function verify() {}",
+        r#"import QtQuick.Layouts
+
+Item {
+    id: root
+    width: 400; height: 300
+    ColumnLayout {
+        width: 400
+        spacing: 0
+        Item {
+            id: shut
+            implicitHeight: 0
+            Layout.topMargin: 13.4
+            Layout.preferredHeight: 0
+            Layout.maximumHeight: 0
+            ColumnLayout {
+                spacing: 0
+                Item { id: line; implicitWidth: 10; implicitHeight: 10.5 }
+            }
+        }
+        Item { id: after; implicitHeight: 20; Layout.fillWidth: true }
+    }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Eldur._gMarginTool().hold(after, 16, 0, shut);
+        var first = after.Layout.topMargin;
+        line.implicitHeight = 10.25;
+        console.log("ELDUR_OK_HELD", first.toFixed(6), after.Layout.topMargin.toFixed(6));
+        Qt.quit();
+    }
+}"#,
+    );
+    // 13.4 above a height of 0 ends at 13.4: the 0.6 to the next pixel is
+    // taken from the next item's 16.
+    assert!(output.contains("ELDUR_OK_HELD 15.399999 15.399999"), "{output}");
+}

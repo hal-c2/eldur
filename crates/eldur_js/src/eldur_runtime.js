@@ -34654,7 +34654,12 @@ function _gMarginTool() {
             + "for (var k = c.children.length - 1; k >= 0; --k) { var i = c.children[k]; "
             + "if (i.visible && i.eldurSlot === undefined) return i.eldurCarry === undefined ? carry(i) : 0; } return 0; } "
             + "function carry(p) { if (!p || !p.parent) return 0; if (p.eldurCarry !== undefined) return p.eldurCarry + excess(p); "
-            + "var w = p.Layout.preferredHeight; var fixed = w >= 0 && w !== p.implicitHeight; var h = fixed ? w : p.implicitHeight - excess(p); "
+            // A height the layout holds (a maximum that is the preferred one) is
+            // the item's, whatever it holds or its implicit height says; read
+            // through what it holds, the margin would follow heights the layout
+            // itself sets, a loop in Ljós's eyes.
+            + "var w = p.Layout.preferredHeight; var fixed = w >= 0 && (w === p.Layout.maximumHeight || w !== p.implicitHeight); "
+            + "var h = fixed ? w : p.implicitHeight - excess(p); "
             + "var m = p.Layout.topMargin + p.Layout.bottomMargin; var c = Math.ceil(m + (fixed ? h : Math.ceil(h))) - m - h; "
             + "return c > 1e-6 ? c + 1e-6 : 0; } "
             + "function hold(i, t, b, p) { i.Layout.topMargin = p ? Qt.binding(function() { return t - carry(p); }) : t; i.Layout.bottomMargin = b; } "
