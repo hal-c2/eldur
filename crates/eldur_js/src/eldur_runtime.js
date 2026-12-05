@@ -16254,7 +16254,9 @@ var _INPUT_TYPES = ["hidden", "text", "search", "tel", "url", "email", "password
 function _inputSource(type) {
     if (type === "checkbox" || type === "radio") {
         var isRadio = type === "radio";
-        return _NATIVE_IMPORTS + (isRadio ? "RadioButton" : "CheckBox") + " { id: control; " + _KEY_SIGNALS
+        // A radio's group is its name's in its form (`_inRadioGroup`), not
+        // its parent's, as Qt's auto-exclusive would have it.
+        return _NATIVE_IMPORTS + (isRadio ? "RadioButton { autoExclusive: false; " : "CheckBox { ") + "id: control; " + _KEY_SIGNALS
             + "property string value: \"on\"; padding: 0; spacing: 0; implicitWidth: 13; implicitHeight: 13; "
             + "contentItem: Item {} "
             + "indicator: Rectangle { width: control.width; height: control.height; "
@@ -19566,6 +19568,9 @@ function wrap(rawItem) {
             if (typeof rawItem.checked === "boolean") {
                 rawItem.checked = Boolean(v);
             }
+            if (v && _inIsRadio(rawItem)) {
+                _inRadioExclude(rawItem);
+            }
         },
         get disabled() { return _nodeTag(rawItem) === "fieldset" ? getAttribute(rawItem, "disabled") !== null : rawItem.__eldurInline ? _vGetAttr(rawItem, "disabled") !== null : rawItem.enabled !== undefined ? getAttribute(rawItem, "disabled") !== null || (!rawItem.enabled && !_isDisabled(rawItem)) : Boolean(m.explicitDisabled); },
         set disabled(v) {
@@ -20001,11 +20006,15 @@ function wrap(rawItem) {
                 _vClick(rawItem);
                 return;
             }
-            var go = _dispatchDynamic(rawItem, "click", null);
             // A file input's click opens its dialog, unless a listener said no.
-            if (go && _isFileInput(rawItem) && rawItem.enabled && typeof rawItem.eldurOpen === "function") {
-                rawItem.eldurOpen();
+            if (_isFileInput(rawItem)) {
+                var go = _dispatchDynamic(rawItem, "click", null);
+                if (go && rawItem.enabled && typeof rawItem.eldurOpen === "function") {
+                    rawItem.eldurOpen();
+                }
+                return;
             }
+            _scriptClick(rawItem);
         },
         scrollTo: function(xOrOpts, y) {
             if (xOrOpts && typeof xOrOpts === "object") {
@@ -25335,13 +25344,63 @@ function _clickedControlWith(raw, ev, own) {
     }
 }
 
+// `click()` (HTML §6.4.4): a disabled control does nothing, and a click
+// already running on the element is not started again. Otherwise it is a
+// click with the element's activation behaviour: a checkbox or radio is set
+// first and put back when the click is prevented, a submit or reset button
+// then acts on its form.
+function _scriptClick(raw) {
+    var tag = _nodeTag(raw);
+    if (/^(button|input|select|textarea)$/.test(tag) && _isDisabled(raw)) {
+        return;
+    }
+    var m = _meta(raw);
+    if (m.scriptClicking) {
+        return;
+    }
+    m.scriptClicking = true;
+    try {
+        // A parsed input a script gave another type keeps its item: its
+        // type, not its item, says what a click on it does.
+        if (typeof raw.clicked !== "function") {
+            var plain = event("click", wrap(raw), null);
+            var mine = _inStillOwn();
+            _dispatchDynamic(raw, "click", plain);
+            if (mine() && !plain.defaultPrevented && (tag === "input" || tag === "button")) {
+                _inActivate(raw);
+            }
+            return;
+        }
+        if (_inIsCheck(raw) && !(_inIsRadio(raw) && raw.checked)) {
+            if (_inIsRadio(raw)) {
+                m.radioWas = _inRadioGroup(raw).filter(function(other) {
+                    return other !== raw && other.checked;
+                })[0] || null;
+            }
+            var was = m.pressing;
+            m.pressing = true;
+            wrap(raw).checked = !raw.checked;
+            m.pressing = was;
+            m.toggledNow = true;
+        }
+        var own = _inStillOwn();
+        var ev = event("click", wrap(raw), null);
+        _clickedControlWith(raw, ev, own);
+        if (!_in && own() && !ev.defaultPrevented) {
+            _inActivate(raw);
+        }
+    } finally {
+        m.scriptClicking = false;
+    }
+}
+
 // A prevented click puts the box back, and a radio's group as it was.
 function _inUndoToggle(raw) {
     if (!_inIsRadio(raw)) {
         raw.checked = !raw.checked;
         return;
     }
-    var was = _in ? _meta(raw).radioWas : null;
+    var was = _meta(raw).radioWas || null;
     raw.checked = false;
     if (was) {
         was.checked = true;
@@ -25360,6 +25419,7 @@ function _inWatchRadio(raw) {
         if (raw.checked) {
             _meta(raw).radioWas = _in.radioLast[key] || null;
             _in.radioLast[key] = raw;
+            _inRadioExclude(raw);
         }
     });
 }
@@ -25929,14 +25989,30 @@ function _inFollow(raw) {
     }
 }
 
+// HTML's radio button group: the radios of one tree with the same form owner
+// and name.
 function _inRadioGroup(raw) {
     var name = wrap(raw).name;
     if (!name) {
         return [raw];
     }
-    return _elementsUnder(_root, function(node) {
+    var group = _elementsUnder(_treeStart(raw), function(node) {
         return _inIsRadio(node) && wrap(node).name === name && wrap(node).form === wrap(raw).form;
     }, false);
+    if (group.indexOf(raw) === -1) {
+        group.unshift(raw);
+    }
+    return group;
+}
+
+// A radio checked unchecks the rest of its group.
+function _inRadioExclude(raw) {
+    _inRadioGroup(raw).forEach(function(other) {
+        if (other !== raw && other.checked) {
+            _meta(other).explicitChecked = false;
+            other.checked = false;
+        }
+    });
 }
 
 function _inRadioStep(raw, step) {
@@ -27699,14 +27775,19 @@ function _vSelectModel(raw) {
 
 // HTML's listed elements of a form, hidden or not, in tree order. Names and ids
 // reach them as properties. `<input type=image>` is the standard's exception.
-function _formElements(form) {
-    // A form a script has not placed lists what it holds.
-    var top = form;
+// Where a walk of `raw`'s tree starts: the page, or the top of what a script
+// holds apart from it.
+function _treeStart(raw) {
+    var top = raw;
     while (_logicalParent(top)) {
         top = _logicalParent(top);
     }
-    var placed = top === _root || top === _unwrap(document.documentElement);
-    var list = _elementsUnder(placed ? _root : top, function(node) {
+    return top === _root || top === _unwrap(document.documentElement) ? _root : top;
+}
+
+function _formElements(form) {
+    // A form a script has not placed lists what it holds.
+    var list = _elementsUnder(_treeStart(form), function(node) {
         var tag = _nodeTag(node);
         return /^(button|fieldset|input|object|output|select|textarea)$/.test(tag)
             && !(tag === "input" && wrap(node).type === "image")

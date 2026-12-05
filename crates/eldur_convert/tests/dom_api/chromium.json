@@ -113,6 +113,21 @@
     "T walk DIV P#a P#b SCRIPT",
     "T done"
   ],
+  "input_changes": [
+    "T named true",
+    "T submit 1 submit",
+    "T hidden 1 hidden",
+    "T clone true false true",
+    "T swap false true",
+    "T other group false true true",
+    "T back true false true",
+    "T detached true true true",
+    "T box true [click true,change]",
+    "T box prevented true [click false]",
+    "T box disabled true []",
+    "T radio click false true",
+    "T done"
+  ],
   "node_iterator_removal": [
     "T next BODY [BODY] BODY false",
     "T next A [A] A false",
