@@ -20,7 +20,11 @@ For each case the harness:
    `ljos attach` (`app_inspect`).
 
 Acid1 and Acid2 pass when the pixels that differ from Chromium are at most
-`max_mismatch` (room for font rasterization, which the tests exempt).
+`max_mismatch`. Acid1 asks to be matched "except font rasterization and form
+widgets", so its case lists them in `exempt`: Chromium's text lines (a text
+node's client rects) and form widgets, a pixel wider for antialiasing, are
+left out of the comparison it passes on (`diff-exempt.png`). The plain
+comparison is still reported beside it.
 Acid3 passes on its score, `100/100`; its picture is only reported, since
 Chromium itself shows 96/100.
 
@@ -33,5 +37,5 @@ mise run acid --no-chromium         # scores only, no pictures to compare
 
 Results go to `<cargo target dir>/acid/`: `report.md`, `report.json`, and per
 case `qml/` (the conversion), `convert.log`, `ljos.png`, `ljos.log`,
-`chromium.png`, `diff.png` (Chromium | ljos | heat map) and, for Acid3,
-`score.txt`. A script error the application reported fails the case.
+`chromium.png`, `diff.png` (Chromium | ljos | heat map), for Acid1
+`exempt.json` and `diff-exempt.png`, and for Acid3 `score.txt`. A script error the application reported fails the case.
