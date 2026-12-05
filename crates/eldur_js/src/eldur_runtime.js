@@ -11939,6 +11939,17 @@ function _ownDisplay(raw, m) {
     return won ? won.value : "";
 }
 
+// Whether `name` has the shape of a CSS property's name on a declaration:
+// camel-cased (`fontSize`, `webkitTransform`) or dashed (`font-size`,
+// `-webkit-transform`). Any other name is not one of the declaration's, and
+// reads as `undefined`, as in a browser: a custom property (`--x`) is read
+// only through getPropertyValue(), and Ljós tells a Qt value type by reading
+// a member of its own (`__ljos_with`), which an empty string would answer.
+function _cssPropertyName(name) {
+    return typeof name === "string"
+        && (/^[a-z][a-zA-Z0-9]*$/.test(name) || /^-?[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name));
+}
+
 function getStyle(item, prop) {
     var vRaw = _unwrap(item);
     if (vRaw && vRaw.__eldurInline) {
@@ -12046,10 +12057,7 @@ function getComputedStyle(item) {
             if (prop in target) {
                 return target[prop];
             }
-            if (typeof prop === "string") {
-                return computeProp(prop);
-            }
-            return undefined;
+            return _cssPropertyName(prop) ? computeProp(prop) : undefined;
         }
     });
 }
@@ -18412,7 +18420,7 @@ function wrap(rawItem) {
             if (prop in target) {
                 return target[prop];
             }
-            return typeof prop === "string" ? getStyle(rawItem, prop) : undefined;
+            return _cssPropertyName(prop) ? getStyle(rawItem, prop) : undefined;
         },
         set: function(_t, prop, val) {
             if (typeof prop === "string") {
@@ -21029,7 +21037,7 @@ function _vComputedStyle(v) {
             if (prop in target) {
                 return target[prop];
             }
-            return typeof prop === "string" ? read(prop) : undefined;
+            return _cssPropertyName(prop) ? read(prop) : undefined;
         }
     });
 }
