@@ -280,6 +280,13 @@
     "T later rgb(0, 0, 0) 3px a:0px/1px/0px b:2px/0px/0px c:0px/0px/0px y:2px/0px/6px 0px",
     "T done"
   ],
+  "run_removal": [
+    "T start 40 40",
+    "T one 20",
+    "T two first 40",
+    "T two second 20",
+    "T done"
+  ],
   "runtime_lookups": [
     "T div DIV.a DIV.b",
     "T p P P",

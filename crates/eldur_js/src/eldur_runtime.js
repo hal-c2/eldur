@@ -24526,6 +24526,11 @@ function _vPutRuns(line, models, runs, base, model) {
         gone.text.parent = null;
         gone.text.destroy();
     }
+    // A run that goes draws nothing to say so, and the runs left may be none:
+    // the line is laid out again before a read, without the run's height.
+    if (runs.length < models.length) {
+        _layoutChanged(line);
+    }
     runs.forEach(function(entries, i) {
         var m = made[i];
         var kept = [];

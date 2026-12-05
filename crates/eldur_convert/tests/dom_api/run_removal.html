@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><title>Run removal</title>
+<style>
+body { margin: 8px; font: 14px Arial; }
+p { margin: 0 0 10px; line-height: 20px; }
+.tall { font-size: 24px; line-height: 40px; }
+</style></head>
+<body>
+<p id="one">Text with <span id="oner" class="tall">a run</span> after</p>
+<p id="two">Text <span id="twoa" class="tall">first</span> and <span id="twob" class="tall">second</span> end</p>
+<script>
+// A run a script takes out of a line draws nothing to say so: a read right
+// after it still has to see the line without the run's height.
+function L(s) { console.log('T ' + s); }
+function h(id) { return document.getElementById(id).getBoundingClientRect().height; }
+setTimeout(function () {
+  L('start ' + h('one') + ' ' + h('two'));
+  document.getElementById('oner').remove();
+  L('one ' + h('one'));
+  document.getElementById('twoa').remove();
+  L('two first ' + h('two'));
+  document.getElementById('twob').remove();
+  L('two second ' + h('two'));
+  L('done');
+}, 0);
+</script>
+</body></html>
