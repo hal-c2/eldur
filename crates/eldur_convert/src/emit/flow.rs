@@ -567,6 +567,10 @@ impl Emitter<'_, '_> {
         let mut escaped_top = None;
         let mut escaped_cases = None;
         let mut last: Option<usize> = None;
+        // Blocks whose lines go over the floats and blocks after them; a
+        // later box that paints over lines without a `z` of its own would
+        // go under them, so it keeps them where they are.
+        let mut raised_lines: Vec<usize> = Vec::new();
         // The last items were hidden boxes a script can show (`display:
         // none`, kept invisible): the margins before them, which reach past
         // them while they are hidden, and each one's id and bottom margin.
@@ -1014,10 +1018,19 @@ impl Emitter<'_, '_> {
             match self.hoist_into.filter(|_| rise) {
                 Some(to) => {
                     let (slot, host) = self.risen_host(child, obj);
+                    if !over_raised_lines(&host) {
+                        raised_lines.clear();
+                    }
                     layout.push_child(slot);
                     self.hoisted.push((to, host));
                 }
                 None => {
+                    if super::lists::paints_later(child) && !over_raised_lines(&obj) {
+                        raised_lines.clear();
+                    }
+                    if self.lines_overflow_over(child, &obj, &layout) {
+                        raised_lines.push(layout.members.len());
+                    }
                     layout.push_child(obj);
                 }
             }
@@ -1031,6 +1044,11 @@ impl Emitter<'_, '_> {
                 *at = layout.members.len() - 1;
             }
             self.place_hoisted(stop, &mut layout);
+        }
+        for at in raised_lines {
+            if let Some(Member::Child(obj)) = layout.members.get_mut(at) {
+                obj.set("z", Value::Number(1.0));
+            }
         }
         self.hoist_into = own_hoist;
         self.icb_hoist_into = own_icb_hoist;
@@ -1870,6 +1888,29 @@ impl Emitter<'_, '_> {
         }
     }
 
+    /// Whether a block's lines overflow onto what follows it, where they
+    /// paint over the floats and block backgrounds of its stacking context
+    /// (CSS 2 Appendix E, steps 4, 5 and 7) but a layout paints in order: a
+    /// block that paints nothing but its lines, held to a height they may
+    /// overflow. Not past a box before it that is lifted already; the
+    /// column drops the lift when a later box paints over lines without
+    /// a `z` that keeps it there (step 8).
+    fn lines_overflow_over(&self, child: &LayoutBox<'_>, obj: &Object, layout: &Object) -> bool {
+        let style = &*child.style;
+        matches!(child.content, crate::boxes::Content::Inline(_))
+            && obj.type_name == "Item"
+            && obj.get("z").is_none()
+            && style.overflow_x == eldur_css::Overflow::Visible
+            && style.overflow_y == eldur_css::Overflow::Visible
+            && (matches!(obj.get("Layout.preferredHeight"), Some(Value::Number(_)))
+                || obj.get("Layout.maximumHeight").is_some())
+            && !super::lists::paints_later(child)
+            && !layout
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Child(o) if o.get("z").is_some()))
+    }
+
     /// `Layout.topMargin` of the item after a hidden box `id`: `shown`
     /// while that is visible, else `hidden`.
     fn set_margin(&mut self, obj: &mut Object, name: &str, px: f32) {
@@ -2250,6 +2291,12 @@ pub(crate) fn length_value_nonneg(l: &Length) -> Value {
         Some(px) => number(px.max(0.0)),
         None => Value::Expr(format!("Math.max(0, {})", length_expr(l, "parent.width"))),
     }
+}
+
+/// Whether a box that paints over lines (CSS 2 Appendix E, step 8) stays
+/// over lines lifted to `z: 1` before it: by a `z` of its own at least that.
+fn over_raised_lines(obj: &Object) -> bool {
+    matches!(obj.get("z"), Some(Value::Number(z)) if *z >= 1.0)
 }
 
 /// The space a block-laid-out inline replaced element `b` (border box
