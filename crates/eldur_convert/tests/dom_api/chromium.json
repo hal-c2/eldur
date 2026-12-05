@@ -209,6 +209,17 @@
     "T emptied [] []",
     "T done"
   ],
+  "table_part_setters": [
+    "T same caption,thead,tfoot true true true",
+    "T new caption caption,thead,tfoot c2 true",
+    "T no head caption,tfoot null",
+    "T new head caption,thead,tfoot,tbody true",
+    "T new foot caption,thead,tbody,tfoot true true",
+    "T wrong head HierarchyRequestError caption,thead,tbody,tfoot",
+    "T wrong caption TypeError",
+    "T form javascript: POST post",
+    "T done"
+  ],
   "window_declarations": [
     "T calls a,b 2",
     "T types function true undefined undefined undefined",

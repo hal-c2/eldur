@@ -1,0 +1,56 @@
+<!doctype html>
+<html><head><title>Setting a table's parts and a form's reflected attributes</title></head>
+<body>
+<form id="f"><input name="i"></form>
+<script>
+// A table's caption, tHead and tFoot can be set: the old part goes, and the
+// new one takes the place create* would give it. A form's action and method
+// reflect their attributes.
+function tags(t) {
+  var out = [];
+  for (var n = t.firstChild; n; n = n.nextSibling) {
+    out.push(n.nodeName.toLowerCase());
+  }
+  return out.join(',');
+}
+var t = document.createElement('table');
+var caption = t.createCaption();
+var thead = t.createTHead();
+var tfoot = t.createTFoot();
+t.caption = caption;
+t.tHead = thead;
+t.tFoot = tfoot;
+console.log('T same ' + tags(t) + ' ' + (t.caption === caption) + ' ' + (t.tHead === thead) + ' ' + (t.tFoot === tfoot));
+var c2 = document.createElement('caption');
+c2.id = 'c2';
+t.caption = c2;
+console.log('T new caption ' + tags(t) + ' ' + t.caption.id + ' ' + (caption.parentNode === null));
+t.tHead = null;
+console.log('T no head ' + tags(t) + ' ' + t.tHead);
+var h2 = document.createElement('thead');
+t.appendChild(document.createElement('tbody'));
+t.tHead = h2;
+console.log('T new head ' + tags(t) + ' ' + (t.tHead === h2));
+var f2 = document.createElement('tfoot');
+t.tFoot = f2;
+console.log('T new foot ' + tags(t) + ' ' + (t.tFoot === f2) + ' ' + (tfoot.parentNode === null));
+try {
+  t.tHead = document.createElement('tbody');
+  console.log('T wrong head allowed');
+} catch (e) {
+  console.log('T wrong head ' + e.name + ' ' + tags(t));
+}
+try {
+  t.caption = document.createElement('div');
+  console.log('T wrong caption allowed ' + tags(t));
+} catch (e) {
+  console.log('T wrong caption ' + e.name);
+}
+var f = document.getElementById('f');
+f.action = 'javascript:';
+f.method = 'POST';
+console.log('T form ' + f.getAttribute('action') + ' ' + f.getAttribute('method') + ' ' + f.method);
+console.log('T done');
+</script>
+</body>
+</html>

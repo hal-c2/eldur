@@ -8013,6 +8013,35 @@ function _tableMakePart(table, tag) {
     return part;
 }
 
+// HTML §4.9.1: setting `caption`, `tHead` or `tFoot` drops the table's first
+// such part and puts the new one where `create*` would. A caption must be a
+// caption (its IDL type); a section the wrong section is a hierarchy error.
+function _tableSetPart(table, tag, value) {
+    var raw = value === null || value === undefined ? null : _unwrap(value);
+    if (value !== null && value !== undefined && (!raw || (tag === "caption" && _nodeTag(raw) !== "caption"))) {
+        throw new TypeError("the value is not an " + (tag === "caption" ? "HTMLTableCaptionElement" : "HTMLTableSectionElement"));
+    }
+    if (raw && _nodeTag(raw) !== tag) {
+        throw _domError("HierarchyRequestError", "a table's " + tag + " must be a <" + tag + ">");
+    }
+    _tableDropPart(table, tag);
+    if (!raw) {
+        return;
+    }
+    var kids = _rawElementChildren(table);
+    var before = null;
+    if (tag === "caption") {
+        before = kids[0];
+    } else if (tag === "thead") {
+        before = kids.filter(function(k) { return !/^(caption|colgroup)$/.test(_nodeTag(k)); })[0];
+    }
+    if (before) {
+        wrap(table).insertBefore(value, wrap(before));
+    } else {
+        wrap(table).appendChild(value);
+    }
+}
+
 function _tableDropPart(table, tag) {
     var have = _tablePartsOf(table, tag)[0];
     if (have) {
@@ -19149,7 +19178,9 @@ function wrap(rawItem) {
             return form ? wrap(form) : null;
         },
         get action() { return getAttribute(rawItem, "action") || ""; },
+        set action(v) { setAttribute(rawItem, "action", String(v)); },
         get method() { return String(getAttribute(rawItem, "method") || "get").toLowerCase(); },
+        set method(v) { setAttribute(rawItem, "method", String(v)); },
         get noValidate() { return getAttribute(rawItem, "novalidate") !== null; },
         get formNoValidate() { return getAttribute(rawItem, "formnovalidate") !== null; },
         get required() { return getAttribute(rawItem, "required") !== null; },
@@ -19813,8 +19844,11 @@ function wrap(rawItem) {
                 : undefined;
         },
         get tHead() { return _tableFirst(rawItem, "table", "thead"); },
+        set tHead(v) { if (_nodeTag(rawItem) === "table") { _tableSetPart(rawItem, "thead", v); } },
         get tFoot() { return _tableFirst(rawItem, "table", "tfoot"); },
+        set tFoot(v) { if (_nodeTag(rawItem) === "table") { _tableSetPart(rawItem, "tfoot", v); } },
         get caption() { return _tableFirst(rawItem, "table", "caption"); },
+        set caption(v) { if (_nodeTag(rawItem) === "table") { _tableSetPart(rawItem, "caption", v); } },
         insertRow: function(index) { return _tableInsertRow(rawItem, index === undefined ? -1 : Number(index)); },
         deleteRow: function(index) {
             var tag = _nodeTag(rawItem);
