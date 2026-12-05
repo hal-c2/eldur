@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><title>A frame's style reads</title>
+<style>iframe { width: 100px; height: 50px; border: 0; }</style></head>
+<body><h1 id="score">0</h1>
+<iframe id="f"></iframe>
+<script>
+// Acid3's selector tests add a rule to a frame's style sheet and read the
+// computed style it gives, many times a turn, while the page shows its score.
+// A frame's style depends on the page's layout only through its viewport,
+// which only a media query on its size asks for: reads of a sheet without
+// one lay the page out (`Eldur._pageSettles`) not once, and a sheet with one
+// is laid out for, as a browser does, and sees the size the frame has.
+function L(s) { console.log('T ' + s); }
+var f = document.getElementById('f');
+var d = f.contentDocument;
+var style = d.createElement('style');
+style.appendChild(d.createTextNode('* { z-index: 0; position: absolute; }\n'));
+d.getElementsByTagName('head')[0].appendChild(style);
+var p = d.createElement('p');
+d.body.appendChild(p);
+var cs = d.defaultView.getComputedStyle;
+cs(p, '').zIndex;
+document.getElementById('score').textContent = '1';
+var settles = Eldur._pageSettles, right = 0;
+for (var i = 1; i <= 20; ++i) {
+  style.appendChild(d.createTextNode('p { z-index: ' + i + '; }\n'));
+  if (cs(p, '').zIndex === String(i)) {
+    right += 1;
+  }
+}
+L('right ' + right);
+L('page settles ' + (Eldur._pageSettles - settles));
+style.appendChild(d.createTextNode('@media (min-width: 60px) { p { text-transform: uppercase; } }\n'));
+style.appendChild(d.createTextNode('@media (min-width: 200px) { p { white-space: pre; } }\n'));
+L('sized ' + cs(p, '').textTransform + ' ' + cs(p, '').whiteSpace);
+f.setAttribute('style', 'width: 300px');
+L('wider ' + cs(p, '').textTransform + ' ' + cs(p, '').whiteSpace);
+L('done');
+</script></body></html>
