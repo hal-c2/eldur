@@ -4,12 +4,13 @@
 For each case of cases.json: convert its URL with eldur, draw the QML with
 `ljos render`, take Chromium's picture of the same URL, and compare the two
 (tools/visual/compare.py's metrics). A case with `score` is also run in ljos
-headless with its inspector on, and passes on the text of the item that shows
-the score.
+headless with its inspector on, and passes on the text the item that shows
+the score shows once it has stopped changing.
 
 Writes <out>/report.md and <out>/report.json, and per case <out>/<name>/:
 qml/ (the conversion), convert.log, ljos.png, ljos.log, chromium.png,
-diff.png (Chromium | ljos | heat map), and score.txt (the inspector on the score's item) for a scored case.
+diff.png (Chromium | ljos | heat map), and score.txt (the score's text as it
+changed, in seconds after start) for a scored case.
 A case with `exempt` (["text"], ["widgets"] or both) is also compared with
 those parts of Chromium's picture left out (exempt.json, diff-exempt.png),
 and passes on that comparison; the plain one is still reported.
@@ -66,56 +67,84 @@ def find_ljos(given: str | None) -> str:
     )
 
 
-def item_text(ljos: str, qml: Path, locator: str, settle_ms: int, log: Path) -> tuple[str | None, str]:
-    """The `text` of the item `locator` names in the running application after
-    `settle_ms`, and what the inspector said of the item."""
+# The text an item shows: its own `text` and its shown descendants', in
+# order. A converted paragraph holds its runs in child items.
+SHOWN_TEXT = (
+    "(function t(i) { if (!i.visible) return ''; var s = typeof i.text === 'string' ? i.text : '';"
+    " for (var k = 0; k < i.children.length; k++) s += t(i.children[k]); return s; })(this)"
+)
+
+
+def _attach(ljos: str, token: Path, calls: list[dict]) -> list[dict]:
+    """Answers to MCP tool calls made through `ljos attach`, in order."""
+    msgs = [
+        {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+         "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                    "clientInfo": {"name": "eldur-acid", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    ] + [{"jsonrpc": "2.0", "id": n + 1, "method": "tools/call", "params": c}
+         for n, c in enumerate(calls)]
+    res = subprocess.run([ljos, "attach", str(token)],
+                         input="".join(json.dumps(m) + "\n" for m in msgs),
+                         capture_output=True, text=True, timeout=60)
+    answers: dict[int, dict] = {}
+    for line in res.stdout.splitlines():
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(msg.get("id"), int) and msg["id"] > 0:
+            if "error" in msg:
+                raise HarnessError(f"{calls[msg['id'] - 1]['name']} failed: {msg['error']}")
+            answers[msg["id"]] = msg["result"]
+    if len(answers) != len(calls):
+        raise HarnessError(f"ljos attach answered {len(answers)} of {len(calls)} calls: {res.stderr.strip()}")
+    return [answers[n + 1] for n in range(len(calls))]
+
+
+def item_text(ljos: str, qml: Path, locator: str, settle_ms: int, stable_ms: int,
+              timeout_s: float, log: Path) -> tuple[str | None, float, list[str]]:
+    """The text the item `locator` names shows in the running application once
+    it has stopped changing for `stable_ms` (looked at from `settle_ms` after
+    start, until `timeout_s`), when it last changed (seconds after start), and
+    the texts seen on the way."""
     tokens = qml / "target" / "ljos"
     if tokens.is_dir():
         shutil.rmtree(tokens)
     with log.open("w") as f:
         app = subprocess.Popen(
             [ljos, "run", "--headless", "--size", f"{WIDTH}x{HEIGHT}",
-             "--mcp=inspect", "--quit-with-stdin", "Main.qml"],
+             "--mcp=inspect,eval", "--quit-with-stdin", "Main.qml"],
             cwd=qml, stdin=subprocess.PIPE, stdout=f, stderr=subprocess.STDOUT,
         )
     try:
-        deadline = time.monotonic() + 120
+        start = time.monotonic()
         while not (tokens.is_dir() and any(tokens.glob("mcp-*.json"))):
             if app.poll() is not None:
                 raise HarnessError(f"ljos run ended ({app.returncode}) before serving; see {log}")
-            if time.monotonic() > deadline:
+            if time.monotonic() - start > 120:
                 raise HarnessError(f"ljos run served no inspector in 120 s; see {log}")
             time.sleep(0.2)
-        time.sleep(settle_ms / 1000)
         token = next(tokens.glob("mcp-*.json"))
-        msgs = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                        "clientInfo": {"name": "eldur-acid", "version": "0"}}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-             "params": {"name": "app_inspect", "arguments": {"target": locator}}},
-        ]
-        res = subprocess.run(
-            [ljos, "attach", str(token)],
-            input="".join(json.dumps(m) + "\n" for m in msgs),
-            capture_output=True, text=True, timeout=60,
-        )
-        for line in res.stdout.splitlines():
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if msg.get("id") == 2:
-                if "error" in msg:
-                    raise HarnessError(f"app_inspect failed: {msg['error']}")
-                said = "\n".join(
-                    c.get("text", "") for c in msg["result"].get("content", [])
-                    if c.get("type") == "text"
-                )
-                m = re.search(r"^\s*text: string = (.*?)  \(", said, re.M)
-                return (m.group(1) if m else None), said
-        raise HarnessError(f"no answer to app_inspect from ljos attach: {res.stderr.strip()}")
+        time.sleep(settle_ms / 1000)
+        seen: list[str] = []
+        text, changed = None, time.monotonic()
+        while True:
+            if app.poll() is not None:
+                raise HarnessError(f"ljos run ended ({app.returncode}) while running; see {log}")
+            [answer] = _attach(ljos, token, [{"name": "app_eval", "arguments": {
+                "source": SHOWN_TEXT, "target": locator, "timeout_ms": 10000}}])
+            now = time.monotonic()
+            value = answer.get("structuredContent", {}).get("value") if not answer.get("isError") else None
+            if value != text or not seen:
+                text, changed = value, now
+                seen.append(f"{now - start:6.1f} s  {value!r}")
+            elif now - changed >= stable_ms / 1000:
+                return text, round(changed - start, 1), seen
+            if now - start > timeout_s:
+                seen.append(f"{now - start:6.1f} s  still changing; gave up")
+                return text, round(changed - start, 1), seen
+            time.sleep(1)
     finally:
         try:
             app.stdin.close()
@@ -187,9 +216,12 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
     if "score" in case:
         try:
             score = case["score"]
-            text, said = item_text(ljos, qml, score["item"], settle, d / "ljos-run.log")
-            (d / "score.txt").write_text(said)
+            text, at, seen = item_text(ljos, qml, score["item"], settle,
+                                       int(score.get("stable_ms", 5000)),
+                                       float(score.get("timeout_s", 180)), d / "ljos-run.log")
+            (d / "score.txt").write_text("\n".join(seen) + "\n")
             result["score"] = text
+            result["score_at_s"] = at
         except HarnessError as e:
             result["problems"].append(str(e))
             result["score"] = None
@@ -265,7 +297,8 @@ def report(results: list[dict], out: Path) -> None:
             r["name"], "pass" if r.get("passed") else "FAIL",
             f"{mm * 100:.2f}%" if mm is not None else "–",
             f"{mx * 100:.2f}%" if mx is not None else "–",
-            (r.get("score") or "–") + (f" ({r['chromium_score']})" if r.get("chromium_score") else ""),
+            (r.get("score") or "–") + (f" at {r['score_at_s']} s" if r.get("score") else "")
+            + (f" ({r['chromium_score']})" if r.get("chromium_score") else ""),
             r.get("convert_warnings", "–"),
             "; ".join(r["problems"]).replace("|", "\\|") or "–"))
     (out / "report.md").write_text("\n".join(lines) + "\n")

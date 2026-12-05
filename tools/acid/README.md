@@ -16,8 +16,9 @@ For each case the harness:
 3. takes Chromium's picture of the same URL (`shot.mjs`, Playwright);
 4. compares them with `tools/visual/compare.py`'s metrics;
 5. for a case with a `score`, runs the QML in `ljos run --headless --mcp`
-   and reads the `text` of the item that shows the score through
-   `ljos attach` (`app_inspect`).
+   and, through `ljos attach` (`app_eval`), reads the text the score's item
+   shows (its runs are child items) every second until it has not changed
+   for `stable_ms` (default 5 s; at most `timeout_s`, default 180 s).
 
 Acid1 and Acid2 pass when the pixels that differ from Chromium are at most
 `max_mismatch`. Acid1 asks to be matched "except font rasterization and form
@@ -40,4 +41,4 @@ mise run acid --no-chromium         # no pictures to compare, and no score for A
 Results go to `<cargo target dir>/acid/`: `report.md`, `report.json`, and per
 case `qml/` (the conversion), `convert.log`, `ljos.png`, `ljos.log`,
 `chromium.png`, `diff.png` (Chromium | ljos | heat map), for Acid1
-`exempt.json` and `diff-exempt.png`, and for Acid3 `score.txt`. A script error the application reported fails the case.
+`exempt.json` and `diff-exempt.png`, and for Acid3 `score.txt` (the score as it changed, in seconds after start). A script error the application reported fails the case.
