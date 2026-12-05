@@ -9257,5 +9257,8 @@ Item {
     );
     // 13.4 above a height of 0 ends at 13.4: the 0.6 to the next pixel is
     // taken from the next item's 16.
-    assert!(output.contains("ELDUR_OK_HELD 15.399999 15.399999"), "{output}");
+    assert!(
+        output.contains("ELDUR_OK_HELD 15.399999 15.399999"),
+        "{output}"
+    );
 }
