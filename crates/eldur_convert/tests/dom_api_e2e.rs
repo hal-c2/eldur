@@ -147,3 +147,8 @@ fn style_attribute() {
 fn written_map() {
     check("written_map");
 }
+
+#[test]
+fn window_declarations() {
+    check("window_declarations");
+}

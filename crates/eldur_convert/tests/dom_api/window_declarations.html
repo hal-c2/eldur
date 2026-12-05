@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><title>Window declarations</title></head>
+<body>
+<script>
+// A classic script's top-level var and function declarations are properties
+// of the window, which reads and writes through it reach; let, const and
+// class declarations are not.
+var seen = [];
+function notify(what) { seen.push(what); }
+var count = 1;
+let hidden = 1;
+const fixed = 2;
+class Kind {}
+window.notify('a');
+self.notify('b');
+window.count += 1;
+console.log('T calls ' + seen.join(',') + ' ' + count);
+console.log('T types ' + typeof window.notify + ' ' + ('count' in window) + ' ' + window.hidden + ' ' + window.fixed + ' ' + window.Kind);
+</script>
+<script>
+window.count = 10;
+console.log('T later ' + count + ' ' + (window.seen === seen));
+console.log('T done');
+</script></body></html>
