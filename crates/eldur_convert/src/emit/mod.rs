@@ -137,6 +137,9 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The same for a `position: fixed` box, whose containing block is
     /// further out: a positioned element between them is not its parent.
     hideable_fixed_ancestor: bool,
+    /// An item that clips (`overflow` other than `visible`) holds what is
+    /// being emitted.
+    clipped: bool,
     /// Some overlay reads where its slot is, through the root's functions.
     static_places: bool,
     /// Some overlay was taken out of its block into a frame where the block
@@ -190,8 +193,8 @@ pub(crate) struct Emitter<'a, 'd> {
     /// Whether the column being filled has a width its items cannot change,
     /// so one of them may be told to overflow it.
     column_fills: bool,
-    /// `position: fixed` boxes, placed over the window outside the
-    /// `Flickable` so they do not scroll.
+    /// `position: fixed` boxes whose stacking context's item clips, over the
+    /// window outside the `Flickable`, where no clip reaches them.
     fixed: Vec<(Option<String>, Object)>,
     /// The plain colour painted behind the box being emitted, when it is
     /// one (a gradient or image makes it unknown).
@@ -359,6 +362,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             fixed_block: None,
             hideable_ancestor: false,
             hideable_fixed_ancestor: false,
+            clipped: false,
             static_places: false,
             hoisted_frames: false,
             nested_z: None,
@@ -876,8 +880,12 @@ impl<'a, 'd> Emitter<'a, 'd> {
         } else {
             outer_backdrop
         };
+        // What it holds out of flow is in the clipping item with its flow.
+        let outer_clipped = self.clipped;
+        self.clipped = outer_clipped || deco.clips;
         let outer_abs = boxes::is_containing_block(style).then(|| {
             let mut block = lists::ContainingBlock::of(b.node, style);
+            block.clipped = self.clipped;
             if let Some(stop) = self.hoist_into {
                 let html_id = b
                     .node
@@ -1081,6 +1089,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         self.backdrop = outer_backdrop;
         self.hideable_ancestor = outer_hideable;
         self.hideable_fixed_ancestor = outer_hideable_fixed;
+        self.clipped = outer_clipped;
         let (overlays, block_id) = match outer_abs {
             Some(outer) => {
                 let own = std::mem::replace(&mut self.abs_block, outer);

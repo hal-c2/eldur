@@ -185,8 +185,10 @@ approximated.
 the containing block's wrapper (outside its layout), or with no positioned or
 transformed ancestor of the initial containing block's item in the Flickable,
 placed with `x`/`y`/`width` bindings or anchors from `top/right/bottom/left`;
-`fixed` → child of the window's content item, outside the Flickable, unless a
-transformed ancestor holds it; `sticky` → `EldurSticky`, a `Translate` held
+`fixed` → where an absolute box in its place would be, so it stacks with
+the page, in a frame that takes back the scroll and the block's place in the
+page (over the window, outside the Flickable, only when a clipping item would
+hold it), unless a transformed ancestor holds it; `sticky` → `EldurSticky`, a `Translate` held
 against the nearest scrollport within its containing block. `z-index` → `z`.
 
 **Replaced elements.** `img` → `Image` (`fillMode` from `object-fit`,

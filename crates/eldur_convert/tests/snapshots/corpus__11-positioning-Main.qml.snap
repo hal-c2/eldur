@@ -30,7 +30,7 @@ ApplicationWindow {
         contentWidth: width
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        contentHeight: page.implicitHeight
+        contentHeight: Math.max(page.implicitHeight, initialContainingBlock.childrenRect.y + initialContainingBlock.childrenRect.height)
 
         EldurScrollInput {
             id: flickableInput
@@ -569,136 +569,157 @@ ApplicationWindow {
                 }
             }
         }
-    }
 
-    // <header class="site-header">
-    Rectangle {
-        color: "#f0ffffff"
-        implicitWidth: siteHeaderContent.implicitWidth + 80
-        implicitHeight: siteHeaderContent.implicitHeight
-        z: 10
-        height: 64
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.leftMargin: 0
-        anchors.rightMargin: 0
-        y: 0
+        Item {
+            id: initialContainingBlock
+            width: flickable.width
+            height: flickable.height
 
-        RectangularShadow {
-            anchors.fill: parent
-            z: -1
-            offset: Qt.vector2d(0, 1)
-            blur: 0
-            color: "#d9dee8"
-        }
-
-        RowLayout {
-            id: siteHeaderContent
-            spacing: 0
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: 40
-            anchors.rightMargin: 40
-
-            // <div class="brand">
-            Text {
-                text: "Acme Studio"
-                textFormat: Text.PlainText
-                color: "#3b6fe0"
-                font.family: EldurFonts.family("sans-serif")
-                font.pixelSize: 20
-                font.weight: 700
-                lineHeight: EldurFonts.normalLine(font)
-                lineHeightMode: Text.FixedHeight
-                transform: Translate {
-                    y: EldurFonts.shift("sans-serif", 20, 700, false, 0)
-                }
-                bottomPadding: EldurFonts.slack(font, lineHeight)
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                Layout.alignment: Qt.AlignVCenter
-                renderType: Text.NativeRendering
-            }
-
+            // <header class="site-header">
             Item {
-                Layout.fillWidth: true
-            }
-
-            // <nav class="nav">
-            RowLayout {
-                spacing: 0
-                Layout.fillWidth: true
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                Layout.fillHeight: false
-                Layout.alignment: Qt.AlignVCenter
-
-                // <a>
-                Text {
-                    text: "Work"
-                    textFormat: Text.PlainText
-                    color: "#374151"
-                    font.family: EldurFonts.family("sans-serif")
-                    font.pixelSize: 15
-                    lineHeight: EldurFonts.normalLine(font)
-                    lineHeightMode: Text.FixedHeight
-                    transform: Translate {
-                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
-                    }
-                    bottomPadding: EldurFonts.slack(font, lineHeight)
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                    Layout.fillHeight: true
-                    renderType: Text.NativeRendering
-                }
-
-                // <a>
-                Text {
-                    text: "About"
-                    textFormat: Text.PlainText
-                    color: "#374151"
-                    font.family: EldurFonts.family("sans-serif")
-                    font.pixelSize: 15
-                    lineHeight: EldurFonts.normalLine(font)
-                    lineHeightMode: Text.FixedHeight
-                    transform: Translate {
-                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
-                    }
-                    bottomPadding: EldurFonts.slack(font, lineHeight)
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                    Layout.fillHeight: true
-                    Layout.leftMargin: 24
-                    renderType: Text.NativeRendering
-                }
-
-                // <a>
-                Text {
-                    text: "Contact"
-                    textFormat: Text.PlainText
-                    color: "#374151"
-                    font.family: EldurFonts.family("sans-serif")
-                    font.pixelSize: 15
-                    lineHeight: EldurFonts.normalLine(font)
-                    lineHeightMode: Text.FixedHeight
-                    transform: Translate {
-                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
-                    }
-                    bottomPadding: EldurFonts.slack(font, lineHeight)
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: Math.ceil(implicitWidth)
-                    Layout.fillHeight: true
-                    Layout.leftMargin: 24
-                    renderType: Text.NativeRendering
+                z: 10
+                transform: Translate {
+                    x: flickable.contentX
+                    y: flickable.contentY
                 }
 
                 Item {
-                    Layout.fillWidth: true
+                    readonly property bool eldurHoisted: true
+
+                    width: flickable.width
+                    height: flickable.height
+
+                    Rectangle {
+                        color: "#f0ffffff"
+                        implicitWidth: siteHeaderContent.implicitWidth + 80
+                        implicitHeight: siteHeaderContent.implicitHeight
+                        z: 10
+                        height: 64
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 0
+                        anchors.rightMargin: 0
+                        y: 0
+
+                        RectangularShadow {
+                            anchors.fill: parent
+                            z: -1
+                            offset: Qt.vector2d(0, 1)
+                            blur: 0
+                            color: "#d9dee8"
+                        }
+
+                        RowLayout {
+                            id: siteHeaderContent
+                            spacing: 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 40
+                            anchors.rightMargin: 40
+
+                            // <div class="brand">
+                            Text {
+                                text: "Acme Studio"
+                                textFormat: Text.PlainText
+                                color: "#3b6fe0"
+                                font.family: EldurFonts.family("sans-serif")
+                                font.pixelSize: 20
+                                font.weight: 700
+                                lineHeight: EldurFonts.normalLine(font)
+                                lineHeightMode: Text.FixedHeight
+                                transform: Translate {
+                                    y: EldurFonts.shift("sans-serif", 20, 700, false, 0)
+                                }
+                                bottomPadding: EldurFonts.slack(font, lineHeight)
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.ceil(implicitWidth)
+                                Layout.alignment: Qt.AlignVCenter
+                                renderType: Text.NativeRendering
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
+
+                            // <nav class="nav">
+                            RowLayout {
+                                spacing: 0
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.ceil(implicitWidth)
+                                Layout.fillHeight: false
+                                Layout.alignment: Qt.AlignVCenter
+
+                                // <a>
+                                Text {
+                                    text: "Work"
+                                    textFormat: Text.PlainText
+                                    color: "#374151"
+                                    font.family: EldurFonts.family("sans-serif")
+                                    font.pixelSize: 15
+                                    lineHeight: EldurFonts.normalLine(font)
+                                    lineHeightMode: Text.FixedHeight
+                                    transform: Translate {
+                                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
+                                    }
+                                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    Layout.fillHeight: true
+                                    renderType: Text.NativeRendering
+                                }
+
+                                // <a>
+                                Text {
+                                    text: "About"
+                                    textFormat: Text.PlainText
+                                    color: "#374151"
+                                    font.family: EldurFonts.family("sans-serif")
+                                    font.pixelSize: 15
+                                    lineHeight: EldurFonts.normalLine(font)
+                                    lineHeightMode: Text.FixedHeight
+                                    transform: Translate {
+                                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
+                                    }
+                                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    Layout.fillHeight: true
+                                    Layout.leftMargin: 24
+                                    renderType: Text.NativeRendering
+                                }
+
+                                // <a>
+                                Text {
+                                    text: "Contact"
+                                    textFormat: Text.PlainText
+                                    color: "#374151"
+                                    font.family: EldurFonts.family("sans-serif")
+                                    font.pixelSize: 15
+                                    lineHeight: EldurFonts.normalLine(font)
+                                    lineHeightMode: Text.FixedHeight
+                                    transform: Translate {
+                                        y: EldurFonts.shift("sans-serif", 15, 400, false, 0)
+                                    }
+                                    bottomPadding: EldurFonts.slack(font, lineHeight)
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: Math.ceil(implicitWidth)
+                                    Layout.fillHeight: true
+                                    Layout.leftMargin: 24
+                                    renderType: Text.NativeRendering
+                                }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
