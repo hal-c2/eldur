@@ -27,6 +27,8 @@
     "T same true true true",
     "T moved true true onem",
     "T event click",
+    "T row true true true true true true true true true true",
+    "T row out true true true true I,B,I,#text:e2",
     "T later B,P,B,SPAN,P,#text:changed,SPAN true true 700",
     "T done"
   ],
