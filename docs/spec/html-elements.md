@@ -172,7 +172,7 @@ Inline runs become one `Text`. See "Inline formatting" for when they split.
 | radio | `RadioButton` in `ButtonGroup` | `name` → shared `ButtonGroup`; `checked` | Full | Grouping comes from `name` |
 | date | `TextField` with `Popup` containing a generated calendar | `value`, `min`, `max` | Emulated | No built-in date input in Basic |
 | color | `Rectangle` swatch with `ColorDialog` (QtQuick.Dialogs) | `value` → `color` | Emulated | Opens system color dialog |
-| file | `Button` with `FileDialog` (QtQuick.Dialogs) | `accept`, `multiple` | Emulated | Selected files are kept in JS |
+| file | `Button` with `FileDialog` (QtQuick.Dialogs) | `accept` → `nameFilters` (extensions); `multiple` → `OpenFiles` | Emulated | Chosen files are read into `File`s; see dom-api.md §17 |
 | search | `TextField` | `placeholder`, `maxlength` | Approx | Clear button is generated |
 | tel | `TextField` with `inputMethodHints: Qt.ImhDialableCharactersOnly` | `pattern` | Approx | |
 | url | `TextField` with `inputMethodHints: Qt.ImhUrlCharactersOnly` | `pattern` | Approx | |
