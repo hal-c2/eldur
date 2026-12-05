@@ -1838,6 +1838,49 @@ fn unscripted(page: &str, from: &str) -> String {
 }
 
 /// The harness of `TEST` with another test in it.
+/// Inline content paints over the floats and the block backgrounds of its
+/// stacking context, whatever their order (CSS 2 Appendix E, steps 4, 5
+/// and 7): a line that overflows its block shows over the float and the
+/// block after it, but under a positioned block after it (step 8).
+const LINES_OVER_FLOATS: &str = r#"<!doctype html><html><head><style>
+body { margin: 0 }
+#ln { height: 0; line-height: 40px }
+#li { display: inline-block; width: 100px; height: 30px; background: green; vertical-align: top }
+#lf { float: left; width: 200px; height: 40px; background: blue }
+#lb { height: 40px; background: red }
+#pn { height: 0; line-height: 40px; margin-top: 40px }
+#pi { display: inline-block; width: 100px; height: 30px; background: green; vertical-align: top }
+#pp { position: relative; height: 40px; background: red }
+</style></head><body>
+<div id=ln><span id=li></span></div><div id=lf></div><div id=lb></div>
+<div id=pn><span id=pi></span></div><div id=pp></div>
+<script>var named = ['ln','li','lf','lb','pn','pi','pp'].map(function (id) { return document.getElementById(id); });</script>
+</body></html>"#;
+
+/// Chromium's `elementFromPoint` at each point.
+const LINES_OVER_FLOATS_TEST: &str = r##"
+    function test_levels_follow_what_the_boxes_hold() {
+        compare(front(page, 50, 20), "li", "a line over the float and block after it")
+        compare(front(page, 150, 20), "lf", "the float past the line")
+        compare(front(page, 50, 100), "pp", "a positioned block over a line")
+    }
+}
+}
+"##;
+
+#[test]
+fn lines_paint_over_the_floats_and_blocks_after_them() {
+    run(
+        LINES_OVER_FLOATS,
+        &with_test(LINES_OVER_FLOATS_TEST).replace(
+            r#""fa", "ff", "fc", "fv"]"#,
+            r#""fa", "ff", "fc", "fv", "li", "lf", "lb", "pi", "pp"]"#,
+        ),
+        "lines-over-floats",
+        false,
+    );
+}
+
 fn with_test(test: &str) -> String {
     let cut = TEST.find("    function test_levels").expect("the test");
     format!("{}{test}", &TEST[..cut])

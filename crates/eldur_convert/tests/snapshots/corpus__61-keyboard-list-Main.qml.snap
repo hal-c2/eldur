@@ -421,6 +421,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 20
                         Layout.topMargin: 12 - list.eldurCarry
+                        z: 1
 
                         Text {
                             id: state_Text
