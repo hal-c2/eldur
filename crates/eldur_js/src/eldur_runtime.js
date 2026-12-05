@@ -5570,7 +5570,8 @@ Object.defineProperties(RTCDataChannel.prototype, {
         configurable: true, enumerable: true,
         get: function() {
             var d = this._dc;
-            return d.readyState === "closed" ? 0 : (Number(d.q.bufferedAmount) || 0) + d.pending;
+            // What was never sent stays counted once the channel has closed (§6.2).
+            return d.readyState === "closed" ? d.closedAmount : _rtcBuffered(d);
         }
     },
     bufferedAmountLowThreshold: {
@@ -5599,19 +5600,29 @@ Object.defineProperties(RTCDataChannel.prototype, {
                 throw _domError("InvalidStateError", "Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'");
             }
             var size;
+            // Between its connection's close() and the channel's close event
+            // the channel still takes data, as Chromium's does, which only
+            // counts: the connection under it is gone.
+            var gone = d.pc.closed;
             try {
                 if (data instanceof Blob) {
                     // The Blob's bytes are here: they go now, in their turn.
                     var bytes = data._blob.bytes;
                     size = bytes.length;
-                    d.q.sendBinary(new Uint8Array(bytes).buffer);
+                    if (!gone) {
+                        d.q.sendBinary(new Uint8Array(bytes).buffer);
+                    }
                 } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
                     size = data.byteLength;
-                    d.q.sendBinary(data);
+                    if (!gone) {
+                        d.q.sendBinary(data);
+                    }
                 } else {
                     var text = String(data);
                     size = _rtcUtf8Length(text);
-                    d.q.send(text);
+                    if (!gone) {
+                        d.q.send(text);
+                    }
                 }
             } catch (err) {
                 throw _rtcError(err);
@@ -5644,12 +5655,27 @@ Object.defineProperties(RTCDataChannel.prototype, {
 });
 Object.defineProperties(RTCDataChannel.prototype, _rtcOnProperties(["open", "message", "bufferedamountlow", "error", "closing", "close"]));
 
-function _rtcChannel(pc, qc) {
+function _rtcBuffered(d) {
+    return (Number(d.q.bufferedAmount) || 0) + d.pending;
+}
+
+function _rtcChannelClosed(ch) {
+    var d = ch._dc;
+    d.closedAmount = _rtcBuffered(d);
+    d.readyState = "closed";
+    _mtDispatch(ch, Event("close"));
+}
+
+// `announced`: the far side made the channel, and a datachannel event gave it.
+function _rtcChannel(pc, qc, announced) {
     var ch = Object.create(RTCDataChannel.prototype);
     _rtcTarget(ch);
-    var d = { q: qc, readyState: String(qc.readyState || "connecting"), binaryType: "arraybuffer", pending: 0, pendingQueued: false };
-    Object.defineProperty(ch, "_dc", { value: d });
     var st = pc._rtc;
+    var d = {
+        q: qc, pc: st, announced: Boolean(announced), readyState: String(qc.readyState || "connecting"),
+        binaryType: "arraybuffer", pending: 0, pendingQueued: false, closedAmount: 0
+    };
+    Object.defineProperty(ch, "_dc", { value: d });
     st.channels.push(ch);
     var task = function(fn) {
         setTimeout(function() {
@@ -5709,8 +5735,7 @@ function _rtcChannel(pc, qc) {
             if (d.readyState === "closed") {
                 return;
             }
-            d.readyState = "closed";
-            _mtDispatch(ch, Event("close"));
+            _rtcChannelClosed(ch);
         });
     });
     return ch;
@@ -5831,7 +5856,7 @@ function RTCPeerConnection(config) {
         if (!qc) {
             return;
         }
-        var ch = _rtcChannel(self, qc);
+        var ch = _rtcChannel(self, qc, true);
         task(function() {
             // An announced channel reads "open" in its datachannel event (§6.2).
             if (ch._dc.readyState === "connecting") {
@@ -6065,9 +6090,26 @@ Object.defineProperties(RTCPeerConnection.prototype, {
             if (st.sctp) {
                 st.sctp._sctp.state = "closed";
             }
-            st.channels.forEach(function(ch) {
-                ch._dc.readyState = "closed";
-            });
+            // The channels close in a task, as Chromium's do, where the
+            // standard has them closed here without an event: pages (WebRTC's
+            // datachannel samples) wait for `close` to show they are
+            // disconnected. Chromium closes the channel made last first, and
+            // fires `closing` only on an open one this side made.
+            var channels = st.channels.slice();
+            setTimeout(function() {
+                for (var i = channels.length - 1; i >= 0; --i) {
+                    var ch = channels[i];
+                    var d = ch._dc;
+                    if (d.readyState === "closed") {
+                        continue;
+                    }
+                    if (d.readyState === "open" && !d.announced) {
+                        d.readyState = "closing";
+                        _mtDispatch(ch, Event("closing"));
+                    }
+                    _rtcChannelClosed(ch);
+                }
+            }, 0);
             try {
                 st.q.close();
             } catch (err) {
