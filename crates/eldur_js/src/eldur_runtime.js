@@ -1281,6 +1281,7 @@ function _resetPageState() {
     _gReplaced = new Map();
     _gAdopted = new Map();
     _gNamedWords = new Map();
+    _gSeenWords = new Map();
     _gWidthMoved = false;
     _aAll = [];
     _aEvents = [];
@@ -11901,7 +11902,11 @@ function _setAttributeAt(item, attrName, attrValue) {
     var val = String(attrValue);
     var m = _meta(raw);
     m.attrs[name] = val;
-    _gTouch();
+    if (_gAttrUnseen(raw, name)) {
+        _gTouchUnseen();
+    } else {
+        _gTouch();
+    }
     _gNameChanged(raw, ["[" + name, "#" + val]);
 
     if (name.indexOf("data-") === 0 && name.length > 5) {
@@ -12051,7 +12056,11 @@ function _removeAttributeAt(item, attrName) {
     var name = String(attrName);
     var m = _meta(raw);
     delete m.attrs[name];
-    _gTouch();
+    if (_gAttrUnseen(raw, name)) {
+        _gTouchUnseen();
+    } else {
+        _gTouch();
+    }
     if (name.indexOf("data-") === 0 && name.length > 5) {
         delete m.dataset[_kebabToCamel(name.slice(5))];
     } else if (name === "id" && typeof raw.objectName === "string") {
@@ -19816,6 +19825,8 @@ function _vSetText(c, value) {
         _btnDraw(c.btnOf);
         return;
     }
+    // Text in place of text: no element came or went.
+    var textOnly = c.vtext || c.kids.every(function(k) { return k.vtext === true; });
     if (c.vtext) {
         c.data = str;
     } else {
@@ -19824,7 +19835,7 @@ function _vSetText(c, value) {
             c.kids.push(_vLeaf(str, c.__eldurInline ? c : null, _vModelFor(c)));
         }
     }
-    _vChanged(_vModelFor(c));
+    _vChanged(_vModelFor(c), textOnly);
 }
 
 // Enough of HTML for what a script writes inside a line of text.
@@ -21291,8 +21302,15 @@ function _vWatchText(text, kind, state) {
 
 // After any write a selector could notice. A `Text` nothing touched keeps
 // what the converter wrote for it.
-function _vChanged(model) {
+// The other lines `_vChanged` looked at, for the tests: text written in place
+// of text should look at none.
+var _vOthersLooked = 0;
+
+function _vChanged(model, textOnly) {
     ++_vGen;
+    // Text in place of text changes no element's style unless a rule asks
+    // whether an element is empty: the other lines stay as they are drawn.
+    var others = !(textOnly && model && !_gRulesSee(":empty"));
     var models = _vModels.slice();
     for (var i = 0; i < models.length; ++i) {
         var each = models[i];
@@ -21305,6 +21323,16 @@ function _vChanged(model) {
             }
             continue;
         }
+        // Runs of one element are one thing to what a script changed.
+        var runs = model && !model.select && each.text.parent === model.text.parent
+            && each.text.parent && typeof each.text.parent.firstBaseline === "number";
+        if (each !== model) {
+            if (others) {
+                ++_vOthersLooked;
+            } else if (!runs) {
+                continue;
+            }
+        }
         var render = each === model || each.rendered;
         if (!render) {
             _vEachElement(each.kids, function(v) {
@@ -21312,9 +21340,7 @@ function _vChanged(model) {
                 render = render || !v.cleanNow;
             });
         }
-        // Runs of one element are one thing to what a script changed.
-        render = render || (model && !model.select && each.text.parent === model.text.parent
-            && each.text.parent && typeof each.text.parent.firstBaseline === "number");
+        render = render || runs;
         if (render && !_vRunsFor(each)) {
             _vRender(each);
         }
@@ -28376,6 +28402,13 @@ function _gTouch() {
     _layoutChanged(_root);
 }
 
+// A write no rule can see and no settle places: no style is worked out
+// again for it, while what keeps focus and what observes sizes still hear of it.
+function _gTouchUnseen() {
+    _holdFocus();
+    _obsPoke();
+}
+
 // What an element computes now, between the cascade's passes. The cache is
 // dropped only when a write came since the last such read: a render that reads
 // many elements, with nothing written between, keeps it.
@@ -34322,6 +34355,48 @@ function _gNamedBySelector(word) {
     }
     _gNamedWords.set(word, named);
     return named;
+}
+
+// A progress bar's or a meter's numbers move what fills its bar, never its
+// box: only a rule can make them matter to a style. A page sending data writes
+// one on every chunk.
+var _G_BAR_NUMBERS = /^(value|max|min|low|high|optimum)$/;
+
+function _gAttrUnseen(raw, name) {
+    if (!_G_BAR_NUMBERS.test(name)) {
+        return false;
+    }
+    var tag = _nodeTag(raw);
+    return (tag === "progress" || tag === "meter") && !_gRulesSee("[" + name);
+}
+
+// Whether a rule of the page, or of the UA sheet, could change with `word`:
+// "[name" for an attribute, ":empty" for an element's text. `:indeterminate`
+// is a progress bar's `value` attribute, and `attr()` reads any attribute.
+var _gSeenWords = new Map();
+
+function _gRulesSee(word) {
+    var known = _gSeenWords.get(word);
+    if (known !== undefined) {
+        return known;
+    }
+    var tables = [_gRules()];
+    if (_vHasRules() && tables[0] !== _vLoadRules()) {
+        tables.push(_vLoadRules());
+    }
+    var seen = false;
+    for (var t = 0; t < tables.length && !seen; ++t) {
+        for (var i = 0; i < tables[t].length && !seen; ++i) {
+            var rule = tables[t][i];
+            var sel = rule.sel.toLowerCase();
+            var at = sel.indexOf(word);
+            seen = (at !== -1 && !/[\w-]/.test(sel.charAt(at + word.length)))
+                || (word === "[value" && sel.indexOf(":indeterminate") !== -1)
+                || (word.charAt(0) === "[" && rule.decls.some(function(d) { return /attr\(/i.test(String(d[1])); }));
+        }
+    }
+    _gSeenWords.set(word, seen);
+    return seen;
 }
 
 function _gRootAttrs(html) {
