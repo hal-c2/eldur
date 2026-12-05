@@ -1,0 +1,66 @@
+<!doctype html>
+<html><head><title>Inputs a script changes</title></head>
+<body>
+<form action="" name="form"><input type=HIDDEN></form>
+<script>
+// A parsed hidden input made a submit button submits its form when clicked;
+// radio buttons a script adds are grouped by their name in the form; a
+// script's click toggles a checkbox, put back when the click is prevented.
+var i = document.getElementsByTagName('input')[0];
+i.name = 'test';
+console.log('T named ' + (i.parentNode.elements.test === i));
+i.parentNode.action = 'javascript:';
+var called = 0;
+i.parentNode.onsubmit = function (e) { e.preventDefault(); called += 1; };
+i.type = 'submit';
+i.click();
+console.log('T submit ' + called + ' ' + i.type);
+i.type = 'hIdDeN';
+i.click();
+console.log('T hidden ' + called + ' ' + i.type);
+var form = document.getElementsByTagName('form')[0];
+var r1 = document.createElement('input');
+r1.type = 'radio';
+r1.name = 'g1';
+form.appendChild(r1);
+var r2 = r1.cloneNode(true);
+form.appendChild(r2);
+r1.checked = true;
+console.log('T clone ' + r1.checked + ' ' + r2.checked + ' ' + (form.elements.g1 !== undefined));
+r2.checked = true;
+console.log('T swap ' + r1.checked + ' ' + r2.checked);
+var r3 = document.createElement('input');
+r3.type = 'radio';
+r3.name = 'g2';
+form.appendChild(r3);
+r3.checked = true;
+console.log('T other group ' + r1.checked + ' ' + r2.checked + ' ' + r3.checked);
+r1.checked = true;
+console.log('T back ' + r1.checked + ' ' + r2.checked + ' ' + r3.checked);
+var loose1 = document.createElement('input');
+loose1.type = 'radio';
+loose1.name = 'g1';
+var loose2 = loose1.cloneNode(false);
+loose1.checked = true;
+loose2.checked = true;
+console.log('T detached ' + loose1.checked + ' ' + loose2.checked + ' ' + r1.checked);
+var box = document.createElement('input');
+box.type = 'checkbox';
+form.appendChild(box);
+var heard = [];
+box.onclick = function () { heard.push('click ' + box.checked); };
+box.onchange = function () { heard.push('change'); };
+box.click();
+console.log('T box ' + box.checked + ' [' + heard.join(',') + ']');
+heard = [];
+box.onclick = function (e) { heard.push('click ' + box.checked); e.preventDefault(); };
+box.click();
+console.log('T box prevented ' + box.checked + ' [' + heard.join(',') + ']');
+box.disabled = true;
+heard = [];
+box.click();
+console.log('T box disabled ' + box.checked + ' [' + heard.join(',') + ']');
+r2.click();
+console.log('T radio click ' + r1.checked + ' ' + r2.checked);
+console.log('T done');
+</script></body></html>

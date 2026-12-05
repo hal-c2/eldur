@@ -127,3 +127,8 @@ fn has_child_nodes() {
 fn form_controls() {
     check("form_controls");
 }
+
+#[test]
+fn input_changes() {
+    check("input_changes");
+}
