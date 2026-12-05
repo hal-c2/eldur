@@ -36913,7 +36913,10 @@ var _gSettleUntil = 0;
 // that runs through, for the next settle.
 var _gSettleWrites = 0;
 var _gSettleOwnDirt = false;
-var _settleSliceMs = 8;
+// A frame between two slices paints the page with its styles half applied, so
+// a settle slices only when it has to: half of ljos's 100 ms cap on a
+// dispatch, which leaves the phase that runs past it room to end.
+var _settleSliceMs = 50;
 // How many times a settle stopped to go on in a later dispatch.
 var _settleSlices = 0;
 
