@@ -161,9 +161,13 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
                 "--wait", str(case.get("chromium_wait_ms", 1000))]
         if exempt:
             shot += ["--exempt", str(d / "exempt.json")]
+        if "score" in case:
+            shot += ["--text", case["score"]["item"]]
         code = run(shot, d / "chromium.log", timeout=300)
         if code != 0:
             raise HarnessError(f"Chromium could not take {case['url']}; see {d / 'chromium.log'}")
+        if "score" in case:
+            result["chromium_score"] = _last_json(d / "chromium.log").get("text")
     if (d / "ljos.png").is_file() and (d / "chromium.png").is_file():
         a, b = load_rgb(d / "chromium.png"), load_rgb(d / "ljos.png")
         if a.shape == b.shape:
@@ -189,9 +193,15 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
         except HarnessError as e:
             result["problems"].append(str(e))
             result["score"] = None
-        if result["score"] != case["score"]["expect"]:
-            result["problems"].append(
-                f"score {result['score'] or 'not found'}, not {case['score']['expect']}")
+        expect = case["score"]["expect"]
+        if expect == "chromium":
+            expect = result.get("chromium_score")
+            if expect is None:
+                result["problems"].append(
+                    "no score to match: Chromium's was not taken" if skip_chromium
+                    else "Chromium showed no score")
+        if expect is not None and result["score"] != expect:
+            result["problems"].append(f"score {result['score'] or 'not found'}, not {expect}")
     elif "max_mismatch" in case:
         mm = result.get("metrics_exempt" if exempt else "metrics", {}).get("pixel_mismatch")
         if mm is None:
@@ -220,6 +230,17 @@ def exempted(chromium, ljos, rects: list[dict]):
     return out
 
 
+def _last_json(log: Path) -> dict:
+    for line in reversed(log.read_text(errors="replace").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except json.JSONDecodeError:
+                return {}
+    return {}
+
+
 def _ljos_said(log: Path) -> list[str]:
     """What `ljos render` says the application reported (its last line is JSON)."""
     for line in reversed(log.read_text(errors="replace").splitlines()):
@@ -235,7 +256,7 @@ def _ljos_said(log: Path) -> list[str]:
 def report(results: list[dict], out: Path) -> None:
     (out / "report.json").write_text(json.dumps(results, indent=2) + "\n")
     lines = ["# Acid tests in ljos", "",
-             "| Test | Result | Differs from Chromium | Exempt parts left out | Score | Convert warnings | Problems |",
+             "| Test | Result | Differs from Chromium | Exempt parts left out | Score (Chromium's) | Convert warnings | Problems |",
              "|---|---|---|---|---|---|---|"]
     for r in results:
         mm = r.get("metrics", {}).get("pixel_mismatch")
@@ -244,7 +265,8 @@ def report(results: list[dict], out: Path) -> None:
             r["name"], "pass" if r.get("passed") else "FAIL",
             f"{mm * 100:.2f}%" if mm is not None else "–",
             f"{mx * 100:.2f}%" if mx is not None else "–",
-            r.get("score") or "–", r.get("convert_warnings", "–"),
+            (r.get("score") or "–") + (f" ({r['chromium_score']})" if r.get("chromium_score") else ""),
+            r.get("convert_warnings", "–"),
             "; ".join(r["problems"]).replace("|", "\\|") or "–"))
     (out / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

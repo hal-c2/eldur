@@ -25,14 +25,16 @@ widgets", so its case lists them in `exempt`: Chromium's text lines (a text
 node's client rects) and form widgets, a pixel wider for antialiasing, are
 left out of the comparison it passes on (`diff-exempt.png`). The plain
 comparison is still reported beside it.
-Acid3 passes on its score, `100/100`; its picture is only reported, since
-Chromium itself shows 96/100.
+Acid3 passes when it shows the score Chromium shows for the same page
+(`expect: chromium`; 96/100 today): four of its subtests (22, 23, 25, 35)
+expect what DOM and Selectors have since changed, and Chromium follows the
+current specs. Its picture is only reported.
 
 ```bash
 mise run acid                       # all three, eldur in debug
 mise run acid --release --cases acid3
 mise run acid --ljos ~/dev/ljos-ui/target/release/ljos   # or LJOS=...
-mise run acid --no-chromium         # scores only, no pictures to compare
+mise run acid --no-chromium         # no pictures to compare, and no score for Acid3 to match
 ```
 
 Results go to `<cargo target dir>/acid/`: `report.md`, `report.json`, and per
