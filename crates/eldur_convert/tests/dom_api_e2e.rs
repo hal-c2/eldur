@@ -197,3 +197,8 @@ fn frame_shown() {
 fn frame_viewport() {
     check("frame_viewport");
 }
+
+#[test]
+fn table_part_setters() {
+    check("table_part_setters");
+}
