@@ -3735,6 +3735,64 @@ function verifyUserObjects() {
     );
 }
 
+/// A setter that gives its receiver a new property of its own, reached by a
+/// strict assignment naming the property (a class's constructor setting
+/// `this.connected`, as Lit elements and WebRTC's datachannel/messaging sample
+/// do): Qt 6.12.0's V4 sets the value and then throws `TypeError: Type error`.
+/// Expected: Playwright's Chromium 158.0.8127.18, launched with
+/// `--disable-gpu`, calling `settersAssigned()` on the same script, 3 runs.
+#[test]
+fn qml6_strict_assignments_through_a_setter_that_adds_a_property() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default();
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+class Sample {
+  constructor() {
+    this.connected = false;
+    this.messages = "";
+  }
+  set connected(v) { this._connected = v; this.log.push("connected=" + v); }
+  get connected() { return this._connected; }
+  set messages(v) { this._messages = v; }
+  get messages() { return this._messages; }
+  get log() { if (!this._log) this._log = []; return this._log; }
+}
+function settersAssigned() {
+  "use strict";
+  const s = new Sample();
+  s.connected = true;
+  s["messages"] = "a";
+  s.messages += "b";
+  const r = (s.connected = "x");
+  const t = new Sample();
+  t.connected = s.connected = 1;
+  const plain = { set level(v) { this._level = v * 2; }, get level() { return this._level; } };
+  const o = Object.create(plain);
+  o.level = 4;
+  return [s.connected, s.messages, r, t.connected, o.level, Object.keys(o).join("+"), s.log.join(",")].join(" ");
+}
+"##,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_SETTERS", Page.settersAssigned());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains(
+            "ELDUR_SETTERS 1 ab x 1 8 _level connected=false,connected=true,connected=x,connected=1"
+        ),
+        "{output}"
+    );
+}
+
 #[test]
 fn qml6_overflow_scroll_container_scrolltop_scrollleft_scrollto_scrollby() {
     if !has_binary("qml6") {

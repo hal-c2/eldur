@@ -4383,3 +4383,52 @@ function forget() {
     assert!(js.contains("Eldur.wrap(pickIn).value = \"\""), "{js}");
     assert!(!js.contains("pickIn.text"), "{js}");
 }
+
+/// Qt 6.12.0's V4 throws after a setter adds a property to its receiver when
+/// a strict assignment names the property; a parenthesized key does not take
+/// that path. Only names a page declares a setter for are written so, and an
+/// element's own properties keep their lowering.
+#[test]
+fn writes_to_a_name_the_page_has_a_setter_for_go_through_a_parenthesized_key() {
+    let resolver = FakeResolver::default().with_id("name", 1, "nameInput", TargetKind::TextField);
+    let classes = module_script(
+        "sample.js",
+        r#"
+class Sample {
+    constructor() { this.connected = false; this.other = 0; }
+    set connected(v) { this._connected = v; }
+    set value(v) { this._value = v; }
+}
+const helper = { set level(v) { this._level = v; } };
+window.sample = new Sample();
+"#,
+    );
+    let uses = classic(
+        "uses.js",
+        r#"
+function use(s, o) {
+    s.connected = 1;
+    s["level"] += 2;
+    s.other = 3;
+    o.connected.other = 4;
+    document.getElementById("name").value = "x";
+    window.value = 5;
+}
+"#,
+    );
+    let out = run_rewrite_resolved(&[classes, uses], &resolver);
+    let js = &out.page_js;
+    for expected in [
+        r#"this[("connected")] = false"#,
+        "this.other = 0",
+        r#"s[("connected")] = 1"#,
+        r#"s[("level")] += 2"#,
+        "s.other = 3",
+        "o.connected.other = 4",
+        "nameInput.text = ",
+    ] {
+        assert!(js.contains(expected), "{expected} missing from\n{js}");
+    }
+    assert!(!js.contains(r#"[("value")]"#), "{js}");
+    assert!(!js.contains(r#"[("other")]"#), "{js}");
+}

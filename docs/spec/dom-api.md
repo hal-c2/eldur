@@ -359,6 +359,7 @@ Qt 6.11's V4 engine supports ES2015–ES2020 core syntax (`let`, `const`, arrow 
 5. **ES6 `class` Declarations with Public Instance/Static Fields** → Lowered by moving field initializers into the `constructor` (or after the class for `static` fields). Private `#fields` emit an `Unsupported` diagnostic.
 6. **`async function` / `await` (simple linear & try/catch forms)** → Lowered to `.then()` chains where possible; complex control flow (`await` inside loops) emits an `Unsupported` diagnostic.
 7. **ES Modules (`<script type="module">`, `import`, `export`)** → Local module scripts are topologically ordered and bundled into `page.js` with per-module hygienic symbol renaming (`__eldur_m<N>_<name>`); external URL `import`s emit an `Unsupported` diagnostic.
+8. **A write to a property the page declares a setter for (`o.name = v`, `o["name"] = v`)** → `o[("name")] = v`, for every name a class or an object literal of the page has `set name()` for, unless the receiver is an element, `document` or `window`. Qt 6.12.0's V4 runs the setter and then throws `TypeError: Type error` when the assignment is strict (a class body, a module) and the setter gave the receiver a property it did not have, as a constructor's `this.connected = false` does; a key it cannot see as a name takes the path that does not throw. Qt 6.11 has not been checked for it.
 
 ---
 
