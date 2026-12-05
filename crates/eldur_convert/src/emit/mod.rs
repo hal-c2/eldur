@@ -786,6 +786,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     && self.doc.element(node).is_some_and(|e| {
                         (e.is_html() && e.local_name() == "img")
                             || (e.is_svg() && e.local_name() == "svg")
+                            || crate::images::object_image(e).is_some()
                     })
                 {
                     let e = self.image(b, node, line);

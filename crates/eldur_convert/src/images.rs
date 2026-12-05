@@ -64,15 +64,13 @@ pub(crate) fn collect(
         let Some(element) = doc.element(node) else {
             continue;
         };
-        if !element.is_html() {
-            continue;
-        }
         // A video's poster is its picture, and its size, until a frame
-        // comes (HTML §4.8.9, measured in Chromium).
-        let (src, kind) = match element.local_name() {
-            "img" => (element.attr("src"), File::Image),
-            "video" => (element.attr("poster"), File::Image),
-            _ => continue,
+        // comes (HTML §4.8.9, measured in Chromium). An object is an image
+        // only when its data is one.
+        let src = match (element.is_html(), element.local_name()) {
+            (true, "img") => element.attr("src"),
+            (true, "video") => element.attr("poster"),
+            _ => object_image(element),
         };
         let Some(src) = src.map(str::trim).filter(|s| !s.is_empty()) else {
             continue;
@@ -87,7 +85,7 @@ pub(crate) fn collect(
                 diags: &mut *diags,
             },
             src,
-            kind,
+            File::Image,
             &mut images,
             &mut copied,
         ) {
@@ -999,6 +997,44 @@ fn unescape(value: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// The `data` of an `<object>` that represents an image (HTML §4.8.7): a
+/// `data:` URL by the type it gives and only when the image in it can be
+/// read, another by its `type` attribute or else its file's extension.
+/// Anything else is a document or plugin Eldur does not convert, so the
+/// element shows its fallback content, as a browser does on failing to
+/// load it.
+pub(crate) fn object_image(element: &eldur_dom::Element) -> Option<&str> {
+    if !element.is_html() || element.local_name() != "object" {
+        return None;
+    }
+    let data = element
+        .attr("data")
+        .map(str::trim)
+        .filter(|d| !d.is_empty())?;
+    if data
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+    {
+        let url = data_url::DataUrl::process(data).ok()?;
+        return (url.mime_type().type_ == "image" && data_natural(data).is_some()).then_some(data);
+    }
+    if let Some(ty) = element
+        .attr("type")
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        let ty = ty.to_ascii_lowercase();
+        return ty.starts_with("image/").then_some(data);
+    }
+    let path = data.split(['?', '#']).next().unwrap_or(data);
+    let extension = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        extension.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "avif")
+    )
+    .then_some(data)
+}
+
 /// The natural size of the image a `data:` URL holds, when it can be read:
 /// Qt loads the URL itself, but the layout wants the size first.
 pub(crate) fn data_natural(url: &str) -> Option<Natural> {
@@ -1201,6 +1237,58 @@ mod tests {
 
     /// A `data:` image is read where it is written: its size is known
     /// before Qt loads it, as Chromium knows it before layout.
+    #[test]
+    fn an_object_is_an_image_only_when_its_data_is_one() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=";
+        let image = |html: &str| {
+            let doc = eldur_dom::Document::parse(html);
+            doc.descendants(doc.root())
+                .find_map(|n| doc.element(n).filter(|e| e.local_name() == "object"))
+                .and_then(object_image)
+                .map(str::to_owned)
+        };
+        assert_eq!(
+            image(&format!(r#"<object data="{png}"></object>"#)).as_deref(),
+            Some(png)
+        );
+        // The data: URL's own type decides, over the attribute.
+        assert_eq!(
+            image(&format!(
+                r#"<object type="text/html" data="{png}"></object>"#
+            ))
+            .as_deref(),
+            Some(png)
+        );
+        assert_eq!(
+            image(r#"<object data="data:application/x-unknown,ERROR"></object>"#),
+            None
+        );
+        // An image that cannot be read falls back, as a broken one does.
+        assert_eq!(
+            image(r#"<object data="data:image/png;base64,iVBORw0K"></object>"#),
+            None
+        );
+        assert_eq!(
+            image(r#"<object data="a.html" type="text/html"></object>"#),
+            None
+        );
+        assert_eq!(
+            image(r#"<object data="a/404/" type="text/html"></object>"#),
+            None
+        );
+        assert_eq!(
+            image(r#"<object data="pic" type="image/png"></object>"#).as_deref(),
+            Some("pic")
+        );
+        assert_eq!(
+            image(r#"<object data="b.SVG?x=1"></object>"#).as_deref(),
+            Some("b.SVG?x=1")
+        );
+        assert_eq!(image(r#"<object data="movie.swf"></object>"#), None);
+        assert_eq!(image(r#"<object data=""></object>"#), None);
+        assert_eq!(image(r#"<embed src="b.png">"#), None);
+    }
+
     #[test]
     fn data_urls_give_their_natural_size() {
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=";

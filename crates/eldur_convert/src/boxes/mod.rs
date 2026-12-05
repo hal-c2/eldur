@@ -814,6 +814,16 @@ impl<'a> Builder<'a, '_> {
         if style.display == Display::Contents {
             return Level::Contents;
         }
+        if shows_fallback(self.doc, node) {
+            self.diags.info(
+                "html",
+                node_line(self.doc, node),
+                format!(
+                    "{} is not an image Eldur converts; it shows its fallback content",
+                    describe(self.doc, node)
+                ),
+            );
+        }
         if is_replaced(self.doc, node) {
             if !is_block_level(style.display) {
                 return Level::Atomic(BoxKind::Replaced);
@@ -1207,7 +1217,6 @@ fn is_replaced(doc: &Document, node: NodeId) -> bool {
                 | "canvas"
                 | "iframe"
                 | "embed"
-                | "object"
                 | "input"
                 | "button"
                 | "textarea"
@@ -1217,6 +1226,18 @@ fn is_replaced(doc: &Document, node: NodeId) -> bool {
                 | "picture"
                 | "math"
         )
+        || element.is_html() && element.local_name() == "object" && !shows_fallback(doc, node)
+}
+
+/// An `<object>` that is no image Eldur converts shows what it holds, as
+/// an ordinary element (HTML §4.8.7); one holding nothing stays a
+/// placeholder of its size.
+pub(crate) fn shows_fallback(doc: &Document, node: NodeId) -> bool {
+    doc.element(node).is_some_and(|e| {
+        e.is_html() && e.local_name() == "object" && crate::images::object_image(e).is_none()
+    }) && doc.children(node).any(|child| {
+        doc.element(child).is_some() || doc.text(child).is_some_and(|t| !t.trim().is_empty())
+    })
 }
 
 pub(crate) fn display_name(display: Display) -> &'static str {
