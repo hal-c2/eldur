@@ -1120,8 +1120,34 @@ impl<'a, 'd> Emitter<'a, 'd> {
             // With no item, every child margin is in `escaped_top`.
             top.join(escaped_top);
             top.join(MarginSet::of(mb));
+            let mut obj = Object::new("Item");
+            // It has no height, but its margin box still counts towards a
+            // shrink-to-fit width (CSS 2 §10.3.5).
+            if !outer_fills {
+                let content = match &style.width {
+                    Size::Length(l) => l.as_px().map(|px| {
+                        let used = grid::clamped_px(px, &style.min_width, &style.max_width);
+                        match style.box_sizing {
+                            BoxSizing::ContentBox => used + deco.insets.horizontal(),
+                            BoxSizing::BorderBox => used.max(deco.insets.horizontal()),
+                        }
+                    }),
+                    _ => None,
+                };
+                let side = |m: &LengthAuto| match m {
+                    LengthAuto::Length(l) => l.as_px().unwrap_or(0.0),
+                    LengthAuto::Auto => 0.0,
+                };
+                let width = side(&style.margin.left)
+                    + content.unwrap_or(deco.insets.horizontal())
+                    + side(&style.margin.right);
+                if units::round(width) > 0.0 {
+                    obj.set("implicitWidth", Value::Number(f64::from(units::round(width))));
+                    obj.set("Layout.preferredHeight", Value::Number(0.0));
+                }
+            }
             return Emitted {
-                obj: Object::new("Item"),
+                obj,
                 top,
                 bottom: MarginSet::default(),
                 collapse_through: true,
