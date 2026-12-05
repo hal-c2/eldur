@@ -860,7 +860,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let page_root = b.node.is_some() && b.node == self.root_node;
         let bfc_root = independent || establishes_bfc(style) || page_root;
         let top_open = !bfc_root && deco.insets.top == 0.0;
-        let bottom_open = !bfc_root && deco.insets.bottom == 0.0 && !has_height(style);
+        let bottom_open = !bfc_root && deco.insets.bottom == 0.0 && !self.has_used_height(style);
 
         let mut escaped_top = MarginSet::default();
         let mut escaped_cases = None;
