@@ -333,3 +333,17 @@ function placeRun(levels, strut) {
     }
     return { boxes: boxes, shift: shift, group: group, box: parent };
 }
+
+// Whether the runtime's settle stopped part way, to go on in a later dispatch.
+// Lines laid out then would be placed from styles half applied, which the rest
+// of the settle need not tell them about; its end lays them out
+// (`settleLines`), so their own delayed layout waits for it. The one module
+// both the runtime and the generated components import holds it.
+var _settleOpen = false;
+
+function settleOpen(open) {
+    if (open !== undefined) {
+        _settleOpen = open;
+    }
+    return _settleOpen;
+}

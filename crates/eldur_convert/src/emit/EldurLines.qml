@@ -66,10 +66,17 @@ Item {
 
     function _scheduledLayout() {
         // The page may have gone by the time a delayed call comes.
-        if (typeof lines.layout === "function") {
-            _scheduled = false;
-            layout();
+        if (typeof lines.layout !== "function") {
+            return;
         }
+        // The runtime's settle lays these lines out when it ends, as the
+        // styles it has yet to apply have them.
+        if (EldurFonts.settleOpen()) {
+            Qt.callLater(_scheduledLayout);
+            return;
+        }
+        _scheduled = false;
+        layout();
     }
 
     // A script reading a position wants this frame's lines.

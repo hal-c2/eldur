@@ -295,6 +295,11 @@
     "T first true",
     "T done"
   ],
+  "sliced_settle": [
+    "T made tag-green 49,12,43,16 k1 10,54,1260,18 k2 10,76,1260,16",
+    "T changed tag-green 12,12,43,16 tag-blue 63,12,35,16 k1 10,54,1260,16 k2 10,74,1260,18",
+    "T done"
+  ],
   "style_attribute": [
     "T start [] green",
     "T body right right float: right;",

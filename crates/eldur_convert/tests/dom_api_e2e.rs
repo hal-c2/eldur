@@ -128,6 +128,11 @@ fn run_removal() {
 }
 
 #[test]
+fn sliced_settle() {
+    check("sliced_settle");
+}
+
+#[test]
 fn dom_exceptions() {
     check("dom_exceptions");
 }
