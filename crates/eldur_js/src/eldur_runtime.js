@@ -1507,7 +1507,7 @@ function _detailsShow(raw, open) {
         removeAttribute(raw, "open");
     }
     if (_gHasCascade()) {
-        _gTouch(raw);
+        _gTouch(true);
     }
     // Only its first summary stays out of the fold (HTML §4.11.1). Each shows
     // as itself says otherwise: `hidden` and `display: none` still hide it.
@@ -6784,6 +6784,7 @@ function _meta(item) {
         }
         entry = {
             classes: initialClasses,
+            classesSeen: initialClasses.slice(),
             attrs: initialAttrs,
             dataset: initialData,
             styles: {},
@@ -7173,7 +7174,7 @@ function _pseudoSetRuns(raw, before, after, baseline, looks) {
     if (own && m.pseudo && !m.pseudo.model && own.text !== "") {
         own.text = _pseudoOwn(raw, own.text);
         _layoutChanged(raw);
-        _gTouch();
+        _gTouch(true);
     }
     var first = _pseudoRun(raw, "before");
     var last = _pseudoRun(raw, "after");
@@ -7273,7 +7274,7 @@ function _vPseudoSet(v, before, after, looks) {
         if (g.model && g.model.kids) {
             g.model.kids = g.model.kids.filter(function(k) { return k !== g; });
             if (g.model !== v.model && _vModels.indexOf(g.model) !== -1) {
-                _vChanged(g.model);
+                _vChanged(g.model, true);
             }
         }
     });
@@ -7398,7 +7399,7 @@ function _pseudoFlush(baseline) {
     _pseudoShown = next;
     models.forEach(function(model) {
         if (model && _vModels.indexOf(model) !== -1) {
-            _vChanged(model);
+            _vChanged(model, true);
         }
     });
 }
@@ -7561,32 +7562,59 @@ function _pseudoSet(raw, before, after, baseline, looks) {
 // which the cascade's pass works out.
 function _pseudoRelayout(baseline) {
     if (!baseline && _gHasCascade()) {
-        _gTouch();
+        _gTouch(true);
     }
 }
 
 function _afterClassMutation(raw, m) {
     var curRaw = (m && m.raw) ? m.raw : raw;
+    var named = _sClassesChanged(curRaw, m);
     if (curRaw && curRaw.__eldurInline) {
         if (curRaw.attrOrder.indexOf("class") === -1) {
             curRaw.attrOrder.push("class");
         }
-        _vChanged(curRaw.model);
+        _vChanged(curRaw.model, true);
         _pseudoTouch();
         // Its pseudo-elements' boxes come and go in a settle pass.
         if (_pseudoBoxRules()) {
-            _gTouch();
+            _gTouch(true);
         }
         return;
     }
-    _vChanged(null);
+    // The text below it is styled by a cascade of its own.
+    if (named) {
+        _vChanged(null, true);
+    }
     _layoutChanged(curRaw);
-    _gTouch();
+    _gTouch(true);
     _pseudoTouch();
     _syncEldurClasses(curRaw, m);
     if (_isCreatedElement(curRaw) && _isConnected(curRaw)) {
         _connectSubtree(curRaw);
     }
+}
+
+// The classes that came or went since the element's last change, marked
+// where a selector can see them; whether one can.
+function _sClassesChanged(raw, m) {
+    var was = m.classesSeen || [];
+    var now = m.classes;
+    m.classesSeen = now.slice();
+    var keys = [];
+    for (var i = 0; i < now.length; ++i) {
+        if (was.indexOf(now[i]) === -1) {
+            keys.push("c:" + now[i]);
+        }
+    }
+    for (var j = 0; j < was.length; ++j) {
+        if (now.indexOf(was[j]) === -1) {
+            keys.push("c:" + was[j]);
+        }
+    }
+    if (keys.length > 0) {
+        keys.push("a:class");
+    }
+    return _sChanged(raw, keys);
 }
 
 function classList(item) {
@@ -7749,14 +7777,16 @@ function dataset(item) {
             set: function(target, key, value) {
                 _moAttr(m.raw || item, attr(key), "set", function() {
                     target[key] = String(value);
-                    _gTouch();
+                    _sChanged(m.raw || item, ["a:" + attr(key)]);
+                    _gTouch(true);
                 });
                 return true;
             },
             deleteProperty: function(target, key) {
                 _moAttr(m.raw || item, attr(key), "remove", function() {
                     delete target[key];
-                    _gTouch();
+                    _sChanged(m.raw || item, ["a:" + attr(key)]);
+                    _gTouch(true);
                 });
                 return true;
             }
@@ -9557,7 +9587,8 @@ function _takeOut(raw) {
         _vRemove(raw);
         return;
     }
-    _gTouch();
+    _sKidsChanged(_elementParent(raw), raw);
+    _gTouch(true);
     var zFrom = _zLeaving([raw]);
     var from = _elementParent(raw);
     var box = raw.eldurBox || raw;
@@ -10915,7 +10946,8 @@ function _setTextAt(item, value) {
         _vSetText(raw, str);
         return;
     }
-    _gTouch();
+    _sTextChanged(raw);
+    _gTouch(true);
     var vKnown = _isPlainJsObject(raw) ? null : _vExisting(raw);
     if (vKnown) {
         _vSetText(vKnown, str);
@@ -11000,6 +11032,7 @@ function _setInnerHTMLAt(item, html) {
         return;
     }
     _domTextStale(raw);
+    _sKidsChanged(raw);
     // A button drawing a line holds what it is given on that line, text as
     // well as elements; its hidden label draws nothing any more.
     if (_meta(raw).btnLines) {
@@ -11878,7 +11911,10 @@ function _setStyleAt(item, prop, value) {
     if (rawName !== name) {
         m.styles[rawName] = str;
     }
-    _gTouch();
+    // What it computes follows its own style (`_gOwnSig`); a selector sees
+    // only the attribute.
+    _sChanged(raw, ["a:style"]);
+    _gTouch(true);
     if (name.indexOf("--") === 0 && !_gActive()) {
         _varDisplaysFollow(raw);
     }
@@ -12150,7 +12186,7 @@ function _liveFadeOf(raw) {
 function _gRefade(carrier) {
     if (carrier.eldurCreatedBox === true) {
         // Its paint reads the fade live (`_gPaintBox`).
-        _gTouch();
+        _gTouch(true);
         return;
     }
     var m = _meta(carrier);
@@ -12955,19 +12991,23 @@ function _setAttributeAt(item, attrName, attrValue) {
     var name = String(attrName);
     var val = String(attrValue);
     var m = _meta(raw);
+    var was = name === "id" ? _elementIdOf(raw, m) : "";
     m.attrs[name] = val;
+    _attributeSet(raw, m, name, val);
+    // Marked once the element is as written: what the mark re-renders now
+    // reads it. A bar's numbers no rule names restyle nothing.
     if (_gAttrUnseen(raw, name)) {
         _gTouchUnseen();
     } else {
-        _gTouch();
+        _gTouch(true);
     }
-    _gNameChanged(raw, ["[" + name, "#" + val]);
+    _gNameChanged(raw, ["a:" + name.toLowerCase()].concat(name === "id" ? ["i:" + was, "i:" + val] : []));
+}
 
+function _attributeSet(raw, m, name, val) {
     if (name.indexOf("data-") === 0 && name.length > 5) {
         m.dataset[_kebabToCamel(name.slice(5))] = val;
-        return;
-    }
-    if (name === "id" && typeof raw.objectName === "string") {
+    } else if (name === "id" && typeof raw.objectName === "string") {
         raw.objectName = val;
     } else if (name === "type" && m.createdTag === "input") {
         wrap(raw).type = val;
@@ -13128,12 +13168,18 @@ function _removeAttributeAt(item, attrName) {
     }
     var name = String(attrName);
     var m = _meta(raw);
+    var was = name === "id" ? _elementIdOf(raw, m) : "";
     delete m.attrs[name];
+    _attributeRemoved(raw, m, name);
     if (_gAttrUnseen(raw, name)) {
         _gTouchUnseen();
     } else {
-        _gTouch();
+        _gTouch(true);
     }
+    _gNameChanged(raw, ["a:" + name.toLowerCase()].concat(name === "id" ? ["i:" + was] : []));
+}
+
+function _attributeRemoved(raw, m, name) {
     if (name.indexOf("data-") === 0 && name.length > 5) {
         delete m.dataset[_kebabToCamel(name.slice(5))];
     } else if (name === "id" && typeof raw.objectName === "string") {
@@ -17000,7 +17046,7 @@ function _gBoxTextToKids(raw) {
         text.text = _pseudoOwn(raw, text.text);
         _meta(raw).pseudo = null;
         _layoutChanged(raw);
-        _gTouch();
+        _gTouch(true);
         _pseudoTouch();
     }
     var model = _vModelOf(text);
@@ -17636,7 +17682,15 @@ function _insertRawNodesBefore(container, rawNodes, rawRef) {
 
 function _insertInFlow(container, rawNodes, rawRef) {
     _layoutChanged(container);
-    _gTouch();
+    var into = _sElementOf(container);
+    var at = _sEpoch;
+    for (var k = 0; k < rawNodes.length; ++k) {
+        _sKidsChanged(into, rawNodes[k]);
+    }
+    if (rawNodes.length === 1) {
+        _sTakeInto(rawNodes[0], into, container, rawRef, at);
+    }
+    _gTouch(true);
     _counterTouch();
     if (!rawRef && container.children) {
         var isLayout = typeof container.spacing === "number" || typeof container.columnSpacing === "number";
@@ -19434,8 +19488,8 @@ function wrap(rawItem) {
                 if (typeof rawItem.objectName === "string") {
                     rawItem.objectName = s;
                 }
-                _gTouch();
-                _gNameChanged(rawItem, ["#" + was, "#" + s]);
+                _gTouch(true);
+                _gNameChanged(rawItem, ["a:id", "i:" + was, "i:" + s]);
             });
         },
         // A fragment is a node but not an element: it has a name and no tag.
@@ -21534,7 +21588,11 @@ function _vSetText(c, value) {
             c.kids.push(_vLeaf(str, c.__eldurInline ? c : null, _vModelFor(c)));
         }
     }
-    _vChanged(_vModelFor(c), textOnly);
+    // A block's own model stands for an element its caller marked.
+    if (c.__eldurInline) {
+        _sTextChanged(c);
+    }
+    _vChanged(_vModelFor(c), true, textOnly);
 }
 
 // Enough of HTML for what a script writes inside a line of text.
@@ -21599,7 +21657,10 @@ function _vSetInnerHTML(c, html) {
     if (model && model.select) {
         _vEnsureSelected(model);
     }
-    _vChanged(model);
+    if (c.__eldurInline) {
+        _sKidsChanged(c);
+    }
+    _vChanged(model, true);
     _pseudoTouch();
     if (_ce.any) {
         _ceUpgradeParsed(c.kids);
@@ -21668,6 +21729,7 @@ function _vSetAttr(v, name, value) {
     var m = _meta(v);
     var key = String(name).toLowerCase();
     var str = String(value);
+    var wasId = v.objectName;
     if (v.attrOrder.indexOf(key) === -1) {
         v.attrOrder.push(key);
     }
@@ -21691,7 +21753,7 @@ function _vSetAttr(v, name, value) {
     if (v.eldurTag === "option" && key === "selected") {
         _vDefaultSelected(v, true);
     }
-    _vAttrChanged(v);
+    _vAttrChanged(v, _vAttrKeys(v, key, wasId, null));
     if (key === "style") {
         _vRefadeUnder(v);
     }
@@ -21700,6 +21762,8 @@ function _vSetAttr(v, name, value) {
 function _vRemoveAttr(v, name) {
     var m = _meta(v);
     var key = String(name).toLowerCase();
+    var wasId = v.objectName;
+    var wasClasses = key === "class" ? m.classes.slice() : null;
     var at = v.attrOrder.indexOf(key);
     if (at !== -1) {
         v.attrOrder.splice(at, 1);
@@ -21729,7 +21793,7 @@ function _vRemoveAttr(v, name) {
             _vDefaultSelected(v, false);
         }
     }
-    _vAttrChanged(v);
+    _vAttrChanged(v, _vAttrKeys(v, key, wasId, wasClasses));
 }
 
 // An option's `selected` attribute sets its selectedness until a script sets
@@ -21749,8 +21813,22 @@ function _vDefaultSelected(v, on) {
     _vEnsureSelected(owner);
 }
 
-function _vAttrChanged(v) {
-    _vChanged(v.model);
+function _vAttrChanged(v, keys) {
+    _sChanged(v, keys);
+    _vChanged(v.model, true);
+}
+
+// What a rule can see of an attribute written on an inline element: the
+// attribute, the ids it had and has, and classes it no longer has.
+function _vAttrKeys(v, key, wasId, wasClasses) {
+    var keys = ["a:" + key];
+    if (key === "id") {
+        keys.push("i:" + wasId, "i:" + v.objectName);
+    }
+    for (var i = 0; wasClasses && i < wasClasses.length; ++i) {
+        keys.push("c:" + wasClasses[i]);
+    }
+    return keys;
 }
 
 function _vSerialize(v) {
@@ -21825,7 +21903,8 @@ function _vSetStyle(v, prop, value) {
     if (varsMoved && !_gActive()) {
         _varDisplaysFollow(v);
     }
-    _vChanged(v.model);
+    _sChanged(v, ["a:style"]);
+    _vChanged(v.model, true);
     _vRefadeUnder(v);
 }
 
@@ -21912,21 +21991,410 @@ function _vRuleMatchesFor(rule, v, m, tag, id) {
     }
 }
 
+// How many times an element was matched against the rules, and how many times
+// inline elements' lines were drawn: what a write costs, for the page's tests
+// (`tests/dom_speed/`), counted rather than timed.
+var _elementsMatched = 0;
+var _linesDrawn = 0;
+// How many times an element's style was worked out again from its rules.
+var _elementsStyled = 0;
+// How many times the page's styles and layout were settled.
+var _pageSettles = 0;
+
+// --- What a write can change ----------------------------------------------
+//
+// Matching every element against every rule after each write costs a read the
+// page's size, and a script reads styles back between writes. As a browser
+// does, a write marks only what a selector of the page's can see it change:
+// each rule says which classes, ids and attributes its compounds test and
+// where those compounds stand from the element the rule styles (that element,
+// an ancestor, or an earlier sibling or its ancestor). A match is kept until
+// a mark reaches it; one that depends on a state nothing writes (`:hover`,
+// `:checked`, `:has()`) is asked again at each pass. The rules are bucketed by
+// their rightmost compound, so an element is matched only against those that
+// could match it.
+
+// Where a compound stands from the element the rule styles: the element, an
+// ancestor (what is under the compound's element), or an earlier sibling or
+// one's descendant (what is under the compound's element's parent).
+var _S_SELF = 1;
+var _S_DOWN = 2;
+var _S_SIBS = 4;
+
+// What nothing writes: asked again at each pass. `:root` follows whichever
+// item holds the page's `html`.
+var _S_LIVE = /^(checked|disabled|enabled|focus|focus-visible|focus-within|hover|active|read-only|read-write|indeterminate|placeholder-shown|modal|popover-open|valid|invalid|scope|root)$/;
+var _S_PLACE = /^(first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)$/;
+var _S_ATTRS_OF = { "link": ["href"], "any-link": ["href"], "default": ["checked", "selected"], "required": ["required"], "optional": ["required"] };
+
+// A mark's number, the last that marked a whole subtree, and a number that
+// moves when everything matched before is to be matched again.
+var _sEpoch = 0;
+var _sSubEpoch = 0;
+var _sWhole = 0;
+
+function _sFeatures(list, flags, out) {
+    for (var c = 0; c < list.length; ++c) {
+        var chain = list[c];
+        for (var j = 0; j < chain.length; ++j) {
+            var at = j === chain.length - 1 ? flags
+                : flags | (chain[j + 1].comb === "+" || chain[j + 1].comb === "~" ? _S_SIBS : _S_DOWN);
+            if (j > 0 && (chain[j].comb === "+" || chain[j].comb === "~")) {
+                out.sibs = true;
+            }
+            var tests = chain[j].tests;
+            for (var t = 0; t < tests.length; ++t) {
+                _sTestFeatures(tests[t], at, out);
+            }
+        }
+    }
+}
+
+function _sTestFeatures(test, at, out) {
+    var add = function(key) { out.keys[key] = (out.keys[key] || 0) | at; };
+    switch (test.kind) {
+    case "id": add("i:" + test.name); break;
+    case "class": add("c:" + test.name); break;
+    case "attr": add("a:" + test.name); break;
+    case "nth":
+        out.place = true;
+        if (test.nth.of) {
+            _sFeatures(test.nth.of, at, out);
+        }
+        break;
+    case "not":
+    case "is":
+        _sFeatures(test.list, at, out);
+        break;
+    case "has":
+        out.live = true;
+        break;
+    case "plain":
+        if (_S_LIVE.test(test.name)) {
+            out.live = true;
+        } else if (_S_PLACE.test(test.name)) {
+            out.place = true;
+        } else if (test.name === "empty") {
+            add("empty");
+        } else if (_S_ATTRS_OF[test.name]) {
+            _S_ATTRS_OF[test.name].forEach(function(name) { add("a:" + name); });
+        }
+        break;
+    }
+}
+
+// A rule table's buckets and what its selectors test, worked out once.
+function _sIndex(rules) {
+    if (rules._sIndex) {
+        return rules._sIndex;
+    }
+    var ix = { id: new Map(), cls: new Map(), tag: new Map(), other: [], live: [], keys: {}, structural: false, memo: new Map() };
+    var put = function(map, key, i) {
+        var list = map.get(key);
+        if (!list) {
+            map.set(key, list = []);
+        }
+        if (list[list.length - 1] !== i) {
+            list.push(i);
+        }
+    };
+    for (var i = 0; i < rules.length; ++i) {
+        var rule = rules[i];
+        if (rule.list === undefined) {
+            try {
+                rule.list = _parseSelector(rule.sel);
+            } catch (e) {
+                rule.list = null;
+            }
+        }
+        ix.live.push(false);
+        if (rule.list === null) {
+            continue;
+        }
+        var out = { keys: {}, live: false, place: false, sibs: false };
+        _sFeatures(rule.list, _S_SELF, out);
+        Object.keys(out.keys).forEach(function(key) { ix.keys[key] = (ix.keys[key] || 0) | out.keys[key]; });
+        ix.live[i] = out.live;
+        ix.structural = ix.structural || out.place || out.sibs;
+        var anywhere = false;
+        for (var c = 0; c < rule.list.length; ++c) {
+            var tests = rule.list[c][rule.list[c].length - 1].tests;
+            var by = null;
+            for (var t = 0; t < tests.length && !by; ++t) {
+                if (tests[t].kind === "id") {
+                    by = [ix.id, tests[t].name];
+                }
+            }
+            for (var u = 0; u < tests.length && !by; ++u) {
+                if (tests[u].kind === "class") {
+                    by = [ix.cls, tests[u].name];
+                }
+            }
+            for (var w = 0; w < tests.length && !by; ++w) {
+                if (tests[w].kind === "tag") {
+                    by = [ix.tag, tests[w].name];
+                }
+            }
+            if (by) {
+                put(by[0], by[1], i);
+            } else {
+                anywhere = true;
+            }
+        }
+        if (anywhere) {
+            ix.other.push(i);
+        }
+    }
+    rules._sIndex = ix;
+    return ix;
+}
+
+// The rules that could match an element of this tag, id and classes, in the
+// table's order.
+function _sCandidates(rules, tag, id, classes) {
+    var ix = _sIndex(rules);
+    var key = tag + "#" + id + "." + classes.join(".");
+    var known = ix.memo.get(key);
+    if (known) {
+        return known;
+    }
+    var lists = [ix.other, ix.tag.get(tag) || []];
+    if (id) {
+        lists.push(ix.id.get(id) || []);
+    }
+    for (var c = 0; c < classes.length; ++c) {
+        lists.push(ix.cls.get(classes[c]) || []);
+    }
+    var all = [].concat.apply([], lists).sort(function(a, b) { return a - b; });
+    var out = [];
+    for (var i = 0; i < all.length; ++i) {
+        if (out[out.length - 1] !== all[i]) {
+            out.push(all[i]);
+        }
+    }
+    ix.memo.set(key, out);
+    return out;
+}
+
+// Where, from an element whose `key` (`c:name`, `i:name`, `a:name`, `empty`)
+// changed, the rules can see it.
+function _sFlags(key) {
+    var flags = 0;
+    if (_vHasRules()) {
+        flags |= _sIndex(_vLoadRules()).keys[key] || 0;
+    }
+    if (_gHasCascade()) {
+        var rules = _gRules();
+        if (rules !== _vRules) {
+            flags |= _sIndex(rules).keys[key] || 0;
+        }
+    }
+    return flags;
+}
+
+function _sStructural() {
+    return (_vHasRules() && _sIndex(_vLoadRules()).structural)
+        || (_gHasCascade() && _gRules() !== _vRules && _sIndex(_gRules()).structural);
+}
+
+function _sMark(node, flags) {
+    if (!node || typeof node !== "object" || !flags) {
+        return;
+    }
+    if (flags & _S_SIBS) {
+        var parent = _elementParent(node);
+        if (parent) {
+            _sMarkBelow(parent);
+        } else {
+            _sMarkDown(node);
+        }
+    }
+    if (flags & _S_DOWN) {
+        _sMarkDown(node);
+    }
+    if (flags & _S_SELF) {
+        _meta(node).sSelfAt = ++_sEpoch;
+    }
+}
+
+function _sMarkDown(node) {
+    var m = _meta(node);
+    m.sSubAt = m.sSelfAt = _sSubEpoch = ++_sEpoch;
+}
+
+// What is under `node`, not `node`: its children's places among each other.
+function _sMarkBelow(node) {
+    _meta(node).sKidsAt = _sSubEpoch = ++_sEpoch;
+}
+
+// What `keys` changing on `node` reaches; whether a rule can see it at all.
+function _sChanged(node, keys) {
+    var flags = 0;
+    for (var i = 0; i < keys.length; ++i) {
+        flags |= _sFlags(keys[i]);
+    }
+    _sMark(node, flags);
+    return flags !== 0;
+}
+
+// What a script's write can't say precisely: every element is matched again.
+function _sAll() {
+    ++_sWhole;
+}
+
+// An element matched where it was going (`_gStyleInto`) and put there with
+// nothing marked in between matches what it was matched to there.
+function _sTakeInto(node, into, container, ref, at) {
+    var m = _itemMeta.get(node);
+    if (!m || m.gIntoAt !== at || m.gIntoWhole !== _sWhole || m.gIntoRules !== _gRules()
+        || (m.gIntoParent !== into && m.gIntoParent !== container) || m.gIntoRef !== (ref || null)) {
+        return;
+    }
+    m.gMatched = m.gIntoMatched;
+    m.gMatchLive = m.gIntoLive;
+    m.gMatchRules = m.gIntoRules;
+    m.gMatchWhole = _sWhole;
+    m.gMatchGen = _gGen;
+    m.gMatchAt = _sEpoch;
+    m.gIntoAt = -1;
+}
+
+// The element an item of the page stands for: a layout or a slot between an
+// element and its children is not one.
+function _sElementOf(item) {
+    var at = item;
+    for (var n = 0; at && typeof at === "object" && _isInternalHelperNode(at) && n < 64; ++n) {
+        at = _logicalParent(at);
+    }
+    return at;
+}
+
+// A text node's data, or what an element holds replaced by text.
+function _sTextChanged(node) {
+    if (!node || typeof node !== "object") {
+        return;
+    }
+    if (_isTextNode(node)) {
+        _sMark(_elementParent(node), _sFlags("empty"));
+    } else {
+        _sKidsChanged(node);
+    }
+}
+
+// Children came or went under `parent`: its `:empty`, and when a rule counts
+// positions or looks at siblings, everything under it. `node`, when given, is
+// the element that came or went: it has other ancestors now.
+function _sKidsChanged(parent, node) {
+    if (node && typeof node === "object") {
+        _sMark(node, _S_SELF | _S_DOWN);
+    }
+    if (!parent || typeof parent !== "object") {
+        return;
+    }
+    _sMark(parent, _sFlags("empty"));
+    if (_sStructural()) {
+        _sMarkBelow(parent);
+    }
+}
+
+// Whether a match worked out after mark `since` may no longer hold.
+function _sStale(node, m, since) {
+    if ((m.sSelfAt || 0) > since) {
+        return true;
+    }
+    return since < _sSubEpoch && _sSubMax(node, m) > since;
+}
+
+// The latest mark of a subtree `node` is in.
+function _sSubMax(node, m) {
+    if (m.sSubMaxAt === _sEpoch && !_gGoingInto) {
+        return m.sSubMax;
+    }
+    var up = _elementParent(node);
+    var max = m.sSubAt || 0;
+    if (up && typeof up === "object" && up !== node) {
+        var um = _meta(up);
+        max = Math.max(max, _sSubMax(up, um), um.sKidsAt || 0);
+    }
+    if (!_gGoingInto) {
+        m.sSubMax = max;
+        m.sSubMaxAt = _sEpoch;
+    }
+    return max;
+}
+
+// `rules[i]` for each `i` of `candidates` that `keep` allows and `node`
+// matches, split into what holds until a mark and what a state decides.
+function _sMatch(rules, candidates, node, m, tag, id, keep, out) {
+    var live = _sIndex(rules).live;
+    for (var c = 0; c < candidates.length; ++c) {
+        var i = candidates[c];
+        if (keep(rules[i])) {
+            if (live[i]) {
+                out.liveTried.push(i);
+            }
+            if (_vRuleMatchesFor(rules[i], node, m, tag, id)) {
+                out.all.push(i);
+            }
+        }
+    }
+    return out;
+}
+
+// The matched list again with its live rules asked anew; the same array when
+// nothing moved.
+function _sRecheckLive(rules, node, m, tag, id, was, liveTried) {
+    var live = [];
+    for (var c = 0; c < liveTried.length; ++c) {
+        if (_vRuleMatchesFor(rules[liveTried[c]], node, m, tag, id)) {
+            live.push(liveTried[c]);
+        }
+    }
+    var ix = _sIndex(rules);
+    var now = was.filter(function(i) { return !ix.live[i]; }).concat(live).sort(function(a, b) { return a - b; });
+    return _sSameList(now, was) ? was : now;
+}
+
+function _sSameList(a, b) {
+    if (!a || !b || a.length !== b.length) {
+        return false;
+    }
+    for (var i = 0; i < a.length; ++i) {
+        if (a[i] !== b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function _vPaintsInline(rule) {
+    return rule.paintsInline;
+}
+
 function _vMatched(v) {
-    if (v.matchGen === _vGen) {
+    if (v.matchGen === _vGen && v.matchAt === _sEpoch) {
         return v.matched;
     }
     var rules = _vLoadRules();
     var m = _meta(v);
-    var out = [];
-    for (var i = 0; i < rules.length; ++i) {
-        if (rules[i].paintsInline && _vRuleMatches(rules[i], v, m)) {
-            out.push(i);
+    if (v.matched && v.matchWhole === _sWhole && v.matchRules === rules && !_sStale(v, m, v.matchAt)) {
+        if (v.matchLive.length > 0) {
+            v.matched = _sRecheckLive(rules, v, m, v.eldurTag, v.objectName, v.matched, v.matchLive);
         }
+        v.matchGen = _vGen;
+        v.matchAt = _sEpoch;
+        return v.matched;
     }
-    v.matched = out;
+    ++_elementsMatched;
+    var found = _sMatch(rules, _sCandidates(rules, String(v.eldurTag || "").toLowerCase(), v.objectName || "", m.classes),
+        v, m, v.eldurTag, v.objectName, _vPaintsInline, { all: [], liveTried: [] });
+    v.matched = _sSameList(found.all, v.matched) ? v.matched : found.all;
+    v.matchLive = found.liveTried;
+    v.matchRules = rules;
+    v.matchWhole = _sWhole;
     v.matchGen = _vGen;
-    return out;
+    v.matchAt = _sEpoch;
+    return v.matched;
 }
 
 function _vSig(v) {
@@ -22228,6 +22696,7 @@ function _vCascade(v, pc) {
             var decl = rule.decls[d];
             var written = decl[1];
             if (written.indexOf("var(") !== -1) {
+                v.styleVars = true;
                 vars = vars || _vVars(v);
                 written = _gSubstitute(written, vars, []);
                 if (written === null) {
@@ -22377,6 +22846,12 @@ function _vAlignOf(out, won) {
     }
 }
 
+// What an inline element's style is worked out from when it has no inline
+// parent: its block's look, and the size `rem` is of.
+function _vBaseKey(pc) {
+    return JSON.stringify(pc) + "|" + _vRemBase();
+}
+
 // What `rem` is of: the root element's font size where the rules give the page
 // one, else the initial 16px.
 function _vRemBase() {
@@ -22401,6 +22876,22 @@ function _vStyle(v) {
         clean = !k || (!v.model.fontMoved && pc.color === k.color && pc.weight === k.weight && pc.italic === k.italic);
     }
     v.cleanNow = clean;
+    // What the cascade worked out stands while what it was worked out from
+    // does: the parent's style (kept as the same object while it stands), or
+    // the block's look, the rules matched and the element's own declarations.
+    var from = parent ? pc : _vBaseKey(pc);
+    var own = _vCssText(_meta(v)) + "|" + Boolean(_meta(v).explicitHidden) + "|" + Boolean(_meta(v).fadeless);
+    var matched = _vMatched(v);
+    if (!clean && v.style && !v.styleClean && !v.styleVars && v.styleFrom === from
+        && v.styleMatched === matched && v.styleOwn === own) {
+        v.styleGen = _vGen;
+        return v.style;
+    }
+    v.styleFrom = from;
+    v.styleMatched = matched;
+    v.styleOwn = own;
+    v.styleClean = clean;
+    v.styleVars = false;
     v.style = clean ? v.c : _vCascade(v, pc);
     if (typeof v.style.opacity === "number" && _meta(v).fadeless) {
         v.style = Object.assign({}, v.style);
@@ -22831,6 +23322,7 @@ function _vRender(model) {
     if (!_live(text)) {
         return;
     }
+    ++_linesDrawn;
     _inInlineFocusLook(model);
     if (model.hoisted) {
         _V_BLOCK_LOOK.forEach(function(field) {
@@ -23034,7 +23526,12 @@ function _vWatchText(text, kind, state) {
 // of text should look at none.
 var _vOthersLooked = 0;
 
-function _vChanged(model, textOnly) {
+// `precise` when the write marked what it changed (`_sChanged`); `textOnly`
+// when it wrote text in place of text.
+function _vChanged(model, precise, textOnly) {
+    if (!precise) {
+        _sAll();
+    }
     ++_vGen;
     // Text in place of text changes no element's style unless a rule asks
     // whether an element is empty: the other lines stay as they are drawn.
@@ -23061,18 +23558,52 @@ function _vChanged(model, textOnly) {
                 continue;
             }
         }
-        var render = each === model || each.rendered;
+        var render = each === model || runs;
+        if (!render && precise && !_vReached(each)) {
+            continue;
+        }
+        render = render || (!precise && each.rendered);
         if (!render) {
             _vEachElement(each.kids, function(v) {
-                _vStyle(v);
-                render = render || !v.cleanNow;
+                var style = _vStyle(v);
+                render = render || (each.rendered ? style !== v.drawn : !v.cleanNow);
             });
         }
-        render = render || runs;
-        if (render && !_vRunsFor(each)) {
-            _vRender(each);
+        if (render) {
+            if (!_vRunsFor(each)) {
+                _vRender(each);
+            }
+            _vEachElement(each.kids, function(v) { v.drawn = _vStyle(v); });
         }
     }
+}
+
+// Whether what a model draws can have moved since it was last looked at: a
+// mark on one of its elements or above them, every element matched again, or
+// another look of its block.
+function _vReached(model) {
+    var pc = _vBase(model);
+    var base = _vBaseKey(pc);
+    var since = model.vSeenAt || 0;
+    var reached;
+    if (model.vSeenBase === undefined) {
+        // Never looked at: it draws what the converter worked out, for the
+        // look `k` of its block as the page loaded.
+        var k = model.k;
+        reached = _sWhole !== 0 || Boolean(k) && (Boolean(model.fontMoved) || pc.color !== k.color
+            || pc.weight !== k.weight || pc.italic !== k.italic);
+    } else {
+        reached = model.vSeenWhole !== _sWhole || model.vSeenBase !== base;
+    }
+    if (!reached && since < _sEpoch) {
+        _vEachElement(model.kids, function(v) {
+            reached = reached || _sStale(v, _meta(v), since);
+        });
+    }
+    model.vSeenAt = _sEpoch;
+    model.vSeenWhole = _sWhole;
+    model.vSeenBase = base;
+    return reached;
 }
 
 // The root's attributes moved, and with them what every run inherits and what
@@ -23580,7 +24111,7 @@ function _vBlockFont(raw, name) {
         raw.lineHeightMode = 1; // Text.FixedHeight; a library script has no `Text`
         raw.lineHeight = line === null ? EldurFonts.normalLine(raw.font) : line;
     }
-    _vChanged(models[0]);
+    _vChanged(models[0], true);
     return true;
 }
 
@@ -23621,7 +24152,7 @@ function _vRunsMoved(split) {
     var runs = _vModels.filter(function(m) { return m.k === split.k; });
     runs.forEach(function(r) { r.fontMoved = true; });
     if (runs.length > 0) {
-        _vChanged(runs[0]);
+        _vChanged(runs[0], true);
     }
 }
 
@@ -23684,6 +24215,7 @@ function _vRunsFor(model) {
         || (_vRunLevels(runs[0], base).levels.length === 0 && _vRunBoxes(runs[0]).length === 0))) {
         return false;
     }
+    ++_linesDrawn;
     _vRunning = true;
     if (!onLine) {
         line = _vLineFor(model, base);
@@ -27648,7 +28180,7 @@ function _later(run) {
 
 function _showBoxOf(raw, shown) {
     if (_gHasCascade()) {
-        _gTouch(raw);
+        _gTouch(true);
     }
     raw.visible = shown;
     _layoutChanged(raw);
@@ -28293,13 +28825,14 @@ function _vRemove(node) {
         owner.kids.splice(at, 1);
     }
     var model = node.model;
+    _sKidsChanged(node.parent, node);
     node.vparent = null;
     _vSetModel(node, null);
     if (model) {
         if (model.select) {
             _vEnsureSelected(model);
         }
-        _vChanged(model);
+        _vChanged(model, true);
     }
     _pseudoTouch();
 }
@@ -28336,6 +28869,7 @@ function _vInsert(c, rawNodes, ref) {
     for (var i = 0; i < rawNodes.length; ++i) {
         var node = _vAsNode(rawNodes[i]);
         if (!node && c.__eldurInline) {
+            _sKidsChanged(c, rawNodes[i]);
             _vSlotIn(c, rawNodes[i], ref, refBox);
             continue;
         }
@@ -28363,6 +28897,7 @@ function _vInsert(c, rawNodes, ref) {
             list.splice(at, 0, node);
         }
         _vReconnect(node);
+        _sKidsChanged(node.parent, node);
         gapBoxes.forEach(function(b) { b.before.push(node); });
         if (model && model.select && node.sel) {
             _vPick(model, node);
@@ -28371,7 +28906,7 @@ function _vInsert(c, rawNodes, ref) {
     if (model && model.select) {
         _vEnsureSelected(model);
     }
-    _vChanged(model);
+    _vChanged(model, true);
     _pseudoTouch();
 }
 
@@ -28817,7 +29352,7 @@ function _vCarryModel(raw, old, nodes) {
     model.k = old.k;
     model.pre = old.pre;
     _vInsert(model, nodes, null);
-    _vChanged(model);
+    _vChanged(model, true);
     return true;
 }
 
@@ -29375,7 +29910,7 @@ _SelectorReader.prototype.pseudo = function() {
         if (!Object.prototype.hasOwnProperty.call(_plainPseudos, name)) {
             throw this.fail();
         }
-        return { kind: "plain", test: _plainPseudos[name] };
+        return { kind: "plain", test: _plainPseudos[name], name: name };
     }
     this.at += 1;
     var test;
@@ -30374,7 +30909,12 @@ function _gRules() {
     return _gCascadeRules;
 }
 
-function _gTouch() {
+// `precise` when the write marked what it changed (`_sChanged`), or changed
+// nothing a selector tests; otherwise every element is matched again.
+function _gTouch(precise) {
+    if (!precise) {
+        _sAll();
+    }
     ++_gWrites;
     ++_treeGen;
     _holdFocus();
@@ -30485,29 +31025,64 @@ function _gNarrowest(raw, s) {
 
 // --- The cascade -----------------------------------------------------------
 
+function _gNotPseudo(rule) {
+    return rule.sel.indexOf("::") === -1;
+}
+
 function _gMatched(raw) {
     var m = _meta(raw);
-    if (m.gMatchGen === _gGen && m.gMatched) {
+    if (m.gMatched && m.gMatchGen === _gGen && m.gMatchAt === _sEpoch) {
         return m.gMatched;
     }
     var rules = _gRules();
-    var out = [];
+    // Asked in a place it is not in yet (`_gStyleInto`), it is matched there
+    // and nothing is kept.
+    var going = _gGoingInto !== null && _gGoingInto.node === raw;
     var side = _pseudoBoxSide(raw);
+    var tag = side ? "" : _nodeTag(raw);
+    var id = side ? "" : _elementIdOf(raw, m);
+    // Asked again for the same place with nothing marked since, as a
+    // script's insertion asks more than once before it inserts.
+    if (going && m.gIntoAt === _sEpoch && m.gIntoWhole === _sWhole && m.gIntoRules === rules
+        && m.gIntoParent === _gGoingInto.parent && m.gIntoRef === _gGoingInto.ref) {
+        return m.gIntoMatched;
+    }
+    if (m.gMatched && !going && !side && m.gMatchWhole === _sWhole && m.gMatchRules === rules && !_sStale(raw, m, m.gMatchAt)) {
+        if (m.gMatchLive.length > 0) {
+            m.gMatched = _sRecheckLive(rules, raw, m, tag, id, m.gMatched, m.gMatchLive);
+        }
+        m.gMatchGen = _gGen;
+        m.gMatchAt = _sEpoch;
+        return m.gMatched;
+    }
+    ++_elementsMatched;
+    var out;
+    var live = [];
     if (side) {
         var owner = _pseudoOwner(raw);
         out = owner ? _pseudoMatched(owner, side) : [];
     } else {
-        var tag = _nodeTag(raw);
-        var id = _elementIdOf(raw, m);
-        for (var i = 0; i < rules.length; ++i) {
-            if (rules[i].sel.indexOf("::") === -1 && _vRuleMatchesFor(rules[i], raw, m, tag, id)) {
-                out.push(i);
-            }
-        }
+        var found = _sMatch(rules, _sCandidates(rules, tag, id, m.classes), raw, m, tag, id, _gNotPseudo, { all: [], liveTried: [] });
+        out = found.all;
+        live = found.liveTried;
     }
-    m.gMatched = out;
+    if (going) {
+        m.gIntoMatched = out;
+        m.gIntoAt = _sEpoch;
+        m.gIntoWhole = _sWhole;
+        m.gIntoRules = rules;
+        m.gIntoParent = _gGoingInto.parent;
+        m.gIntoRef = _gGoingInto.ref;
+        m.gIntoLive = live;
+        return out;
+    }
+    m.gMatched = _sSameList(out, m.gMatched) ? m.gMatched : out;
+    m.gMatchLive = live;
+    m.gMatchRules = rules;
+    m.gMatchWhole = _sWhole;
     m.gMatchGen = _gGen;
-    return out;
+    m.gMatchAt = _sEpoch;
+    return m.gMatched;
 }
 
 function _elementIdOf(raw, m) {
@@ -31035,11 +31610,27 @@ function _gParent(raw) {
 // What a script's element computes to, by DOM place.
 function _gStyle(raw) {
     var m = _meta(raw);
-    if (m.gStyle && m.gStyleGen === _gGen) {
+    if (m.gStyle && m.gStyleGen === _gGen && m.gStyleAt === _sEpoch && m.gStyleWhole === _sWhole) {
         return m.gStyle;
     }
+    _sViewport();
     var parent = _gParent(raw);
     var inherited = parent ? _gStyle(parent) : null;
+    // What it computed holds while what it was computed from does: its
+    // parent's style, the rules it matches and what it was given itself. One
+    // whose parent is an inline element inherits its variables through it
+    // (`_gVarsThroughInline`), and is worked out again.
+    var going = _gGoingInto !== null && _gGoingInto.node === raw;
+    var ownSig = _gOwnSig(raw, m);
+    var up = parent ? null : _logicalParent(raw);
+    var kept = parent || !(up && typeof up === "object" && up.__eldurInline);
+    if (m.gStyle && kept && !going && m.gStyleWhole === _sWhole && m.gStyleParent === parent
+        && m.gStyleInherited === inherited && m.gStyleOwn === ownSig && _gMatched(raw) === m.gStyleMatched) {
+        m.gStyleGen = _gGen;
+        m.gStyleAt = _sEpoch;
+        return m.gStyle;
+    }
+    ++_elementsStyled;
     var vars = _gVars(raw, parent);
     var rules = _gRules();
     var matched = _gMatched(raw);
@@ -31183,7 +31774,51 @@ function _gStyle(raw) {
     }
     m.gStyle = s;
     m.gStyleGen = _gGen;
+    m.gStyleAt = _sEpoch;
+    m.gStyleWhole = _sWhole;
+    m.gStyleParent = parent;
+    m.gStyleInherited = inherited;
+    m.gStyleOwn = ownSig;
+    m.gStyleMatched = matched;
     return s;
+}
+
+// What an element was given itself, apart from the rules: its `style`, what
+// an animation holds and whether a pseudo-element's box is hidden.
+function _gOwnSig(raw, m) {
+    if (m.staticStyle === undefined) {
+        m.staticStyle = typeof raw.eldurStyle === "string" ? raw.eldurStyle : "";
+    }
+    var sig = m.pseudoHidden ? "h|" : "|";
+    for (var k in m.styles) {
+        sig += k + ":" + m.styles[k] + ";";
+    }
+    if (m.gOverlay) {
+        sig += "|";
+        for (var o in m.gOverlay) {
+            sig += o + ":" + m.gOverlay[o] + ";";
+        }
+    }
+    return sig + "|" + m.staticStyle;
+}
+
+// `vw` and `vh` are of the window: a new size restyles everything.
+var _sViewSeenGen = -1;
+var _sView = "";
+
+function _sViewport() {
+    if (_sViewSeenGen === _gGen || !_root) {
+        return;
+    }
+    _sViewSeenGen = _gGen;
+    var now = _root.width + "x" + _root.height;
+    // The first size seen is the one everything is first styled for.
+    if (now !== _sView) {
+        if (_sView !== "") {
+            _sAll();
+        }
+        _sView = now;
+    }
 }
 
 // What `rem` is of: the `html` element's size. The walk stops there because the
@@ -31553,7 +32188,7 @@ function _gFollowOwnHeight(raw) {
     m.gFollowsHeight = true;
     raw.implicitHeightChanged.connect(function() {
         if (_gIsBox(raw.parent)) {
-            _gTouch();
+            _gTouch(true);
         }
     });
 }
@@ -34917,7 +35552,7 @@ function _aAnimate(raw, keyframes, options) {
     // at the opacity the animation was to change.
     if (raw.__eldurInline && _vIsElement(raw) && frames.some(function(f) { return f.values.opacity !== undefined; })) {
         _meta(raw).fadeless = true;
-        _vChanged(raw.model);
+        _vChanged(raw.model, true);
         _vRefadeUnder(raw);
     }
     var animation = new EldurAnimation(raw, "script", frames, _aTimingOf(options));
@@ -35779,7 +36414,7 @@ function _gFollowWidth(parent) {
         m.gFollowsWidth = true;
         parent.widthChanged.connect(function() {
             _gWidthMoved = true;
-            _gTouch();
+            _gTouch(true);
         });
     }
 }
@@ -35943,6 +36578,7 @@ function _gSettle() {
     if (_gRunning || !_gHasCascade() || !_gDirty) {
         return;
     }
+    ++_pageSettles;
     if (!_gActive()) {
         // Templates paint a closed page's elements; only their margins are left.
         _gRunning = true;
@@ -36320,11 +36956,12 @@ function _gAttrsSig(raw) {
     return (_gNamedBySelector("#" + raw.objectName) ? raw.objectName : "") + "|" + sig.join("|");
 }
 
-// Text under the element is drawn from a cascade of its own, which no pass of
-// the boxes asks again.
-function _gNameChanged(raw, words) {
-    if (_gHasCascade() && _isConnected(raw) && words.some(_gNamedBySelector)) {
-        _vChanged(null);
+// What a selector can see of a name an element was given or lost (`_sChanged`'s
+// keys). Text under the element is drawn from a cascade of its own, which no
+// pass of the boxes asks again.
+function _gNameChanged(raw, keys) {
+    if (_sChanged(raw, keys) && _gHasCascade() && _isConnected(raw)) {
+        _vChanged(null, true);
     }
 }
 
@@ -36940,6 +37577,7 @@ function _gAdopt(raw) {
     }
     _gLive.push(next);
     // What was computed before matched against the tree the swap reshaped.
+    _sKidsChanged(_elementParent(next), next);
     ++_gGen;
     return next;
 }

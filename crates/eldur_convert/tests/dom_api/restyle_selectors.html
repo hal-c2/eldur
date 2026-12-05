@@ -1,0 +1,126 @@
+<!doctype html>
+<html><head><title>Restyle after writes</title>
+<style>
+.on p { color: rgb(0, 128, 0); }
+.on p span { font-weight: 700; }
+.kid > i { margin-left: 3px; }
+.a + p { margin-top: 4px; }
+.b ~ p { margin-bottom: 5px; }
+li:nth-child(2n) { padding-left: 2px; }
+li:first-child { padding-top: 1px; }
+li:last-child { padding-bottom: 6px; }
+div.e:empty { padding-right: 8px; }
+p.n:not(.x) { padding-right: 7px; }
+[data-k] { margin-left: 9px; }
+[data-k="v"] b { font-style: italic; }
+#hot { margin-right: 11px; }
+.far .near ~ .deep em { margin-left: 12px; }
+</style></head>
+<body>
+<div id="desc"><p id="dp">par <span id="ds">span</span> text</p></div>
+<div id="child"><i id="ci">i</i> <span><i id="gi">deep</i></span></div>
+<div id="sibs"><p id="s1">1</p><p id="s2">2</p><p id="s3">3</p></div>
+<ul id="list"><li>a</li><li>b</li><li>c</li></ul>
+<div class="e" id="empty"></div>
+<p class="n" id="not">not</p>
+<div id="attr"><p>x <b id="ab">bold</b> y</p></div>
+<p id="who">who</p>
+<div id="far"><div id="near">n</div><div class="deep"><p>z <em id="fe">em</em></p></div></div>
+<script>
+function L(s) { console.log('T ' + s); }
+function cs(id) { return getComputedStyle(document.getElementById(id)); }
+function lis() {
+  var out = [];
+  var items = document.getElementById('list').children;
+  for (var i = 0; i < items.length; ++i) {
+    var s = getComputedStyle(items[i]);
+    out.push(items[i].textContent + ':' + s.paddingLeft + '/' + s.paddingTop + '/' + s.paddingBottom);
+  }
+  return out.join(' ');
+}
+
+// An ancestor's class reaches its descendants, inline ones too.
+L('desc ' + cs('dp').color + ' ' + cs('ds').color + ' ' + cs('ds').fontWeight);
+document.getElementById('desc').className = 'on';
+L('desc on ' + cs('dp').color + ' ' + cs('ds').color + ' ' + cs('ds').fontWeight);
+document.getElementById('desc').className = '';
+L('desc off ' + cs('dp').color + ' ' + cs('ds').color + ' ' + cs('ds').fontWeight);
+
+// A child combinator: the parent's class, not the grandparent's.
+L('child ' + cs('ci').marginLeft + ' ' + cs('gi').marginLeft);
+document.getElementById('child').className = 'kid';
+L('child on ' + cs('ci').marginLeft + ' ' + cs('gi').marginLeft);
+
+// Sibling combinators: a class on, and an element put before.
+L('sibs ' + cs('s2').marginTop + ' ' + cs('s3').marginTop + ' ' + cs('s3').marginBottom);
+document.getElementById('s1').className = 'a';
+L('sibs a ' + cs('s2').marginTop + ' ' + cs('s3').marginTop);
+document.getElementById('s1').className = 'b';
+L('sibs b ' + cs('s1').marginBottom + ' ' + cs('s2').marginBottom + ' ' + cs('s3').marginBottom + ' ' + cs('s2').marginTop);
+var a = document.createElement('p');
+a.className = 'a';
+a.textContent = 'new';
+document.getElementById('sibs').insertBefore(a, document.getElementById('s3'));
+L('sibs in ' + cs('s3').marginTop + ' ' + cs('s2').marginTop);
+document.getElementById('sibs').removeChild(a);
+L('sibs out ' + cs('s3').marginTop);
+
+// Positions among siblings move as siblings come and go.
+L('list ' + lis());
+var first = document.createElement('li');
+first.textContent = 'z';
+document.getElementById('list').insertBefore(first, document.getElementById('list').firstChild);
+L('list in ' + lis());
+var last = document.createElement('li');
+last.textContent = 'y';
+document.getElementById('list').appendChild(last);
+L('list end ' + lis());
+document.getElementById('list').removeChild(first);
+L('list out ' + lis());
+
+// :empty, with text and an element going in and out.
+L('empty ' + cs('empty').paddingRight);
+document.getElementById('empty').appendChild(document.createTextNode('t'));
+L('empty text ' + cs('empty').paddingRight);
+document.getElementById('empty').textContent = '';
+L('empty cleared ' + cs('empty').paddingRight);
+document.getElementById('empty').appendChild(document.createElement('span'));
+L('empty element ' + cs('empty').paddingRight);
+
+// :not.
+L('not ' + cs('not').paddingRight);
+document.getElementById('not').classList.add('x');
+L('not x ' + cs('not').paddingRight);
+document.getElementById('not').classList.remove('x');
+L('not back ' + cs('not').paddingRight);
+
+// Attribute selectors, on the element and over a descendant.
+L('attr ' + cs('attr').marginLeft + ' ' + cs('ab').fontStyle);
+document.getElementById('attr').setAttribute('data-k', 'w');
+L('attr set ' + cs('attr').marginLeft + ' ' + cs('ab').fontStyle);
+document.getElementById('attr').setAttribute('data-k', 'v');
+L('attr v ' + cs('attr').marginLeft + ' ' + cs('ab').fontStyle);
+document.getElementById('attr').removeAttribute('data-k');
+L('attr gone ' + cs('attr').marginLeft + ' ' + cs('ab').fontStyle);
+
+// An id given and taken.
+var who = document.getElementById('who');
+L('id ' + getComputedStyle(who).marginRight);
+who.id = 'hot';
+L('id on ' + getComputedStyle(who).marginRight);
+who.id = 'cold';
+L('id off ' + getComputedStyle(who).marginRight);
+
+// Two writes before one read: an ancestor's class and a sibling's.
+L('far ' + cs('fe').marginLeft);
+document.getElementById('far').className = 'far';
+document.getElementById('near').className = 'near';
+L('far both ' + cs('fe').marginLeft);
+document.getElementById('near').className = '';
+L('far one ' + cs('fe').marginLeft);
+
+setTimeout(function () {
+  L('later ' + cs('dp').color + ' ' + cs('ci').marginLeft + ' ' + lis() + ' ' + cs('fe').marginLeft);
+  L('done');
+}, 0);
+</script></body></html>

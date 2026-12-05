@@ -1,0 +1,125 @@
+<!doctype html>
+<html><head><title>Restyle counts</title>
+<style>
+.hot { margin-left: 3px; }
+.lit span { font-weight: 700; }
+.box .k { padding-left: 2px; }
+li:nth-child(odd) { padding-top: 1px; }
+.k + .k { margin-top: 1px; }
+p span.on { color: rgb(0, 128, 0); }
+</style></head>
+<body>
+<div id="rows">
+<p class="r">row 0 <span>s0</span> end</p>
+<p class="r">row 1 <span>s1</span> end</p>
+<p class="r">row 2 <span>s2</span> end</p>
+<p class="r">row 3 <span>s3</span> end</p>
+<p class="r">row 4 <span>s4</span> end</p>
+<p class="r">row 5 <span>s5</span> end</p>
+<p class="r">row 6 <span>s6</span> end</p>
+<p class="r">row 7 <span>s7</span> end</p>
+<p class="r">row 8 <span>s8</span> end</p>
+<p class="r">row 9 <span>s9</span> end</p>
+<p class="r">row 10 <span>s10</span> end</p>
+<p class="r">row 11 <span>s11</span> end</p>
+<p class="r">row 12 <span>s12</span> end</p>
+<p class="r">row 13 <span>s13</span> end</p>
+<p class="r">row 14 <span>s14</span> end</p>
+<p class="r">row 15 <span>s15</span> end</p>
+<p class="r">row 16 <span>s16</span> end</p>
+<p class="r">row 17 <span>s17</span> end</p>
+<p class="r">row 18 <span>s18</span> end</p>
+<p class="r">row 19 <span>s19</span> end</p>
+<p class="r">row 20 <span>s20</span> end</p>
+<p class="r">row 21 <span>s21</span> end</p>
+<p class="r">row 22 <span>s22</span> end</p>
+<p class="r">row 23 <span>s23</span> end</p>
+<p class="r">row 24 <span>s24</span> end</p>
+<p class="r">row 25 <span>s25</span> end</p>
+<p class="r">row 26 <span>s26</span> end</p>
+<p class="r">row 27 <span>s27</span> end</p>
+<p class="r">row 28 <span>s28</span> end</p>
+<p class="r">row 29 <span>s29</span> end</p>
+<p class="r">row 30 <span>s30</span> end</p>
+<p class="r">row 31 <span>s31</span> end</p>
+<p class="r">row 32 <span>s32</span> end</p>
+<p class="r">row 33 <span>s33</span> end</p>
+<p class="r">row 34 <span>s34</span> end</p>
+<p class="r">row 35 <span>s35</span> end</p>
+<p class="r">row 36 <span>s36</span> end</p>
+<p class="r">row 37 <span>s37</span> end</p>
+<p class="r">row 38 <span>s38</span> end</p>
+<p class="r">row 39 <span>s39</span> end</p>
+<p class="r">row 40 <span>s40</span> end</p>
+<p class="r">row 41 <span>s41</span> end</p>
+<p class="r">row 42 <span>s42</span> end</p>
+<p class="r">row 43 <span>s43</span> end</p>
+<p class="r">row 44 <span>s44</span> end</p>
+<p class="r">row 45 <span>s45</span> end</p>
+<p class="r">row 46 <span>s46</span> end</p>
+<p class="r">row 47 <span>s47</span> end</p>
+<p class="r">row 48 <span>s48</span> end</p>
+<p class="r">row 49 <span>s49</span> end</p>
+<p class="r">row 50 <span>s50</span> end</p>
+<p class="r">row 51 <span>s51</span> end</p>
+<p class="r">row 52 <span>s52</span> end</p>
+<p class="r">row 53 <span>s53</span> end</p>
+<p class="r">row 54 <span>s54</span> end</p>
+<p class="r">row 55 <span>s55</span> end</p>
+<p class="r">row 56 <span>s56</span> end</p>
+<p class="r">row 57 <span>s57</span> end</p>
+<p class="r">row 58 <span>s58</span> end</p>
+<p class="r">row 59 <span>s59</span> end</p>
+</div>
+<ul id="list"><li>0</li><li>1</li><li>2</li><li>3</li><li>4</li><li>5</li><li>6</li><li>7</li><li>8</li><li>9</li><li>10</li><li>11</li><li>12</li><li>13</li><li>14</li><li>15</li><li>16</li><li>17</li><li>18</li><li>19</li></ul>
+<div id="boxes"><div class="k">0</div><div class="k">1</div><div class="k">2</div><div class="k">3</div><div class="k">4</div><div class="k">5</div><div class="k">6</div><div class="k">7</div><div class="k">8</div><div class="k">9</div></div>
+<p id="one">one</p>
+<script>
+// Acid3 writes a class or an attribute between its tests and reads styles
+// back within them. A write is to restyle what a selector of the page can see
+// change, not the page: the runtime counts the elements it matches against the
+// rules (`Eldur._elementsMatched`), the lines of inline elements it draws
+// again (`Eldur._linesDrawn`) and the elements whose style it works out again
+// (`Eldur._elementsStyled`), and this page says how many a write costs.
+function L(s) { console.log('T ' + s); }
+// Every element's style is read after the write, so that what a write leaves
+// to be done when something asks is counted with it.
+function styleAll() {
+  var all = document.querySelectorAll('*');
+  for (var i = 0; i < all.length; ++i) {
+    getComputedStyle(all[i]).display;
+  }
+}
+function cost(what, write, most) {
+  styleAll();
+  var matched = Eldur._elementsMatched, drawn = Eldur._linesDrawn, styled = Eldur._elementsStyled;
+  write();
+  styleAll();
+  var m = Eldur._elementsMatched - matched, d = Eldur._linesDrawn - drawn, s = Eldur._elementsStyled - styled;
+  L(what + (m <= most[0] ? ' matches at most ' + most[0] : ' matches ' + m)
+    + (d <= most[1] ? ' and draws at most ' + most[1] : ' and draws ' + d)
+    + (s <= most[2] ? ', styles at most ' + most[2] : ', styles ' + s));
+}
+var one = document.getElementById('one');
+// A browser has styled every element by the time the page's script runs; the
+// runtime styles one the first time something asks. Asked once here, what is
+// counted below is what each write costs on a page already styled.
+styleAll();
+cost('nothing written', function() {}, [0, 0, 0]);
+cost('a class of one element', function() { one.className = 'hot'; }, [1, 1, 1]);
+L('style ' + getComputedStyle(one).marginLeft);
+cost('an attribute no selector names', function() { one.setAttribute('data-x', '1'); }, [0, 0, 0]);
+cost('a class over ten boxes', function() { document.getElementById('boxes').className = 'box'; }, [11, 0, 10]);
+L('box ' + getComputedStyle(document.getElementById('boxes').lastChild).paddingLeft);
+var li = document.createElement('li');
+li.textContent = 'new';
+cost('an item put first in a list', function() { document.getElementById('list').insertBefore(li, document.getElementById('list').firstChild); }, [21, 21, 23]);
+L('odd ' + getComputedStyle(document.getElementById('list').children[2]).paddingTop);
+var span = document.querySelectorAll('#rows span')[30];
+cost('a class of one inline element', function() { span.className = 'on'; }, [1, 1, 0]);
+L('span ' + getComputedStyle(span).color);
+cost('text of one inline element', function() { span.textContent = 'changed'; }, [0, 1, 0]);
+cost('a class of one element, with lines drawn', function() { one.className = ''; }, [1, 0, 1]);
+L('style ' + getComputedStyle(one).marginLeft);
+L('done');
+</script></body></html>

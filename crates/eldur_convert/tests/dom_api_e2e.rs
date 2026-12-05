@@ -247,6 +247,14 @@ fn deferred_nodes() {
     check("deferred_nodes");
 }
 
+/// What an element computes after a write, read back between writes: a
+/// class, an attribute, an id, text and elements going in and out, over
+/// descendant, child and sibling combinators, positions, `:empty` and `:not`.
+#[test]
+fn restyle_selectors() {
+    check("restyle_selectors");
+}
+
 /// Acid3's test 26 in small: thousands of nodes in and out of the drawn page
 /// in one turn make no QML item and walk a few items a pass.
 #[test]
@@ -260,6 +268,31 @@ fn insert_remove_loop() {
             "T a pass visits less than one item of the tree",
             "T a pass climbs at most 2 items",
             "T result H1 0",
+            "T done",
+        ],
+    );
+}
+
+/// A write restyles what a selector can see change, not the page: Acid3
+/// writes between its tests and reads styles back within them.
+#[test]
+fn restyle_counts() {
+    check_counts(
+        "restyle_counts",
+        &[
+            "T nothing written matches at most 0 and draws at most 0, styles at most 0",
+            "T a class of one element matches at most 1 and draws at most 1, styles at most 1",
+            "T style 3px",
+            "T an attribute no selector names matches at most 0 and draws at most 0, styles at most 0",
+            "T a class over ten boxes matches at most 11 and draws at most 0, styles at most 10",
+            "T box 2px",
+            "T an item put first in a list matches at most 21 and draws at most 21, styles at most 23",
+            "T odd 1px",
+            "T a class of one inline element matches at most 1 and draws at most 1, styles at most 0",
+            "T span rgb(0, 128, 0)",
+            "T text of one inline element matches at most 0 and draws at most 1, styles at most 0",
+            "T a class of one element, with lines drawn matches at most 1 and draws at most 0, styles at most 1",
+            "T style 0px",
             "T done",
         ],
     );
