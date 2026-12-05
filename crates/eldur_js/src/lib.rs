@@ -243,6 +243,9 @@ pub struct Analysis {
     pub written_attributes: BTreeSet<String>,
     /// Some script writes an attribute no literal names.
     pub writes_computed_attribute: bool,
+    /// Some script reads `document.styleSheets`, whose sheets are the page's
+    /// `<style>` elements: they need items.
+    pub reads_style_sheets: bool,
 }
 
 impl Analysis {

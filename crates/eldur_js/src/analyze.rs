@@ -1416,6 +1416,10 @@ impl<'a> Visit<'a> for AnalysisVisitor<'_, '_> {
             self.analysis.open_elements = true;
             self.analysis.runtime_dom = true;
         }
+        if prop == "styleSheets" && is_global_document(&it.object, self.scoping) {
+            self.analysis.reads_style_sheets = true;
+            self.analysis.runtime_dom = true;
+        }
         self.analysis.reads_attributes |= prop == "attributes"
             || (prop == "dataset" && !self.class_reads_ok.contains(&span_key(it.span)));
         let reads_classes = matches!(prop, "className" | "classList")

@@ -207,3 +207,13 @@ fn table_part_setters() {
 fn svg_dom() {
     check("svg_dom");
 }
+
+#[test]
+fn frame_image_height() {
+    check("frame_image_height");
+}
+
+#[test]
+fn drawn_style_sheets() {
+    check("drawn_style_sheets");
+}

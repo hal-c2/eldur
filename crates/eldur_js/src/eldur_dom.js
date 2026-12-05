@@ -1861,6 +1861,10 @@ _jDefine(_JDocument.prototype, {
     },
     forms: function() { return _jByLocal(this, "form"); },
     images: function() { return _jByLocal(this, "img"); },
+    styleSheets: function() {
+        var doc = this;
+        return doc._styleSheets || (doc._styleSheets = _jLiveList(function() { return _jSheets(doc); }));
+    },
     links: function() {
         var doc = this;
         return _jLiveCollection(function() {
@@ -2333,6 +2337,18 @@ _withConstants(document, _NODE_CONSTANTS);
         isConnected: function() { return true; },
         forms: function() { return _drawnCollection("forms", "form"); },
         images: function() { return _drawnCollection("images", "img"); },
+        // The page's own sheets, which the convert drew from: a script reads
+        // and edits their rules, but the scene keeps the style it was given.
+        styleSheets: function() {
+            if (!document._styleSheets) {
+                document._styleSheets = _jLiveList(function() {
+                    return _elementsUnder(null, function(n) {
+                        return _nodeTag(n) === "style" && _jIsStyleSheetOwner(wrap(n));
+                    }, false).map(_drawnSheetOf);
+                });
+            }
+            return document._styleSheets;
+        },
         scripts: function() { return _drawnCollection("scripts", "script"); },
         embeds: function() { return _drawnCollection("embeds", "embed"); },
         plugins: function() { return _drawnCollection("embeds", "embed"); },
@@ -3894,10 +3910,17 @@ function _jSvgAnimatedLength(el, attr) {
     var desc = {};
     desc[attr] = {
         get: function() {
+            if (_jIsImage(this, attr)) {
+                return _jImageSize(this, attr);
+            }
             var names = this._ns === _SVG_NS ? _SVG_LENGTH_ATTRS[this._local] : undefined;
             return names && names.indexOf(attr) !== -1 ? _jSvgAnimatedLength(this, attr) : undefined;
         },
         set: function(v) {
+            if (_jIsImage(this, attr)) {
+                this.setAttribute(attr, String(v >>> 0));
+                return;
+            }
             var names = this._ns === _SVG_NS ? _SVG_LENGTH_ATTRS[this._local] : undefined;
             if (!(names && names.indexOf(attr) !== -1)) {
                 Object.defineProperty(this, attr, { value: v, writable: true, enumerable: true, configurable: true });
@@ -3906,6 +3929,59 @@ function _jSvgAnimatedLength(el, attr) {
     };
     _jDefine(_JElement.prototype, desc);
 });
+
+function _jIsImage(el, attr) {
+    return (attr === "width" || attr === "height") && el._ns === _HTML_NS && el._local === "img";
+}
+
+// HTML §4.8.4.3: an image's `width` and `height` are the size it is drawn
+// at, which the cascade gives when its document is shown (the attributes are
+// presentational hints under the author's rules); an image not drawn says
+// its attribute. A document no frame shows draws nothing.
+function _jImageSize(el, attr) {
+    var doc = el._doc;
+    var frame = doc && doc._view ? doc._view._frame : null;
+    var hint = _jNonNegativeInt(el.getAttribute(attr));
+    if (!frame || _jRoot(el) !== doc) {
+        return hint;
+    }
+    for (var p = el; p && p._type === 1; p = p._parent) {
+        if (_jComputedValue(p, "display", frame) === "none") {
+            return hint;
+        }
+    }
+    var won = _jCascade(el, frame)[attr];
+    var px = won ? _jLengthPx(el, won.value, frame) : null;
+    return px === null ? hint : Math.floor(px);
+}
+
+function _jNonNegativeInt(text) {
+    var m = text === null ? null : /^[\t\n\f\r ]*\+?(\d+)/.exec(text);
+    return m ? parseInt(m[1], 10) : 0;
+}
+
+// A length in px, or null for one this does not resolve (`auto`, percent).
+function _jLengthPx(el, value, frame) {
+    var m = /^([+-]?(?:\d+\.?\d*|\.\d+))(px|em|rem|pt|pc|in|cm|mm)?$/i.exec(String(value).trim());
+    if (!m || (!m[2] && parseFloat(m[1]) !== 0)) {
+        return null;
+    }
+    var n = parseFloat(m[1]);
+    switch ((m[2] || "px").toLowerCase()) {
+    case "em":
+        // A font size in other units than px reads as the initial 16px.
+        var size = _jComputedValue(el, "font-size", frame);
+        var fs = /^\d*\.?\d+px$/.test(size) ? parseFloat(size) : 16;
+        return n * fs;
+    case "rem": return n * 16;
+    case "pt": return n * 4 / 3;
+    case "pc": return n * 16;
+    case "in": return n * 96;
+    case "cm": return n * 96 / 2.54;
+    case "mm": return n * 96 / 25.4;
+    default: return n;
+    }
+}
 
 // SVG 2 §11.10.1, SVGTextContentElement: the characters an element draws,
 // counted in UTF-16 code units, after the white space of its whole `<text>`
@@ -4659,6 +4735,7 @@ function _frameWindow(raw, doc) {
         document: doc,
         parent: window,
         top: window,
+        _frame: raw,
         get frameElement() { return wrap(raw); },
         get innerWidth() { return _frameSize(raw)[0]; },
         get innerHeight() { return _frameSize(raw)[1]; },
@@ -5076,16 +5153,146 @@ function _jMediaFeature(f, frame) {
 }
 
 function _jStyleSheetsText(doc) {
+    return _jSheets(doc).map(function(sheet) { return sheet._rules.map(function(r) { return r._text; }).join("\n"); });
+}
+
+// CSSOM §6.1: a connected `<style>` of a CSS type has a style sheet; a sheet
+// is made again from the element's text when that text changes, and until
+// then keeps what `insertRule` and `deleteRule` do to its rules.
+function _jIsStyleSheetOwner(n) {
+    if (_isJNode(n) && (n._type !== 1 || n._local !== "style" || n._ns !== _HTML_NS)) {
+        return false;
+    }
+    var t = n.getAttribute("type");
+    return t === null || t === "" || /^text\/css$/i.test(t);
+}
+
+function _jSheets(doc) {
     var out = [];
     _jDescendants(doc, []).forEach(function(n) {
-        if (n._type === 1 && n._local === "style" && n._ns === _HTML_NS) {
-            var t = n.getAttribute("type");
-            if (t === null || t === "" || /^text\/css$/i.test(t)) {
-                out.push(_jTextOf(n));
-            }
+        if (_jIsStyleSheetOwner(n)) {
+            out.push(_jSheetOf(n));
         }
     });
     return out;
+}
+
+function _jSheetOf(el) {
+    var text = _jTextOf(el);
+    if (!el._sheet || el._sheet._source !== text) {
+        el._sheet = _jMakeSheet(el, text);
+    }
+    return el._sheet;
+}
+
+function _drawnSheetOf(raw) {
+    var owner = wrap(raw);
+    var text = owner.textContent;
+    var m = _meta(raw);
+    if (!m.sheet || m.sheet._source !== text) {
+        m.sheet = _jMakeSheet(owner, text);
+    }
+    return m.sheet;
+}
+
+// The top-level rules of a sheet's text, each as the text it was written as:
+// a block's prelude and block, or an at-rule's statement up to its `;`.
+function _jSplitRules(css) {
+    var s = _jStripComments(css);
+    var out = [];
+    var i = 0;
+    while (i < s.length) {
+        var open = s.indexOf("{", i);
+        var semi = s.indexOf(";", i);
+        var lead = s.slice(i).replace(/^\s+/, "");
+        if (lead === "") {
+            break;
+        }
+        if (lead.charAt(0) === "@" && semi !== -1 && (open === -1 || semi < open)) {
+            out.push(s.slice(i, semi + 1).trim());
+            i = semi + 1;
+            continue;
+        }
+        if (open === -1) {
+            out.push(null);
+            break;
+        }
+        var close = _jBlockEnd(s, open);
+        out.push(s.slice(i, close + 1).trim());
+        i = close + 1;
+    }
+    return out.filter(function(r) { return r !== null; });
+}
+
+function _jRuleType(text) {
+    var at = /^@([a-z-]+)/i.exec(text);
+    if (!at) {
+        return 1;
+    }
+    return { "charset": 2, "import": 3, "media": 4, "font-face": 5, "page": 6, "keyframes": 7, "namespace": 10, "supports": 12 }[at[1].toLowerCase()] || 0;
+}
+
+function _jMakeRule(sheet, text) {
+    var open = text.indexOf("{");
+    var prelude = open === -1 ? text : text.slice(0, open).trim();
+    var body = open === -1 ? "" : text.slice(open + 1, _jBlockEnd(text, open));
+    var rule = { _text: text, type: _jRuleType(text), parentStyleSheet: sheet, parentRule: null };
+    Object.defineProperty(rule, "cssText", {
+        enumerable: true,
+        get: function() {
+            if (rule.type !== 1) {
+                return rule._text;
+            }
+            var decls = _jDeclarations(body).map(function(d) {
+                return d.name + ": " + d.value + (d.important ? " !important" : "") + ";";
+            });
+            return prelude + " { " + (decls.length ? decls.join(" ") + " " : "") + "}";
+        }
+    });
+    if (rule.type === 1) {
+        rule.selectorText = prelude;
+    }
+    return rule;
+}
+
+function _jMakeSheet(owner, text) {
+    var sheet = {
+        _source: text,
+        _rules: [],
+        ownerNode: owner,
+        ownerRule: null,
+        parentStyleSheet: null,
+        href: null,
+        type: "text/css",
+        title: owner.getAttribute("title"),
+        disabled: false,
+        insertRule: function(rule, index) {
+            var at = index === undefined ? 0 : index >>> 0;
+            if (at > sheet._rules.length) {
+                throw _domError("IndexSizeError", "The index provided (" + at + ") is larger than the maximum index (" + sheet._rules.length + ").");
+            }
+            var parsed = _jSplitRules(String(rule));
+            if (parsed.length !== 1 || (_jRuleType(parsed[0]) === 1 && parsed[0].indexOf("{") === -1)) {
+                throw _domError("SyntaxError", "Failed to parse the rule '" + rule + "'.");
+            }
+            sheet._rules.splice(at, 0, _jMakeRule(sheet, parsed[0]));
+            _jChanged(owner);
+            return at;
+        },
+        deleteRule: function(index) {
+            var at = index >>> 0;
+            if (at >= sheet._rules.length) {
+                throw _domError("IndexSizeError", "The index provided (" + at + ") is larger than the maximum index (" + (sheet._rules.length - 1) + ").");
+            }
+            sheet._rules.splice(at, 1);
+            _jChanged(owner);
+        }
+    };
+    sheet.media = { mediaText: owner.getAttribute("media") || "" };
+    sheet.cssRules = _jLiveList(function() { return sheet._rules; });
+    sheet.rules = sheet.cssRules;
+    sheet._rules = _jSplitRules(text).map(function(r) { return _jMakeRule(sheet, r); });
+    return sheet;
 }
 
 function _jCascade(el, frame) {
