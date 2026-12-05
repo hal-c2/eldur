@@ -325,6 +325,7 @@ ApplicationWindow {
                                     Layout.maximumWidth: Math.ceil(implicitWidth)
                                     Layout.preferredHeight: 40
                                     Layout.alignment: Qt.AlignVCenter
+                                    antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                     Keys.onReturnPressed: root.scrollToFragment("#signin")
                                     Keys.onEnterPressed: root.scrollToFragment("#signin")
@@ -596,6 +597,7 @@ ApplicationWindow {
                                                 Accessible.name: "Start free trial"
                                                 width: Math.min(Math.ceil(implicitWidth), parent.width)
                                                 height: 52
+                                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                                 Keys.onReturnPressed: root.scrollToFragment("#signup")
                                                 Keys.onEnterPressed: root.scrollToFragment("#signup")
@@ -666,6 +668,7 @@ ApplicationWindow {
                                                 Accessible.name: "Watch the demo"
                                                 width: Math.min(Math.ceil(implicitWidth), parent.width)
                                                 height: 52
+                                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                                 Keys.onReturnPressed: root.scrollToFragment("#demo")
                                                 Keys.onEnterPressed: root.scrollToFragment("#demo")
@@ -1973,6 +1976,7 @@ ApplicationWindow {
                                                 Layout.preferredHeight: 52
                                                 Layout.alignment: Qt.AlignVCenter
                                                 Layout.leftMargin: 32
+                                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                                 Keys.onReturnPressed: root.scrollToFragment("#signup")
                                                 Keys.onEnterPressed: root.scrollToFragment("#signup")

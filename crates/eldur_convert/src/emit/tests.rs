@@ -2195,6 +2195,39 @@ fn a_rounded_box_antialiases_only_while_it_sits_whole() {
 }
 
 #[test]
+fn a_rounded_box_moved_whole_still_antialiases_only_while_it_sits_whole() {
+    // A Translate turns no edge: a relatively positioned box, and a fixed
+    // one in the frame that holds it to the viewport, are boxes on the
+    // pixel grid like any other.
+    let (qml, _) = convert(&page(
+        ".r{border-radius:4px;height:10px;background:#eee} \
+         #rel{position:relative;top:3px} #fix{position:fixed;top:0;left:0;width:50px}",
+        r#"<div class="r" id="rel"></div><div class="r" id="fix"></div>"#,
+    ));
+    for id in ["rel", "fix"] {
+        // A hoisted box has no source comment: its own lines run from its
+        // id to its closing brace.
+        let mut lines = qml.lines().skip_while(|l| l.trim() != format!("id: {id}"));
+        let first = lines.next().unwrap_or_else(|| panic!("no {id} in {qml}"));
+        let indent = &first[..first.len() - first.trim_start().len()];
+        let line = lines
+            .take_while(|l| !l.starts_with(&indent[4..]) || l.starts_with(indent) || l.is_empty())
+            .filter(|l| l.starts_with(indent) && !l[indent.len()..].starts_with(' '))
+            .map(str::trim)
+            .find(|l| l.starts_with("antialiasing: "))
+            .map(str::to_owned);
+        assert_eq!(
+            line.as_deref(),
+            Some(
+                "antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 \
+                 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0"
+            ),
+            "{id}: {qml}"
+        );
+    }
+}
+
+#[test]
 fn whole_heights_need_no_carry() {
     let (qml, _) = convert(&page(
         "p{margin:0 0 12px;font:16px/24px sans-serif} div{height:30px;background:#eee}",

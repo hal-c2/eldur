@@ -273,6 +273,7 @@ ApplicationWindow {
                                 Layout.preferredWidth: 448
                                 Layout.maximumWidth: 448
                                 Layout.alignment: Qt.AlignVCenter
+                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 ColumnLayout {
                                     id: dialogContent
@@ -419,6 +420,7 @@ ApplicationWindow {
                                                 radius: 4
                                                 border.width: 1
                                                 border.color: "#1a56db"
+                                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
                                             }
                                             topPadding: 9
                                             rightPadding: 17
@@ -459,6 +461,7 @@ ApplicationWindow {
                                                 radius: 4
                                                 border.width: 1
                                                 border.color: "#1a56db"
+                                                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
                                             }
                                             topPadding: 9
                                             rightPadding: 17

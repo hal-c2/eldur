@@ -24,11 +24,10 @@ const SNAPPED: &str = "Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 
                        && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0";
 
 pub(super) fn snap_rounded_boxes(obj: &mut Object, turned: bool) {
-    // Edges that are not along the pixel grid need their antialiasing.
-    let turned = turned
-        || ["transform", "rotation", "scale", "layer.enabled"]
-            .iter()
-            .any(|p| obj.get(p).is_some());
+    // Edges that are not along the pixel grid need their antialiasing. A
+    // Translate moves them along it: by a whole pixel the box is as whole
+    // as before, and by a fraction it is a box in a fractional parent.
+    let turned = turned || resamples(obj) || obj.get("layer.enabled").is_some();
     if !turned && obj.type_name == "Rectangle" && rounded(obj) {
         obj.set("antialiasing", Value::expr(SNAPPED));
     }
