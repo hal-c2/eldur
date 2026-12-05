@@ -276,6 +276,7 @@ fn insert_remove_loop() {
             "T a pass visits less than one item of the tree",
             "T a pass climbs at most 2 items",
             "T a pass works out less than one parent",
+            "T a pass looks up less than one record",
             "T result H1 0",
             "T done",
         ],

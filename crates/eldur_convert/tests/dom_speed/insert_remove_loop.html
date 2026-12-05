@@ -14,8 +14,10 @@
 // for, and it climbs from what they found to the document once a turn, not on
 // every lookup (on Acid3's page a step up costs tens of microseconds), and
 // it works out the parents it reads (`Eldur._parentsWorkedOut`) once a turn.
+// The page's nodes it hands back name their items' records, which it looks up
+// in no table (`Eldur._recordsLooked`).
 function L(s) { console.log('T ' + s); }
-var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, climbed = Eldur._itemsClimbed, parents = Eldur._parentsWorkedOut, failed = 0;
+var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, climbed = Eldur._itemsClimbed, parents = Eldur._parentsWorkedOut, records = Eldur._recordsLooked, failed = 0;
 for (var i = 0; i < 2000; i += 1) {
   var d = document.createTextNode('iteration ' + i + ' at ' + new Date(0));
   document.createElement('a').appendChild(d);
@@ -37,6 +39,8 @@ var up = (Eldur._itemsClimbed - climbed) / 2000;
 L(up <= 2 ? 'a pass climbs at most 2 items' : 'a pass climbs ' + up + ' items');
 var parents = (Eldur._parentsWorkedOut - parents) / 2000;
 L(parents < 1 ? 'a pass works out less than one parent' : 'a pass works out ' + parents + ' parents');
+records = (Eldur._recordsLooked - records) / 2000;
+L(records < 1 ? 'a pass looks up less than one record' : 'a pass looks up ' + records + ' records');
 L('result ' + document.querySelector('.buckets').previousSibling.nodeName + ' ' + document.getElementsByTagName('a').length);
 L('done');
 </script></body></html>
