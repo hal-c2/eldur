@@ -3951,6 +3951,11 @@ function ProgressEvent(type, init) {
     e.lengthComputable = Boolean(o.lengthComputable);
     e.loaded = Number(o.loaded) || 0;
     e.total = Number(o.total) || 0;
+    // Under Event's prototype from the first one made, as DOMException is
+    // under Error's.
+    if (Object.getPrototypeOf(ProgressEvent.prototype) !== Event.prototype) {
+        Object.setPrototypeOf(ProgressEvent.prototype, Event.prototype);
+    }
     return Object.setPrototypeOf(e, ProgressEvent.prototype);
 }
 
@@ -5481,6 +5486,9 @@ function PromiseRejectionEvent(type, init) {
     // The IDL's `Promise<any>` takes a value as `Promise.resolve` does.
     e.promise = Promise.resolve(init.promise);
     e.reason = init.reason;
+    if (Object.getPrototypeOf(PromiseRejectionEvent.prototype) !== Event.prototype) {
+        Object.setPrototypeOf(PromiseRejectionEvent.prototype, Event.prototype);
+    }
     return Object.setPrototypeOf(e, PromiseRejectionEvent.prototype);
 }
 
@@ -13265,7 +13273,8 @@ function event(type, targetItem, qtEvent) {
 
     // Listeners read `event.target.value`, which only the wrapper has.
     var domTarget = rawTarget && typeof rawTarget.mapToItem === "function" ? wrap(rawTarget) : targetItem;
-    var domEvent = {
+    // An event of any kind is an `Event` to `instanceof` (DOM §2.2).
+    var domEvent = Object.assign(Object.create(Event.prototype), {
         type: String(type),
         target: domTarget || null,
         currentTarget: domTarget || null,
@@ -13323,7 +13332,7 @@ function event(type, targetItem, qtEvent) {
             domEvent._immediateStopped = true;
             domEvent._propagationStopped = true;
         }
-    };
+    });
     return domEvent;
 }
 
