@@ -11,10 +11,13 @@
 <html><head><meta charset="utf-8"><title>Transmit text</title>
 <style>
 body { font-family: sans-serif; margin: 20px }
-button { margin: 0 20px 20px 0; width: 83px }
-div#send { margin: 0 20px 0 0 }
-div#send, div#receive { display: inline-block; width: 45% }
-textarea { height: 100px; padding: 5px; width: 100% }
+/* The page's own css/main.css. */
+button { margin: 0 1em 1em 0; width: 90px }
+div#buttons { margin: 0 0 1em 0 }
+div#send { margin: 0 20px 1em 0 }
+div#sendReceive { border-bottom: 1px solid #eee; margin: 0; padding: 0 0 10px 0 }
+div#sendReceive > div { display: inline-block; width: calc(50% - 20px) }
+textarea { color: #444; font-size: 0.9em; font-weight: 300; height: 7.0em; padding: 5px; width: calc(100% - 10px) }
 </style></head>
 <body>
 <h1>Transmit text</h1>
