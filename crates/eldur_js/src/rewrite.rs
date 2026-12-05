@@ -15,8 +15,8 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::analyze::collect_unresolvable_module_diagnostics;
 use crate::lower::{
-    AstLowerer, SharedRewriteState, TdzBinding, TdzKind, is_elidable_dom_declarator,
-    sanitize_ident, static_property_key_name,
+    AstLowerer, SharedRewriteState, TdzBinding, TdzKind, collect_setter_names,
+    is_elidable_dom_declarator, sanitize_ident, static_property_key_name,
 };
 use crate::named::QML_GLOBAL_NAMES;
 use crate::parse::{
@@ -282,6 +282,7 @@ pub(crate) fn rewrite(
             &v.parsed.scoping,
             &mut shared.window_globals,
         );
+        collect_setter_names(&v.parsed.program, &mut shared.setter_names);
         if matches!(v.input.kind, ScriptKind::Classic) {
             let scoping = &v.parsed.scoping;
             declared_globals.extend(

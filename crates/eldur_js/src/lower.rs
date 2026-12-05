@@ -59,6 +59,13 @@ pub(crate) struct SharedRewriteState {
     /// property, as in a browser, where the window's properties are global
     /// bindings. QML's global object takes no new properties.
     pub window_globals: HashSet<String>,
+    /// Names the page's scripts declare a setter for, in a class or an
+    /// object literal. Qt 6.12.0's V4 throws `TypeError` after running such a
+    /// setter when a strict assignment names the property (`o.name = v` or
+    /// `o["name"] = v`) and the setter gave the receiver a property it did not
+    /// have; a key the compiler cannot see as a name, `o[("name")]`, takes
+    /// the path that does not.
+    pub setter_names: HashSet<String>,
     /// The page names of lazy modules' `let`, `const` and `class` bindings,
     /// and of the placeholders a cycle reads them by. Each holds
     /// [`TdzHelpers::sentinel`] until its declaration runs, as a binding in
@@ -268,6 +275,34 @@ impl SharedRewriteState {
         });
         self.redispatching_slots.push(fn_name);
     }
+}
+
+/// Adds the name of each setter `program` declares, in a class or an object
+/// literal, to `names`.
+pub(crate) fn collect_setter_names(
+    program: &oxc_ast::ast::Program<'_>,
+    names: &mut HashSet<String>,
+) {
+    struct Setters<'n>(&'n mut HashSet<String>);
+    impl<'a> Visit<'a> for Setters<'_> {
+        fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
+            if it.kind == MethodDefinitionKind::Set
+                && let Some(name) = it.key.static_name()
+            {
+                self.0.insert(name.into_owned());
+            }
+            walk::walk_method_definition(self, it);
+        }
+        fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+            if it.kind == oxc_ast::ast::PropertyKind::Set
+                && let Some(name) = it.key.static_name()
+            {
+                self.0.insert(name.into_owned());
+            }
+            walk::walk_object_property(self, it);
+        }
+    }
+    Setters(names).visit_program(program);
 }
 
 fn is_empty_string_literal(expr: &Expression<'_>) -> bool {
@@ -819,6 +854,19 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         let queue = self.shared.lifecycle_queue(true);
         let call = self.shared.window_onload();
         format!("Eldur.onloadRef({queue}, {call}).value")
+    }
+
+    /// `object.prop` written to is a property one of the page's setters may
+    /// be for, on an object no other rewrite of a member takes over.
+    fn is_page_setter_place(&self, object: &Expression<'a>, prop: &str) -> bool {
+        self.shared.setter_names.contains(prop)
+            && !matches!(
+                prop,
+                "textContent" | "innerText" | "innerHTML" | "classList" | "dataset"
+            )
+            && self.resolve_single_target(object).is_none()
+            && !is_global_document(object, self.scoping)
+            && !is_global_window(object, self.scoping)
     }
 
     fn try_rewrite_member_assignment(
@@ -1534,6 +1582,31 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let place = self.window_onload_place();
             self.editor.replace(span, place);
             return;
+        }
+        match it {
+            SimpleAssignmentTarget::StaticMemberExpression(m)
+                if self.is_page_setter_place(&m.object, m.property.name.as_str()) =>
+            {
+                self.member_object_depth += 1;
+                self.visit_expression(&m.object);
+                self.member_object_depth -= 1;
+                let dot = Span::new(m.object.span().end, m.span.end);
+                self.editor
+                    .replace(dot, format!("[({:?})]", m.property.name.as_str()));
+                return;
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(c)
+                if extract_string_literal(&c.expression)
+                    .is_some_and(|prop| self.is_page_setter_place(&c.object, &prop)) =>
+            {
+                self.member_object_depth += 1;
+                self.visit_expression(&c.object);
+                self.member_object_depth -= 1;
+                let key = self.editor.slice(c.expression.span());
+                self.editor.replace(c.expression.span(), format!("({key})"));
+                return;
+            }
+            _ => {}
         }
         walk::walk_simple_assignment_target(self, it);
     }
