@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><title>Settles in slices</title>
+<style>
+body { margin: 0 }
+.wide { padding-left: 10px }
+.gone { display: none }
+#made { color: green }
+#a { position: absolute; left: 30px; top: 40px; width: 20px; height: 20px }
+#a.l50 { left: 50px }
+#a.l70 { left: 70px }
+#a.l90 { left: 90px }
+</style></head>
+<body><div id="box">box</div>
+<p id="after">after</p>
+<div id="a"></div>
+<script>
+// The settle at the end of a turn is the runtime's own work: it stops when
+// its dispatch has used its slice (here 0: after every phase) and goes on in
+// the next (`Eldur._settleSlices`). A read in between gets the answer a whole
+// settle gives, and a write in between starts it again. A rule naming an id
+// the script gives has the runtime work out the page's cascade, as Acid3's.
+function L(s) { console.log('T ' + s); }
+Eldur._settleSliceSet(0);
+document.body.appendChild(document.createElement('div')).id = 'made';
+var box = document.getElementById('box'), after = document.getElementById('after'), a = document.getElementById('a');
+L('first ' + a.offsetLeft);
+
+box.className = 'wide';
+a.className = 'l50';
+Eldur._gSettleSome();
+L('stopped ' + (Eldur._gSettleNext !== -1));
+L('read ' + getComputedStyle(box).paddingLeft + ' ' + a.offsetLeft);
+L('finished ' + (Eldur._gSettleNext === -1));
+
+a.className = 'l70';
+Eldur._gSettleSome();
+var settles = Eldur._pageSettles;
+after.className = 'gone';
+L('written ' + after.offsetHeight + ' ' + getComputedStyle(after).display + ' ' + a.offsetLeft + ' ' + (Eldur._pageSettles - settles));
+
+var slices = Eldur._settleSlices;
+box.className = '';
+a.className = 'l90';
+setTimeout(function () {
+  L('later ' + (Eldur._settleSlices - slices >= 6) + ' ' + (Eldur._gSettleNext === -1));
+  L('drawn ' + getComputedStyle(box).paddingLeft + ' ' + a.offsetLeft + ' ' + after.offsetHeight);
+  L('done');
+}, 200);
+</script></body></html>

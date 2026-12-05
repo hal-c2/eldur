@@ -337,3 +337,24 @@ fn frame_style_reads() {
         ],
     );
 }
+
+/// The settle at the end of a turn stops between its phases when its dispatch
+/// has used its slice, and goes on in the next: a read in between gets what a
+/// whole settle gives, a write in between starts it again, and left alone it
+/// draws what it would have drawn at once.
+#[test]
+fn settle_slices() {
+    check_counts(
+        "settle_slices",
+        &[
+            "T first 30",
+            "T stopped true",
+            "T read 10px 50",
+            "T finished true",
+            "T written 0 none 70 1",
+            "T later true true",
+            "T drawn 0px 90 0",
+            "T done",
+        ],
+    );
+}
