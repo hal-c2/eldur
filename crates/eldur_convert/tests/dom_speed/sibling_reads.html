@@ -3,9 +3,10 @@
 <body><div id="list"><p id="a">a</p><p id="b">b</p><p id="c">c</p></div>
 <script>
 // Acid3's tests climb from a node to its neighbours over and over within a
-// turn, and each read listed all of the parent's children again. While the
-// page does not change, a read again lists none (`Eldur._kidsListed`), and a
-// write, a restyle or the next turn is seen.
+// turn, and each read listed all of the parent's children again, and looked
+// up the node the script holds for the item found. While the page does not
+// change, a read again does neither (`Eldur._kidsListed`,
+// `Eldur._wrapsLooked`), and a write, a restyle or the next turn is seen.
 function L(s) { console.log('T ' + s); }
 function nm(n) { return n ? (n.nodeType === 3 ? '#' + n.data : n.id) : 'null'; }
 var list = document.getElementById('list');
@@ -14,13 +15,15 @@ function around() {
   return nm(b.previousSibling) + ' ' + nm(b.nextSibling) + ' ' + nm(list.firstChild) + ' ' + nm(list.lastChild);
 }
 around();
-var listed = Eldur._kidsListed, seen = '';
+var listed = Eldur._kidsListed, looked = Eldur._wrapsLooked, seen = '';
 for (var i = 0; i < 50; ++i) {
   seen = around();
 }
 L('read ' + seen);
 var each = (Eldur._kidsListed - listed) / 200;
 L(each < 0.05 ? 'a read again lists no children' : 'a read again lists children ' + each + ' times');
+each = (Eldur._wrapsLooked - looked) / 200;
+L(each < 0.05 ? 'a read again looks up no node' : 'a read again looks up nodes ' + each + ' times');
 list.appendChild(a);
 L('moved ' + around() + ' ' + nm(a.previousSibling) + ' ' + nm(a.nextSibling));
 var d = document.createElement('p');
