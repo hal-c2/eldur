@@ -122,3 +122,8 @@ fn document_children() {
 fn has_child_nodes() {
     check("has_child_nodes");
 }
+
+#[test]
+fn form_controls() {
+    check("form_controls");
+}

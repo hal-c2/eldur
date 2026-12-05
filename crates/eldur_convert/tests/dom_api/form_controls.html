@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><title>Form controls a script makes</title></head>
+<body>
+<form id="page"><input name="kept"></form>
+<script>
+// A form a script made has the controls inside it; an option's
+// defaultSelected is its selected attribute; an object's data is a URL.
+// A tag only known at run time keeps every element open to the script.
+document.createElement(['span'][0]);
+var f = document.createElement('form');
+var i = document.createElement('input');
+i.name = 'first';
+i.value = 'test';
+f.appendChild(i);
+console.log('T detached ' + f.elements.length + ' ' + (f.elements[0] === i) + ' ' + (f.elements.first === i) + ' ' + (f.elements.second == null));
+i.name = 'second';
+console.log('T renamed ' + f.elements.length + ' ' + (f.elements.second === i) + ' ' + (f.elements.first == null));
+var held = document.createElement('div');
+var inner = document.createElement('form');
+held.appendChild(inner);
+inner.appendChild(document.createElement('textarea'));
+console.log('T held ' + inner.elements.length);
+var page = document.getElementById('page');
+console.log('T page ' + page.elements.length + ' ' + page.elements[0].name);
+var s = document.createElement('select');
+var o1 = document.createElement('option');
+var o2 = document.createElement('option');
+var o3 = document.createElement('option');
+console.log('T option ' + o2.defaultSelected + ' ' + o2.hasAttribute('selected'));
+o2.defaultSelected = true;
+console.log('T default ' + o2.defaultSelected + ' ' + o2.hasAttribute('selected') + ' ' + o2.selected);
+s.appendChild(o1);
+s.appendChild(o2);
+s.appendChild(o3);
+console.log('T select ' + s.selectedIndex + ' ' + (s.options[s.selectedIndex] === o2));
+o2.defaultSelected = false;
+console.log('T undefault ' + o2.hasAttribute('selected') + ' ' + s.selectedIndex);
+var obj1 = document.createElement('object');
+obj1.setAttribute('data', 'test.html');
+var obj2 = document.createElement('object');
+obj2.setAttribute('data', './test.html');
+console.log('T object ' + (obj1.data === obj2.data) + ' ' + /^file:.*\/test\.html$/.test(obj1.data) + ' ' + document.createElement('object').data.length);
+obj1.data = 'other.html';
+console.log('T object set ' + obj1.getAttribute('data') + ' ' + /\/other\.html$/.test(obj1.data));
+console.log('T done');
+</script></body></html>

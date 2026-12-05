@@ -19323,8 +19323,20 @@ function wrap(rawItem) {
             }
             return _isDomText(rawItem) ? 3 : 1;
         },
-        get data() { return rawItem.vtext ? rawItem.data : getText(rawItem); },
-        set data(v) { setText(rawItem, v); },
+        get data() {
+            if (_nodeTag(rawItem) === "object") {
+                var rawData = getAttribute(rawItem, "data");
+                return rawData ? _resolveUrl(rawData) : "";
+            }
+            return rawItem.vtext ? rawItem.data : getText(rawItem);
+        },
+        set data(v) {
+            if (_nodeTag(rawItem) === "object") {
+                setAttribute(rawItem, "data", String(v));
+                return;
+            }
+            setText(rawItem, v);
+        },
         get nodeValue() { return this.nodeType === 3 ? this.data : null; },
         set nodeValue(v) {
             if (this.nodeType === 3) {
@@ -19359,6 +19371,7 @@ function wrap(rawItem) {
         set selected(v) {
             if (rawItem.eldurTag === "option") {
                 var owner = rawItem.model;
+                m.selectDirty = true;
                 rawItem.sel = Boolean(v);
                 if (owner) {
                     if (v) {
@@ -19370,6 +19383,13 @@ function wrap(rawItem) {
             }
         },
         get defaultSelected() { return rawItem.__eldurInline && _vGetAttr(rawItem, "selected") !== null; },
+        set defaultSelected(v) {
+            if (v) {
+                this.setAttribute("selected", "");
+            } else {
+                this.removeAttribute("selected");
+            }
+        },
         get text() { return rawItem.eldurTag === "option" ? _vOptionText(rawItem) : undefined; },
         set text(v) { setText(rawItem, v); },
         get label() {
@@ -20951,7 +20971,7 @@ function _vSetAttr(v, name, value) {
         }
     }
     if (v.eldurTag === "option" && key === "selected") {
-        v.sel = true;
+        _vDefaultSelected(v, true);
     }
     _vAttrChanged(v);
     if (key === "style") {
@@ -20985,8 +21005,28 @@ function _vRemoveAttr(v, name) {
         if (key === "hidden") {
             m.explicitHidden = false;
         }
+        if (v.eldurTag === "option" && key === "selected") {
+            _vDefaultSelected(v, false);
+        }
     }
     _vAttrChanged(v);
+}
+
+// An option's `selected` attribute sets its selectedness until a script sets
+// that itself (HTML's dirtiness); a select showing one picks it, or another.
+function _vDefaultSelected(v, on) {
+    if (_meta(v).selectDirty) {
+        return;
+    }
+    v.sel = on;
+    var owner = v.model && v.model.select ? v.model : null;
+    if (!owner) {
+        return;
+    }
+    if (on && !(owner.text && getAttribute(owner.text, "multiple") !== null)) {
+        _vPick(owner, v);
+    }
+    _vEnsureSelected(owner);
 }
 
 function _vAttrChanged(v) {
@@ -27658,7 +27698,13 @@ function _vSelectModel(raw) {
 // HTML's listed elements of a form, hidden or not, in tree order. Names and ids
 // reach them as properties. `<input type=image>` is the standard's exception.
 function _formElements(form) {
-    var list = _elementsUnder(_root, function(node) {
+    // A form a script has not placed lists what it holds.
+    var top = form;
+    while (_logicalParent(top)) {
+        top = _logicalParent(top);
+    }
+    var placed = top === _root || top === _unwrap(document.documentElement);
+    var list = _elementsUnder(placed ? _root : top, function(node) {
         var tag = _nodeTag(node);
         return /^(button|fieldset|input|object|output|select|textarea)$/.test(tag)
             && !(tag === "input" && wrap(node).type === "image")
