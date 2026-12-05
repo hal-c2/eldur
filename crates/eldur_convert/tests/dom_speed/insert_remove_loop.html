@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><title>Insert and remove</title></head>
+<body><h1>Head</h1><div class="buckets"><p id="bucket1">1</p><p id="bucket2">2</p><p id="bucket3">3</p></div><p id="result">result</p>
+<div class="rest"><p>a</p><p>b</p><p>c</p><p>d</p><p>e</p><p>f</p><p>g</p><p>h</p><p>i</p><p>j</p>
+<p>k</p><p>l</p><p>m</p><p>n</p><p>o</p><p>p</p><p>q</p><p>r</p><p>s</p><p>t</p></div>
+<script>
+// Acid3's test 26: a script puts a new link with text before the page's
+// buckets, looks at it through the page's nodes, gives it a class and takes it
+// out again, thousands of times in one turn. Drawn, each pass made two QML
+// items and restyled the page, and the loop outlasted ljos's turn. The
+// runtime counts instead of timing: no QML item is made for a node that goes
+// in and out within a turn, a pass steps over a few items, not the page, and
+// its lookups walk no part of the page's tree once they have found what they
+// look for.
+function L(s) { console.log('T ' + s); }
+var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, failed = 0;
+for (var i = 0; i < 2000; i += 1) {
+  var d = document.createTextNode('iteration ' + i + ' at ' + new Date(0));
+  document.createElement('a').appendChild(d);
+  d = d.parentNode;
+  document.body.insertBefore(d, document.getElementById('bucket1').parentNode);
+  if (!document.getElementById('bucket2').nextSibling.parentNode.previousSibling.firstChild.data.match(/AT\W/i)) {
+    failed += 1;
+  }
+  d.setAttribute('class', d.textContent);
+  document.body.removeChild(d);
+}
+L('failed ' + failed);
+L('made ' + (Eldur._itemsMade - made));
+var each = (Eldur._itemsWalked - walked) / 2000;
+L(each <= 10 ? 'a pass walks at most 10 items' : 'a pass walks ' + each + ' items');
+var tree = (Eldur._itemsVisited - visited) / 2000;
+L(tree < 1 ? 'a pass visits less than one item of the tree' : 'a pass visits ' + tree + ' items of the tree');
+L('result ' + document.querySelector('.buckets').previousSibling.nodeName + ' ' + document.getElementsByTagName('a').length);
+L('done');
+</script></body></html>

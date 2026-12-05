@@ -37,7 +37,6 @@ fn check(name: &str) {
         return;
     }
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dom_api");
-    let html = std::fs::read_to_string(here.join(format!("{name}.html"))).expect("page");
     let recorded: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(here.join("chromium.json")).expect("json"))
             .expect("chromium.json");
@@ -47,13 +46,32 @@ fn check(name: &str) {
         .iter()
         .map(|l| l.as_str().expect("line").to_owned())
         .collect();
+    let (got, said) = run(&here, name);
+    assert_eq!(got, want, "qml6 also said:\n{}", said.join("\n"));
+}
+
+/// A page of `tests/dom_speed/`, which reads the runtime's own counts
+/// (`Eldur._itemsMade`, `Eldur._itemsWalked`, `Eldur._itemsVisited`) and so has no Chromium
+/// recording: its lines are the ones given.
+fn check_counts(name: &str, want: &[&str]) {
+    if support::no_qt() || support::missing(&["qml6", "timeout"]) {
+        return;
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dom_speed");
+    let (got, said) = run(&here, name);
+    assert_eq!(got, want, "qml6 also said:\n{}", said.join("\n"));
+}
+
+/// The page's `T ` lines, up to `T done`, and the rest qml6 said.
+fn run(here: &Path, name: &str) -> (Vec<String>, Vec<String>) {
+    let html = std::fs::read_to_string(here.join(format!("{name}.html"))).expect("page");
     let out = convert(
         &Input {
             html,
             url: format!("{name}.html"),
         },
         &Options::default(),
-        &mut Beside(&here),
+        &mut Beside(here),
     );
     let dir = std::env::temp_dir().join(format!("eldur-dom-api-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
@@ -95,7 +113,7 @@ fn check(name: &str) {
     let _ = child.kill();
     child.wait().expect("reap qml6");
     std::fs::remove_dir_all(&dir).expect("remove temp dir");
-    assert_eq!(got, want, "qml6 also said:\n{}", said.join("\n"));
+    (got, said)
 }
 
 #[test]
@@ -221,4 +239,26 @@ fn drawn_style_sheets() {
 #[test]
 fn written_map_walk() {
     check("written_map_walk");
+}
+
+#[test]
+fn deferred_nodes() {
+    check("deferred_nodes");
+}
+
+/// Acid3's test 26 in small: thousands of nodes in and out of the drawn page
+/// in one turn make no QML item and walk a few items a pass.
+#[test]
+fn insert_remove_loop() {
+    check_counts(
+        "insert_remove_loop",
+        &[
+            "T failed 0",
+            "T made 0",
+            "T a pass walks at most 10 items",
+            "T a pass visits less than one item of the tree",
+            "T result H1 0",
+            "T done",
+        ],
+    );
 }

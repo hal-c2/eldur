@@ -559,6 +559,54 @@ container filled with inline-level children (`_gFillsLine`).
 
 **Created elements on lines.** A created inline-level element under a static parent joins its line: a static `Text` becomes the line's first run, and an empty parent gets an anonymous line. Whitespace before the reference node becomes a text node there. A created `<span>` the rules make `inline-block` is a box even with no template for it. When the parent's Text was anchored across a padded box (an `<li>`'s), the line keeps the box's content width; it doesn't take the Text's, which on the line is only as wide as its words. Inline elements appended after a static box's own text (`<p>Total: </p>` then a `<span class="pill">`) continue that text's line, as Chromium places them. They do not when the rules make one a box. Those rules are matched again for the place the element is going into: the ones it matched before it had a parent miss selectors that reach through it (`.j span:not(.k)`). A created element whose content is its own `Text` (`textContent` set on a template's element) reports that text as its one child node, so `childNodes` and `firstChild` see what Chromium does. A created box's own children still use the older `_gLines` layouter, which does not place text beside boxes.
 
+### 13.1 Nodes not drawn yet
+
+Making a QML item and putting it in the page is the expensive part of a DOM
+write (about a millisecond in ljos, plus the restyle of what is around it).
+A script that puts a node in and takes it out again in the same turn, as
+Acid3's test 26 does about 2,600 times, need not pay for it. So
+`createTextNode`, and `createElement` of a plain inline tag (`a`, `span`, `b`,
+`i`, `em`, `strong` and the other phrasing tags in `_LZ_TAGS`) on a converted
+page, give the script a record: tag, text, attributes in order, children and
+parent, and no QML item.
+
+- **Inside other records** a record is put in, moved and taken out by
+  changing the records alone.
+- **Into a drawn element** whose children are plain nodes (a block or inline
+  element, `_PEND_HOSTS`), `appendChild` and `insertBefore` with a record
+  queue the insertion (`_pend`). The end of the turn (`Qt.callLater`) carries
+  out what is still queued. `removeChild` of a queued record drops it from the
+  queue, so no item is ever made for it.
+- **Reads that see the queue** answer from it without drawing:
+  `parentNode`, `childNodes`, `firstChild`, `lastChild`, `nextSibling`,
+  `previousSibling` and `hasChildNodes` around the records, a record's own
+  `data`, `textContent`, `nodeName` and attributes, and `getElementById` of
+  an id no record holds.
+- **Any other read or write** that depends on the drawn page first carries
+  out the queue: a walk of the tree, a selector query, a style or size read,
+  a structural change of drawn nodes, or a node handed to the runtime. A
+  member a record does not answer itself (a listener, `getBoundingClientRect`,
+  `style`) first draws the record. The record then becomes the drawn node's
+  wrapper, the same object, so identity holds whichever way the node is
+  reached.
+
+`Eldur._itemsMade` counts the items `createElement` and `createTextNode`
+made. `Eldur._itemsVisited` counts the tree items walked. The
+`tests/dom_speed/` pages assert both: a pass of test 26 makes no item and
+visits no part of the tree. `tests/dom_api/deferred_nodes.html` checks every
+read above against Chromium.
+
+**Lookups remember what they found.** `getElementById` and `document.body`
+keep their last answer until the tree changes. Every structural write bumps
+`_treeGen`, which empties the memo. A remembered item must still be live and
+connected to the page; otherwise it is looked up again.
+
+**What it does not cover.** Block elements, elements made with a namespace,
+and nodes put into a table, a control or a written inline model are drawn at
+once, as before. So is every insertion while a `MutationObserver` is
+registered, since its records must come from the drawn change. A page that swaps its root while insertions are queued is
+not tested.
+
 ## 14. Realistic pages
 
 `crates/eldur_convert/tests/apps/` records nine small apps in Chromium and drives
