@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Inline-level boxes sized by calc(), min(), max() and clamp() that mix a
+     percentage of the line's containing block with lengths. The first rows
+     are the rules of the WebRTC samples' datachannel/basic page: two
+     inline-blocks of calc(50% - 20px), each holding a textarea of
+     calc(100% - 10px). -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Calc widths</title>
+  <style>
+    body { margin: 20px; font: 16px/20px "Liberation Sans", sans-serif; color: #1b2231; background: #ffffff; }
+    section { width: 640px; margin: 0 0 16px 0; }
+    #sendReceive > div { display: inline-block; width: calc(50% - 20px); }
+    #send { margin: 0 20px 0 0; }
+    textarea { height: 60px; padding: 5px; width: calc(100% - 10px); font: 13px/16px "Liberation Mono", monospace; }
+    .bar { display: inline-block; height: 16px; vertical-align: top; }
+    #calc { width: calc(25% - 10px); background: #2563eb; }
+    #nested { width: calc(calc(50% - 40px) / 2); background: #16a34a; }
+    #min { width: min(30%, 150px); background: #d97706; }
+    #max { width: max(10%, 120px - 10%); background: #9333ea; }
+    #clamp { width: clamp(40px, 20% - 30px, 200px); background: #dc2626; }
+    #capped { width: 60%; max-width: calc(50% - 100px); background: #0891b2; }
+    #floor { width: 10px; min-width: calc(20% - 8px); background: #65a30d; }
+    #grown { min-width: calc(10% + 6px); background: #be185d; }
+    #shrunk { padding: 0 4px; max-width: calc(5% - 2px); background: #4b5563; }
+    input { width: calc(50% - 30px); }
+    button { width: max(25%, 80px); }
+  </style>
+</head>
+<body>
+  <section id="sendReceive">
+    <div id="send"><textarea id="sendText">calc(50% - 20px)</textarea></div>
+    <div id="receive"><textarea id="receiveText">calc(100% - 10px)</textarea></div>
+  </section>
+  <section id="bars"><span class="bar" id="calc"></span><span class="bar" id="nested"></span><span class="bar" id="min"></span><span class="bar" id="max"></span><span class="bar" id="clamp"></span></section>
+  <section id="bounds"><span class="bar" id="capped"></span><span class="bar" id="floor"></span><span class="bar" id="grown"></span><span class="bar" id="shrunk">xxxxxx</span></section>
+  <section id="controls"><input id="field" value="calc(50% - 30px)"><button id="go">Go</button></section>
+</body>
+</html>
