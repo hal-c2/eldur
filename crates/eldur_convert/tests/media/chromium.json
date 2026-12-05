@@ -1,4 +1,10 @@
 {
+ "autoplay": [
+  "MD paused true",
+  "MD reloaded",
+  "MD play AbortError",
+  "MD done"
+ ],
  "devices": [
   "MD api object true function function true function",
   "MD enumerate true true",
