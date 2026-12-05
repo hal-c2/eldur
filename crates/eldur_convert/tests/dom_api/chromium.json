@@ -85,5 +85,13 @@
     "T previous, d removed and rejected C [D C] C true",
     "T previous B [B] B true",
     "T done"
+  ],
+  "runtime_lookups": [
+    "T div DIV.a DIV.b",
+    "T p P P",
+    "T h1 H1",
+    "T * HTML HEAD TITLE BODY H1 DIV.a P P DIV.b SCRIPT",
+    "T first true",
+    "T done"
   ]
 }
