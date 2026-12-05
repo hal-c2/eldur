@@ -6521,3 +6521,79 @@ function report() { return seen.join(","); }
         out.page_js
     );
 }
+
+/// qml6 has no `Ljos.WebRtc`: the constructor is there for a feature test,
+/// making a connection throws `NotSupportedError` (and says so once), and the
+/// page goes on. The value classes need no module.
+#[test]
+fn qml6_a_peer_connection_without_ljos_webrtc_throws_not_supported() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (output, out) = run_page_allowing_unsupported(
+        &FakeResolver::default(),
+        r#"
+var seen = [];
+function attempt() {
+    try {
+        new RTCPeerConnection(null);
+        return "made";
+    } catch (e) {
+        return [e.name, e instanceof DOMException, e.code, String(e)].join("|");
+    }
+}
+function start() {
+    seen.push(typeof window.RTCPeerConnection, typeof RTCDataChannel, "RTCPeerConnection" in window);
+    seen.push(attempt());
+    seen.push(attempt());
+    var d = new RTCSessionDescription({ type: "offer", sdp: "v=0\r\n" });
+    seen.push(d.type, JSON.stringify(d), d instanceof RTCSessionDescription);
+    var c = new RTCIceCandidate({
+        candidate: "candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host generation 0",
+        sdpMid: "0", sdpMLineIndex: 0, usernameFragment: "abcd"
+    });
+    seen.push(c.foundation, c.component, c.protocol, c.priority, c.address, c.port, c.type, c.relatedAddress === null);
+    seen.push(JSON.stringify(c));
+    try { new RTCIceCandidate({}); seen.push("no throw"); } catch (e) { seen.push(e.name); }
+    var end = new RTCIceCandidate({ candidate: "", sdpMid: "0" });
+    seen.push(end.foundation === null, end.type === null);
+    setTimeout(function () { seen.push("still running"); }, 0);
+}
+function report() { return seen.join(" ; "); }
+"#,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        done.start();
+    }
+    Timer {
+        id: done
+        interval: 50
+        onTriggered: { console.log("ELDUR_OK_RTC", Page.report()); Qt.quit(); }
+    }
+}"#,
+    );
+    let says = "NotSupportedError|true|9|NotSupportedError: this runtime has no Ljos.WebRtc module";
+    let expected = format!(
+        "ELDUR_OK_RTC function ; function ; true ; {says} ; {says} ; offer ; \
+         {{\"type\":\"offer\",\"sdp\":\"v=0\\r\\n\"}} ; true ; \
+         1 ; rtp ; udp ; 2122260223 ; 192.168.1.5 ; 50000 ; host ; true ; \
+         {{\"candidate\":\"candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host generation 0\",\
+         \"sdpMid\":\"0\",\"sdpMLineIndex\":0,\"usernameFragment\":\"abcd\"}} ; \
+         TypeError ; true ; true ; still running"
+    );
+    assert!(
+        output.contains(&expected),
+        "{output}\nexpected {expected}\npage.js:\n{}",
+        out.page_js
+    );
+    assert_eq!(
+        output
+            .matches("eldur: this runtime has no Ljos.WebRtc module")
+            .count(),
+        1,
+        "{output}"
+    );
+}

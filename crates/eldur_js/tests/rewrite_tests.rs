@@ -4232,3 +4232,43 @@ const e = new DOMException("x", "NotFoundError");
     }
     "#);
 }
+
+#[test]
+fn peer_connection_globals_go_to_the_runtime() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "rtc.js",
+        r#"
+const supported = !!window.RTCPeerConnection;
+const pc = new RTCPeerConnection(null);
+const ch = pc.createDataChannel("chat");
+pc.onicecandidate = (e) => pc.addIceCandidate(e.candidate);
+const d = new RTCSessionDescription({ type: "offer", sdp: "" });
+const c = new RTCIceCandidate({ candidate: "", sdpMid: "0" });
+const kinds = [RTCDataChannel, RTCPeerConnectionIceEvent, RTCDataChannelEvent, RTCSctpTransport, RTCError];
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    let supported;
+    let pc;
+    let ch;
+    let d;
+    let c;
+    let kinds;
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        supported = !!Eldur.window.RTCPeerConnection;
+        pc = new Eldur.RTCPeerConnection(null);
+        ch = pc.createDataChannel("chat");
+        pc.onicecandidate = (e) => pc.addIceCandidate(e.candidate);
+        d = new Eldur.RTCSessionDescription({ type: "offer", sdp: "" });
+        c = new Eldur.RTCIceCandidate({ candidate: "", sdpMid: "0" });
+        kinds = [Eldur.RTCDataChannel, Eldur.RTCPeerConnectionIceEvent, Eldur.RTCDataChannelEvent, Eldur.RTCSctpTransport, Eldur.RTCError];
+    }
+    "#);
+}

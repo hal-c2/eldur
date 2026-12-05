@@ -608,6 +608,12 @@ impl<'a> Visit<'a> for UnsupportedChecker<'_> {
         if is_global_or_window_member(callee, "RegExp", self.scoping) {
             check_regexp_ctor_args(self, it.span, &it.arguments);
         }
+        if is_global_or_window_member(callee, "RTCPeerConnection", self.scoping) {
+            self.report(
+                it.span,
+                "RTCPeerConnection needs Ljós's Ljos.WebRtc module; under qml6 it throws NotSupportedError",
+            );
+        }
         walk::walk_new_expression(self, it);
     }
 }

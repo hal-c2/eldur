@@ -1718,3 +1718,38 @@ fn a_computed_tag_or_selector_may_find_a_script() {
     )]);
     assert!(list.computed_lookups);
 }
+
+/// A peer connection works only where Ljós's `Ljos.WebRtc` is: making one
+/// says so, while a feature test and the plain value classes say nothing.
+#[test]
+fn making_a_peer_connection_says_it_needs_ljos_webrtc() {
+    let script = classic(
+        "rtc.js",
+        r#"
+        if (window.RTCPeerConnection && typeof RTCDataChannel === "function") {
+            const pc = new RTCPeerConnection(null);
+            const other = new window.RTCPeerConnection({ iceServers: [] });
+            const desc = new RTCSessionDescription({ type: "offer", sdp: "" });
+            const cand = new RTCIceCandidate({ candidate: "", sdpMid: "0" });
+        }
+        "#,
+    );
+    let res = analyze(&[script]);
+    let rtc: Vec<_> = res
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("RTCPeerConnection"))
+        .collect();
+    assert_eq!(rtc.len(), 2, "{:#?}", res.diagnostics);
+    assert_eq!(res.diagnostics.len(), 2, "{:#?}", res.diagnostics);
+    assert!(
+        rtc.iter()
+            .all(|d| d.severity == Severity::Unsupported && d.message.contains("Ljos.WebRtc")),
+        "{rtc:#?}"
+    );
+    assert_eq!(
+        rtc.iter().map(|d| d.line).collect::<Vec<_>>(),
+        [Some(3), Some(4)],
+        "{rtc:#?}"
+    );
+}
