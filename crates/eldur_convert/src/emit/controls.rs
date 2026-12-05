@@ -1701,11 +1701,7 @@ impl Emitter<'_, '_> {
         };
         // As CSS bounds any width: `max-width` caps it, and `min-width` wins
         // over both. Only the shrink-to-fit width is held to the fieldset.
-        let bound = |pick: &str, a: String, b: String| match (a.parse::<f64>(), b.parse::<f64>()) {
-            (Ok(x), Ok(y)) if pick == "min" => super::units::fmt_number(x.min(y)),
-            (Ok(x), Ok(y)) => super::units::fmt_number(x.max(y)),
-            _ => format!("Math.{pick}({a}, {b})"),
-        };
+        let bound = super::units::bound;
         let mut width = match &style.width {
             Size::Length(w) => px(w),
             _ => format!("Math.min(implicitWidth, {room})"),

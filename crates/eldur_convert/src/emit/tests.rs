@@ -184,6 +184,127 @@ fn min_width_widens_a_shrink_to_fit_box() {
     );
 }
 
+/// The one own `name: value` line of `object`, its value.
+fn own_value<'q>(object: &'q str, name: &str) -> &'q str {
+    let prefix = format!("{name}: ");
+    let found: Vec<&str> = own_lines(object)
+        .into_iter()
+        .filter_map(|l| l.strip_prefix(prefix.as_str()))
+        .collect();
+    assert_eq!(found.len(), 1, "one `{name}` in\n{object}");
+    found[0]
+}
+
+// `calc(50% - 20px)` can be negative, so it computes to a value clamped at
+// zero, which is not a plain percentage: the line's width binds it all the
+// same. Chromium: 300px of a 640px line (corpus 79).
+#[test]
+fn an_inline_block_takes_a_calc_width_of_the_line() {
+    let (qml, _) = convert(&page(
+        "p{width:640px} .b{display:inline-block;width:calc(50% - 20px);height:8px;background:red}",
+        r#"<p><span class="b"></span></p>"#,
+    ));
+    let b = object_after(&qml, r#"<span class="b">"#);
+    assert_eq!(own_value(b, "width"), "Math.max(0, pFlow.width * 0.5 - 20)");
+}
+
+// A textarea's `calc(100% - 10px)` is of its content box: its padding and
+// border (5px + 1px a side) are added. Chromium: 302px in a 300px box.
+#[test]
+fn an_inline_control_takes_a_calc_width_of_the_line() {
+    let (qml, _) = convert(&page(
+        "p{width:300px} textarea{padding:5px;width:calc(100% - 10px)} input{width:calc(50% - 30px)}",
+        "<p><textarea></textarea><input></p>",
+    ));
+    let area = object_after(&qml, "<textarea>");
+    assert_eq!(
+        own_value(area, "width"),
+        "Math.max(0, pFlow.width - 10) + 12"
+    );
+    let field = object_after(&qml, "<input>");
+    assert_eq!(
+        own_value(field, "width"),
+        "Math.max(0, pFlow.width * 0.5 - 30) + 8"
+    );
+}
+
+#[test]
+fn an_inline_block_takes_math_function_and_viewport_widths() {
+    let (qml, _) = convert(&page(
+        "p{width:640px} .b{display:inline-block;height:8px;background:red}\
+         .n{width:calc(calc(50% - 40px) / 2)} .min{width:min(30%, 150px)}\
+         .clamp{width:clamp(40px, 20% - 30px, 200px)} .vw{width:20vw;height:calc(10vh - 20px)}",
+        r#"<p><span class="b n"></span><span class="b min"></span><span class="b clamp"></span><span class="b vw"></span></p>"#,
+    ));
+    let n = object_after(&qml, r#"<span class="b n">"#);
+    assert_eq!(
+        own_value(n, "width"),
+        "Math.max(0, pFlow.width * 0.25 - 20)"
+    );
+    let min = object_after(&qml, r#"<span class="b min">"#);
+    assert_eq!(own_value(min, "width"), "Math.min(pFlow.width * 0.3, 150)");
+    let clamp = object_after(&qml, r#"<span class="b clamp">"#);
+    assert_eq!(
+        own_value(clamp, "width"),
+        "Math.max(0, Math.max(40, Math.min(pFlow.width * 0.2 - 30, 200)))"
+    );
+    let vw = object_after(&qml, r#"<span class="b vw">"#);
+    assert_eq!(own_value(vw, "width"), "root.width * 0.2");
+    assert_eq!(
+        own_value(vw, "height"),
+        "Math.max(0, root.height * 0.1 - 20)"
+    );
+}
+
+// CSS bounds a width by `max-width`, and `min-width` wins over both, whatever
+// their units. Chromium: 220px, 120px and 70px of a 640px line.
+#[test]
+fn an_inline_block_is_bounded_by_calc_min_and_max_widths() {
+    let (qml, _) = convert(&page(
+        "p{width:640px} .b{display:inline-block;height:8px;background:red}\
+         .capped{width:60%;max-width:calc(50% - 100px)} .floor{width:10px;min-width:calc(20% - 8px)}\
+         .grown{min-width:calc(10% + 6px)} .px{width:200px;max-width:100px;min-width:50px}",
+        r#"<p><span class="b capped"></span><span class="b floor"></span><span class="b grown"></span><span class="b px"></span></p>"#,
+    ));
+    let capped = object_after(&qml, r#"<span class="b capped">"#);
+    assert_eq!(
+        own_value(capped, "width"),
+        "Math.min(Math.max(0, pFlow.width * 0.5 - 100), pFlow.width * 0.6 + 0)"
+    );
+    let floor = object_after(&qml, r#"<span class="b floor">"#);
+    assert_eq!(
+        own_value(floor, "width"),
+        "Math.max(Math.max(0, pFlow.width * 0.2 - 8), 10)"
+    );
+    let grown = object_after(&qml, r#"<span class="b grown">"#);
+    assert_eq!(
+        own_value(grown, "width"),
+        "Math.max(pFlow.width * 0.1 + 6, Math.min(implicitWidth, pFlow.width))"
+    );
+    let px = object_after(&qml, r#"<span class="b px">"#);
+    assert_eq!(own_value(px, "width"), "100");
+}
+
+// Chromium: `margin: 0 calc(5% - 2px)` of a 600px line puts 28px each side.
+#[test]
+fn an_inline_block_takes_calc_side_margins_of_the_line() {
+    let (qml, _) = convert(&page(
+        "p{width:600px} .b{display:inline-block;width:50px;height:8px;margin:0 calc(5% - 2px);background:red}",
+        r#"<p><span class="b"></span></p>"#,
+    ));
+    let placed = object_after(&qml, r#"<span class="b">"#);
+    let margin = "Math.max(0, pFlow.width * 0.05 - 2)";
+    assert_eq!(
+        own_value(placed, "width"),
+        format!("bBox.width + {margin} + {margin}")
+    );
+    let b = &placed[placed.find("Rectangle {").expect("the box")..];
+    assert!(
+        b.contains(&format!("\n{}x: {margin}\n", " ".repeat(28))),
+        "{placed}"
+    );
+}
+
 #[test]
 fn growing_items_fill_without_spacers() {
     let (qml, diags) = convert(&page(
