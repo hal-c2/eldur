@@ -717,7 +717,7 @@ attribute reads the value its last event was fired for.
 | `setLocalDescription(desc)`, `setRemoteDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument is the implicit description (null) |
 | `addIceCandidate(candidate)` | `{candidate, sdpMid, sdpMLineIndex, usernameFragment}`; null, no argument, or an empty `candidate` is the end of candidates |
 | `createDataChannel(label, init)` | `createDataChannel(label, init)`, wrapped as an `RTCDataChannel`; `InvalidStateError` on a closed connection, `TypeError` for a label or protocol over 65535 bytes |
-| `close()` | `close()`; no event is fired, nor operation settled, after it (§4.4.1.6), and its channels read `closed` |
+| `close()` | `close()`; the states read `closed` at once and no event of the connection is fired, nor operation settled, after it (§4.4.1.6). Its channels close as Chromium's do, where the standard closes them at once without an event: their `readyState` holds, `send` still counts what it is given, and a task fires `closing` and `close` on each open channel this side made, the last made first, and only `close` on the others |
 | `signalingState`, `iceGatheringState`, `iceConnectionState`, `connectionState` | the properties of the same names |
 | `localDescription`, `remoteDescription`, `currentLocalDescription`, `pendingLocalDescription`, `currentRemoteDescription`, `pendingRemoteDescription` | the properties of the same names, as `RTCSessionDescription`s or null |
 | `canTrickleIceCandidates` | the property |
@@ -742,7 +742,8 @@ sent; Chromium reads a sent Blob first and may send text given after it
 before it. `bufferedAmount` counts what `send` was given this turn at once
 (its bytes, a text's UTF-8), as W3C WebRTC §6.2 says; from the next task it
 is the `DataChannel`'s own count, which Ljós's driver updates as it sends, so
-when it drains is Ljós's.
+when it drains is Ljós's. Once the channel is closed it keeps the count it
+had, what was never sent.
 `close()` closes it. Events: `open` (`opened()`), `message` (a
 `MessageEvent` whose `data` is the text or the bytes), `bufferedamountlow`,
 `error` (an `RTCErrorEvent` whose `error` is an `RTCError` with

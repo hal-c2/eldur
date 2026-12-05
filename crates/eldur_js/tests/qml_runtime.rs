@@ -7871,6 +7871,71 @@ bulk(new RTCPeerConnection().createDataChannel("bulk"));"#,
     );
 }
 
+/// Closing a peer connection closes its data channels: the states change at
+/// once but the channels' `readyState` holds until a task fires `closing` and
+/// `close` on each one that was open, the last made first, and only `close`
+/// on one that never opened. `send` still takes data in between, and what it
+/// took stays in `bufferedAmount` once the channel has closed.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran `closing` on
+/// two open channels made by the first of two connected local peer
+/// connections, three times, logging these lines each time.
+#[test]
+fn qml6_closing_a_peer_connection_closes_its_data_channels() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"function closing(pc, dc1, dc3, log) {
+  var out = [];
+  [["dc1", dc1], ["dc3", dc3]].forEach(function (p) {
+    ["closing", "close", "error"].forEach(function (t) {
+      p[1].addEventListener(t, function (e) { out.push(p[0] + ":" + e.type + ":" + p[1].readyState + ":" + (e instanceof Event)); });
+    });
+  });
+  pc.close();
+  out.push("after close " + dc1.readyState + " " + dc3.readyState + " " + pc.connectionState + " " + pc.signalingState);
+  try { dc1.send("late"); out.push("sent " + dc1.bufferedAmount); } catch (e) { out.push("send threw " + e.name); }
+  out.push("sync end");
+  setTimeout(function () {
+    out.push("t0");
+    try { dc1.send("later"); out.push("sent2"); } catch (e) { out.push("send2 threw " + e.name + " " + dc1.readyState + " " + dc1.bufferedAmount); }
+    log(out.join(" | "));
+    var o = [];
+    var pc2 = new RTCPeerConnection();
+    var dc = pc2.createDataChannel("y");
+    ["open", "closing", "close"].forEach(function (t) { dc.addEventListener(t, function () { o.push("dc:" + t + ":" + dc.readyState); }); });
+    pc2.close();
+    o.push("after close " + dc.readyState);
+    o.push("sync end");
+    setTimeout(function () { o.push("later " + dc.readyState); log(o.join(" | ")); }, 300);
+  }, 0);
+}
+var pc = new RTCPeerConnection();
+var dc1 = pc.createDataChannel("x"), dc3 = pc.createDataChannel("z");
+var opened = 0;
+function both() {
+  if (++opened === 2) {
+    closing(pc, dc1, dc3, log);
+  }
+}
+dc1.onopen = both;
+dc3.onopen = both;"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "after close open open closed closed | sent 4 | sync end | dc3:closing:closing:true | dc3:close:closed:true | dc1:closing:closing:true | dc1:close:closed:true | t0 | send2 threw InvalidStateError closed 4",
+            "after close connecting | sync end | dc:close:closed | later closed",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A string sent on a data channel adds its UTF-8 length to `bufferedAmount`,
 /// a lone surrogate counting as the three bytes of U+FFFD that replace it.
 ///
