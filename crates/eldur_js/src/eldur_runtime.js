@@ -4119,6 +4119,788 @@ function _mediaMixin(wrapper) {
 }
 
 // ---------------------------------------------------------------------------
+// WebRTC: RTCPeerConnection and its data channels (docs/spec/dom-api.md §16),
+// on Ljós's `Ljos.WebRtc` module. The module is looked for by making the first
+// `PeerConnection`: qml6, and a Ljós built without it, fail that `import`, and
+// a page then gets `NotSupportedError` while its feature test still finds the
+// constructor. Every signal of the QML objects is handled as a task, so what
+// it fires or settles comes after the script that caused it (W3C WebRTC §4.4.1
+// queues them), and a state attribute reads what its last event said.
+// ---------------------------------------------------------------------------
+
+// Undefined until a connection is first made; then whether the module is there.
+var _rtcModule = undefined;
+
+function _rtcMake() {
+    if (_rtcModule === false) {
+        return null;
+    }
+    var q = null;
+    try {
+        q = Qt.createQmlObject("import Ljos.WebRtc 1.0; PeerConnection {}", _helperParent(), "eldur_rtc_peer_connection");
+    } catch (err) {
+        q = null;
+    }
+    if (!q) {
+        _rtcModule = false;
+        console.warn("eldur: this runtime has no Ljos.WebRtc module: RTCPeerConnection is not supported");
+        return null;
+    }
+    _rtcModule = true;
+    return q;
+}
+
+// Ljós throws "Name: message" from a method that fails at once.
+function _rtcError(err) {
+    if (err instanceof DOMException || err instanceof TypeError) {
+        return err;
+    }
+    var text = String(err && err.message !== undefined ? err.message : err);
+    var m = /^(?:Error: )?([A-Za-z]*Error): ([\s\S]*)$/.exec(text);
+    if (!m) {
+        return _domError("OperationError", text);
+    }
+    return m[1] === "TypeError" ? new TypeError(m[2]) : _domError(m[1], m[2]);
+}
+
+// The `on<type>` properties of `types`, as descriptors.
+function _rtcOnProperties(types) {
+    var props = {};
+    types.forEach(function(type) {
+        props["on" + type] = {
+            configurable: true,
+            enumerable: true,
+            get: function() {
+                return this._on[type] || null;
+            },
+            set: function(fn) {
+                this._on[type] = typeof fn === "function" || fn !== null && typeof fn === "object" ? fn : null;
+            }
+        };
+    });
+    return props;
+}
+
+function _rtcTarget(obj) {
+    _mtInit(obj);
+    Object.defineProperty(obj, "_on", { value: {} });
+}
+
+function _rtcNullable(v) {
+    return v === undefined || v === null ? null : v;
+}
+
+function _rtcUtf8Length(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; ++i) {
+        var c = s.charCodeAt(i);
+        if (c < 0x80) {
+            n += 1;
+        } else if (c < 0x800) {
+            n += 2;
+        } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+            n += 4;
+            i += 1;
+        } else {
+            n += 3;
+        }
+    }
+    return n;
+}
+
+// --- RTCSessionDescription -------------------------------------------------
+
+function RTCSessionDescription(init) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'RTCSessionDescription': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var i = init === undefined || init === null ? {} : init;
+    var type = i.type === undefined || i.type === null ? undefined : String(i.type);
+    if (type === undefined) {
+        throw new TypeError("Failed to construct 'RTCSessionDescription': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined.");
+    }
+    Object.defineProperty(this, "_desc", { value: { type: type, sdp: i.sdp === undefined || i.sdp === null ? "" : String(i.sdp) } });
+}
+Object.defineProperties(RTCSessionDescription.prototype, {
+    type: { configurable: true, enumerable: true, get: function() { return this._desc.type; } },
+    sdp: { configurable: true, enumerable: true, get: function() { return this._desc.sdp; } },
+    toJSON: {
+        configurable: true, writable: true,
+        value: function() { return { type: this._desc.type, sdp: this._desc.sdp }; }
+    }
+});
+
+// What Ljós reads a description as: `{type, sdp}`, from a description or an init.
+function _rtcDescInit(desc) {
+    return { type: String(desc.type), sdp: desc.sdp === undefined || desc.sdp === null ? "" : String(desc.sdp) };
+}
+
+function _rtcDescOut(v) {
+    return v && typeof v === "object" && v.type ? new RTCSessionDescription({ type: v.type, sdp: v.sdp }) : null;
+}
+
+// --- RTCIceCandidate -------------------------------------------------------
+
+// The fields of a `candidate` line (RFC 8839 §5.1):
+// candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> [raddr …] [rport …] *(name value)
+function _rtcParseCandidate(line) {
+    var out = {
+        foundation: null, component: null, protocol: null, priority: null, address: null, port: null,
+        type: null, tcpType: null, relatedAddress: null, relatedPort: null, ufrag: null
+    };
+    var text = String(line).replace(/^a=/, "").replace(/^candidate:/, "");
+    var parts = text.split(/\s+/).filter(function(p) { return p !== ""; });
+    if (parts.length < 8 || parts[6] !== "typ") {
+        return out;
+    }
+    out.foundation = parts[0];
+    out.component = parts[1] === "1" ? "rtp" : parts[1] === "2" ? "rtcp" : null;
+    out.protocol = parts[2].toLowerCase();
+    out.priority = Number(parts[3]);
+    out.address = parts[4];
+    out.port = Number(parts[5]);
+    out.type = parts[7];
+    for (var i = 8; i + 1 < parts.length; i += 2) {
+        var name = parts[i];
+        var value = parts[i + 1];
+        if (name === "raddr") {
+            out.relatedAddress = value;
+        } else if (name === "rport") {
+            out.relatedPort = Number(value);
+        } else if (name === "tcptype") {
+            out.tcpType = value;
+        } else if (name === "ufrag") {
+            out.ufrag = value;
+        }
+    }
+    return out;
+}
+
+function RTCIceCandidate(init) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'RTCIceCandidate': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var i = init === undefined || init === null ? {} : init;
+    var c = {
+        candidate: i.candidate === undefined || i.candidate === null ? "" : String(i.candidate),
+        sdpMid: i.sdpMid === undefined || i.sdpMid === null ? null : String(i.sdpMid),
+        sdpMLineIndex: i.sdpMLineIndex === undefined || i.sdpMLineIndex === null ? null : Number(i.sdpMLineIndex),
+        usernameFragment: i.usernameFragment === undefined || i.usernameFragment === null ? null : String(i.usernameFragment)
+    };
+    if (c.sdpMid === null && c.sdpMLineIndex === null) {
+        throw new TypeError("Failed to construct 'RTCIceCandidate': sdpMid and sdpMLineIndex are both null.");
+    }
+    c.parsed = _rtcParseCandidate(c.candidate);
+    if (c.usernameFragment === null) {
+        c.usernameFragment = c.parsed.ufrag;
+    }
+    Object.defineProperty(this, "_cand", { value: c });
+}
+function _rtcCandidateProperties() {
+    var props = {
+        candidate: { configurable: true, enumerable: true, get: function() { return this._cand.candidate; } },
+        sdpMid: { configurable: true, enumerable: true, get: function() { return this._cand.sdpMid; } },
+        sdpMLineIndex: { configurable: true, enumerable: true, get: function() { return this._cand.sdpMLineIndex; } },
+        usernameFragment: { configurable: true, enumerable: true, get: function() { return this._cand.usernameFragment; } },
+        toJSON: {
+            configurable: true, writable: true,
+            value: function() {
+                var c = this._cand;
+                return { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment };
+            }
+        }
+    };
+    ["foundation", "component", "priority", "address", "protocol", "port", "type", "tcpType", "relatedAddress",
+        "relatedPort"].forEach(function(name) {
+        props[name] = { configurable: true, enumerable: true, get: function() { return this._cand.parsed[name]; } };
+    });
+    return props;
+}
+Object.defineProperties(RTCIceCandidate.prototype, _rtcCandidateProperties());
+
+// --- Events and errors -----------------------------------------------------
+
+function RTCPeerConnectionIceEvent(type, init) {
+    var e = Event(type, init);
+    e.candidate = init && init.candidate !== undefined ? init.candidate : null;
+    e.url = init && init.url !== undefined ? init.url : null;
+    return e;
+}
+
+function RTCDataChannelEvent(type, init) {
+    if (!init || !init.channel) {
+        throw new TypeError("Failed to construct 'RTCDataChannelEvent': Failed to read the 'channel' property from 'RTCDataChannelEventInit': Required member is undefined.");
+    }
+    var e = Event(type, init);
+    e.channel = init.channel;
+    return e;
+}
+
+function RTCErrorEvent(type, init) {
+    if (!init || !init.error) {
+        throw new TypeError("Failed to construct 'RTCErrorEvent': Failed to read the 'error' property from 'RTCErrorEventInit': Required member is undefined.");
+    }
+    var e = Event(type, init);
+    e.error = init.error;
+    return e;
+}
+
+// An OperationError `DOMException` with what failed (W3C WebRTC §4.8.1).
+function RTCError(init, message) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'RTCError': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (!init || init.errorDetail === undefined) {
+        throw new TypeError("Failed to construct 'RTCError': Failed to read the 'errorDetail' property from 'RTCErrorInit': Required member is undefined.");
+    }
+    var e = new DOMException(message, "OperationError");
+    if (Object.getPrototypeOf(RTCError.prototype) !== DOMException.prototype) {
+        Object.setPrototypeOf(RTCError.prototype, DOMException.prototype);
+    }
+    Object.setPrototypeOf(e, RTCError.prototype);
+    e.errorDetail = String(init.errorDetail);
+    ["sdpLineNumber", "sctpCauseCode", "receivedAlert", "sentAlert", "httpRequestStatusCode"].forEach(function(name) {
+        e[name] = init[name] === undefined ? null : init[name];
+    });
+    return e;
+}
+
+// --- RTCSctpTransport ------------------------------------------------------
+
+function RTCSctpTransport() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(RTCSctpTransport.prototype, _mtMethods);
+Object.defineProperties(RTCSctpTransport.prototype, {
+    state: { configurable: true, enumerable: true, get: function() { return this._sctp.state; } },
+    // RFC 8841 §6: 64K when the remote description gives no max-message-size.
+    maxMessageSize: { configurable: true, enumerable: true, get: function() { return 65536; } },
+    maxChannels: { configurable: true, enumerable: true, get: function() { return null; } },
+    transport: { configurable: true, enumerable: true, get: function() { return null; } }
+});
+Object.defineProperties(RTCSctpTransport.prototype, _rtcOnProperties(["statechange"]));
+
+function _rtcSctp(state) {
+    var t = Object.create(RTCSctpTransport.prototype);
+    _rtcTarget(t);
+    Object.defineProperty(t, "_sctp", { value: { state: state } });
+    return t;
+}
+
+// --- RTCDataChannel --------------------------------------------------------
+
+function RTCDataChannel() {
+    throw new TypeError("Illegal constructor");
+}
+Object.defineProperties(RTCDataChannel.prototype, _mtMethods);
+Object.defineProperties(RTCDataChannel.prototype, {
+    label: { configurable: true, enumerable: true, get: function() { return String(this._dc.q.label); } },
+    ordered: { configurable: true, enumerable: true, get: function() { return Boolean(this._dc.q.ordered); } },
+    maxPacketLifeTime: {
+        configurable: true, enumerable: true,
+        get: function() { var v = this._dc.q.maxPacketLifeTime; return v < 0 ? null : v; }
+    },
+    maxRetransmits: {
+        configurable: true, enumerable: true,
+        get: function() { var v = this._dc.q.maxRetransmits; return v < 0 ? null : v; }
+    },
+    protocol: { configurable: true, enumerable: true, get: function() { return String(this._dc.q.protocol); } },
+    negotiated: { configurable: true, enumerable: true, get: function() { return Boolean(this._dc.q.negotiated); } },
+    id: { configurable: true, enumerable: true, get: function() { var v = this._dc.q.id; return v < 0 ? null : v; } },
+    readyState: { configurable: true, enumerable: true, get: function() { return this._dc.readyState; } },
+    bufferedAmount: {
+        configurable: true, enumerable: true,
+        get: function() { return this._dc.readyState === "closed" ? 0 : Number(this._dc.q.bufferedAmount) || 0; }
+    },
+    bufferedAmountLowThreshold: {
+        configurable: true, enumerable: true,
+        get: function() { return Number(this._dc.q.bufferedAmountLowThreshold) || 0; },
+        set: function(v) { this._dc.q.bufferedAmountLowThreshold = Math.max(0, Math.floor(Number(v) || 0)); }
+    },
+    // The runtime has no Blob: "blob" is kept, and binary messages are still ArrayBuffers.
+    binaryType: {
+        configurable: true, enumerable: true,
+        get: function() { return this._dc.binaryType; },
+        set: function(v) { if (v === "blob" || v === "arraybuffer") { this._dc.binaryType = v; } }
+    },
+    send: {
+        configurable: true, writable: true,
+        value: function(data) {
+            var d = this._dc;
+            if (d.readyState !== "open") {
+                throw _domError("InvalidStateError", "Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'");
+            }
+            try {
+                if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                    d.q.sendBinary(data);
+                } else {
+                    d.q.send(String(data));
+                }
+            } catch (err) {
+                throw _rtcError(err);
+            }
+        }
+    },
+    close: {
+        configurable: true, writable: true,
+        value: function() {
+            var d = this._dc;
+            if (d.readyState === "closing" || d.readyState === "closed") {
+                return;
+            }
+            d.readyState = "closing";
+            try {
+                d.q.close();
+            } catch (err) {
+                console.warn("eldur: closing a data channel failed: " + String(err));
+            }
+        }
+    }
+});
+Object.defineProperties(RTCDataChannel.prototype, _rtcOnProperties(["open", "message", "bufferedamountlow", "error", "closing", "close"]));
+
+function _rtcChannel(pc, qc) {
+    var ch = Object.create(RTCDataChannel.prototype);
+    _rtcTarget(ch);
+    var d = { q: qc, readyState: String(qc.readyState || "connecting"), binaryType: "arraybuffer" };
+    Object.defineProperty(ch, "_dc", { value: d });
+    var st = pc._rtc;
+    st.channels.push(ch);
+    var task = function(fn) {
+        setTimeout(function() {
+            if (!st.closed) {
+                fn();
+            }
+        }, 0);
+    };
+    qc.opened.connect(function() {
+        task(function() {
+            if (d.readyState === "closing" || d.readyState === "closed") {
+                return;
+            }
+            d.readyState = "open";
+            _mtDispatch(ch, Event("open"));
+        });
+    });
+    qc.message.connect(function(data, binary) {
+        var value = binary ? data : String(data);
+        task(function() {
+            var e = Event("message");
+            e.data = value;
+            e.origin = "";
+            e.lastEventId = "";
+            e.source = null;
+            e.ports = [];
+            _mtDispatch(ch, e);
+        });
+    });
+    qc.bufferedAmountLow.connect(function() {
+        task(function() {
+            _mtDispatch(ch, Event("bufferedamountlow"));
+        });
+    });
+    qc.error.connect(function(name, message) {
+        task(function() {
+            var err = new RTCError({ errorDetail: "data-channel-failure" }, String(message));
+            _mtDispatch(ch, new RTCErrorEvent("error", { error: err }));
+        });
+    });
+    // `closing` is fired only for a close the page did not ask for (§6.2.4).
+    qc.closing.connect(function() {
+        task(function() {
+            if (d.readyState === "closing" || d.readyState === "closed") {
+                return;
+            }
+            d.readyState = "closing";
+            _mtDispatch(ch, Event("closing"));
+        });
+    });
+    qc.closed.connect(function() {
+        task(function() {
+            if (d.readyState === "closed") {
+                return;
+            }
+            d.readyState = "closed";
+            _mtDispatch(ch, Event("close"));
+        });
+    });
+    return ch;
+}
+
+// --- RTCPeerConnection -----------------------------------------------------
+
+var _RTC_STATES = [
+    ["signalingState", "signalingstatechange"],
+    ["iceGatheringState", "icegatheringstatechange"],
+    ["iceConnectionState", "iceconnectionstatechange"],
+    ["connectionState", "connectionstatechange"]
+];
+
+function _rtcConfig(config, what) {
+    var c = config === undefined || config === null ? {} : config;
+    if (typeof c !== "object") {
+        throw new TypeError("Failed to " + what + ": The provided value is not of type 'RTCConfiguration'.");
+    }
+    var servers = [];
+    (c.iceServers || []).forEach(function(s) {
+        if (!s || s.urls === undefined) {
+            throw new TypeError("Failed to " + what + ": Failed to read the 'urls' property from 'RTCIceServer': Required member is undefined.");
+        }
+        var server = { urls: Array.isArray(s.urls) ? s.urls.map(String) : [String(s.urls)] };
+        if (s.username !== undefined) {
+            server.username = String(s.username);
+        }
+        if (s.credential !== undefined) {
+            server.credential = String(s.credential);
+        }
+        servers.push(server);
+    });
+    return {
+        iceServers: servers,
+        iceTransportPolicy: c.iceTransportPolicy === undefined ? "all" : String(c.iceTransportPolicy),
+        bundlePolicy: c.bundlePolicy === undefined ? "balanced" : String(c.bundlePolicy),
+        rtcpMuxPolicy: "require",
+        iceCandidatePoolSize: c.iceCandidatePoolSize === undefined ? 0 : Number(c.iceCandidatePoolSize),
+        certificates: []
+    };
+}
+
+function _rtcConfigure(q, c) {
+    q.iceServers = c.iceServers;
+    q.iceTransportPolicy = c.iceTransportPolicy;
+    q.bundlePolicy = c.bundlePolicy;
+}
+
+function RTCPeerConnection(config) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'RTCPeerConnection': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var c = _rtcConfig(config, "construct 'RTCPeerConnection'");
+    var q = _rtcMake();
+    if (!q) {
+        throw _domError("NotSupportedError", "this runtime has no Ljos.WebRtc module");
+    }
+    _rtcConfigure(q, c);
+    _rtcTarget(this);
+    var self = this;
+    var st = {
+        q: q, config: c, pending: {}, closed: false, channels: [], sctp: null,
+        signalingState: "stable", iceGatheringState: "new", iceConnectionState: "new", connectionState: "new"
+    };
+    Object.defineProperty(this, "_rtc", { value: st });
+    var task = function(fn) {
+        setTimeout(function() {
+            if (!st.closed) {
+                fn();
+            }
+        }, 0);
+    };
+    _RTC_STATES.forEach(function(pair) {
+        var name = pair[0];
+        var type = pair[1];
+        q[name + "Changed"].connect(function() {
+            var v = String(q[name]);
+            task(function() {
+                if (st[name] === v) {
+                    return;
+                }
+                st[name] = v;
+                _mtDispatch(self, Event(type));
+            });
+        });
+    });
+    q.sctpStateChanged.connect(function() {
+        var v = String(q.sctpState || "");
+        task(function() {
+            if (!v) {
+                return;
+            }
+            if (!st.sctp) {
+                st.sctp = _rtcSctp(v);
+            } else if (st.sctp._sctp.state !== v) {
+                st.sctp._sctp.state = v;
+                _mtDispatch(st.sctp, Event("statechange"));
+            }
+        });
+    });
+    q.negotiationNeeded.connect(function() {
+        task(function() {
+            _mtDispatch(self, Event("negotiationneeded"));
+        });
+    });
+    q.iceCandidate.connect(function(cand) {
+        var init = cand ? {
+            candidate: cand.candidate, sdpMid: _rtcNullable(cand.sdpMid), sdpMLineIndex: _rtcNullable(cand.sdpMLineIndex),
+            usernameFragment: _rtcNullable(cand.usernameFragment)
+        } : null;
+        task(function() {
+            var e = new RTCPeerConnectionIceEvent("icecandidate", { candidate: init ? new RTCIceCandidate(init) : null });
+            _mtDispatch(self, e);
+        });
+    });
+    q.dataChannel.connect(function(qc) {
+        if (!qc) {
+            return;
+        }
+        var ch = _rtcChannel(self, qc);
+        task(function() {
+            // An announced channel reads "open" in its datachannel event (§6.2).
+            if (ch._dc.readyState === "connecting") {
+                ch._dc.readyState = String(qc.readyState);
+            }
+            _mtDispatch(self, new RTCDataChannelEvent("datachannel", { channel: ch }));
+        });
+    });
+    // An operation that settles after close() never settles (§4.4.1.2).
+    q.resolved.connect(function(request, value) {
+        var v = value && typeof value === "object" && value.type !== undefined ? { type: String(value.type), sdp: String(value.sdp) } : null;
+        task(function() {
+            var p = st.pending[request];
+            if (p) {
+                delete st.pending[request];
+                p.resolve(p.answer ? _rtcDescOut(v) : undefined);
+            }
+        });
+    });
+    q.rejected.connect(function(request, name, message) {
+        var n = String(name);
+        var m = String(message);
+        task(function() {
+            var p = st.pending[request];
+            if (p) {
+                delete st.pending[request];
+                p.reject(n === "TypeError" ? new TypeError(m) : _domError(n, m));
+            }
+        });
+    });
+}
+Object.defineProperties(RTCPeerConnection.prototype, _mtMethods);
+
+function _rtcClosedError(method) {
+    return _domError("InvalidStateError", "Failed to execute '" + method + "' on 'RTCPeerConnection': The RTCPeerConnection's signalingState is 'closed'.");
+}
+
+// One of Ljós's request-id operations as a promise; `answer` resolves it with
+// the description Ljós gives.
+function _rtcOp(pc, method, arg, answer) {
+    var st = pc._rtc;
+    return new Promise(function(resolve, reject) {
+        if (st.closed) {
+            reject(_rtcClosedError(method));
+            return;
+        }
+        var id;
+        try {
+            id = st.q[method](arg);
+        } catch (err) {
+            reject(_rtcError(err));
+            return;
+        }
+        st.pending[id] = { resolve: resolve, reject: reject, answer: answer };
+    });
+}
+
+// The legacy callback forms (§4.4.4) settle the callbacks and resolve to undefined.
+function _rtcLegacy(promise, ok, fail) {
+    if (typeof ok !== "function") {
+        return promise;
+    }
+    return promise.then(function(v) { ok(v); }, function(err) { if (typeof fail === "function") { fail(err); } });
+}
+
+function _rtcNotSupported(what) {
+    return _domError("NotSupportedError", "RTCPeerConnection." + what + " is not supported: Ljos.WebRtc has data channels only");
+}
+
+Object.defineProperties(RTCPeerConnection.prototype, {
+    signalingState: { configurable: true, enumerable: true, get: function() { return this._rtc.signalingState; } },
+    iceGatheringState: { configurable: true, enumerable: true, get: function() { return this._rtc.iceGatheringState; } },
+    iceConnectionState: { configurable: true, enumerable: true, get: function() { return this._rtc.iceConnectionState; } },
+    connectionState: { configurable: true, enumerable: true, get: function() { return this._rtc.connectionState; } },
+    localDescription: { configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.localDescription); } },
+    remoteDescription: { configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.remoteDescription); } },
+    currentLocalDescription: {
+        configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.currentLocalDescription); }
+    },
+    pendingLocalDescription: {
+        configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.pendingLocalDescription); }
+    },
+    currentRemoteDescription: {
+        configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.currentRemoteDescription); }
+    },
+    pendingRemoteDescription: {
+        configurable: true, enumerable: true, get: function() { return _rtcDescOut(this._rtc.q.pendingRemoteDescription); }
+    },
+    canTrickleIceCandidates: {
+        configurable: true, enumerable: true,
+        get: function() { var v = this._rtc.q.canTrickleIceCandidates; return v === undefined ? null : v; }
+    },
+    sctp: {
+        configurable: true, enumerable: true,
+        get: function() {
+            var st = this._rtc;
+            if (!st.sctp && !st.closed && st.q.sctpState) {
+                st.sctp = _rtcSctp(String(st.q.sctpState));
+            }
+            return st.sctp;
+        }
+    },
+    createOffer: {
+        configurable: true, writable: true,
+        value: function(a, b, c) {
+            var legacy = typeof a === "function";
+            var options = legacy ? c : a;
+            return _rtcLegacy(_rtcOp(this, "createOffer", options === undefined ? null : options, true), legacy ? a : null, b);
+        }
+    },
+    createAnswer: {
+        configurable: true, writable: true,
+        value: function(a, b) {
+            var legacy = typeof a === "function";
+            return _rtcLegacy(_rtcOp(this, "createAnswer", legacy || a === undefined ? null : a, true), legacy ? a : null, b);
+        }
+    },
+    setLocalDescription: {
+        configurable: true, writable: true,
+        value: function(desc, ok, fail) {
+            var d = desc === undefined || desc === null || desc.type === undefined || desc.type === null ? null : _rtcDescInit(desc);
+            return _rtcLegacy(_rtcOp(this, "setLocalDescription", d, false), ok, fail);
+        }
+    },
+    setRemoteDescription: {
+        configurable: true, writable: true,
+        value: function(desc, ok, fail) {
+            if (!desc || desc.type === undefined || desc.type === null) {
+                return _rtcLegacy(Promise.reject(new TypeError("Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined.")), ok, fail);
+            }
+            return _rtcLegacy(_rtcOp(this, "setRemoteDescription", _rtcDescInit(desc), false), ok, fail);
+        }
+    },
+    addIceCandidate: {
+        configurable: true, writable: true,
+        value: function(cand, ok, fail) {
+            var init = null;
+            if (cand !== undefined && cand !== null) {
+                var line = cand.candidate === undefined || cand.candidate === null ? "" : String(cand.candidate);
+                var mid = _rtcNullable(cand.sdpMid);
+                var index = _rtcNullable(cand.sdpMLineIndex);
+                if (line !== "" && mid === null && index === null) {
+                    return _rtcLegacy(Promise.reject(new TypeError("Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Candidate missing values for both sdpMid and sdpMLineIndex")), ok, fail);
+                }
+                init = {
+                    candidate: line, sdpMid: mid === null ? null : String(mid),
+                    sdpMLineIndex: index === null ? null : Number(index),
+                    usernameFragment: cand.usernameFragment === undefined || cand.usernameFragment === null ? null : String(cand.usernameFragment)
+                };
+            }
+            return _rtcLegacy(_rtcOp(this, "addIceCandidate", init, false), ok, fail);
+        }
+    },
+    createDataChannel: {
+        configurable: true, writable: true,
+        value: function(label, init) {
+            if (arguments.length < 1) {
+                throw new TypeError("Failed to execute 'createDataChannel' on 'RTCPeerConnection': 1 argument required, but only 0 present.");
+            }
+            var st = this._rtc;
+            if (st.closed) {
+                throw _rtcClosedError("createDataChannel");
+            }
+            var name = String(label);
+            var i = init === undefined || init === null ? {} : init;
+            var plain = {};
+            ["ordered", "negotiated"].forEach(function(k) {
+                if (i[k] !== undefined) {
+                    plain[k] = Boolean(i[k]);
+                }
+            });
+            ["maxPacketLifeTime", "maxRetransmits", "id"].forEach(function(k) {
+                if (i[k] !== undefined && i[k] !== null) {
+                    plain[k] = Number(i[k]);
+                }
+            });
+            plain.protocol = i.protocol === undefined ? "" : String(i.protocol);
+            if (_rtcUtf8Length(name) > 65535) {
+                throw new TypeError("Failed to execute 'createDataChannel' on 'RTCPeerConnection': RTCDataChannel label exceeds the maximum length of 65535 bytes.");
+            }
+            if (_rtcUtf8Length(plain.protocol) > 65535) {
+                throw new TypeError("Failed to execute 'createDataChannel' on 'RTCPeerConnection': RTCDataChannel protocol exceeds the maximum length of 65535 bytes.");
+            }
+            if (plain.maxPacketLifeTime !== undefined && plain.maxRetransmits !== undefined) {
+                throw new TypeError("Failed to execute 'createDataChannel' on 'RTCPeerConnection': RTCDataChannelInit can not have both maxRetransmits and maxPacketLifeTime");
+            }
+            var qc;
+            try {
+                qc = st.q.createDataChannel(name, plain);
+            } catch (err) {
+                throw _rtcError(err);
+            }
+            return _rtcChannel(this, qc);
+        }
+    },
+    getConfiguration: {
+        configurable: true, writable: true,
+        value: function() {
+            var c = this._rtc.config;
+            return {
+                iceServers: c.iceServers.map(function(s) { var o = {}; Object.keys(s).forEach(function(k) { o[k] = s[k]; }); return o; }),
+                iceTransportPolicy: c.iceTransportPolicy, bundlePolicy: c.bundlePolicy, rtcpMuxPolicy: c.rtcpMuxPolicy,
+                iceCandidatePoolSize: c.iceCandidatePoolSize, certificates: []
+            };
+        }
+    },
+    setConfiguration: {
+        configurable: true, writable: true,
+        value: function(config) {
+            var st = this._rtc;
+            if (st.closed) {
+                throw _rtcClosedError("setConfiguration");
+            }
+            var c = _rtcConfig(config, "execute 'setConfiguration' on 'RTCPeerConnection'");
+            _rtcConfigure(st.q, c);
+            st.config = c;
+        }
+    },
+    close: {
+        configurable: true, writable: true,
+        value: function() {
+            var st = this._rtc;
+            if (st.closed) {
+                return;
+            }
+            // No event follows (§4.4.1.6): the states are closed here.
+            st.closed = true;
+            st.signalingState = "closed";
+            st.iceConnectionState = "closed";
+            st.connectionState = "closed";
+            if (st.sctp) {
+                st.sctp._sctp.state = "closed";
+            }
+            st.channels.forEach(function(ch) {
+                ch._dc.readyState = "closed";
+            });
+            try {
+                st.q.close();
+            } catch (err) {
+                console.warn("eldur: closing a peer connection failed: " + String(err));
+            }
+        }
+    },
+    getStats: {
+        configurable: true, writable: true,
+        value: function() { return Promise.reject(_rtcNotSupported("getStats")); }
+    },
+    getSenders: { configurable: true, writable: true, value: function() { return []; } },
+    getReceivers: { configurable: true, writable: true, value: function() { return []; } },
+    getTransceivers: { configurable: true, writable: true, value: function() { return []; } },
+    addTrack: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("addTrack"); } },
+    addTransceiver: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("addTransceiver"); } },
+    removeTrack: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("removeTrack"); } }
+});
+Object.defineProperties(RTCPeerConnection.prototype, _rtcOnProperties(["icecandidate", "icecandidateerror", "datachannel", "negotiationneeded",
+    "signalingstatechange", "icegatheringstatechange", "iceconnectionstatechange", "connectionstatechange", "track"]));
+
+// ---------------------------------------------------------------------------
 // 7. DOM element helpers, dynamic queries, and Element wrapper
 // ---------------------------------------------------------------------------
 
@@ -26356,6 +27138,15 @@ var window = {
     MediaDeviceInfo: MediaDeviceInfo,
     MediaDevices: MediaDevices,
     DOMException: DOMException,
+    RTCPeerConnection: RTCPeerConnection,
+    RTCDataChannel: RTCDataChannel,
+    RTCSessionDescription: RTCSessionDescription,
+    RTCIceCandidate: RTCIceCandidate,
+    RTCPeerConnectionIceEvent: RTCPeerConnectionIceEvent,
+    RTCDataChannelEvent: RTCDataChannelEvent,
+    RTCSctpTransport: RTCSctpTransport,
+    RTCError: RTCError,
+    RTCErrorEvent: RTCErrorEvent,
     customElements: customElements,
     close: function() {
         if (_root && typeof _root.close === "function") {
