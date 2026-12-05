@@ -1,5 +1,5 @@
 {
-  "_comment": "The Acid tests, fetched from where they are published on every run: they carry no licence that lets the repository hold copies. Each page is compared with Chromium's rendering of the same URL. `max_mismatch` is the largest fraction of differing pixels that still passes; `exempt` names what the test itself exempts from matching (Acid1: \"except font rasterization and form widgets\"): Chromium's text lines and form widgets are left out of that case's comparison, which it passes on. A case with `score` passes on the text the page shows, read from the item that shows it in the running application (ljos's inspector), and its picture is only reported: Chromium does not pass Acid3 (it shows 96/100), so its picture is not the goal.",
+  "_comment": "The Acid tests, fetched from where they are published on every run: they carry no licence that lets the repository hold copies. Each page is compared with Chromium's rendering of the same URL. `max_mismatch` is the largest fraction of differing pixels that still passes; `exempt` names what the test itself exempts from matching (Acid1: \"except font rasterization and form widgets\"): Chromium's text lines and form widgets are left out of that case's comparison, which it passes on. A case with `score` passes on the text the page shows, read from the item that shows it in the running application (ljos's inspector), and its picture is only reported. `expect: chromium` means the score Chromium shows for the same page: Acid3 predates changes to DOM and Selectors that four of its subtests contradict (22, 23, 25, 35), and Chromium, the oracle, shows 96/100.",
   "cases": [
     {
       "name": "acid1",
@@ -21,7 +21,7 @@
       "chromium_wait_ms": 8000,
       "score": {
         "item": "#result",
-        "expect": "100/100"
+        "expect": "chromium"
       }
     }
   ]

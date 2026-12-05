@@ -3,7 +3,7 @@
  * Chromium's picture of a page given by URL, at the viewport the harness uses.
  *
  * Usage: node tools/acid/shot.mjs <url> <out.png> [--width 1280] [--height 800] [--wait ms]
- *                                  [--exempt rects.json]
+ *                                  [--exempt rects.json] [--text selector]
  *
  * Unlike tools/visual/render_html.mjs it loads a URL, fragment included (Acid2
  * is taken at `#top`), and waits a stated time after `load`: Acid3 scores
@@ -13,6 +13,10 @@
  * from pixel comparison: each line of text (a text node's client rects) and
  * each form widget. Acid1 asks to be matched "except font rasterization and
  * form widgets".
+ *
+ * `--text` prints the text content of the element the selector names, as
+ * JSON on the last line (`{"text": ...}`, null when there is none): Acid3's
+ * score, for one.
  */
 
 import fs from "node:fs";
@@ -28,10 +32,13 @@ const args = process.argv.slice(2);
 const positional = [];
 const opts = { width: 1280, height: 800, wait: 1000 };
 let exempt = null;
+let textOf = null;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--exempt") {
     exempt = args[++i];
+  } else if (a === "--text") {
+    textOf = args[++i];
   } else if (a === "--width" || a === "--height" || a === "--wait") {
     opts[a.slice(2)] = Number.parseInt(args[++i], 10);
   } else {
@@ -39,7 +46,7 @@ for (let i = 0; i < args.length; i++) {
   }
 }
 if (positional.length !== 2 || Object.values(opts).some((v) => !Number.isFinite(v))) {
-  process.stderr.write("usage: shot.mjs <url> <out.png> [--width N] [--height N] [--wait ms] [--exempt rects.json]\n");
+  process.stderr.write("usage: shot.mjs <url> <out.png> [--width N] [--height N] [--wait ms] [--exempt rects.json] [--text selector]\n");
   process.exit(2);
 }
 const [url, out] = positional;
@@ -73,6 +80,10 @@ try {
       return out;
     });
     fs.writeFileSync(exempt, JSON.stringify(rects, null, 1) + "\n");
+  }
+  if (textOf) {
+    const text = await page.evaluate((sel) => document.querySelector(sel)?.textContent ?? null, textOf);
+    process.stdout.write(JSON.stringify({ text }) + "\n");
   }
 } finally {
   await browser.close();
