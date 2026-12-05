@@ -22,8 +22,9 @@ use crate::{Analysis, ScriptInput, ScriptKind};
 const WINDOW_NAMES: &str = include_str!("window_names.txt");
 
 /// Globals a blank page lacks but a page can have: `caches` in a secure
-/// context, and `module`, which UMD bundles probe for.
-const MORE_WINDOW_NAMES: &[&str] = &["caches", "module"];
+/// context, and `module`, which UMD bundles probe for. `Eldur` is the
+/// runtime, which the converter's own scripts call by that name.
+const MORE_WINDOW_NAMES: &[&str] = &["caches", "module", "Eldur"];
 
 /// What QML's global object has: measured in qml6 (Qt 6.12) as the names whose
 /// `typeof` does not throw in a `.pragma library` script. A page that sets one
