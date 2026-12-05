@@ -4273,6 +4273,60 @@ const kinds = [RTCDataChannel, RTCPeerConnectionIceEvent, RTCDataChannelEvent, R
     "#);
 }
 
+/// The File API is the runtime's: `Blob`, `File`, `FileReader` and
+/// `ProgressEvent`, and `URL`, the engine's with `createObjectURL` and
+/// `revokeObjectURL`, from the runtime's window. An `<img>`'s `src` written
+/// with what may be an object URL goes through the runtime, which shows the
+/// Blob; a literal URL that is no object URL is still the Image's `source`.
+#[test]
+fn file_api_and_object_urls_go_to_the_runtime() {
+    let resolver = FakeResolver::default().with_id("pic", 1, "picImg", TargetKind::Image);
+    let script = classic(
+        "files.js",
+        r#"
+const blob = new Blob(["hi"], { type: "text/plain" });
+const file = new File([blob], "a.txt");
+const reader = new FileReader();
+reader.onload = (e) => e instanceof ProgressEvent;
+reader.readAsText(file);
+const url = URL.createObjectURL(blob);
+const parsed = new URL("https://example.org/");
+const pic = document.getElementById("pic");
+pic.src = url;
+pic.src = "blob:null/x";
+pic.src = "icon.png";
+URL.revokeObjectURL(url);
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    let blob;
+    let file;
+    let reader;
+    let url;
+    let parsed;
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        blob = new Eldur.Blob(["hi"], { type: "text/plain" });
+        file = new Eldur.File([blob], "a.txt");
+        reader = new Eldur.FileReader();
+        reader.onload = (e) => e instanceof Eldur.ProgressEvent;
+        reader.readAsText(file);
+        url = Eldur.window.URL.createObjectURL(blob);
+        parsed = new Eldur.window.URL("https://example.org/");
+        Eldur.wrap(picImg).src = url;
+        Eldur.wrap(picImg).src = "blob:null/x";
+        picImg.source = "icon.png";
+        Eldur.window.URL.revokeObjectURL(url);
+    }
+    "#);
+}
+
 /// `PromiseRejectionEvent` is the runtime's, as the window's other event
 /// constructors are; `window.onunhandledrejection = f` stays an assignment,
 /// which the runtime's window takes as its handler.

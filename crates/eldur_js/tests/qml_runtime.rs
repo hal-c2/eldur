@@ -110,7 +110,20 @@ impl Drop for TempQmlDir {
 }
 
 fn run_qml6_offscreen(main_qml: &PathBuf, timeout: Duration) -> String {
-    let mut child = Command::new("qml6")
+    run_qml6_offscreen_importing(main_qml, &[], timeout)
+}
+
+/// As [`run_qml6_offscreen`], with `imports` on the QML import path.
+fn run_qml6_offscreen_importing(
+    main_qml: &PathBuf,
+    imports: &[PathBuf],
+    timeout: Duration,
+) -> String {
+    let mut cmd = Command::new("qml6");
+    for dir in imports {
+        cmd.arg("-I").arg(dir);
+    }
+    let mut child = cmd
         .arg(main_qml)
         .env("QT_QPA_PLATFORM", "offscreen")
         // A desktop platform theme (gtk3) needs a display and exits without one.
@@ -2125,7 +2138,25 @@ fn run_page_allowing_unsupported(
 }
 
 fn run_page(resolver: &FakeResolver, script: &str, main: &str) -> (String, JsOutput) {
+    run_page_with_modules(resolver, script, main, &[])
+}
+
+/// As [`run_page`], with `modules` (path under an import directory, contents)
+/// written there and that directory on qml6's import path.
+fn run_page_with_modules(
+    resolver: &FakeResolver,
+    script: &str,
+    main: &str,
+    modules: &[(&str, &str)],
+) -> (String, JsOutput) {
     let dir = TempQmlDir::new("controls");
+    let imports = dir.path.join("imports");
+    for (path, contents) in modules {
+        let file = imports.join(path);
+        fs::create_dir_all(file.parent().expect("a module file is in a directory"))
+            .expect("failed to create a module directory");
+        fs::write(&file, contents).expect("failed to write a module file");
+    }
     let scripts = [ScriptInput {
         source: script.to_string(),
         name: "inline script #1".to_string(),
@@ -2135,7 +2166,18 @@ fn run_page(resolver: &FakeResolver, script: &str, main: &str) -> (String, JsOut
     }];
     let analysis = analyze(&scripts);
     let out = rewrite(&scripts, &analysis, resolver);
-    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    // A page constructing an RTCPeerConnection is told it needs Ljós's
+    // module, which a stand-in in `modules` is.
+    let gives_webrtc = modules
+        .iter()
+        .any(|(path, _)| path.starts_with("Ljos/WebRtc/"));
+    assert!(
+        out.diagnostics
+            .iter()
+            .all(|d| gives_webrtc && d.message.contains("Ljos.WebRtc")),
+        "{:?}",
+        out.diagnostics
+    );
     dir.write_file("eldur_fonts.js", FONTS_JS);
     dir.write_file("eldur_runtime.js", RUNTIME_JS);
     dir.write_file("page.js", &out.page_js);
@@ -2146,7 +2188,15 @@ fn run_page(resolver: &FakeResolver, script: &str, main: &str) -> (String, JsOut
              import \"eldur_runtime.js\" as Eldur\n\n{main}\n"
         ),
     );
-    (run_qml6_offscreen(&main_qml, QML6_DEADLINE), out)
+    let import_path: Vec<PathBuf> = if modules.is_empty() {
+        Vec::new()
+    } else {
+        vec![imports]
+    };
+    (
+        run_qml6_offscreen_importing(&main_qml, &import_path, QML6_DEADLINE),
+        out,
+    )
 }
 
 #[test]
@@ -6913,6 +6963,684 @@ setTimeout(function () { log("still running"); }, 100);"#,
             "Uncaught (in promise) exception (value could not be formatted)",
             "still running"
         ],
+        "{output}"
+    );
+}
+
+/// Helpers every File API case's script has, in qml6 and in Chromium alike.
+const FILE_API_PRELUDE: &str = r#"function log(s) { console.log("FAPI " + s); }
+function codes(s) { var o = []; for (var i = 0; i < s.length; i++) { o.push(s.charCodeAt(i).toString(16)); } return o.join(","); }
+function bytes(x) { return Array.prototype.slice.call(new Uint8Array(x)).join(","); }
+function err(e) { return e.name + ": " + e.message; }
+"#;
+
+/// What a File API case logged with `log(…)`, in order, and each `Uncaught`
+/// report. `body` is `start()`'s, and the page has 400 ms to settle.
+fn file_api_trace(
+    resolver: &FakeResolver,
+    body: &str,
+    items: &str,
+    modules: &[(&str, &str)],
+) -> (Vec<String>, String, JsOutput) {
+    let script = format!("{FILE_API_PRELUDE}function start() {{\n{body}\n}}\n");
+    let (output, out) = run_page_with_modules(
+        resolver,
+        &script,
+        &format!(
+            r#"Item {{
+    id: root
+    {items}
+    Component.onCompleted: {{
+        // Started first, so a page that throws still quits.
+        done.start();
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+    }}
+    Timer {{
+        id: done
+        interval: 400
+        onTriggered: Qt.quit()
+    }}
+}}"#
+        ),
+        modules,
+    );
+    let said = output
+        .lines()
+        .filter_map(|l| {
+            l.find("FAPI ")
+                .map(|at| l[at + 5..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect();
+    (said, output, out)
+}
+
+/// `Blob`, `File` and `FileReader` as Chromium has them.
+///
+/// Each case's expected lines were captured from Chromium 158.0.8127.18
+/// (Playwright's) running the same script, with the same helpers, in a page
+/// loaded from `file://`: what it logged, in order.
+#[test]
+fn qml6_blob_file_and_file_reader_behave_as_chromium() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "blob_parts",
+            r#"var u8 = new Uint8Array([9, 8, 7]);
+var b = new Blob(["héllo", " ", new Uint8Array([1, 2, 255]).buffer, new Uint16Array([0x4142]), new DataView(u8.buffer, 1, 2)], { type: "Text/Plain;Charset=UTF-8" });
+log([b.size, b.type, String(b), Object.prototype.toString.call(b), b instanceof Blob].join(" "));
+b.arrayBuffer().then(function (ab) { log("bytes " + bytes(ab)); });
+var n = new Blob([b, "x"]);
+log(n.size + " [" + n.type + "]");
+var e = new Blob();
+log(e.size + " [" + e.type + "]");
+log(["[" + new Blob([], { type: "ä/x" }).type + "]", "[" + new Blob([], { type: "a\u0001b" }).type + "]", "[" + new Blob([], { type: "A B" }).type + "]"].join(" "));
+var odd = new Blob([12, null, undefined, {}]);
+odd.text().then(function (t) { log("odd " + t); });
+var s = new Set(); s.add("a"); s.add("b");
+new Blob(s).text().then(function (t) { log("set " + t); });
+var src = new Uint8Array([1, 2, 3]);
+var snap = new Blob([src]);
+src[0] = 9;
+snap.arrayBuffer().then(function (ab) { new Uint8Array(ab)[1] = 7; return snap.arrayBuffer(); }).then(function (ab) { log("snap " + bytes(ab)); });
+new Blob(["a\nb\r\nc"], { endings: "native" }).arrayBuffer().then(function (ab) { log("native " + bytes(ab)); });
+new Blob(["a\nb\r\nc"], { endings: "transparent" }).arrayBuffer().then(function (ab) { log("transparent " + bytes(ab)); });
+var u = new Blob(["a\ud800b", "😀"]);
+u.bytes().then(function (x) { log("lone " + Object.prototype.toString.call(x) + " " + bytes(x)); });"#,
+            &[
+                "14 text/plain;charset=utf-8 [object Blob] [object Blob] true",
+                "15 []",
+                "0 []",
+                "[] [] [a b]",
+                "bytes 104,195,169,108,108,111,32,1,2,255,66,65,8,7",
+                "odd 12nullundefined[object Object]",
+                "set ab",
+                "native 97,10,98,10,99",
+                "transparent 97,10,98,13,10,99",
+                "lone [object Uint8Array] 97,239,191,189,98,240,159,152,128",
+                "snap 1,2,3",
+            ],
+        ),
+        (
+            "blob_slice",
+            r#"var b = new Blob(["0123456789"], { type: "text/plain" });
+var cases = [[], [2], [-3], [2, -2], [-20, 3], [5, 2], [1, 4, "Foo/Bar"], [1.7, 4.2], ["2", "5"], [NaN, Infinity], [undefined, 3], [0, 3, "é"]];
+var chain = Promise.resolve();
+cases.forEach(function (c) {
+  var s = b.slice.apply(b, c);
+  chain = chain.then(function () { return s.text(); }).then(function (t) { log(JSON.stringify(c) + " " + t + " " + s.size + " [" + s.type + "]"); });
+});"#,
+            &[
+                "[] 0123456789 10 []",
+                "[2] 23456789 8 []",
+                "[-3] 789 3 []",
+                "[2,-2] 234567 6 []",
+                "[-20,3] 012 3 []",
+                "[5,2]  0 []",
+                "[1,4,\"Foo/Bar\"] 123 3 [foo/bar]",
+                "[1.7,4.2] 23 2 []",
+                "[\"2\",\"5\"] 234 3 []",
+                "[null,null] 0123456789 10 []",
+                "[null,3] 012 3 []",
+                "[0,3,\"é\"] 012 3 []",
+            ],
+        ),
+        (
+            "blob_text",
+            r#"new Blob([new Uint8Array([0x68, 0xc3, 0xa9, 0xff, 0xe2, 0x82])]).text().then(function (t) { log("utf8 " + codes(t)); });
+new Blob([new Uint8Array([0xc0, 0x80, 0xed, 0xa0, 0x80, 0xf4, 0x90, 0x80, 0x80, 0x41])]).text().then(function (t) { log("bad " + codes(t)); });
+new Blob([new Uint8Array([0xef, 0xbb, 0xbf, 0x41])]).text().then(function (t) { log("bom " + codes(t)); });
+new Blob([new Uint8Array([0xff, 0xfe, 0x41, 0x00])]).text().then(function (t) { log("utf16bom " + codes(t)); });
+new Blob([new Uint8Array([0x41, 0xe2, 0x82, 0x41])]).text().then(function (t) { log("mid " + codes(t)); });"#,
+            &[
+                "utf8 68,e9,fffd,fffd",
+                "bad fffd,fffd,fffd,fffd,fffd,fffd,fffd,fffd,fffd,41",
+                "bom 41",
+                "utf16bom 41",
+                "mid 41,fffd,41",
+            ],
+        ),
+        (
+            "blob_errors_and_shape",
+            r#"try { new Blob("abc"); log("no throw"); } catch (e) { log(err(e)); }
+try { Blob(["a"]); log("no throw"); } catch (e) { log(err(e)); }
+try { new Blob(["a"], { endings: "bad" }); log("no throw"); } catch (e) { log(err(e)); }
+try { new File(["a"]); log("no throw"); } catch (e) { log(err(e)); }
+log([Blob.length, File.length, FileReader.length, Blob.name, File.name, FileReader.name].join(" "));
+var b = new Blob(["a"]);
+log([JSON.stringify(b), Object.keys(b).length, typeof b.text, typeof b.arrayBuffer, typeof b.bytes, typeof b.slice, window.Blob === Blob, window.File === File, window.FileReader === FileReader].join(" "));"#,
+            &[
+                "TypeError: Failed to construct 'Blob': The provided value cannot be converted to a sequence.",
+                "TypeError: Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
+                "TypeError: Failed to construct 'Blob': Failed to read the 'endings' property from 'BlobPropertyBag': The provided value 'bad' is not a valid enum value of type EndingType.",
+                "TypeError: Failed to construct 'File': 2 arguments required, but only 1 present.",
+                "0 2 0 Blob File FileReader",
+                "{} 0 function function function function true true true",
+            ],
+        ),
+        (
+            "blob_timing",
+            r#"var seen = [];
+setTimeout(function () { seen.push("timeout0"); }, 0);
+new Blob(["a"]).text().then(function (t) { seen.push("text:" + t); log(seen.join(" , ")); });
+Promise.resolve().then(function () { seen.push("micro"); });"#,
+            &["micro , timeout0 , text:a"],
+        ),
+        (
+            "file",
+            r#"var f = new File(["abc", new Uint8Array([1])], "dir/na:me.txt", { type: "TEXT/X", lastModified: 12345 });
+log([f.name, f.size, f.type, f.lastModified, f instanceof Blob, f instanceof File, Object.prototype.toString.call(f), "[" + f.webkitRelativePath + "]"].join(" "));
+var g = new File([], 1);
+log([g.name, Math.abs(g.lastModified - Date.now()) < 5000, typeof g.lastModified].join(" "));
+var s = f.slice();
+log([s instanceof File, s.constructor === Blob, "[" + s.type + "]", s.size].join(" "));"#,
+            &[
+                "dir/na:me.txt 4 text/x 12345 true true [object File] []",
+                "1 true number",
+                "false true [] 4",
+            ],
+        ),
+        (
+            "reader_order",
+            r#"var fr = new FileReader();
+var seen = [];
+log([FileReader.EMPTY, FileReader.LOADING, FileReader.DONE, fr.EMPTY, fr.LOADING, fr.DONE, fr.readyState, fr.result, fr.error].join(" "));
+["loadstart", "progress", "load", "loadend", "error", "abort"].forEach(function (t) {
+  fr.addEventListener(t, function (e) {
+    seen.push([t, fr.readyState, fr.result === null ? "null" : typeof fr.result, e.loaded + "/" + e.total, e.lengthComputable, e instanceof ProgressEvent, e.target === fr].join(":"));
+    if (t === "loadend") { log(seen.join(" , ")); log(Object.prototype.toString.call(fr.result) + " " + fr.result.byteLength + " " + bytes(fr.result)); }
+  });
+});
+fr.onload = function () { seen.push("onload"); };
+Promise.resolve().then(function () { seen.push("microtask"); });
+setTimeout(function () { seen.push("timeout0"); }, 0);
+fr.readAsArrayBuffer(new Blob(["abcd"]));
+seen.push("sync:" + fr.readyState + ":" + fr.result);
+var p = new ProgressEvent("x", { loaded: 2, total: 3, lengthComputable: true });
+log([p.type, p.loaded, p.total, p.lengthComputable, p instanceof ProgressEvent].join(" "));"#,
+            &[
+                "0 1 2 0 1 2 0",
+                "x 2 3 true true",
+                "sync:1:null , microtask , timeout0 , loadstart:1:null:0/4:true:true:true , progress:1:null:4/4:true:true:true , load:2:object:4/4:true:true:true , onload , loadend:2:object:4/4:true:true:true",
+                "[object ArrayBuffer] 4 97,98,99,100",
+            ],
+        ),
+        (
+            "reader_tasks",
+            r#"var fr = new FileReader();
+var seen = [];
+["loadstart", "progress", "load", "loadend"].forEach(function (t) {
+  fr.addEventListener(t, function () {
+    seen.push(t);
+    Promise.resolve().then(function () { seen.push("m-" + t); });
+    setTimeout(function () { seen.push("t-" + t); if (t === "loadend") { log(seen.join(" , ")); } }, 0);
+  });
+});
+fr.readAsText(new Blob(["abc"]));"#,
+            &[
+                "loadstart , m-loadstart , t-loadstart , progress , m-progress , load , m-load , loadend , m-loadend , t-progress , t-load , t-loadend",
+            ],
+        ),
+        (
+            "reader_states",
+            r#"var a = new FileReader();
+a.onloadend = function () {
+  if (a.result === "x") {
+    a.onloadend = function () { log("again " + a.result); };
+    a.readAsText(new Blob(["y"]));
+    log("after done " + a.readyState);
+  }
+};
+a.readAsText(new Blob(["x"]));
+var b = new FileReader();
+b.readAsText(new Blob(["a"]));
+try { b.readAsText(new Blob(["b"])); log("no throw"); } catch (e) { log(err(e) + " " + (e instanceof DOMException)); }
+try { new FileReader().readAsText("str"); log("no throw"); } catch (e) { log(err(e)); }
+var c = new FileReader();
+var cs = [];
+["loadstart", "progress", "load", "loadend", "abort"].forEach(function (t) { c.addEventListener(t, function () { cs.push(t + ":" + c.readyState + ":" + c.result); }); });
+c.readAsText(new Blob(["c"]));
+c.abort();
+cs.push("returned:" + c.readyState);
+setTimeout(function () { log("abort " + cs.join(" , ")); }, 50);
+var d = new FileReader();
+d.onabort = function () { log("empty abort fired"); };
+d.abort();
+log("empty " + d.readyState);
+var e2 = new FileReader();
+var es = [];
+e2.onloadstart = function () { es.push("loadstart:" + e2.readyState); e2.abort(); };
+e2.onabort = function () { es.push("abort:" + e2.readyState); };
+e2.onload = function () { es.push("load"); };
+e2.onloadend = function () { es.push("loadend:" + e2.readyState); };
+e2.readAsText(new Blob(["e"]));
+setTimeout(function () { log("in loadstart " + es.join(" , ")); }, 50);
+var f = new FileReader();
+var fs = [];
+f.onload = function () { fs.push("load"); f.abort(); fs.push("aborted:" + f.readyState + ":" + f.result); };
+f.onabort = function () { fs.push("abort"); };
+f.onloadend = function () { fs.push("loadend:" + f.readyState + ":" + f.result); };
+f.readAsText(new Blob(["first"]));
+setTimeout(function () { log("in load " + fs.join(" , ")); }, 50);
+var g = new FileReader();
+var n = 0;
+g.onload = function () { log("g load " + g.result); if (n++ === 0) { g.readAsText(new Blob(["second"])); log("g rs " + g.readyState); } };
+g.onloadend = function () { log("g loadend " + g.result); };
+g.readAsText(new Blob(["first"]));"#,
+            &[
+                "InvalidStateError: Failed to execute 'readAsText' on 'FileReader': The object is already busy reading Blobs. true",
+                "TypeError: Failed to execute 'readAsText' on 'FileReader': parameter 1 is not of type 'Blob'.",
+                "empty 0",
+                "after done 1",
+                "g load first",
+                "g rs 1",
+                "again y",
+                "g load second",
+                "g loadend second",
+                "abort abort:2:null , loadend:2:null , returned:2",
+                "in loadstart loadstart:1 , abort:2 , loadend:2",
+                "in load load , aborted:2:first , loadend:2:first",
+            ],
+        ),
+        (
+            "reader_text",
+            r#"var cases = [
+  [[0x41, 0xe9, 0x80], "latin1"], [[0x41, 0xe9, 0x80], "windows-1252"], [[0x41, 0xe9, 0x80], "ISO-8859-1"], [[0x41, 0xe9], "ascii"],
+  [[0x41, 0x00, 0x42, 0x00], "utf-16le"], [[0x00, 0x41, 0x00, 0x42], "utf-16be"], [[0x41, 0x00, 0x42, 0x00], "utf-16"],
+  [[0x41, 0xc3, 0xa9], "bogus"], [[0x41, 0xc3, 0xa9], undefined], [[0xff, 0xfe, 0x41, 0x00], "utf-8"], [[0xef, 0xbb, 0xbf, 0x41], "latin1"],
+  [[0x41, 0x00, 0x42], "utf-16le"], [[0x00, 0xd8, 0x41, 0x00], "utf-16le"], [[0x41, 0xe2, 0x82], "utf-8"]
+];
+var i = 0;
+function next() {
+  if (i >= cases.length) { return; }
+  var c = cases[i++];
+  var fr = new FileReader();
+  fr.onload = function () { log(c[1] + " " + codes(fr.result)); next(); };
+  if (c[1] === undefined) { fr.readAsText(new Blob([new Uint8Array(c[0])])); } else { fr.readAsText(new Blob([new Uint8Array(c[0])]), c[1]); }
+}
+next();"#,
+            &[
+                "latin1 41,e9,20ac",
+                "windows-1252 41,e9,20ac",
+                "ISO-8859-1 41,e9,20ac",
+                "ascii 41,e9",
+                "utf-16le 41,42",
+                "utf-16be 41,42",
+                "utf-16 41,42",
+                "bogus 41,e9",
+                "undefined 41,e9",
+                "utf-8 41",
+                "latin1 41",
+                "utf-16le 41",
+                "utf-16le fffd,41",
+                "utf-8 41,fffd",
+            ],
+        ),
+        (
+            "reader_data_url",
+            r#"var blobs = [new Blob(["hello"], { type: "text/plain" }), new Blob(["hello"]), new Blob([]), new Blob([], { type: "image/png" }),
+  new Blob(["hi"], { type: "text/plain;charset=utf-8" }), new Blob([new Uint8Array([0, 255, 254, 1])]), new File(["x"], "x.txt", { type: "text/plain" })];
+var i = 0;
+function next() {
+  if (i >= blobs.length) {
+    var bs = new FileReader();
+    bs.onload = function () { log("binary " + codes(bs.result)); };
+    bs.readAsBinaryString(new Blob([new Uint8Array([0x41, 0xe9])]));
+    return;
+  }
+  var fr = new FileReader();
+  fr.onload = function () { log(fr.result); next(); };
+  fr.readAsDataURL(blobs[i++]);
+}
+next();"#,
+            &[
+                "data:text/plain;base64,aGVsbG8=",
+                "data:application/octet-stream;base64,aGVsbG8=",
+                "data:application/octet-stream;base64,",
+                "data:image/png;base64,",
+                "data:text/plain;charset=utf-8;base64,aGk=",
+                "data:application/octet-stream;base64,AP/+AQ==",
+                "data:text/plain;base64,eA==",
+                "binary 41,e9",
+            ],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, body, expected) in cases {
+        let (said, output, out) = file_api_trace(&FakeResolver::default(), body, "", &[]);
+        if said != *expected {
+            failures.push(format!(
+                "case {name}:\n  said     {said:#?}\n  expected {expected:#?}\n{output}\npage.js:\n{}",
+                out.page_js
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Object URLs, `fetch` of one, and `FormData` holding Blobs, as Chromium has
+/// them. The page holds `<img id=im>` and `<a id=a>x</a>`.
+///
+/// Each case's expected lines were captured from Chromium 158.0.8127.18
+/// (Playwright's) running the same script in a page loaded from `file://`,
+/// whose origin is `null` as a converted page's is.
+#[test]
+fn qml6_object_urls_fetch_and_form_data_behave_as_chromium() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("im", 1, "im", TargetKind::Image)
+        .with_id("a", 2, "aText", TargetKind::Text);
+    let items = r#"Image { id: im; objectName: "im" }
+    Text { id: aText; objectName: "a"; property string eldurTag: "a"; text: "x" }"#;
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "object_urls",
+            r#"var b = new Blob(["hi"], { type: "text/plain" });
+var url = URL.createObjectURL(b);
+log([/^blob:null\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(url), URL.createObjectURL(b) !== url, url.slice(0, 10)].join(" "));
+log(URL.createObjectURL(new File(["f"], "f.txt")).indexOf("blob:null/") === 0);
+try { URL.createObjectURL("x"); log("no throw"); } catch (e) { log(err(e)); }
+URL.revokeObjectURL("nonsense");
+log("revoked nonsense");
+var u = new URL("https://example.org/a/b?c#d");
+log([u.pathname, u.search, u.hash, u instanceof URL, typeof URL.createObjectURL, typeof URL.revokeObjectURL, window.URL === URL].join(" "));
+fetch(url).then(function (r) {
+  log([r.ok, r.status, r.statusText, r.url === url, r.headers.get("content-type"), r.headers.get("content-length"), typeof r.blob, typeof r.arrayBuffer, typeof r.bytes].join(" "));
+  return r.text();
+}).then(function (t) {
+  log("text " + t);
+  return fetch(url);
+}).then(function (r) { return r.blob(); }).then(function (x) {
+  log(["blob", x instanceof Blob, x !== b, x.size, x.type].join(" "));
+  return fetch(url);
+}).then(function (r) { return r.arrayBuffer(); }).then(function (ab) {
+  log("arrayBuffer " + Object.prototype.toString.call(ab) + " " + bytes(ab));
+  return fetch(url);
+}).then(function (r) { return r.bytes(); }).then(function (x) {
+  log("bytes " + Object.prototype.toString.call(x) + " " + bytes(x));
+  URL.revokeObjectURL(url);
+  return fetch(url);
+}).then(function () { log("fetched after revoke"); }, function (e) { log("after revoke " + err(e)); });"#,
+            &[
+                "true true blob:null/",
+                "true",
+                "TypeError: Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.",
+                "revoked nonsense",
+                "/a/b ?c #d true function function true",
+                "true 200 OK true text/plain 2 function function function",
+                "text hi",
+                "blob true true 2 text/plain",
+                "arrayBuffer [object ArrayBuffer] 104,105",
+                "bytes [object Uint8Array] 104,105",
+                "after revoke TypeError: Failed to fetch",
+            ],
+        ),
+        (
+            "form_data",
+            r#"var fd = new FormData();
+fd.append("a", new Blob(["x"], { type: "t/x" }));
+fd.append("b", new Blob(["yy"]), "named.bin");
+fd.append("c", "str");
+fd.append("d", new File(["z"], "orig.txt", { type: "text/plain" }));
+fd.append("e", new File(["z"], "orig.txt"), "renamed.txt");
+fd.set("f", new Blob(["q"]), "set.txt");
+fd.set("c", new Blob(["w"]));
+["a", "b", "c", "d", "e", "f"].forEach(function (k) {
+  var v = fd.get(k);
+  log(k + " " + (typeof v === "string" ? "string " + v : [Object.prototype.toString.call(v), v.name, "[" + v.type + "]", v.size, v instanceof File].join(" ")));
+});
+log(fd.get("a") === fd.get("a"));
+fd.append("g", 5);
+log(typeof fd.get("g") + " " + fd.getAll("a").length);"#,
+            &[
+                "a [object File] blob [t/x] 1 true",
+                "b [object File] named.bin [] 2 true",
+                "c [object File] blob [] 1 true",
+                "d [object File] orig.txt [text/plain] 1 true",
+                "e [object File] renamed.txt [] 1 true",
+                "f [object File] set.txt [] 1 true",
+                "true",
+                "string 1",
+            ],
+        ),
+        (
+            "elements",
+            r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+var img = document.getElementById("im");
+img.src = url;
+log([img.src === url, img.getAttribute("src") === url].join(" "));
+img.setAttribute("src", url);
+log([img.src === url, img.getAttribute("src") === url].join(" "));
+var a = document.getElementById("a");
+a.href = url;
+a.setAttribute("download", "f.txt");
+log([a.href === url, a.getAttribute("href") === url, a.getAttribute("download")].join(" "));"#,
+            &["true true", "true true", "true true f.txt"],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (name, body, expected) in cases {
+        let (said, output, out) = file_api_trace(&resolver, body, items, &[]);
+        if said != *expected {
+            failures.push(format!(
+                "case {name}:\n  said     {said:#?}\n  expected {expected:#?}\n{output}\npage.js:\n{}",
+                out.page_js
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// QML's `Image` knows no `blob:` scheme, so an `<img>` given an object URL
+/// is shown from a `data:` URL of the Blob's bytes, while the page still sees
+/// the URL it set (Chromium loads the same 1×1 PNG, `naturalWidth` 1). A
+/// link to one is followed only from input, which `eldur_convert`'s
+/// `object_urls_e2e` taps.
+#[test]
+fn qml6_an_image_shows_an_object_url() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("im", 1, "im", TargetKind::Image)
+        .with_id("a", 2, "aText", TargetKind::Text);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+document.getElementById("im").src = url;"#,
+        r#"Image { id: im; objectName: "im" }
+    Text { id: aText; objectName: "a"; property string eldurTag: "a"; text: "x" }
+    Timer { running: true; interval: 200; onTriggered: console.log("FAPI image " + im.status + " " + im.sourceSize.width + " " + String(im.source).slice(0, 22)) }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["image 1 1 data:image/png;base64,"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(!output.contains("Protocol \"blob\" is unknown"), "{output}");
+}
+
+/// A stand-in `Ljos.WebRtc` for qml6, with what the runtime uses of Ljós's
+/// (its `docs/ARCHITECTURE.md`): a peer connection whose data channels open
+/// at once and echo what is sent, in order, as Ljós's `message(data, binary)`
+/// would deliver it from a peer. `sendBinary` takes what Ljós's takes, an
+/// ArrayBuffer or a view, and throws a `TypeError` for anything else; and
+/// `bufferedAmount` is what Ljós's driver last told, 0 here.
+const FAKE_LJOS_WEBRTC: &[(&str, &str)] = &[
+    (
+        "Ljos/WebRtc/qmldir",
+        "module Ljos.WebRtc\nPeerConnection 1.0 PeerConnection.qml\nDataChannel 1.0 DataChannel.qml\n",
+    ),
+    (
+        "Ljos/WebRtc/PeerConnection.qml",
+        r#"import QtQuick
+QtObject {
+    property var iceServers: []
+    property string iceTransportPolicy: "all"
+    property string bundlePolicy: "balanced"
+    property string signalingState: "stable"
+    property string iceGatheringState: "new"
+    property string iceConnectionState: "new"
+    property string connectionState: "new"
+    property string sctpState: ""
+    property var canTrickleIceCandidates: null
+    property var localDescription: null
+    property var remoteDescription: null
+    property var currentLocalDescription: null
+    property var pendingLocalDescription: null
+    property var currentRemoteDescription: null
+    property var pendingRemoteDescription: null
+    signal negotiationNeeded()
+    signal iceCandidate(var candidate)
+    signal dataChannel(var channel)
+    signal resolved(int request, var value)
+    signal rejected(int request, string name, string message)
+    function createDataChannel(label, init) {
+        return Qt.createComponent("DataChannel.qml").createObject(this, { label: label });
+    }
+    function close() {}
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/DataChannel.qml",
+        r#"import QtQuick
+QtObject {
+    id: channel
+    property string label: ""
+    property bool ordered: true
+    property int maxPacketLifeTime: -1
+    property int maxRetransmits: -1
+    property string protocol: ""
+    property bool negotiated: false
+    property int id: 1
+    property string readyState: "connecting"
+    property int bufferedAmount: 0
+    property int bufferedAmountLowThreshold: 0
+    property var queue: []
+    signal opened()
+    signal message(var data, bool binary)
+    signal bufferedAmountLow()
+    signal error(string name, string message)
+    signal closing()
+    signal closed()
+    property Timer opener: Timer {
+        running: true
+        interval: 0
+        onTriggered: { channel.readyState = "open"; channel.opened(); }
+    }
+    property Timer pump: Timer {
+        interval: 0
+        onTriggered: {
+            var q = channel.queue;
+            channel.queue = [];
+            q.forEach(function (m) { channel.message(m[0], m[1]); });
+        }
+    }
+    function send(text) {
+        queue.push([String(text), false]);
+        pump.start();
+    }
+    function sendBinary(data) {
+        var copy;
+        if (data instanceof ArrayBuffer) {
+            copy = data.slice(0);
+        } else if (ArrayBuffer.isView(data)) {
+            copy = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+        } else {
+            throw new TypeError("sendBinary takes an ArrayBuffer or a view of one");
+        }
+        queue.push([copy, true]);
+        pump.start();
+    }
+    function close() {}
+}
+"#,
+    ),
+];
+
+/// A data channel sends a Blob's bytes, at once, and with `binaryType` "blob"
+/// delivers what it receives as Blobs.
+///
+/// Chromium 158.0.8127.18 (Playwright's) ran the same script over two
+/// connected peer connections whose far side echoed each message back. It
+/// logged these lines, also warning of the bogus `binaryType`, but it put
+/// `string text` before the first Blob: Chromium reads a Blob given to
+/// `send` asynchronously and sends the text meanwhile. Eldur has the bytes
+/// already, so its messages go in the order they were sent, as they would in
+/// Chromium for ArrayBuffers.
+#[test]
+fn qml6_a_data_channel_sends_and_delivers_blobs() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"var pc = new RTCPeerConnection();
+var ch = pc.createDataChannel("files");
+ch.onopen = function () {
+  log("open " + ch.binaryType + " " + ch.bufferedAmount);
+  ch.binaryType = "bogus";
+  log("bogus " + ch.binaryType);
+  ch.send(new Uint8Array([7]));
+};
+var n = 0;
+var chain = Promise.resolve();
+ch.onmessage = function (e) {
+  var d = e.data;
+  n++;
+  if (n === 1) {
+    log("first " + Object.prototype.toString.call(d) + " " + bytes(d));
+    ch.binaryType = "blob";
+    ch.send(new Blob(["hé", new Uint8Array([1, 2])], { type: "x/y" }));
+    log("after blob " + ch.bufferedAmount);
+    ch.send(new Uint8Array([5, 6, 7]));
+    log("after u8 " + ch.bufferedAmount);
+    ch.send("text");
+    log("after text " + ch.bufferedAmount);
+    ch.send(new Blob([]));
+    log("after empty " + ch.bufferedAmount);
+    return;
+  }
+  var kind = typeof d === "string" ? "string " + d : Object.prototype.toString.call(d) + " " + d.size + " [" + d.type + "]";
+  chain = chain.then(function () { return typeof d === "string" ? "" : d.arrayBuffer().then(bytes); }).then(function (b) { log(kind + " " + b); });
+};"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "open arraybuffer 0",
+            "bogus arraybuffer",
+            "first [object ArrayBuffer] 7",
+            "after blob 5",
+            "after u8 8",
+            "after text 12",
+            "after empty 12",
+            "[object Blob] 5 [] 104,195,169,1,2",
+            "[object Blob] 3 [] 5,6,7",
+            "string text",
+            "[object Blob] 0 []",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(
+        output.contains("The provided value 'bogus' is not a valid enum value of type BinaryType."),
         "{output}"
     );
 }

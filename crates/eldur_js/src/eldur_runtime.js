@@ -2542,54 +2542,118 @@ var localStorage = (function() {
 // 5. Fetch (Promise wrapper around QML's XMLHttpRequest)
 // ---------------------------------------------------------------------------
 
+// A fetch's response, over its body's bytes and how its headers are read.
+// What reads the body settles at once: the bytes are here already.
+function _fetchResponse(url, status, statusText, header, bytes, textOf) {
+    var ok = status >= 200 && status < 300;
+    // Fetch's body is read as Encoding's "UTF-8 decode": only UTF-8's own
+    // byte order mark is taken off.
+    var text = function() {
+        if (textOf) {
+            return textOf();
+        }
+        var bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+        return _utf8Decode(bytes, bom ? 3 : 0);
+    };
+    return {
+        ok: ok,
+        status: status,
+        statusText: statusText || (ok ? "OK" : ""),
+        url: url,
+        headers: {
+            get: function(name) { return header(String(name)); }
+        },
+        text: function() {
+            return Promise.resolve(text());
+        },
+        json: function() {
+            return new Promise(function(res) { res(JSON.parse(text())); });
+        },
+        blob: function() {
+            var type = header("content-type");
+            return Promise.resolve(_blobMake(bytes, type === null || type === undefined ? "" : type));
+        },
+        arrayBuffer: function() {
+            return Promise.resolve(new Uint8Array(bytes).buffer);
+        },
+        bytes: function() {
+            return Promise.resolve(new Uint8Array(bytes));
+        }
+    };
+}
+
+// A `blob:` URL is read from the Blob it names, in a task, as a browser's
+// blob URL store answers (FileAPI §8.3); a revoked one is a network error.
+function _fetchBlob(url, method) {
+    var gen = _pageGen;
+    var page = _root;
+    var blob = method === "GET" ? _blobAt(url) : null;
+    return new Promise(function(resolve, reject) {
+        setTimeout(function() {
+            if (gen !== _pageGen) {
+                return;
+            }
+            _asPage(page, function() {
+                if (!blob) {
+                    reject(new TypeError("Failed to fetch"));
+                    return;
+                }
+                var b = blob._blob;
+                var headers = { "content-type": b.type, "content-length": String(b.bytes.length) };
+                resolve(_fetchResponse(url, 200, "OK", function(name) {
+                    var v = headers[name.toLowerCase()];
+                    return v === undefined ? null : v;
+                }, b.bytes, null));
+            });
+        }, 0);
+    });
+}
+
 function fetch(input, initOpts) {
     var url = String(input);
     var opts = initOpts || {};
     var method = opts.method ? String(opts.method).toUpperCase() : "GET";
+    if (url.indexOf("blob:") === 0) {
+        return _fetchBlob(url, method);
+    }
 
     return new Promise(function(resolve, reject) {
         var gen = _pageGen;
         var page = _root;
         var xhr = new XMLHttpRequest();
         xhr.open(method, url, true);
+        // The body's bytes, for `blob()` and `arrayBuffer()`; an XHR that
+        // keeps only text gives its text's UTF-8.
+        try {
+            xhr.responseType = "arraybuffer";
+        } catch (err) {
+        }
 
+        var typeSet = false;
         if (opts.headers && typeof opts.headers === "object") {
             var headerNames = Object.keys(opts.headers);
             for (var i = 0; i < headerNames.length; ++i) {
                 var h = headerNames[i];
+                typeSet = typeSet || h.toLowerCase() === "content-type";
                 xhr.setRequestHeader(h, String(opts.headers[h]));
             }
         }
 
         function done() {
-            var bodyText = xhr.responseText || "";
+            var raw = xhr.response;
+            var bytes, textOf = null;
+            if (raw instanceof ArrayBuffer) {
+                bytes = new Uint8Array(raw);
+            } else {
+                var bodyText = xhr.responseText || "";
+                bytes = _utf8Encode(bodyText);
+                textOf = function() { return bodyText; };
+            }
             var rawStatus = Number(xhr.status) || 0;
-            var isLocalOk = rawStatus === 0 && url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0 && bodyText.length > 0;
-            var status = isLocalOk ? 200 : rawStatus;
-            var ok = status >= 200 && status < 300;
-            resolve({
-                ok: ok,
-                status: status,
-                statusText: xhr.statusText || (ok ? "OK" : ""),
-                url: url,
-                headers: {
-                    get: function(name) {
-                        return xhr.getResponseHeader(String(name));
-                    }
-                },
-                text: function() {
-                    return Promise.resolve(bodyText);
-                },
-                json: function() {
-                    return new Promise(function(res, rej) {
-                        try {
-                            res(JSON.parse(bodyText));
-                        } catch (err) {
-                            rej(err);
-                        }
-                    });
-                }
-            });
+            var isLocalOk = rawStatus === 0 && url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0 && bytes.length > 0;
+            resolve(_fetchResponse(url, isLocalOk ? 200 : rawStatus, xhr.statusText, function(name) {
+                return xhr.getResponseHeader(name);
+            }, bytes, textOf));
         }
 
         // Settled in the page that asked, so what it runs next is in its document.
@@ -2607,8 +2671,15 @@ function fetch(input, initOpts) {
             _asPage(page, function() { reject(new TypeError("Network request failed for " + url)); });
         };
 
-        if (opts.body !== undefined && opts.body !== null) {
-            xhr.send(opts.body);
+        var body = opts.body;
+        if (body instanceof Blob) {
+            // Fetch §5.2 "extract": a Blob's type is the request's when it has none.
+            if (!typeSet && body.type !== "") {
+                xhr.setRequestHeader("Content-Type", body.type);
+            }
+            xhr.send(new Uint8Array(body._blob.bytes).buffer);
+        } else if (body !== undefined && body !== null) {
+            xhr.send(body);
         } else {
             xhr.send();
         }
@@ -3154,7 +3225,8 @@ function _mtDispatch(obj, ev) {
     ev.eventPhase = 2;
     var handler = obj["on" + ev.type];
     var all = (obj._listeners[ev.type] || []).slice();
-    if (typeof handler === "function") {
+    // A target whose handlers are listed already runs each in its place.
+    if (typeof handler === "function" && !obj._handlersListed) {
         all.unshift({ fn: handler, handler: true });
     }
     for (var i = 0; i < all.length; ++i) {
@@ -3198,6 +3270,674 @@ var _mtMethods = {
 function _mtInit(obj) {
     Object.defineProperty(obj, "_listeners", { value: {}, writable: true });
 }
+
+// ---------------------------------------------------------------------------
+// 6a. File API: Blob, File, FileReader, ProgressEvent, object URLs
+// ---------------------------------------------------------------------------
+
+// A string's UTF-8 (Encoding §4.3); a lone surrogate is U+FFFD, as WebIDL's
+// USVString makes it.
+function _utf8Encode(s) {
+    var str = String(s);
+    var out = new Uint8Array(str.length * 3);
+    var n = 0;
+    for (var i = 0; i < str.length; ++i) {
+        var c = str.charCodeAt(i);
+        if (c >= 0xd800 && c <= 0xdfff) {
+            var d = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+            if (c <= 0xdbff && d >= 0xdc00 && d <= 0xdfff) {
+                c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+                ++i;
+            } else {
+                c = 0xfffd;
+            }
+        }
+        if (c < 0x80) {
+            out[n++] = c;
+        } else if (c < 0x800) {
+            out[n++] = 0xc0 | (c >> 6);
+            out[n++] = 0x80 | (c & 63);
+        } else if (c < 0x10000) {
+            out[n++] = 0xe0 | (c >> 12);
+            out[n++] = 0x80 | ((c >> 6) & 63);
+            out[n++] = 0x80 | (c & 63);
+        } else {
+            out[n++] = 0xf0 | (c >> 18);
+            out[n++] = 0x80 | ((c >> 12) & 63);
+            out[n++] = 0x80 | ((c >> 6) & 63);
+            out[n++] = 0x80 | (c & 63);
+        }
+    }
+    return out.subarray(0, n);
+}
+
+// Code units to a string, a chunk at a time: `apply` has an argument limit.
+function _codeUnits() {
+    var parts = [];
+    var chunk = [];
+    return {
+        push: function(c) {
+            if (c > 0xffff) {
+                c -= 0x10000;
+                chunk.push(0xd800 + (c >> 10), 0xdc00 + (c & 0x3ff));
+            } else {
+                chunk.push(c);
+            }
+            if (chunk.length >= 8192) {
+                parts.push(String.fromCharCode.apply(null, chunk));
+                chunk = [];
+            }
+        },
+        text: function() {
+            parts.push(String.fromCharCode.apply(null, chunk));
+            chunk = [];
+            return parts.join("");
+        }
+    };
+}
+
+// Encoding §8.1.1, UTF-8's decoder: a malformed sequence is one U+FFFD for
+// its maximal subpart.
+function _utf8Decode(b, from) {
+    var out = _codeUnits();
+    var cp = 0, need = 0, seen = 0, lower = 0x80, upper = 0xbf;
+    for (var i = from; i < b.length; ++i) {
+        var x = b[i];
+        if (need === 0) {
+            if (x < 0x80) {
+                out.push(x);
+            } else if (x >= 0xc2 && x <= 0xdf) {
+                need = 1;
+                cp = x & 0x1f;
+            } else if (x >= 0xe0 && x <= 0xef) {
+                lower = x === 0xe0 ? 0xa0 : 0x80;
+                upper = x === 0xed ? 0x9f : 0xbf;
+                need = 2;
+                cp = x & 0xf;
+            } else if (x >= 0xf0 && x <= 0xf4) {
+                lower = x === 0xf0 ? 0x90 : 0x80;
+                upper = x === 0xf4 ? 0x8f : 0xbf;
+                need = 3;
+                cp = x & 7;
+            } else {
+                out.push(0xfffd);
+            }
+            continue;
+        }
+        if (x < lower || x > upper) {
+            cp = need = seen = 0;
+            lower = 0x80;
+            upper = 0xbf;
+            out.push(0xfffd);
+            // The byte that broke the sequence starts the next one.
+            --i;
+            continue;
+        }
+        lower = 0x80;
+        upper = 0xbf;
+        cp = (cp << 6) | (x & 0x3f);
+        if (++seen === need) {
+            out.push(cp);
+            cp = need = seen = 0;
+        }
+    }
+    if (need !== 0) {
+        out.push(0xfffd);
+    }
+    return out.text();
+}
+
+// UTF-16's decoder. An odd byte at the end is dropped, as Chromium's
+// FileReader drops it.
+function _utf16Decode(b, from, bigEndian) {
+    var out = _codeUnits();
+    var lead = 0;
+    for (var i = from; i + 1 < b.length; i += 2) {
+        var u = bigEndian ? (b[i] << 8) | b[i + 1] : b[i] | (b[i + 1] << 8);
+        if (lead) {
+            if (u >= 0xdc00 && u <= 0xdfff) {
+                out.push(0x10000 + ((lead - 0xd800) << 10) + (u - 0xdc00));
+                lead = 0;
+                continue;
+            }
+            out.push(0xfffd);
+            lead = 0;
+        }
+        if (u >= 0xd800 && u <= 0xdbff) {
+            lead = u;
+        } else if (u >= 0xdc00 && u <= 0xdfff) {
+            out.push(0xfffd);
+        } else {
+            out.push(u);
+        }
+    }
+    if (lead) {
+        out.push(0xfffd);
+    }
+    return out.text();
+}
+
+// windows-1252's 0x80–0x9F; the rest of it is Latin-1.
+var _WINDOWS_1252 = [
+    0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f,
+    0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178
+];
+
+function _windows1252Decode(b) {
+    var out = _codeUnits();
+    for (var i = 0; i < b.length; ++i) {
+        var x = b[i];
+        out.push(x >= 0x80 && x <= 0x9f ? _WINDOWS_1252[x - 0x80] : x);
+    }
+    return out.text();
+}
+
+// The encodings Eldur decodes, by their labels (Encoding §4.2).
+var _ENCODING_LABELS = {
+    "utf-8": ["unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8"],
+    "utf-16be": ["unicodefffe", "utf-16be"],
+    "utf-16le": ["csunicode", "iso-10646-ucs-2", "ucs-2", "unicode", "unicodefeff", "utf-16", "utf-16le"],
+    "windows-1252": [
+        "ansi_x3.4-1968", "ascii", "cp1252", "cp819", "csisolatin1", "ibm819", "iso-8859-1", "iso-ir-100", "iso8859-1",
+        "iso88591", "iso_8859-1", "iso_8859-1:1987", "l1", "latin1", "us-ascii", "windows-1252", "x-cp1252"
+    ]
+};
+
+function _encodingOf(label) {
+    var l = String(label).trim().toLowerCase();
+    for (var name in _ENCODING_LABELS) {
+        if (_ENCODING_LABELS[name].indexOf(l) !== -1) {
+            return name;
+        }
+    }
+    return null;
+}
+
+var _encodingsWarned = {};
+
+// Encoding §6 "decode": a byte order mark wins over the encoding asked for.
+// A label that is no encoding Eldur decodes reads as UTF-8, as an unknown
+// label does in a browser; a real legacy encoding then reads wrong, so it
+// is said once.
+function _decodeBytes(b, label) {
+    if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) {
+        return _utf8Decode(b, 3);
+    }
+    if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) {
+        return _utf16Decode(b, 2, true);
+    }
+    if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) {
+        return _utf16Decode(b, 2, false);
+    }
+    var enc = label === undefined || label === null ? "utf-8" : _encodingOf(label);
+    if (enc === null) {
+        var key = String(label);
+        if (!_encodingsWarned[key]) {
+            _encodingsWarned[key] = true;
+            console.warn("eldur: the encoding '" + key + "' is not one Eldur decodes: reading as UTF-8");
+        }
+        enc = "utf-8";
+    }
+    if (enc === "utf-16le" || enc === "utf-16be") {
+        return _utf16Decode(b, 0, enc === "utf-16be");
+    }
+    if (enc === "windows-1252") {
+        return _windows1252Decode(b);
+    }
+    return _utf8Decode(b, 0);
+}
+
+function _base64Bytes(b) {
+    var out = [];
+    for (var i = 0; i < b.length; i += 3) {
+        var has2 = i + 1 < b.length;
+        var has3 = i + 2 < b.length;
+        var triplet = (b[i] << 16) | ((has2 ? b[i + 1] : 0) << 8) | (has3 ? b[i + 2] : 0);
+        out.push(_B64_CHARS.charAt((triplet >> 18) & 63) + _B64_CHARS.charAt((triplet >> 12) & 63)
+            + (has2 ? _B64_CHARS.charAt((triplet >> 6) & 63) : "=") + (has3 ? _B64_CHARS.charAt(triplet & 63) : "="));
+    }
+    return out.join("");
+}
+
+// FileAPI §3.1: a type of other than printable ASCII is no type.
+function _blobType(t) {
+    var s = String(t);
+    for (var i = 0; i < s.length; ++i) {
+        var c = s.charCodeAt(i);
+        if (c < 0x20 || c > 0x7e) {
+            return "";
+        }
+    }
+    return s.toLowerCase();
+}
+
+// FileAPI §3.1.1 "process blob parts": the bytes as they are now, so a
+// buffer changed later does not change the Blob.
+function _blobParts(parts, options, what) {
+    var o = options === undefined || options === null ? {} : options;
+    var endings = "transparent";
+    if (o.endings !== undefined) {
+        endings = String(o.endings);
+        if (endings !== "transparent" && endings !== "native") {
+            throw new TypeError("Failed to construct '" + what + "': Failed to read the 'endings' property from 'BlobPropertyBag': The provided value '"
+                + endings + "' is not a valid enum value of type EndingType.");
+        }
+    }
+    if (parts === undefined) {
+        return new Uint8Array(0);
+    }
+    if (parts === null || (typeof parts !== "object" && typeof parts !== "function") || typeof parts[Symbol.iterator] !== "function") {
+        throw new TypeError("Failed to construct '" + what + "': The provided value cannot be converted to a sequence.");
+    }
+    var chunks = [];
+    var total = 0;
+    var it = parts[Symbol.iterator]();
+    for (var r = it.next(); !r.done; r = it.next()) {
+        var p = r.value;
+        var bytes;
+        if (p instanceof Blob) {
+            bytes = p._blob.bytes;
+        } else if (p instanceof ArrayBuffer) {
+            bytes = new Uint8Array(p);
+        } else if (ArrayBuffer.isView(p)) {
+            bytes = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+        } else {
+            var s = String(p);
+            // A native line ending is Linux's.
+            bytes = _utf8Encode(endings === "native" ? s.replace(/\r\n?/g, "\n") : s);
+        }
+        chunks.push(bytes);
+        total += bytes.length;
+    }
+    var all = new Uint8Array(total);
+    var at = 0;
+    for (var i = 0; i < chunks.length; ++i) {
+        all.set(chunks[i], at);
+        at += chunks[i].length;
+    }
+    return all;
+}
+
+// A copy of a buffer's or a view's bytes; anything else as its text's UTF-8.
+function _bytesOf(data) {
+    if (data instanceof ArrayBuffer) {
+        return new Uint8Array(data.slice(0));
+    }
+    if (ArrayBuffer.isView(data)) {
+        return new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    }
+    return _utf8Encode(data);
+}
+
+function _blobInit(blob, bytes, type) {
+    Object.defineProperty(blob, "_blob", { value: { bytes: bytes, type: _blobType(type) } });
+}
+
+// A Blob of `bytes`, which nothing else changes.
+function _blobMake(bytes, type) {
+    var b = Object.create(Blob.prototype);
+    _blobInit(b, bytes, type === undefined ? "" : type);
+    return b;
+}
+
+function _blobOf(obj, method) {
+    if (!obj || !obj._blob) {
+        throw new TypeError("Failed to execute '" + method + "' on 'Blob': Illegal invocation");
+    }
+    return obj._blob;
+}
+
+// A Blob's reads settle in a task, after what was queued before them (its
+// bytes are read on another thread in a browser).
+function _blobRead(blob, method, fn) {
+    var bytes = _blobOf(blob, method).bytes;
+    return new Promise(function(resolve) {
+        setTimeout(function() { resolve(fn(bytes)); }, 0);
+    });
+}
+
+function Blob() {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'Blob': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var options = arguments[1];
+    var bytes = _blobParts(arguments[0], options, "Blob");
+    _blobInit(this, bytes, options && options.type !== undefined ? options.type : "");
+}
+Object.defineProperties(Blob.prototype, {
+    size: { configurable: true, enumerable: true, get: function() { return _blobOf(this, "size").bytes.length; } },
+    type: { configurable: true, enumerable: true, get: function() { return _blobOf(this, "type").type; } },
+    slice: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(start, end, contentType) {
+            var bytes = _blobOf(this, "slice").bytes;
+            var size = bytes.length;
+            var from = start === undefined ? 0 : _clampLongLong(start);
+            var to = end === undefined ? size : _clampLongLong(end);
+            from = from < 0 ? Math.max(size + from, 0) : Math.min(from, size);
+            to = to < 0 ? Math.max(size + to, 0) : Math.min(to, size);
+            return _blobMake(bytes.subarray(from, Math.max(to, from)), contentType === undefined ? "" : contentType);
+        }
+    },
+    text: {
+        configurable: true, enumerable: true, writable: true,
+        value: function() { return _blobRead(this, "text", function(b) { return _decodeBytes(b, "utf-8"); }); }
+    },
+    arrayBuffer: {
+        configurable: true, enumerable: true, writable: true,
+        value: function() { return _blobRead(this, "arrayBuffer", function(b) { return new Uint8Array(b).buffer; }); }
+    },
+    bytes: {
+        configurable: true, enumerable: true, writable: true,
+        value: function() { return _blobRead(this, "bytes", function(b) { return new Uint8Array(b); }); }
+    }
+});
+Object.defineProperty(Blob.prototype, Symbol.toStringTag, { configurable: true, value: "Blob" });
+
+// WebIDL's [Clamp] long long: to the nearest integer, a half to the even one.
+function _clampLongLong(v) {
+    var n = Number(v);
+    if (isNaN(n)) {
+        return 0;
+    }
+    n = Math.max(-9007199254740991, Math.min(9007199254740991, n));
+    var f = Math.floor(n);
+    var frac = n - f;
+    if (frac > 0.5 || (frac === 0.5 && f % 2 !== 0)) {
+        f += 1;
+    }
+    return f;
+}
+
+function File(bits, name) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'File': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (arguments.length < 2) {
+        throw new TypeError("Failed to construct 'File': 2 arguments required, but only " + arguments.length + " present.");
+    }
+    var options = arguments[2];
+    var bytes = _blobParts(bits, options, "File");
+    _blobInit(this, bytes, options && options.type !== undefined ? options.type : "");
+    this._blob.name = String(name);
+    var when = options && options.lastModified !== undefined ? Number(options.lastModified) : Date.now();
+    this._blob.lastModified = isFinite(when) ? Math.trunc(when) : 0;
+}
+File.prototype = Object.create(Blob.prototype, {
+    constructor: { configurable: true, writable: true, value: File },
+    name: { configurable: true, enumerable: true, get: function() { return _blobOf(this, "name").name; } },
+    lastModified: { configurable: true, enumerable: true, get: function() { return _blobOf(this, "lastModified").lastModified; } },
+    webkitRelativePath: { configurable: true, enumerable: true, get: function() { return ""; } }
+});
+Object.defineProperty(File.prototype, Symbol.toStringTag, { configurable: true, value: "File" });
+
+// A Blob as a File named `name` (XHR §4.3's "create an entry"): a File kept
+// as it is when no name is given.
+function _blobAsFile(value, name) {
+    if (value instanceof File && name === undefined) {
+        return value;
+    }
+    var f = Object.create(File.prototype);
+    _blobInit(f, value._blob.bytes, value._blob.type);
+    f._blob.name = name !== undefined ? String(name) : value instanceof File ? value.name : "blob";
+    f._blob.lastModified = value instanceof File ? value.lastModified : Date.now();
+    return f;
+}
+
+function ProgressEvent(type, init) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'ProgressEvent': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var e = Event(type, init);
+    var o = init || {};
+    e.lengthComputable = Boolean(o.lengthComputable);
+    e.loaded = Number(o.loaded) || 0;
+    e.total = Number(o.total) || 0;
+    return Object.setPrototypeOf(e, ProgressEvent.prototype);
+}
+
+// An event target whose `on<type>` handlers run in their place among its
+// listeners: where the handler was first set (HTML §8.1.8.1).
+function _mtHandlerProperties(types) {
+    var props = { _handlersListed: { value: true } };
+    types.forEach(function(type) {
+        props["on" + type] = {
+            configurable: true,
+            enumerable: true,
+            get: function() {
+                return this._on[type] || null;
+            },
+            set: function(fn) {
+                var h = typeof fn === "function" || fn !== null && typeof fn === "object" ? fn : null;
+                var self = this;
+                if (h && !this._on[type]) {
+                    var all = this._listeners[type] || (this._listeners[type] = []);
+                    var slot = function(ev) {
+                        var current = self._on[type];
+                        if (typeof current === "function") {
+                            current.call(self, ev);
+                        }
+                    };
+                    all.push({ fn: slot });
+                    this._slots[type] = slot;
+                } else if (!h && this._on[type]) {
+                    _mtUnlisten(this, type, this._slots[type]);
+                }
+                this._on[type] = h;
+            }
+        };
+    });
+    return props;
+}
+
+var _FR_EVENTS = ["loadstart", "progress", "load", "loadend", "error", "abort"];
+
+function FileReader() {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'FileReader': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    _mtInit(this);
+    Object.defineProperty(this, "_on", { value: {} });
+    Object.defineProperty(this, "_slots", { value: {} });
+    Object.defineProperty(this, "_fr", { value: { readyState: 0, result: null, error: null, read: 0 } });
+}
+Object.defineProperties(FileReader.prototype, _mtMethods);
+Object.defineProperties(FileReader.prototype, _mtHandlerProperties(_FR_EVENTS));
+Object.defineProperty(FileReader.prototype, Symbol.toStringTag, { configurable: true, value: "FileReader" });
+[["EMPTY", 0], ["LOADING", 1], ["DONE", 2]].forEach(function(c) {
+    Object.defineProperty(FileReader, c[0], { enumerable: true, value: c[1] });
+    Object.defineProperty(FileReader.prototype, c[0], { enumerable: true, value: c[1] });
+});
+
+function _frFire(fr, type, loaded, total) {
+    _mtDispatch(fr, new ProgressEvent(type, { lengthComputable: true, loaded: loaded, total: total }));
+}
+
+// FileAPI §6.2.4 "read operation", as Chromium times it: `loadstart` in a
+// task, then `progress`, `load` and `loadend` in a task each, queued after
+// what `loadstart`'s listeners queued. A new read or an abort ends the
+// tasks of the one before, so a read begun in a `load` listener has no
+// `loadend` of the read it followed.
+function _frRead(fr, blob, method, result) {
+    var st = fr._fr;
+    if (!(blob instanceof Blob)) {
+        throw new TypeError("Failed to execute '" + method + "' on 'FileReader': parameter 1 is not of type 'Blob'.");
+    }
+    if (st.readyState === 1) {
+        throw _domError("InvalidStateError", "Failed to execute '" + method + "' on 'FileReader': The object is already busy reading Blobs.");
+    }
+    var bytes = blob._blob.bytes;
+    var type = blob._blob.type;
+    var total = bytes.length;
+    var read = ++st.read;
+    st.readyState = 1;
+    st.result = null;
+    st.error = null;
+    var step = function(fn) {
+        setTimeout(function() {
+            if (st.read === read) {
+                fn();
+            }
+        }, 0);
+    };
+    step(function() {
+        _frFire(fr, "loadstart", 0, total);
+        step(function() { _frFire(fr, "progress", total, total); });
+        step(function() {
+            st.readyState = 2;
+            st.result = result(bytes, type);
+            _frFire(fr, "load", total, total);
+        });
+        step(function() { _frFire(fr, "loadend", total, total); });
+    });
+}
+
+Object.defineProperties(FileReader.prototype, {
+    readyState: { configurable: true, enumerable: true, get: function() { return this._fr.readyState; } },
+    result: { configurable: true, enumerable: true, get: function() { return this._fr.result; } },
+    error: { configurable: true, enumerable: true, get: function() { return this._fr.error; } },
+    readAsArrayBuffer: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(blob) {
+            _frRead(this, blob, "readAsArrayBuffer", function(b) { return new Uint8Array(b).buffer; });
+        }
+    },
+    readAsBinaryString: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(blob) {
+            _frRead(this, blob, "readAsBinaryString", function(b) { return _latin1Text(b); });
+        }
+    },
+    readAsText: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(blob, encoding) {
+            _frRead(this, blob, "readAsText", function(b) { return _decodeBytes(b, encoding === undefined ? "utf-8" : encoding); });
+        }
+    },
+    readAsDataURL: {
+        configurable: true, enumerable: true, writable: true,
+        value: function(blob) {
+            _frRead(this, blob, "readAsDataURL", function(b, type) { return _blobDataUrl(b, type); });
+        }
+    },
+    // Only a read in progress is aborted; one done keeps its result.
+    abort: {
+        configurable: true, enumerable: true, writable: true,
+        value: function() {
+            var st = this._fr;
+            if (st.readyState !== 1) {
+                return;
+            }
+            ++st.read;
+            st.readyState = 2;
+            st.result = null;
+            var read = st.read;
+            _frFire(this, "abort", 0, 0);
+            // A read begun in an `abort` listener has the reader now.
+            if (st.read === read) {
+                _frFire(this, "loadend", 0, 0);
+            }
+        }
+    }
+});
+
+// Each byte as the code unit of its value.
+function _latin1Text(b) {
+    var out = _codeUnits();
+    for (var i = 0; i < b.length; ++i) {
+        out.push(b[i]);
+    }
+    return out.text();
+}
+
+function _blobDataUrl(bytes, type) {
+    return "data:" + (type || "application/octet-stream") + ";base64," + _base64Bytes(bytes);
+}
+
+// --- Object URLs (FileAPI §8) ----------------------------------------------
+
+var _blobUrls = {};
+
+function _uuid4() {
+    var hex = "";
+    for (var i = 0; i < 32; ++i) {
+        var v = Math.floor(Math.random() * 16);
+        if (i === 12) {
+            v = 4;
+        } else if (i === 16) {
+            v = 8 + (v & 3);
+        }
+        hex += v.toString(16);
+    }
+    return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+}
+
+// The Blob an object URL names, or null; what follows a `#` is no part of it.
+function _blobAt(url) {
+    var s = String(url);
+    if (s.indexOf("blob:") !== 0) {
+        return null;
+    }
+    var hash = s.indexOf("#");
+    var key = hash === -1 ? s : s.slice(0, hash);
+    return Object.prototype.hasOwnProperty.call(_blobUrls, key) ? _blobUrls[key] : null;
+}
+
+var _warnedOnce = {};
+
+function _warnOnce(key, message) {
+    if (!_warnedOnce[key]) {
+        _warnedOnce[key] = true;
+        console.warn(message);
+    }
+}
+
+// QML's Image knows no `blob:` scheme: an object URL is shown from a
+// `data:` URL of its Blob's bytes, while the attribute keeps the URL.
+function _imageSource(url) {
+    var s = String(url);
+    if (s.indexOf("blob:") !== 0) {
+        return s;
+    }
+    var blob = _blobAt(s);
+    if (!blob) {
+        console.warn("eldur: an image's blob: URL names no Blob (revoked, or of another page): " + s);
+        return "";
+    }
+    return _blobDataUrl(blob._blob.bytes, blob._blob.type);
+}
+
+// A page's `URL` is the engine's, with the static object URL methods: the
+// runtime cannot name its own `URL` without hiding the engine's here.
+var _engineURL = typeof URL === "function" ? URL : null;
+function _URL(url, base) {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'URL': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (!_engineURL) {
+        throw new TypeError("Failed to construct 'URL': this runtime's JavaScript engine has no URL");
+    }
+    return arguments.length < 2 || base === undefined ? new _engineURL(url) : new _engineURL(url, base);
+}
+if (_engineURL) {
+    _URL.prototype = _engineURL.prototype;
+}
+["canParse", "parse"].forEach(function(name) {
+    if (_engineURL && typeof _engineURL[name] === "function") {
+        _URL[name] = function() { return _engineURL[name].apply(_engineURL, arguments); };
+    }
+});
+_URL.createObjectURL = function(obj) {
+    if (!(obj instanceof Blob)) {
+        throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
+    }
+    var url = "blob:" + location.origin + "/" + _uuid4();
+    _blobUrls[url] = obj;
+    return url;
+};
+_URL.revokeObjectURL = function(url) {
+    delete _blobUrls[String(url)];
+};
 
 var _mediaIds = 0;
 
@@ -4113,6 +4853,9 @@ var _MEDIA_ACCESSORS = {
                 raw.eldurPlayer.source = String(url);
                 return;
             }
+            if (String(url).indexOf("blob:") === 0) {
+                _warnOnce("media-blob", "eldur: a media element cannot play a blob: URL: QtMultimedia has no source for an object URL");
+            }
             raw.eldurPlayer.source = String(url);
             this.load();
         }
@@ -4546,20 +5289,32 @@ Object.defineProperties(RTCDataChannel.prototype, {
     negotiated: { configurable: true, enumerable: true, get: function() { return Boolean(this._dc.q.negotiated); } },
     id: { configurable: true, enumerable: true, get: function() { var v = this._dc.q.id; return v < 0 ? null : v; } },
     readyState: { configurable: true, enumerable: true, get: function() { return this._dc.readyState; } },
+    // What `send` added this turn counts at once (§6.2's "increase the
+    // bufferedAmount"); Ljós's driver tells its own count only after the turn.
     bufferedAmount: {
         configurable: true, enumerable: true,
-        get: function() { return this._dc.readyState === "closed" ? 0 : Number(this._dc.q.bufferedAmount) || 0; }
+        get: function() {
+            var d = this._dc;
+            return d.readyState === "closed" ? 0 : (Number(d.q.bufferedAmount) || 0) + d.pending;
+        }
     },
     bufferedAmountLowThreshold: {
         configurable: true, enumerable: true,
         get: function() { return Number(this._dc.q.bufferedAmountLowThreshold) || 0; },
         set: function(v) { this._dc.q.bufferedAmountLowThreshold = Math.max(0, Math.floor(Number(v) || 0)); }
     },
-    // The runtime has no Blob: "blob" is kept, and binary messages are still ArrayBuffers.
+    // WebIDL's enum attribute: another value is ignored, with a warning.
     binaryType: {
         configurable: true, enumerable: true,
         get: function() { return this._dc.binaryType; },
-        set: function(v) { if (v === "blob" || v === "arraybuffer") { this._dc.binaryType = v; } }
+        set: function(v) {
+            var s = String(v);
+            if (s === "blob" || s === "arraybuffer") {
+                this._dc.binaryType = s;
+            } else {
+                console.warn("The provided value '" + s + "' is not a valid enum value of type BinaryType.");
+            }
+        }
     },
     send: {
         configurable: true, writable: true,
@@ -4568,14 +5323,31 @@ Object.defineProperties(RTCDataChannel.prototype, {
             if (d.readyState !== "open") {
                 throw _domError("InvalidStateError", "Failed to execute 'send' on 'RTCDataChannel': RTCDataChannel.readyState is not 'open'");
             }
+            var size;
             try {
-                if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                if (data instanceof Blob) {
+                    // The Blob's bytes are here: they go now, in their turn.
+                    var bytes = data._blob.bytes;
+                    size = bytes.length;
+                    d.q.sendBinary(new Uint8Array(bytes).buffer);
+                } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                    size = data.byteLength;
                     d.q.sendBinary(data);
                 } else {
-                    d.q.send(String(data));
+                    var text = String(data);
+                    size = _rtcUtf8Length(text);
+                    d.q.send(text);
                 }
             } catch (err) {
                 throw _rtcError(err);
+            }
+            d.pending += size;
+            if (!d.pendingQueued) {
+                d.pendingQueued = true;
+                setTimeout(function() {
+                    d.pending = 0;
+                    d.pendingQueued = false;
+                }, 0);
             }
         }
     },
@@ -4600,7 +5372,7 @@ Object.defineProperties(RTCDataChannel.prototype, _rtcOnProperties(["open", "mes
 function _rtcChannel(pc, qc) {
     var ch = Object.create(RTCDataChannel.prototype);
     _rtcTarget(ch);
-    var d = { q: qc, readyState: String(qc.readyState || "connecting"), binaryType: "arraybuffer" };
+    var d = { q: qc, readyState: String(qc.readyState || "connecting"), binaryType: "arraybuffer", pending: 0, pendingQueued: false };
     Object.defineProperty(ch, "_dc", { value: d });
     var st = pc._rtc;
     st.channels.push(ch);
@@ -4623,6 +5395,10 @@ function _rtcChannel(pc, qc) {
     qc.message.connect(function(data, binary) {
         var value = binary ? data : String(data);
         task(function() {
+            // The type asked for when the message is fired (§6.2.3).
+            if (binary && d.binaryType === "blob") {
+                value = _blobMake(_bytesOf(value), "");
+            }
             var e = Event("message");
             e.data = value;
             e.origin = "";
@@ -11089,7 +11865,7 @@ function _setAttributeAt(item, attrName, attrValue) {
     } else if (name === "min" || name === "max" || name === "step") {
         _syncNumericControlAttr(raw, name, val);
     } else if (name === "src" && raw.source !== undefined) {
-        raw.source = val;
+        raw.source = _imageSource(val);
         m.lastSyncedSource = String(raw.source);
     } else if (name === "placeholder" && typeof raw.placeholderText === "string") {
         raw.placeholderText = val;
@@ -23958,6 +24734,10 @@ function _inFollow(raw) {
         } else {
             location.hash = href;
         }
+    } else if (href.indexOf("blob:") === 0) {
+        // The desktop cannot open the runtime's object URL, and a QML page
+        // has nothing to save a download with.
+        _warnOnce("link-blob", "eldur: cannot open a blob: URL: a link to an object URL neither downloads nor opens in QML");
     } else {
         Qt.openUrlExternally(href);
     }
@@ -25781,8 +26561,15 @@ function _formEntries(form) {
 function FormData(form) {
     this._entries = form ? _formEntries(form) : [];
 }
+
+// XHR §4.3 "create an entry": a Blob is kept as a File, named "blob" when it
+// has no name.
+function _formValue(value, filename) {
+    return value instanceof Blob ? _blobAsFile(value, filename) : String(value);
+}
+
 FormData.prototype = {
-    append: function(name, value) { this._entries.push([String(name), String(value)]); },
+    append: function(name, value, filename) { this._entries.push([String(name), _formValue(value, filename)]); },
     delete: function(name) { this._entries = this._entries.filter(function(e) { return e[0] !== String(name); }); },
     get: function(name) {
         var hit = this._entries.filter(function(e) { return e[0] === String(name); });
@@ -25792,8 +26579,9 @@ FormData.prototype = {
         return this._entries.filter(function(e) { return e[0] === String(name); }).map(function(e) { return e[1]; });
     },
     has: function(name) { return this.get(name) !== null; },
-    set: function(name, value) {
+    set: function(name, value, filename) {
         var key = String(name), done = false;
+        var entry = _formValue(value, filename);
         this._entries = this._entries.filter(function(e) {
             if (e[0] !== key) {
                 return true;
@@ -25802,11 +26590,11 @@ FormData.prototype = {
                 return false;
             }
             done = true;
-            e[1] = String(value);
+            e[1] = entry;
             return true;
         });
         if (!done) {
-            this._entries.push([key, String(value)]);
+            this._entries.push([key, entry]);
         }
     },
     entries: function() { return this._entries.map(function(e) { return [e[0], e[1]]; })[Symbol.iterator](); },
@@ -27290,6 +28078,11 @@ var window = {
     RTCError: RTCError,
     RTCErrorEvent: RTCErrorEvent,
     PromiseRejectionEvent: PromiseRejectionEvent,
+    Blob: Blob,
+    File: File,
+    FileReader: FileReader,
+    ProgressEvent: ProgressEvent,
+    URL: _URL,
     customElements: customElements,
     close: function() {
         if (_root && typeof _root.close === "function") {
