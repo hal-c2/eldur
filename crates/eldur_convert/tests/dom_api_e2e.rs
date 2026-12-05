@@ -123,6 +123,11 @@ fn body_onload() {
 }
 
 #[test]
+fn run_removal() {
+    check("run_removal");
+}
+
+#[test]
 fn dom_exceptions() {
     check("dom_exceptions");
 }
