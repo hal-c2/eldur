@@ -360,8 +360,9 @@ fn settle_slices() {
 }
 
 /// Acid3's sibling chains in small: a drawn node's neighbours are read without
-/// listing its parent's children again while the page does not change, and a
-/// move, a waiting insert, a restyle, a removal and the next turn are seen.
+/// listing its parent's children again, or looking up their nodes, while the
+/// page does not change, and a move, a waiting insert, a restyle, a removal
+/// and the next turn are seen.
 #[test]
 fn sibling_reads() {
     check_counts(
@@ -369,6 +370,7 @@ fn sibling_reads() {
         &[
             "T read a c a c",
             "T a read again lists no children",
+            "T a read again looks up no node",
             "T moved null c b a c null",
             "T waiting null d b a d",
             "T styled block null d b a d",

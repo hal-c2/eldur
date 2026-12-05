@@ -907,6 +907,9 @@ var _itemsVisited = 0;
 var _itemsSwept = 0;
 // Each list of an element's children made (`_rawChildNodes`).
 var _kidsListed = 0;
+// Each item `wrap` looks up the node of: the table keys an item by its printed
+// address.
+var _wrapsLooked = 0;
 // Each step up from an item to its DOM parent (`_domUp`): a check that walks
 // up to the document on every lookup shows here as the page's depth.
 var _itemsClimbed = 0;
@@ -19154,6 +19157,7 @@ function wrap(rawItem) {
     if (!_isQObject(rawItem)) {
         return rawItem;
     }
+    ++_wrapsLooked;
     var m = _meta(rawItem);
     if (m.wrapper) {
         m.raw = rawItem;
@@ -20238,7 +20242,7 @@ function _wrapNew(rawItem, m) {
                 return _pendOut(pk[0]);
             }
             var kids = _kidsSeen(rawItem) || _rawChildNodes(rawItem);
-            return kids.length > 0 ? wrap(kids[0]) : null;
+            return kids.length > 0 ? _kidAt(kids, 0) : null;
         },
         get lastChild() {
             if (_pendParents.size !== 0 && _pendFast === 0 && _pendParents.has(rawItem)) {
@@ -20246,7 +20250,7 @@ function _wrapNew(rawItem, m) {
                 return _pendOut(pk[pk.length - 1]);
             }
             var kids = _kidsSeen(rawItem) || _rawChildNodes(rawItem);
-            return kids.length > 0 ? wrap(kids[kids.length - 1]) : null;
+            return kids.length > 0 ? _kidAt(kids, kids.length - 1) : null;
         },
         get nextElementSibling() {
             var p = _logicalParent(rawItem);
@@ -21107,6 +21111,17 @@ function _pendOut(node) {
     return node && node.__lz ? node : wrap(node);
 }
 
+// The node a script holds for the `at`th of a list `_kidsSeen` keeps, kept
+// with it: wrapping an item looks it up by its printed address.
+function _kidAt(kids, at) {
+    var node = kids[at];
+    if (node.__lz) {
+        return node;
+    }
+    var nodes = kids.__nodes || (kids.__nodes = []);
+    return nodes[at] || (nodes[at] = wrap(node));
+}
+
 // The sibling of a drawn node, a waiting record among them.
 function _pendSibling(raw, step, known) {
     var seen = _parentSeen(raw, known);
@@ -21142,7 +21157,7 @@ function _pendSibling(raw, step, known) {
                 }
             }
         }
-        return at > 0 ? _pendOut(drawn[at - 1]) : null;
+        return at > 0 ? _kidAt(drawn, at - 1) : null;
     }
     var next = at + 1 < drawn.length ? drawn[at + 1] : null;
     if (waits) {
@@ -21153,7 +21168,7 @@ function _pendSibling(raw, step, known) {
             }
         }
     }
-    return next ? _pendOut(next) : null;
+    return next ? _kidAt(drawn, at + 1) : null;
 }
 
 // A drawn node's drawn neighbour, listing its parent's children anew.
