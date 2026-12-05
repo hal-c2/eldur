@@ -61,7 +61,10 @@ pub(crate) fn declare_whitespace(
         obj.members
             .push(decl("string", "eldurWs", Value::String(before.text)));
     }
-    if doc.element(node).is_some_and(|e| e.local_name() == "iframe") {
+    if doc
+        .element(node)
+        .is_some_and(|e| e.local_name() == "iframe")
+    {
         let text = doc.text_content(node);
         if !text.is_empty() {
             obj.members
