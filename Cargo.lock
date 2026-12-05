@@ -408,6 +408,7 @@ dependencies = [
 name = "eldur_convert"
 version = "0.1.0"
 dependencies = [
+ "data-url",
  "eldur_css",
  "eldur_dom",
  "eldur_js",

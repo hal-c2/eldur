@@ -151,9 +151,14 @@ fn copy(
     // handed to Qt, which would load it under none of the resolver's rules.
     // A remote media file is streamed as a browser streams it: it may be
     // long, or live.
+    // A `data:` image's size is read from the URL: Qt loads it itself, but
+    // the layout wants the size first.
     let pass_through = || ImageAsset {
         source: resolved.clone(),
-        natural: None,
+        natural: match kind {
+            File::Image => data_natural(&resolved),
+            File::Media => None,
+        },
     };
     let remote = resolved.contains("://");
     if resolved.starts_with("data:") || (remote && kind == File::Media) {
@@ -994,6 +999,14 @@ fn unescape(value: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// The natural size of the image a `data:` URL holds, when it can be read:
+/// Qt loads the URL itself, but the layout wants the size first.
+pub(crate) fn data_natural(url: &str) -> Option<Natural> {
+    let (bytes, _) = data_url::DataUrl::process(url).ok()?.decode_to_vec().ok()?;
+    let natural = intrinsic_size(&bytes);
+    (natural != Natural::default()).then_some(natural)
+}
+
 /// A raster image's width and height, or what an SVG's root `width`,
 /// `height` and `viewBox` give (SVG 2 §8.2), as Chromium reads them.
 pub(crate) fn intrinsic_size(bytes: &[u8]) -> Natural {
@@ -1184,6 +1197,39 @@ mod tests {
             );
         }
         assert_eq!(natural("<svg>"), Natural::default());
+    }
+
+    /// A `data:` image is read where it is written: its size is known
+    /// before Qt loads it, as Chromium knows it before layout.
+    #[test]
+    fn data_urls_give_their_natural_size() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAC0lEQVR4nGNgwAQAABQAAX3+Hu4AAAAASUVORK5CYII=";
+        let three_by_two = Natural {
+            width: Some(3.0),
+            height: Some(2.0),
+            ratio: Some(2.0 / 3.0),
+        };
+        assert_eq!(
+            data_natural(&format!("data:image/png;base64,{png}")),
+            Some(three_by_two)
+        );
+        // The body is percent-decoded before the base64 (Fetch §4.6).
+        let escaped = png.replace('+', "%2B").replace('=', "%3D");
+        assert_eq!(
+            data_natural(&format!("data:image/png;base64,{escaped}")),
+            Some(three_by_two)
+        );
+        assert_eq!(
+            data_natural("data:image/svg+xml,<svg width='80' height='40'/>"),
+            Some(Natural {
+                width: Some(80.0),
+                height: Some(40.0),
+                ratio: Some(0.5)
+            })
+        );
+        // A file whose size can't be read gives none, not the default one.
+        assert_eq!(data_natural("data:image/png;base64,iVBORw0KGgo="), None);
+        assert_eq!(data_natural("data:image/png;base64,%%%"), None);
     }
 
     #[test]

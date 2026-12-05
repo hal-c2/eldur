@@ -578,9 +578,10 @@ fn ratio_attributes_are_dimension_values() {
     );
 }
 
-/// A remote or `data:` image is not read, so the converter has no natural
-/// size for it and gives it none: the 300×150 default is for a file that
-/// was read and lacks a dimension. Qt's `Image` sizes it once loaded.
+/// A remote image is not read, nor is the size of a `data:` one whose file
+/// is cut short, so the converter has no natural size for it and gives it
+/// none: the 300×150 default is for a file that was read and lacks a
+/// dimension. Qt's `Image` sizes it once loaded.
 #[test]
 fn unread_images_take_no_default_size() {
     let html = r#"<!doctype html><html><head><style>body{margin:0} img{display:block}</style></head><body>
