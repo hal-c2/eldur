@@ -28099,6 +28099,11 @@ function _isInternalHelperNode(node) {
     if (m.hostBox || m.isFragment) {
         return true;
     }
+    // The window's content item holds the page; Qt names it, so the test
+    // for an unnamed helper below would take it for an element.
+    if (_root && node === _root.contentItem && node !== _root && typeof node.eldurTag !== "string") {
+        return true;
+    }
     if (!node.objectName && !m.createdTag && typeof node.eldurTag !== "string") {
         if (node.parent && (node.parent.contentItem === node || node.parent.background === node || node.parent.indicator === node)) {
             return true;

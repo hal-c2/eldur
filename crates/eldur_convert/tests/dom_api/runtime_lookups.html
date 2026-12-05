@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><title>Lookups at run time</title></head>
+<body>
+<h1>Title</h1>
+<div class="a"><p id="p1"></p><p id="p2">text</p></div>
+<div class="b"></div>
+<script>
+// A tag name only known at run time is looked up then, through the whole
+// document and nothing that only holds the page.
+function tagsOf(list) {
+  return Array.prototype.map.call(list, function (e) { return e.tagName + (e.className ? '.' + e.className : ''); }).join(' ');
+}
+var names = ['div', 'p', 'h1', '*'];
+for (var i = 0; i < names.length; ++i) {
+  console.log('T ' + names[i] + ' ' + tagsOf(document.getElementsByTagName(names[i])));
+}
+console.log('T first ' + (document.getElementsByTagName(names[0])[0] === document.getElementById('p1').parentNode));
+console.log('T done');
+</script></body></html>

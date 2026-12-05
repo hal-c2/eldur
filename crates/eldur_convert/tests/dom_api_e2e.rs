@@ -97,3 +97,8 @@ fn frame_document() {
 fn node_iterator_removal() {
     check("node_iterator_removal");
 }
+
+#[test]
+fn runtime_lookups() {
+    check("runtime_lookups");
+}
