@@ -20995,6 +20995,8 @@ function _vRemoveAttr(v, name) {
             _syncClassProp(m.raw || v, m.classes[c], false);
         }
         m.classes.length = 0;
+        // `className` as written goes too.
+        delete m.attrs["class"];
     } else if (key === "style") {
         m.styles = {};
     } else {
