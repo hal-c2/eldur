@@ -86,6 +86,20 @@
     "T previous B [B] B true",
     "T done"
   ],
+  "reflected_attributes": [
+    "T input hidden HIDDEN text text",
+    "T static button reset submit",
+    "T button submit button reset submit submit apple",
+    "T created input text hidden hIdDeN",
+    "T class absent false []",
+    "T class set [ te  st ] [ te  st ] 2",
+    "T class property \"\\nte\\n\\nst\\n\" \"\\nte\\n\\nst\\n\" 2",
+    "T class list add \"te st x\" \"te st x\"",
+    "T class emptied true [] []",
+    "T class list remove on none false",
+    "T meta boxes cans false",
+    "T done"
+  ],
   "runtime_lookups": [
     "T div DIV.a DIV.b",
     "T p P P",

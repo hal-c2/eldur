@@ -102,3 +102,8 @@ fn node_iterator_removal() {
 fn runtime_lookups() {
     check("runtime_lookups");
 }
+
+#[test]
+fn reflected_attributes() {
+    check("reflected_attributes");
+}

@@ -7666,15 +7666,26 @@ function classList(item) {
         list[name] = function() {
             var args = arguments;
             return _moAttr(m.raw || raw, "class", name === "replace" ? "replace" : "token", function() {
-                return change.apply(list, args);
+                var result = change.apply(list, args);
+                // The attribute becomes the list's serialization, unless it
+                // was absent and stays empty.
+                var had = Object.prototype.hasOwnProperty.call(m.attrs, "class") || m.classAttr;
+                if ((name !== "replace" || result) && (had || m.classes.length > 0)) {
+                    m.attrs["class"] = m.classes.join(" ");
+                }
+                return result;
             });
         };
     });
     return list;
 }
 
+// `className` is the attribute as written; the classes are its tokens.
 function setClassName(item, value) {
-    _moAttr(item, "class", "token", function() { _setClassNameAt(item, value); });
+    _moAttr(item, "class", "token", function() {
+        _setClassNameAt(item, value);
+        _meta(_unwrap(item)).attrs["class"] = String(value);
+    });
 }
 
 function _setClassNameAt(item, value) {
@@ -7699,7 +7710,8 @@ function _setClassNameAt(item, value) {
 }
 
 function getClassName(item) {
-    return _meta(item).classes.join(" ");
+    var m = _meta(item);
+    return Object.prototype.hasOwnProperty.call(m.attrs, "class") ? m.attrs["class"] : m.classes.join(" ");
 }
 
 function dataset(item) {
@@ -12956,7 +12968,8 @@ function _removeAttributeAt(item, attrName) {
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
         _progressSync(raw, name === "value");
     } else if (name === "class") {
-        setClassName(raw, "");
+        _setClassNameAt(raw, "");
+        m.classAttr = false;
     }
 }
 
@@ -16225,6 +16238,11 @@ function _buttonSource(signals) {
 // What these say with no `value`, which is still "" to a script.
 var _G_INPUT_LABEL = { submit: "Submit", reset: "Reset" };
 
+// The keywords an input's `type` names; any other reads as "text".
+var _INPUT_TYPES = ["hidden", "text", "search", "tel", "url", "email", "password", "date", "month", "week",
+    "time", "datetime-local", "number", "range", "color", "checkbox", "radio", "file", "submit", "image",
+    "reset", "button"];
+
 function _inputSource(type) {
     if (type === "checkbox" || type === "radio") {
         var isRadio = type === "radio";
@@ -19153,12 +19171,24 @@ function wrap(rawItem) {
             return (_in.captureNext === undefined ? _in.capture : _in.captureNext) === rawItem;
         },
         get type() {
+            var tag = _nodeTag(rawItem);
             // A static control's QML type is what it was written as.
             var written = m.inputType || getAttribute(rawItem, "type") || "";
+            if (tag === "button") {
+                var kind = written.toLowerCase();
+                return kind === "button" || kind === "reset" ? kind : "submit";
+            }
             if (written === "" && typeof rawItem.checked === "boolean" && typeof rawItem.checkState === "number") {
                 return "checkbox";
             }
-            return written !== "" || typeof rawItem.checked !== "boolean" ? written : "radio";
+            if (written === "" && typeof rawItem.checked === "boolean") {
+                return "radio";
+            }
+            if (tag === "input") {
+                var lower = written.toLowerCase();
+                return _INPUT_TYPES.indexOf(lower) !== -1 ? lower : "text";
+            }
+            return written;
         },
         // `createElement('input')` must return before the script says what
         // type it is, and a QML object cannot change type.
@@ -19166,7 +19196,7 @@ function wrap(rawItem) {
             var ty = String(v).toLowerCase();
             var from = m.inputType || "text";
             m.inputType = ty;
-            m.attrs.type = ty;
+            m.attrs.type = String(v);
             if (m.createdTag !== "input") {
                 return;
             }
@@ -19652,6 +19682,8 @@ function wrap(rawItem) {
             return "";
         },
         set step(v) { setAttribute(rawItem, "step", String(v)); },
+        get httpEquiv() { return getAttribute(rawItem, "http-equiv") || ""; },
+        set httpEquiv(v) { setAttribute(rawItem, "http-equiv", String(v)); },
         get htmlFor() { return getAttribute(rawItem, "for") || ""; },
         set htmlFor(v) { setAttribute(rawItem, "for", String(v)); },
         get lang() { return getAttribute(rawItem, "lang") || ""; },

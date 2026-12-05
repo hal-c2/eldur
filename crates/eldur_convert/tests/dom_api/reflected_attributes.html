@@ -1,0 +1,44 @@
+<!doctype html>
+<html><head><title>Reflected attributes</title></head>
+<body>
+<form><input type="HIDDEN" name="h"><input type="bogus"><input><button type="RESET">r</button><button>s</button></form>
+<script>
+// What a script reads of an attribute through its IDL property: a keyword
+// lower-cased or defaulted, a string as written.
+var inputs = document.getElementsByTagName('input');
+console.log('T input ' + inputs[0].type + ' ' + inputs[0].getAttribute('type') + ' ' + inputs[1].type + ' ' + inputs[2].type);
+var buttons = document.getElementsByTagName('button');
+console.log('T static button ' + buttons[0].type + ' ' + buttons[1].type);
+var b = document.createElement('button');
+var seen = [b.type];
+b.setAttribute('type', 'button'); seen.push(b.type);
+b.setAttribute('type', 'Reset'); seen.push(b.type);
+b.setAttribute('type', 'nonsense'); seen.push(b.type);
+b.removeAttribute('type'); seen.push(b.type);
+b.setAttribute('value', 'apple');
+b.appendChild(document.createTextNode('banana'));
+console.log('T button ' + seen.join(' ') + ' ' + b.value);
+var i = document.createElement('input');
+seen = [i.type];
+i.type = 'hIdDeN'; seen.push(i.type, i.getAttribute('type'));
+console.log('T created input ' + seen.join(' '));
+var p = document.createElement('p');
+console.log('T class absent ' + p.hasAttribute('class') + ' [' + p.className + ']');
+p.setAttribute('class', ' te  st ');
+console.log('T class set [' + p.getAttribute('class') + '] [' + p.className + '] ' + p.classList.length);
+p.className = p.className.replace(/ /g, '\n');
+console.log('T class property ' + JSON.stringify(p.getAttribute('class')) + ' ' + JSON.stringify(p.className) + ' ' + p.classList.length);
+p.classList.add('x');
+console.log('T class list add ' + JSON.stringify(p.getAttribute('class')) + ' ' + JSON.stringify(p.className));
+p.className = '';
+console.log('T class emptied ' + p.hasAttribute('class') + ' [' + p.getAttribute('class') + '] [' + p.className + ']');
+var q = document.createElement('p');
+q.classList.remove('nothing');
+console.log('T class list remove on none ' + q.hasAttribute('class'));
+var meta = document.createElement('meta');
+meta.setAttribute('http-equiv', 'boxes');
+var meta2 = document.createElement('meta');
+meta2.httpEquiv = 'cans';
+console.log('T meta ' + meta.httpEquiv + ' ' + meta2.getAttribute('http-equiv') + ' ' + meta2.hasAttribute('httpEquiv'));
+console.log('T done');
+</script></body></html>
