@@ -351,6 +351,9 @@ pub enum TargetKind {
     Media,
     /// `ProgressBar` (`value`, `from`, `to`).
     Progress,
+    /// `<input type=file>`: a `Button` that opens a `FileDialog`. Its
+    /// `value` and `files` are the runtime's, which reads the files chosen.
+    File,
 }
 
 /// Lets the rewrite map DOM queries to QML ids. Implemented by the
