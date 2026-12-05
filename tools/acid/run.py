@@ -10,6 +10,9 @@ the score.
 Writes <out>/report.md and <out>/report.json, and per case <out>/<name>/:
 qml/ (the conversion), convert.log, ljos.png, ljos.log, chromium.png,
 diff.png (Chromium | ljos | heat map), and score.txt (the inspector on the score's item) for a scored case.
+A case with `exempt` (["text"], ["widgets"] or both) is also compared with
+those parts of Chromium's picture left out (exempt.json, diff-exempt.png),
+and passes on that comparison; the plain one is still reported.
 Exits 1 when a case fails, 2 when the harness itself cannot run.
 """
 
@@ -32,6 +35,8 @@ sys.path.insert(0, str(ROOT / "tools" / "visual"))
 from compare import compare_arrays, load_rgb, write_diff_image  # noqa: E402
 
 WIDTH, HEIGHT = 1280, 800
+# Antialiasing reaches a pixel past a line box's edge.
+EXEMPT_MARGIN = 1
 
 
 class HarnessError(Exception):
@@ -149,11 +154,14 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
         if said:
             result["problems"].append(f"ljos reported {len(said)} script or load error(s); see ljos.log")
 
+    exempt = case.get("exempt", [])
     if not skip_chromium:
-        code = run(["node", str(HERE / "shot.mjs"), case["url"], str(d / "chromium.png"),
-                    "--width", str(WIDTH), "--height", str(HEIGHT),
-                    "--wait", str(case.get("chromium_wait_ms", 1000))],
-                   d / "chromium.log", timeout=300)
+        shot = ["node", str(HERE / "shot.mjs"), case["url"], str(d / "chromium.png"),
+                "--width", str(WIDTH), "--height", str(HEIGHT),
+                "--wait", str(case.get("chromium_wait_ms", 1000))]
+        if exempt:
+            shot += ["--exempt", str(d / "exempt.json")]
+        code = run(shot, d / "chromium.log", timeout=300)
         if code != 0:
             raise HarnessError(f"Chromium could not take {case['url']}; see {d / 'chromium.log'}")
     if (d / "ljos.png").is_file() and (d / "chromium.png").is_file():
@@ -162,6 +170,13 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
             metrics, max_diff, gray = compare_arrays(a, b)
             write_diff_image(a, b, max_diff, gray, metrics, d / "diff.png")
             result["metrics"] = metrics
+            if exempt:
+                rects = [r for r in json.loads((d / "exempt.json").read_text())
+                         if {"text": "text", "widget": "widgets"}[r["kind"]] in exempt]
+                b = exempted(a, b, rects)
+                metrics, max_diff, gray = compare_arrays(a, b)
+                write_diff_image(a, b, max_diff, gray, metrics, d / "diff-exempt.png")
+                result["metrics_exempt"] = metrics
         else:
             result["problems"].append(f"pictures differ in size: Chromium {a.shape}, ljos {b.shape}")
 
@@ -178,14 +193,31 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str, skip_chromium: bool) 
             result["problems"].append(
                 f"score {result['score'] or 'not found'}, not {case['score']['expect']}")
     elif "max_mismatch" in case:
-        mm = result.get("metrics", {}).get("pixel_mismatch")
+        mm = result.get("metrics_exempt" if exempt else "metrics", {}).get("pixel_mismatch")
         if mm is None:
             result["problems"].append("no picture comparison")
         elif mm > case["max_mismatch"]:
             result["problems"].append(
-                f"{mm * 100:.2f}% of pixels differ from Chromium, more than {case['max_mismatch'] * 100:.2f}%")
+                f"{mm * 100:.2f}% of pixels differ from Chromium"
+                + (f" ({' and '.join(exempt)} exempt)" if exempt else "")
+                + f", more than {case['max_mismatch'] * 100:.2f}%")
     result["passed"] = not result["problems"]
     return result
+
+
+def exempted(chromium, ljos, rects: list[dict]):
+    """ljos's picture with Chromium's pixels inside `rects`, so that they
+    compare equal there."""
+    out = ljos.copy()
+    h, w = out.shape[:2]
+    for r in rects:
+        x0 = max(0, int(r["x"]) - EXEMPT_MARGIN)
+        y0 = max(0, int(r["y"]) - EXEMPT_MARGIN)
+        x1 = min(w, int(-(-(r["x"] + r["w"]) // 1)) + EXEMPT_MARGIN)
+        y1 = min(h, int(-(-(r["y"] + r["h"]) // 1)) + EXEMPT_MARGIN)
+        if x0 < x1 and y0 < y1:
+            out[y0:y1, x0:x1] = chromium[y0:y1, x0:x1]
+    return out
 
 
 def _ljos_said(log: Path) -> list[str]:
@@ -203,13 +235,15 @@ def _ljos_said(log: Path) -> list[str]:
 def report(results: list[dict], out: Path) -> None:
     (out / "report.json").write_text(json.dumps(results, indent=2) + "\n")
     lines = ["# Acid tests in ljos", "",
-             "| Test | Result | Differs from Chromium | Score | Convert warnings | Problems |",
-             "|---|---|---|---|---|---|"]
+             "| Test | Result | Differs from Chromium | Exempt parts left out | Score | Convert warnings | Problems |",
+             "|---|---|---|---|---|---|---|"]
     for r in results:
         mm = r.get("metrics", {}).get("pixel_mismatch")
-        lines.append("| {} | {} | {} | {} | {} | {} |".format(
+        mx = r.get("metrics_exempt", {}).get("pixel_mismatch")
+        lines.append("| {} | {} | {} | {} | {} | {} | {} |".format(
             r["name"], "pass" if r.get("passed") else "FAIL",
             f"{mm * 100:.2f}%" if mm is not None else "–",
+            f"{mx * 100:.2f}%" if mx is not None else "–",
             r.get("score") or "–", r.get("convert_warnings", "–"),
             "; ".join(r["problems"]).replace("|", "\\|") or "–"))
     (out / "report.md").write_text("\n".join(lines) + "\n")
