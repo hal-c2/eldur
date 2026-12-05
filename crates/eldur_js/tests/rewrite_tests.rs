@@ -399,6 +399,9 @@ function onReady() {
 
 function __eldur_init(rootItem) {
     Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+    Eldur.declareWindowNames({
+        onReady: function (__eldurValue) { if (arguments.length) { onReady = __eldurValue; } return onReady; }
+    });
     saved = Eldur.localStorage.getItem("saved") ?? "none";
     ({ a, b } = parsePair(saved));
     Eldur.queueListener(__eldur_ready_listeners, Eldur.document, "DOMContentLoaded", () => {
@@ -676,6 +679,13 @@ function runGlobals() {
     Eldur.consoleTable([{ t }]);
     const href = Eldur.location.href;
     return Eldur.fetch("/status.json").then((r) => r.json()).then((d) => [d, size, href]);
+}
+
+function __eldur_init(rootItem) {
+    Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+    Eldur.declareWindowNames({
+        runGlobals: function (__eldurValue) { if (arguments.length) { runGlobals = __eldurValue; } return runGlobals; }
+    });
 }
 "###);
 }
@@ -4537,4 +4547,65 @@ async function load() {
     ] {
         assert!(js.contains(expected), "{expected:?} missing from\n{js}");
     }
+}
+
+#[test]
+fn a_classic_scripts_var_and_function_reach_the_window_when_a_script_names_it() {
+    let resolver = FakeResolver::default();
+    // Nothing names the window: the bindings are only read by name.
+    let quiet = run_rewrite(
+        &[classic(
+            "a.js",
+            "var count = 1;\nfunction bump() { count++; }\n",
+        )],
+        &resolver,
+    );
+    assert!(
+        !quiet.page_js.contains("declareWindowNames"),
+        "{}",
+        quiet.page_js
+    );
+    // A script that names the window (or a frame's `parent`) can read them
+    // off it; `let` stays off the window.
+    for global in ["window", "self", "top", "parent", "frames", "globalThis"] {
+        let out = run_rewrite(
+            &[
+                classic(
+                    "a.js",
+                    "var count = 1;\nlet hidden = 2;\nfunction bump() { count++; }\n",
+                ),
+                classic("b.js", &format!("console.log({global}.count);\n")),
+            ],
+            &resolver,
+        );
+        let init = &out.page_js[out
+            .page_js
+            .find("declareWindowNames")
+            .unwrap_or_else(|| panic!("{global}: {}", out.page_js))..];
+        assert!(
+            init.contains("count: function") && init.contains("bump: function"),
+            "{init}"
+        );
+        assert!(!init.contains("hidden:"), "{init}");
+    }
+}
+
+#[test]
+fn a_pages_parent_top_and_frames_are_its_window() {
+    let resolver = FakeResolver::default();
+    let out = run_rewrite(
+        &[classic(
+            "a.js",
+            "console.log(parent.q, top.q, frames.length);\nfunction own(parent) { return parent.q; }\n",
+        )],
+        &resolver,
+    );
+    assert!(
+        out.page_js
+            .contains("console.log(Eldur.window.q, Eldur.window.q, Eldur.window.length);"),
+        "{}",
+        out.page_js
+    );
+    // A binding of its own is not the window.
+    assert!(out.page_js.contains("return parent.q;"), "{}", out.page_js);
 }
