@@ -7,6 +7,7 @@ a.hot { color: rgb(255, 0, 0); }
 .wide { display: inline-block; width: 50px; height: 20px; }
 </style></head>
 <body><h1 id="h">Head</h1><div id="host"><p id="p1">one</p><p id="p2">two</p></div><p id="tail">tail</p>
+<div id="row"><i id="r1">1</i><i id="r2">2</i></div>
 <script>
 // What a script reads right after it puts its own text and inline elements in
 // the page, in the same turn: their places among the page's nodes, their
@@ -92,6 +93,22 @@ clicked.addEventListener('click', function () { heard += 'click'; });
 host.appendChild(clicked);
 clicked.click();
 L('event ' + heard);
+
+// Several waiting beside the same nodes: two put before one, two put last,
+// read from the drawn nodes and from the waiting ones.
+var row = document.getElementById('row'), r1 = document.getElementById('r1'), r2 = document.getElementById('r2');
+function made(tag, text) { var e = document.createElement(tag); e.appendChild(document.createTextNode(text)); return e; }
+var x1 = made('b', 'x1'), x2 = made('b', 'x2'), e1 = made('b', 'e1'), e2 = document.createTextNode('e2');
+row.insertBefore(x1, r2);
+row.insertBefore(x2, r2);
+row.appendChild(e1);
+row.insertBefore(e2, null);
+L('row ' + (r1.nextSibling === x1) + ' ' + (x1.nextSibling === x2) + ' ' + (x2.nextSibling === r2) + ' ' + (r2.previousSibling === x2)
+  + ' ' + (r2.nextSibling === e1) + ' ' + (e1.nextSibling === e2) + ' ' + (e2.previousSibling === e1) + ' ' + (e2.nextSibling === null)
+  + ' ' + (x1.previousSibling === r1) + ' ' + (r1.previousSibling === null));
+row.removeChild(x2);
+row.removeChild(e1);
+L('row out ' + (x1.nextSibling === r2) + ' ' + (r2.previousSibling === x1) + ' ' + (r2.nextSibling === e2) + ' ' + (e2.previousSibling === r2) + ' ' + names(row.childNodes));
 
 setTimeout(function () {
   L('later ' + names(host.childNodes) + ' ' + (p1.lastChild === moved) + ' ' + (a.parentNode === null) + ' ' + getComputedStyle(first).fontWeight);

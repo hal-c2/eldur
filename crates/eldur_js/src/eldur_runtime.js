@@ -20372,8 +20372,8 @@ function _wrapNew(rawItem, m) {
             return false;
         },
         appendChild: function(child) {
-            if (_pendCan(rawItem, child, null)) {
-                _pendPut(rawItem, child, null);
+            if (_pendCan(rawItem, child, null, m)) {
+                _pendPut(rawItem, child, null, m.wrapper);
                 return child;
             }
             _drawnPreInsert(rawItem, child);
@@ -20409,8 +20409,8 @@ function _wrapNew(rawItem, m) {
             }
         },
         insertBefore: function(newChild, refChild) {
-            if (_pendCan(rawItem, newChild, refChild)) {
-                _pendPut(rawItem, newChild, refChild);
+            if (_pendCan(rawItem, newChild, refChild, m)) {
+                _pendPut(rawItem, newChild, refChild, m.wrapper);
                 return newChild;
             }
             _drawnPreInsert(rawItem, newChild);
@@ -20734,6 +20734,14 @@ function _wrapNew(rawItem, m) {
 var _itemsMade = 0;
 
 var _LZ_TAGS = /^(a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|mark|q|s|samp|small|span|strong|sub|sup|time|u|var)$/;
+// The same, as keys: a loop that makes an element a pass asks each time.
+var _LZ_TAG_SET = (function() {
+    var set = Object.create(null);
+    String(_LZ_TAGS.source).replace(/^\^\(|\)\$$/g, "").split("|").forEach(function(tag) {
+        set[tag] = true;
+    });
+    return set;
+})();
 // Attributes a record keeps as written: no handler to compile, no style to parse.
 var _LZ_ATTR = /^(?!on)(?!style$)[a-z][a-z0-9_-]*$/;
 // The drawn elements a record waits to go into: their children are nodes
@@ -21064,6 +21072,22 @@ function _pendKids(raw) {
 }
 
 function _pendKidsNow(raw) {
+    var list = _pendDrawnKids(raw).slice();
+    if (!_pendParents.has(raw)) {
+        return list;
+    }
+    for (var i = 0; i < _pend.length; ++i) {
+        var rec = _pend[i];
+        if (rec.parent === raw) {
+            var at = rec.before ? list.indexOf(rec.before) : -1;
+            list.splice(at === -1 ? list.length : at, 0, rec.node);
+        }
+    }
+    return list;
+}
+
+// A drawn element's drawn children, which its callers only read.
+function _pendDrawnKids(raw) {
     // A loop that reads around what it put in reads the same few lists over.
     var memo = _treeMemo("kids");
     var drawn = memo.get(raw);
@@ -21076,18 +21100,7 @@ function _pendKidsNow(raw) {
         }
         memo.set(raw, drawn);
     }
-    var list = drawn.slice();
-    if (!_pendParents.has(raw)) {
-        return list;
-    }
-    for (var i = 0; i < _pend.length; ++i) {
-        var rec = _pend[i];
-        if (rec.parent === raw) {
-            var at = rec.before ? list.indexOf(rec.before) : -1;
-            list.splice(at === -1 ? list.length : at, 0, rec.node);
-        }
-    }
-    return list;
+    return drawn;
 }
 
 function _pendOut(node) {
@@ -21110,20 +21123,47 @@ function _pendSibling(raw, step) {
     if (!p) {
         return null;
     }
-    var list = _pendKids(p);
-    var at = list.indexOf(raw);
-    var next = at === -1 ? null : list[at + step];
+    // One neighbour of a drawn node is asked for, which needs no list of its
+    // parent's children with the waiting records spliced in (`_pendKids`): a
+    // record waits right before the node it was put before, after the ones put
+    // there before it, or after the last drawn child.
+    var drawn = _pendDrawnKids(p);
+    var at = drawn.indexOf(raw);
+    if (at === -1) {
+        return null;
+    }
+    var waits = _pendParents.has(p);
+    if (step < 0) {
+        if (waits) {
+            for (var i = _pend.length - 1; i >= 0; --i) {
+                if (_pend[i].parent === p && _pend[i].before === raw) {
+                    return _pend[i].node;
+                }
+            }
+        }
+        return at > 0 ? _pendOut(drawn[at - 1]) : null;
+    }
+    var next = at + 1 < drawn.length ? drawn[at + 1] : null;
+    if (waits) {
+        for (var k = 0; k < _pend.length; ++k) {
+            var rec = _pend[k];
+            if (rec.parent === p && (next ? rec.before === next : !rec.before || drawn.indexOf(rec.before) === -1)) {
+                return rec.node;
+            }
+        }
+    }
     return next ? _pendOut(next) : null;
 }
 
 // Whether `node` can wait to go into `raw`, before `ref`.
-function _pendCan(raw, node, ref) {
+// `known` is the item's meta when the caller has it.
+function _pendCan(raw, node, ref, known) {
     if (_pendHold !== 0 || _mo.regs.size !== 0 || !_isLazy(node) || !raw || raw.__eldurInline) {
         return false;
     }
     // What an item is never changes, and working out its tag can cost more
     // than the rest of an insertion.
-    var m = _meta(raw);
+    var m = known || _meta(raw);
     if (m.pendHost === undefined) {
         m.pendHost = _PEND_HOSTS.test(_nodeTag(raw)) && !_isTextNode(raw) && !m.isFragment;
     }
@@ -21139,11 +21179,11 @@ function _pendCan(raw, node, ref) {
     return _parentOf(ref._item) === raw;
 }
 
-function _pendPut(raw, node, ref) {
+function _pendPut(raw, node, ref, wrapper) {
     _lzLeave(node);
     ++_pendGen;
     var rec = { parent: raw, node: node, before: ref ? ref._item : null };
-    node.__lz.parent = wrap(raw);
+    node.__lz.parent = wrapper || wrap(raw);
     node.__lz.pend = rec;
     _pend.push(rec);
     _pendParents.set(raw, (_pendParents.get(raw) || 0) + 1);
@@ -30783,9 +30823,9 @@ var document = {
     getElementsByTagName: function(tagName) {
         return _byTagName(null, tagName);
     },
-    createElement: function(tagName) {
+    createElement: function(tagName, options) {
         var tag = String(tagName).toLowerCase();
-        if (_root && arguments.length < 2 && _LZ_TAGS.test(tag)) {
+        if (_root && options === undefined && _LZ_TAG_SET[tag] === true) {
             return _lzMake(tag, "");
         }
         // An option never is a QML object: its control lists it.
