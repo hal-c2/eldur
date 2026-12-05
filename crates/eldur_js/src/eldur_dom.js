@@ -4653,6 +4653,22 @@ Object.defineProperty(_DRAWN_NODE_PROTO, "contentWindow", {
     configurable: true
 });
 
+// An element's on… handler (HTML's GlobalEventHandlers): what a script or
+// its attribute set, or null.
+Object.keys(_BUBBLES).concat(["load", "error", "abort", "focus", "blur", "scroll", "resize",
+    "mouseenter", "mouseleave", "pointerenter", "pointerleave", "toggle", "invalid"]).forEach(function(type) {
+    Object.defineProperty(_DRAWN_NODE_PROTO, "on" + type, {
+        get: function() {
+            var handler = _listenerMeta(_listenerHome(this, type)).onHandlers[type];
+            return typeof handler === "function" ? handler : null;
+        },
+        set: function(handler) {
+            setOn(this, type, handler);
+        },
+        configurable: true
+    });
+});
+
 // ---------------------------------------------------------------------------
 // The cascade of a document of this file (CSS Cascade 4, for what scripts
 // read back through `getComputedStyle`): the rules of its `<style>`

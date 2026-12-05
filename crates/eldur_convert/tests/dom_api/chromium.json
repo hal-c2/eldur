@@ -110,6 +110,12 @@
     "T loaded bad,html,object,svg,xhtml",
     "T done"
   ],
+  "handler_attributes": [
+    "T attr heard.push(this.id + \" \" + event.type) function",
+    "T clicked b click",
+    "T loaded b click,IFRAME load",
+    "T done"
+  ],
   "has_child_nodes": [
     "T page true false true false",
     "T table false",
