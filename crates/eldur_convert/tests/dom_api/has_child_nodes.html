@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><title>hasChildNodes</title></head>
+<body>
+<div id="full"><span>x</span></div><div id="empty"></div><p id="text">words</p>
+<script>
+// Whether a node has children, for the page's elements, a script's, and
+// what a table's accessors add and take away.
+var full = document.getElementById('full');
+var empty = document.getElementById('empty');
+var text = document.getElementById('text');
+console.log('T page ' + full.hasChildNodes() + ' ' + empty.hasChildNodes() + ' ' + text.hasChildNodes() + ' ' + text.firstChild.hasChildNodes());
+var table = document.createElement('table');
+console.log('T table ' + table.hasChildNodes());
+table.createCaption();
+table.createTHead();
+table.createTFoot();
+console.log('T filled ' + table.hasChildNodes() + ' ' + table.childNodes.length);
+table.deleteCaption();
+table.deleteTHead();
+table.deleteTFoot();
+console.log('T emptied ' + table.hasChildNodes() + ' ' + table.childNodes.length);
+empty.appendChild(table);
+console.log('T placed ' + empty.hasChildNodes());
+empty.removeChild(table);
+console.log('T removed ' + empty.hasChildNodes());
+console.log('T done');
+</script></body></html>

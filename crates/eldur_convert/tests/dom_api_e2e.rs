@@ -117,3 +117,8 @@ fn reflected_attributes() {
 fn document_children() {
     check("document_children");
 }
+
+#[test]
+fn has_child_nodes() {
+    check("has_child_nodes");
+}

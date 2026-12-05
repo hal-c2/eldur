@@ -85,6 +85,15 @@
     "T restyled 30",
     "T done"
   ],
+  "has_child_nodes": [
+    "T page true false true false",
+    "T table false",
+    "T filled true 3",
+    "T emptied false 0",
+    "T placed true",
+    "T removed false",
+    "T done"
+  ],
   "inline_block_parent": [
     "T parent DIV row true",
     "T siblings true true 2",

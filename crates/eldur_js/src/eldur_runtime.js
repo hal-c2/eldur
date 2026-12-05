@@ -19916,6 +19916,9 @@ function wrap(rawItem) {
             var kids = _scriptElementChildren(rawItem);
             return kids.length > 0 ? wrap(kids[kids.length - 1]) : null;
         },
+        hasChildNodes: function() {
+            return _rawChildNodes(rawItem).length > 0;
+        },
         get firstChild() {
             var kids = _rawChildNodes(rawItem);
             return kids.length > 0 ? wrap(kids[0]) : null;
