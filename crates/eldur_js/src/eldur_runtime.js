@@ -66,6 +66,86 @@ function _microDrain() {
     }
     _micro.cause = null;
     _micro.draining = false;
+    _rejCheckpoint();
+}
+
+// HTML's "notify about rejected promises": a promise rejected with no handler
+// is remembered, and at the end of the microtask checkpoint those still
+// unhandled are told of, in a task of their own, as an `unhandledrejection`
+// event at their page's window and, unless a listener prevents it, a console
+// report. One handled after it was told of gets a `rejectionhandled`.
+var _rej = { soon: [] };
+
+function _rejTrack(p) {
+    _rej.soon.push(p);
+    // A rejection outside any of the runtime's tasks (a QML signal's handler)
+    // still reaches a checkpoint.
+    Qt.callLater(_microDrain);
+}
+
+function _rejCheckpoint() {
+    if (_rej.soon.length === 0) {
+        return;
+    }
+    var batch = _rej.soon;
+    _rej.soon = [];
+    _rejQueueTask(function() { batch.forEach(_rejNotify); });
+}
+
+// A task after those already queued, as Chromium's, so a timer set before the
+// rejection runs before the page hears of it. Its id is no number a page can
+// pass to `clearTimeout`.
+function _rejQueueTask(run) {
+    _timerInsert({
+        id: _rej, ms: 0, due: Date.now(), seq: _timerSeq++,
+        repeat: false, callback: run, args: [], page: null
+    });
+    _wakeForTimers();
+}
+
+function _rejNotify(p) {
+    if (p._handled) {
+        return;
+    }
+    // Dropped with its page when that has gone.
+    _asPage(p._page, function() {
+        if (_rejFire("unhandledrejection", p, true)) {
+            _reportUncaught("Uncaught (in promise)", p._value);
+        }
+        // A listener may have handled it: then there is nothing to take back.
+        if (!p._handled) {
+            p._rejTold = true;
+        }
+    });
+}
+
+function _rejHandled(p) {
+    if (!p._rejTold) {
+        return;
+    }
+    p._rejTold = false;
+    _rejQueueTask(function() {
+        _asPage(p._page, function() { _rejFire("rejectionhandled", p, false); });
+    });
+}
+
+// Whether nothing prevented the event. A listener's exception is reported as
+// any callback's is, and the rejection is still told of.
+function _rejFire(type, p, cancelable) {
+    var ev = PromiseRejectionEvent(type, { promise: p, reason: p._value, cancelable: cancelable });
+    ev.isTrusted = true;
+    // No script is under a task: what each listener queues runs after it,
+    // before the report.
+    var native = _micro.native;
+    _micro.native = true;
+    try {
+        return _dispatchOnPage(window, type, ev);
+    } catch (err) {
+        _ceReport(err);
+        return !ev.defaultPrevented;
+    } finally {
+        _micro.native = native;
+    }
 }
 
 var Promise = (function() {
@@ -79,6 +159,9 @@ var Promise = (function() {
         }
         p._state = state;
         p._value = value;
+        if (state === REJECTED && !p._handled) {
+            _rejTrack(p);
+        }
         var waiting = p._waiting;
         p._waiting = [];
         waiting.forEach(function(w) { schedule(p, w); });
@@ -133,6 +216,17 @@ var Promise = (function() {
         }, passes ? null : w.page);
     }
 
+    // A reaction on `p` handles it (ECMA-262 PerformPromiseThen); one told of
+    // as unhandled is taken back.
+    function handle(p) {
+        if (!p._handled) {
+            p._handled = true;
+            if (p._state === REJECTED) {
+                _rejHandled(p);
+            }
+        }
+    }
+
     function resolver(p) {
         var called = false;
         function reject(reason) {
@@ -166,6 +260,9 @@ var Promise = (function() {
                     _microEnqueue(function() {
                         var inner = resolver(p);
                         if (own) {
+                            // Its rejection goes on to `p`, which is told of
+                            // instead, as one chain reports once.
+                            handle(value);
                             var w = { onFulfilled: inner.resolve, onRejected: inner.reject,
                                 resolve: function() {}, reject: function() {}, page: null };
                             if (value._state === PENDING) {
@@ -196,6 +293,9 @@ var Promise = (function() {
         this._state = PENDING;
         this._value = undefined;
         this._waiting = [];
+        this._handled = false;
+        // The page whose window hears of it if it is rejected and unhandled.
+        this._page = _root;
         var r = resolver(this);
         try {
             executor(r.resolve, r.reject);
@@ -206,6 +306,7 @@ var Promise = (function() {
 
     Promise.prototype.then = function(onFulfilled, onRejected) {
         var self = this;
+        handle(self);
         return new Promise(function(resolve, reject) {
             var w = { onFulfilled: onFulfilled, onRejected: onRejected, resolve: resolve, reject: reject, page: _root };
             if (self._state === PENDING) {
@@ -445,14 +546,30 @@ var Promise = (function() {
         }
 
         if (!Promise.allSettled) {
+            // Settles a tick after its last input, as a browser's does (not
+            // through `all`, a tick later), so what waits on it runs in order
+            // with what waits on another combinator.
             Promise.allSettled = function(iterable) {
                 var items = Array.from(iterable);
-                return Promise.all(items.map(function(p) {
-                    return Promise.resolve(p).then(
-                        function(value) { return { status: "fulfilled", value: value }; },
-                        function(reason) { return { status: "rejected", reason: reason }; }
-                    );
-                }));
+                return new Promise(function(resolve) {
+                    var left = items.length;
+                    var out = new Array(left);
+                    if (left === 0) {
+                        resolve(out);
+                    }
+                    items.forEach(function(item, i) {
+                        function done(result) {
+                            out[i] = result;
+                            if (--left === 0) {
+                                resolve(out);
+                            }
+                        }
+                        Promise.resolve(item).then(
+                            function(value) { done({ status: "fulfilled", value: value }); },
+                            function(reason) { done({ status: "rejected", reason: reason }); }
+                        );
+                    });
+                });
             };
         }
 
@@ -1109,6 +1226,7 @@ function _resetPageState() {
     // A job the last page queued would run in this one's document.
     _micro.queue = [];
     _micro.cause = null;
+    _rej.soon = [];
     _mo = _moFresh();
     _obs = _obsFresh();
     _pageGen += 1;
@@ -4334,6 +4452,23 @@ function RTCDataChannelEvent(type, init) {
     var e = Event(type, init);
     e.channel = init.channel;
     return e;
+}
+
+// HTML §8.1.7.3.1: the event of a rejection a page did not handle, at the
+// window.
+function PromiseRejectionEvent(type, init) {
+    if (arguments.length < 2) {
+        throw new TypeError("Failed to construct 'PromiseRejectionEvent': 2 arguments required, but only "
+            + arguments.length + " present.");
+    }
+    if (!init || init.promise === undefined) {
+        throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
+    }
+    var e = Event(type, init);
+    // The IDL's `Promise<any>` takes a value as `Promise.resolve` does.
+    e.promise = Promise.resolve(init.promise);
+    e.reason = init.reason;
+    return Object.setPrototypeOf(e, PromiseRejectionEvent.prototype);
 }
 
 function RTCErrorEvent(type, init) {
@@ -12217,12 +12352,16 @@ function _ceBecome(raw, def) {
 
 // As a browser reports an exception thrown by a callback: the page goes on.
 function _ceReport(err) {
+    _reportUncaught("Uncaught", err);
+}
+
+function _reportUncaught(head, err) {
     var text;
     try {
-        text = "Uncaught " + String(err) + (err && err.stack ? "\n" + err.stack : "");
+        text = head + " " + String(err) + (err && err.stack ? "\n" + err.stack : "");
     } catch (formatError) {
         // A value whose toString or stack getter throws is still reported.
-        text = "Uncaught exception (value could not be formatted)";
+        text = head + " exception (value could not be formatted)";
     }
     console.error(text);
 }
@@ -27147,6 +27286,7 @@ var window = {
     RTCSctpTransport: RTCSctpTransport,
     RTCError: RTCError,
     RTCErrorEvent: RTCErrorEvent,
+    PromiseRejectionEvent: PromiseRejectionEvent,
     customElements: customElements,
     close: function() {
         if (_root && typeof _root.close === "function") {
@@ -27168,6 +27308,16 @@ var window = {
         return dispatchEvent(window, ev);
     }
 };
+// No QML signal brings these: the runtime fires them (`_rejFire`), so the
+// handlers are the window's own, each page's in its listeners. A page's
+// `window.onX = f` is a plain assignment that reaches these.
+["unhandledrejection", "rejectionhandled"].forEach(function(type) {
+    Object.defineProperty(window, "on" + type, {
+        enumerable: true,
+        get: function() { return _listenerMeta(window).onHandlers[type] || null; },
+        set: function(handler) { _setOnSlot(window, type, handler); }
+    });
+});
 // HTML's named access: the window answers to the id of an element, after its own
 // properties, and a name nothing has is undefined.
 window = new Proxy(window, {

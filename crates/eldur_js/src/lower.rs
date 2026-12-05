@@ -1269,6 +1269,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             "RTCSctpTransport" => Some("Eldur.RTCSctpTransport"),
             "RTCError" => Some("Eldur.RTCError"),
             "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
+            "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
             "customElements" => Some("Eldur.customElements"),
             "getComputedStyle" => Some("Eldur.getComputedStyle"),
             "scrollTo" => Some("Eldur.scrollTo"),

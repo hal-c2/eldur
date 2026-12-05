@@ -4272,3 +4272,35 @@ const kinds = [RTCDataChannel, RTCPeerConnectionIceEvent, RTCDataChannelEvent, R
     }
     "#);
 }
+
+/// `PromiseRejectionEvent` is the runtime's, as the window's other event
+/// constructors are; `window.onunhandledrejection = f` stays an assignment,
+/// which the runtime's window takes as its handler.
+#[test]
+fn promise_rejection_event_goes_to_the_runtime() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "rej.js",
+        r#"
+window.onunhandledrejection = (e) => e.preventDefault();
+const ev = new PromiseRejectionEvent("unhandledrejection", { promise: Promise.resolve(1) });
+const is = ev instanceof PromiseRejectionEvent;
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    let ev;
+    let is;
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.window.onunhandledrejection = (e) => e.preventDefault();
+        ev = new Eldur.PromiseRejectionEvent("unhandledrejection", { promise: Eldur.Promise.resolve(1) });
+        is = ev instanceof Eldur.PromiseRejectionEvent;
+    }
+    "#);
+}
