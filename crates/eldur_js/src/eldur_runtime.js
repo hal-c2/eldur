@@ -11787,6 +11787,76 @@ function getComputedStyle(item) {
     });
 }
 
+// HTML's rules for parsing floating-point number values: whitespace before
+// the number is skipped and whatever follows the longest number is ignored,
+// so " 7" is 7 and "7.5e1" is 75. Null when there is no number.
+function _htmlFloat(text) {
+    var found = /^[\t\n\f\r ]*([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)/.exec(String(text));
+    if (!found) {
+        return null;
+    }
+    var n = Number(found[1]);
+    return isFinite(n) ? n : null;
+}
+
+// A `<progress>`'s state is its `max` and `value` attributes; the
+// `ProgressBar` draws it. A bar the converter made without the markup's
+// attributes was made with that state, so its `to`, `value` and
+// `indeterminate` stand for attributes it does not keep.
+function _isProgress(raw) {
+    return typeof raw.value === "number" && _nodeTag(raw) === "progress";
+}
+
+function _progressMax(raw) {
+    var attr = getAttribute(raw, "max");
+    if (attr === null) {
+        return raw.to > 0 ? raw.to : 1;
+    }
+    var n = _htmlFloat(attr);
+    return n !== null && n > 0 ? n : 1;
+}
+
+function _progressDeterminate(raw) {
+    return getAttribute(raw, "value") !== null || raw.indeterminate !== true;
+}
+
+// The value is clamped to [0, max]; its attribute keeps what was written.
+function _progressValue(raw) {
+    if (!_progressDeterminate(raw)) {
+        return 0;
+    }
+    var attr = getAttribute(raw, "value");
+    var n = attr === null ? raw.value : _htmlFloat(attr);
+    if (n === null || n < 0) {
+        return 0;
+    }
+    return Math.min(n, _progressMax(raw));
+}
+
+// The reflected attributes are doubles, and WebIDL refuses a non-finite one.
+function _progressDouble(v, prop) {
+    var n = Number(v);
+    if (!isFinite(n)) {
+        throw new TypeError("Failed to set the '" + prop
+            + "' property on 'HTMLProgressElement': The provided double value is non-finite.");
+    }
+    return n;
+}
+
+function _progressSync(raw, valueRemoved) {
+    var max = _progressMax(raw);
+    raw.to = max;
+    if (getAttribute(raw, "value") !== null) {
+        raw.indeterminate = false;
+        raw.value = _progressValue(raw);
+    } else if (valueRemoved) {
+        raw.indeterminate = true;
+        raw.value = 0;
+    } else {
+        raw.value = Math.min(Math.max(raw.value, 0), max);
+    }
+}
+
 function _syncNumericControlAttr(raw, name, val) {
     if (!raw || typeof raw !== "object") {
         return;
@@ -11854,6 +11924,8 @@ function _setAttributeAt(item, attrName, attrValue) {
         _detailsAttributeWritten(raw, true);
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = true;
+    } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        _progressSync(raw, false);
     } else if (name === "value") {
         if (typeof raw.find === "function" && typeof raw.currentIndex === "number") {
             raw.currentIndex = raw.find(val);
@@ -11997,6 +12069,8 @@ function _removeAttributeAt(item, attrName) {
         _detailsAttributeWritten(raw, false);
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = false;
+    } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        _progressSync(raw, name === "value");
     } else if (name === "class") {
         setClassName(raw, "");
     }
@@ -18402,6 +18476,9 @@ function wrap(rawItem) {
             if (rawItem.eldurTag === "option") {
                 return _vOptionValue(rawItem);
             }
+            if (_isProgress(rawItem)) {
+                return _progressValue(rawItem);
+            }
             var valueOf = _vSelectModel(rawItem);
             if (valueOf) {
                 var selAt = _vSelected(valueOf);
@@ -18451,6 +18528,10 @@ function wrap(rawItem) {
         set value(v) {
             if (rawItem.eldurTag === "option") {
                 _vSetAttr(rawItem, "value", String(v));
+                return;
+            }
+            if (_isProgress(rawItem)) {
+                setAttribute(rawItem, "value", String(Math.max(_progressDouble(v, "value"), 0)));
                 return;
             }
             var valueTo = _vSelectModel(rawItem);
@@ -18604,6 +18685,9 @@ function wrap(rawItem) {
         },
         set min(v) { setAttribute(rawItem, "min", String(v)); },
         get max() {
+            if (_isProgress(rawItem)) {
+                return _progressMax(rawItem);
+            }
             var attr = getAttribute(rawItem, "max");
             if (attr !== null) {
                 return attr;
@@ -18613,7 +18697,30 @@ function wrap(rawItem) {
             }
             return "";
         },
-        set max(v) { setAttribute(rawItem, "max", String(v)); },
+        set max(v) {
+            if (_isProgress(rawItem)) {
+                // Not a positive number leaves it as it was.
+                var max = _progressDouble(v, "max");
+                if (max > 0) {
+                    setAttribute(rawItem, "max", String(max));
+                }
+                return;
+            }
+            setAttribute(rawItem, "max", String(v));
+        },
+        // -1 while indeterminate; otherwise how far along, from 0 to 1. Any
+        // other element's is a script's own property.
+        get position() {
+            if (!_isProgress(rawItem)) {
+                return m.ownPosition;
+            }
+            return _progressDeterminate(rawItem) ? _progressValue(rawItem) / _progressMax(rawItem) : -1;
+        },
+        set position(v) {
+            if (!_isProgress(rawItem)) {
+                m.ownPosition = v;
+            }
+        },
         get step() {
             var attr = getAttribute(rawItem, "step");
             if (attr !== null) {

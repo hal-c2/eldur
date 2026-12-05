@@ -61,7 +61,7 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
 | `el.innerHTML` (read) | `<id>.text` | `Eldur.getInnerHTML(<id>)` | `<id>.text` | `<id>.text` | `<id>.currentText` | N/A |
 | `el.innerHTML = html` | `Eldur.setInnerHTML(<id>, html)` | `Eldur.setInnerHTML(<id>, html)` (parses simple tags or sets RichText) | N/A | N/A | N/A | N/A |
 | `el.value` (read) | `Eldur.wrap(<id>).value` | `Eldur.wrap(<id>).value` | `<id>.text` | `<id>.value` (via `Eldur.wrap`, defaults to `"on"`) | `<id>.currentText` | `String(<id>.value)` for `Range` (`Slider`/`SpinBox`); `<id>.value` for `Progress` |
-| `el.value = v` | `Eldur.wrap(<id>).value = v` | `Eldur.wrap(<id>).value = v` | `<id>.text = String(v)` | `Eldur.wrap(<id>).value = v` | `Eldur.selectByValue(<id>, v)` | `<id>.value = Number(v)` |
+| `el.value = v` | `Eldur.wrap(<id>).value = v` | `Eldur.wrap(<id>).value = v` | `<id>.text = String(v)` | `Eldur.wrap(<id>).value = v` | `Eldur.selectByValue(<id>, v)` | `<id>.value = Number(v)` for `Range`; `Eldur.wrap(<id>).value = v` for `Progress` (and `++`, `+=`) |
 | `el.checked` | N/A | N/A | N/A | `<id>.checked` | N/A | N/A |
 | `el.disabled` | `!<id>.enabled` | `!<id>.enabled` | `!<id>.enabled` | `!<id>.enabled` | `!<id>.enabled` | `!<id>.enabled` |
 | `el.hidden` | `Eldur.wrap(<id>).hidden` | `Eldur.wrap(<id>).hidden` | `Eldur.wrap(<id>).hidden` | `Eldur.wrap(<id>).hidden` | `Eldur.wrap(<id>).hidden` | `Eldur.wrap(<id>).hidden` |
@@ -83,6 +83,11 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
 - **Range (`Slider`) and Number (`SpinBox`) `min` / `max` / `step` Syncing**:
   - Setting `el.min`, `el.max`, `el.step` or calling `el.setAttribute("min" | "max" | "step", v)` on a `Slider` (`<input type="range">`) or `SpinBox` (`<input type="number">`) updates the QML control's `from`, `to`, and `stepSize` properties in addition to storing the string attribute.
   - If an `<input>` created via `document.createElement("input")` has `min`/`max`/`step` set before `input.type = "range"` or `input.type = "number"`, those attributes are re-applied to the newly created `Slider` or `SpinBox` (`from`/`to`/`stepSize`).
+- **`<progress>` `max` / `value` / `position`**:
+  - The attributes are the state; the `ProgressBar`'s `to`, `value` and `indeterminate` follow every write or removal of either attribute.
+  - `max` is the attribute parsed by HTML's rules for floating-point numbers (leading whitespace skipped, trailing text ignored) when that is above 0, otherwise 1. `value` is its attribute parsed the same way, 0 when absent or invalid, clamped to `[0, max]`; the attribute keeps what was written (`value = 2000` with `max` 1000 reads 1000, `getAttribute("value")` is `"2000"`). `position` is -1 without a `value` attribute, otherwise `value / max`.
+  - Setting `max` to 0 or less does nothing; setting `value` below 0 writes `"0"`; a non-finite number for either throws Chromium's `TypeError`.
+  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said. `<meter>` keeps the generic number mapping.
 
 ### 3.3 Geometry & Layout Read Properties
 
