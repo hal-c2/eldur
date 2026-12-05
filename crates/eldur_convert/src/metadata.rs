@@ -36,7 +36,9 @@ pub(crate) fn class_prop(class: &str) -> String {
 /// `objectName` on the object of `node`, ahead of its other members.
 /// Whitespace-only text between elements makes no item, but scripts read it
 /// (`textContent`, `childNodes`): an element keeps what comes before it, and
-/// what comes after its last child. See `docs/spec/dom-api.md`.
+/// what comes after its last child. See `docs/spec/dom-api.md`. An iframe's
+/// content is text to the parser, its fallback, and makes no item either: it
+/// is its one child (`eldurRawText`).
 pub(crate) fn declare_whitespace(
     obj: &mut Object,
     doc: &Document,
@@ -58,6 +60,13 @@ pub(crate) fn declare_whitespace(
     if !before.text.is_empty() {
         obj.members
             .push(decl("string", "eldurWs", Value::String(before.text)));
+    }
+    if doc.element(node).is_some_and(|e| e.local_name() == "iframe") {
+        let text = doc.text_content(node);
+        if !text.is_empty() {
+            obj.members
+                .push(decl("string", "eldurRawText", Value::String(text)));
+        }
     }
     let end = whitespace_back(doc, doc.children(node).rev(), live);
     if !end.text.is_empty() && doc.element_children(node).next().is_some() {

@@ -142,3 +142,8 @@ fn implicit_globals() {
 fn style_attribute() {
     check("style_attribute");
 }
+
+#[test]
+fn written_map() {
+    check("written_map");
+}

@@ -10252,8 +10252,10 @@ function _wsBefore(raw) {
     return _wsRuns(raw, "ws", "eldurWs");
 }
 
+// What comes after the last child; an iframe's text, its fallback, is
+// all it holds (`declare_whitespace`).
 function _wsEnd(raw) {
-    return _wsRuns(raw, "wsEnd", "eldurWsEnd");
+    return _wsRuns(raw, "wsEnd", raw && typeof raw.eldurRawText === "string" ? "eldurRawText" : "eldurWsEnd");
 }
 
 function _wsText(runs) {
