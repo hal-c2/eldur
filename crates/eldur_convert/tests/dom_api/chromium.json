@@ -74,6 +74,12 @@
     "T restyled 30",
     "T done"
   ],
+  "inline_block_parent": [
+    "T parent DIV row true",
+    "T siblings true true 2",
+    "T walk DIV P#a P#b SCRIPT",
+    "T done"
+  ],
   "node_iterator_removal": [
     "T next BODY [BODY] BODY false",
     "T next A [A] A false",

@@ -104,6 +104,11 @@ fn runtime_lookups() {
 }
 
 #[test]
+fn inline_block_parent() {
+    check("inline_block_parent");
+}
+
+#[test]
 fn reflected_attributes() {
     check("reflected_attributes");
 }

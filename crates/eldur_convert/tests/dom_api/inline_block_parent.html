@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><title>An inline-block's parent</title>
+<style>
+.row p { display: inline-block; margin: 0 4px; vertical-align: 2em; width: 10px; height: 10px; background: teal; }
+.row .z { visibility: hidden; }
+</style></head>
+<body>
+<div class="row"><p id="a"></p><p id="b" class="z"></p></div>
+<script>
+// An inline-block placed on its line with margins is its element's child, as
+// its siblings are, whatever item the line holds it in.
+var a = document.getElementById('a');
+var b = document.getElementById('b');
+console.log('T parent ' + a.parentNode.tagName + ' ' + a.parentNode.className + ' ' + (a.parentNode === b.parentNode));
+console.log('T siblings ' + (a.nextSibling === b) + ' ' + (b.previousSibling === a) + ' ' + a.parentNode.childNodes.length);
+var walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, null, false);
+var seen = [];
+for (var n = walk.nextNode(); n; n = walk.nextNode()) {
+  seen.push(n.tagName + (n.id ? '#' + n.id : ''));
+}
+console.log('T walk ' + seen.join(' '));
+console.log('T done');
+</script></body></html>
