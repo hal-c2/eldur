@@ -11847,8 +11847,11 @@ function _setStyleAt(item, prop, value) {
         }
     } else if (name === "color") {
         _inlineColor(raw, Boolean(m.styles.color));
-    } else if (_gActive() && _gStaticBase !== null && !_startsEvents(raw) && _gLiveTemplates.indexOf(raw) === -1) {
+    } else if (_gActive() && _gStaticBase !== null && !_startsEvents(raw) && _gLiveTemplates.indexOf(raw) === -1
+        && _gWantsBox(_nodeTag(raw))) {
         // The next pass adopts it: only the box form has all of a box's answers.
+        // A replaced element (a frame, an image) keeps its item, which takes
+        // the size itself.
     } else if (name === "width") {
         _inlinePx(raw, raw, "width", str);
         _inlineInLayout(raw);

@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><title>A frame's viewport follows its style</title>
+<style>iframe { width: 0; height: 0; border: 0; }</style></head>
+<body>
+<iframe id="f"></iframe>
+<script>
+// A frame's viewport is its box: a style attribute a script sets resizes it,
+// and its document's media queries hold for the new size.
+var f = document.getElementById('f');
+var d = f.contentDocument;
+var style = d.createElement('style');
+style.appendChild(d.createTextNode('@media all and (min-height: 1em) and (min-width: 1em) { #y1 { text-transform: uppercase; } }'));
+style.appendChild(d.createTextNode('@media all and (max-height: 1em) and (max-width: 1em) { #y4 { text-transform: uppercase; } }'));
+d.getElementsByTagName('head')[0].appendChild(style);
+['y1', 'y4'].forEach(function (id) {
+  var p = d.createElement('p');
+  p.id = id;
+  d.body.appendChild(p);
+});
+function seen(when) {
+  var cs = d.defaultView.getComputedStyle;
+  console.log('T ' + when + ' ' + f.contentWindow.innerWidth + 'x' + f.contentWindow.innerHeight + ' '
+    + cs(d.getElementById('y1'), '').textTransform + ' ' + cs(d.getElementById('y4'), '').textTransform);
+}
+seen('before');
+f.setAttribute('style', 'height: 100px; width: 100px');
+seen('after');
+console.log('T done');
+</script>
+</body>
+</html>

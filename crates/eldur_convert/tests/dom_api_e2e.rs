@@ -192,3 +192,8 @@ fn handler_attributes() {
 fn frame_shown() {
     check("frame_shown");
 }
+
+#[test]
+fn frame_viewport() {
+    check("frame_viewport");
+}

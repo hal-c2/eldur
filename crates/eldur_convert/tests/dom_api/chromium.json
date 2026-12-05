@@ -115,6 +115,11 @@
     "T image image/png 0 IMG true",
     "T done"
   ],
+  "frame_viewport": [
+    "T before 0x0 none uppercase",
+    "T after 100x100 uppercase none",
+    "T done"
+  ],
   "handler_attributes": [
     "T attr heard.push(this.id + \" \" + event.type) function",
     "T clicked b click",
