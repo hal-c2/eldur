@@ -765,6 +765,83 @@ pub(crate) fn module_requests(input: &ScriptInput) -> Vec<String> {
         .collect()
 }
 
+/// See [`crate::frame_requests`].
+pub(crate) fn frame_requests(input: &ScriptInput) -> Vec<String> {
+    literal_sets(input, |name| matches!(name, "src" | "data"), true)
+}
+
+/// See [`crate::handler_sources`].
+pub(crate) fn handler_sources(input: &ScriptInput) -> Vec<String> {
+    literal_sets(
+        input,
+        |name| {
+            name.len() > 2
+                && name
+                    .get(..2)
+                    .is_some_and(|on| on.eq_ignore_ascii_case("on"))
+        },
+        false,
+    )
+}
+
+/// The literal values a script gives the attributes `wanted` accepts through
+/// `setAttribute`, and, when `properties`, through assigning the property of
+/// the same name, in source order, each once.
+fn literal_sets(input: &ScriptInput, wanted: fn(&str) -> bool, properties: bool) -> Vec<String> {
+    let allocator = Allocator::default();
+    let ret = Parser::new(&allocator, &input.source, source_type_for(&input.kind)).parse();
+    if ret.panicked {
+        return Vec::new();
+    }
+    let mut finder = LiteralSetFinder {
+        wanted,
+        properties,
+        found: Vec::new(),
+    };
+    finder.visit_program(&ret.program);
+    let mut seen = std::collections::HashSet::new();
+    finder
+        .found
+        .into_iter()
+        .filter(|value| seen.insert(value.clone()))
+        .collect()
+}
+
+struct LiteralSetFinder {
+    wanted: fn(&str) -> bool,
+    properties: bool,
+    found: Vec<String>,
+}
+
+impl<'a> Visit<'a> for LiteralSetFinder {
+    fn visit_assignment_expression(&mut self, it: &oxc_ast::ast::AssignmentExpression<'a>) {
+        if self.properties
+            && it.operator == oxc_syntax::operator::AssignmentOperator::Assign
+            && let oxc_ast::ast::AssignmentTarget::StaticMemberExpression(member) = &it.left
+            && (self.wanted)(member.property.name.as_str())
+            && let Some(value) = extract_string_literal(&it.right)
+        {
+            self.found.push(value);
+        }
+        walk::walk_assignment_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Some(member) = it.callee.as_member_expression()
+            && member.static_property_name() == Some("setAttribute")
+            && let [name, value] = it.arguments.as_slice()
+            && let (Some(name), Some(value)) = (
+                name.as_expression().and_then(extract_string_literal),
+                value.as_expression().and_then(extract_string_literal),
+            )
+            && (self.wanted)(&name.to_ascii_lowercase())
+        {
+            self.found.push(value);
+        }
+        walk::walk_call_expression(self, it);
+    }
+}
+
 #[derive(Default)]
 struct RequestFinder {
     requests: Vec<(u32, String)>,

@@ -33,6 +33,9 @@ swc_common = "26"
 swc_atoms = "10"
 swc_css_codegen = "26"
 csscolorparser = "0.9"             # CSS Color 4 values, MIT/Apache
+# XML 1.0 + Namespaces, streaming, MIT: a frame's XML document keeps what
+# came before a well-formedness error, which a tree builder throws away.
+quick-xml = "0.42"
 # Same oxc version as ~/dev/ljos-ui so the shared sccache is reused and a
 # future link to ljos crates sees one oxc.
 oxc_allocator = "0.144"

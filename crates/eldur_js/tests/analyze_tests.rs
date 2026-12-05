@@ -1773,3 +1773,31 @@ fn a_walk_or_a_lookup_by_a_computed_name_may_reach_any_element() {
     assert!(!walks("var e = pick(); e.getElementsByTagName('p');"));
     assert!(!walks("var id = pick(); document.getElementById(id);"));
 }
+
+/// What a script points a frame or an object at by a literal: a `src` or
+/// `data` it assigns or sets as an attribute, once each, in source order. The
+/// converter reads them, so the frame's document can load at run time.
+#[test]
+fn a_scripts_frame_requests_are_its_literal_src_and_data() {
+    let input = classic(
+        "inline script #1",
+        "f.src = \"a.svg\";\no.data = 'b.xml';\nf.setAttribute('src', `c.html`);\no.setAttribute(\"data\", \"a.svg\");\nf.src = name;\nf.setAttribute('title', 'd.html');\nf.href = 'e.html';\n",
+    );
+    assert_eq!(
+        eldur_js::frame_requests(&input),
+        vec!["a.svg", "b.xml", "c.html"]
+    );
+    assert!(eldur_js::frame_requests(&classic("x", "f.src = ;")).is_empty());
+}
+
+/// The handlers a script sets as `on…` attributes by a literal, once each, in
+/// source order: the converter compiles them, as no source is compiled at run
+/// time.
+#[test]
+fn a_scripts_handler_sources_are_its_literal_on_attributes() {
+    let input = classic(
+        "inline script #1",
+        "f.setAttribute(\"onload\", \"go(1)\");\nf.setAttribute('onclick', 'go(2)');\nf.setAttribute('ONLOAD', 'go(1)');\nf.setAttribute('title', 'go(3)');\nf.setAttribute('onload', code);\n",
+    );
+    assert_eq!(eldur_js::handler_sources(&input), vec!["go(1)", "go(2)"]);
+}

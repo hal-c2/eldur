@@ -10096,6 +10096,10 @@ function _inferTagName(raw) {
 }
 
 function getText(item) {
+    // A node of a document the scene does not draw has its own text.
+    if (_isJNode(item)) {
+        return item.textContent;
+    }
     var raw = _unwrap(item);
     if (!raw) {
         return "";
@@ -10748,6 +10752,10 @@ function _vDomTextStale(c) {
 }
 
 function setText(item, value) {
+    if (_isJNode(item)) {
+        item.textContent = value;
+        return;
+    }
     _moText(_unwrap(item), function() { _setTextAt(item, value); });
 }
 
@@ -12846,6 +12854,11 @@ function _setAttributeAt(item, attrName, attrValue) {
         }
     } else if (name === "min" || name === "max" || name === "step") {
         _syncNumericControlAttr(raw, name, val);
+    } else if ((name === "src" && (_nodeTag(raw) === "iframe" || _nodeTag(raw) === "frame"))
+            || (name === "data" && _nodeTag(raw) === "object")) {
+        _frameNavigate(raw, val);
+    } else if (name.length > 2 && name.slice(0, 2) === "on" && typeof _handlerSources[val] === "function") {
+        setOn(raw, name.slice(2), _handlerSources[val]);
     } else if (name === "src" && _sourceItem(raw)) {
         var shown = _sourceItem(raw);
         shown.source = _imageSource(val);
@@ -14347,6 +14360,8 @@ function _scriptPrepare(raw, m) {
 }
 
 function _ceInserted(held) {
+    // A frame navigated while out of the document loads once it is in.
+    _queueFrameLoads();
     if (!held || _ce.carrying > 0) {
         return;
     }

@@ -463,6 +463,24 @@ pub fn module_requests(input: &ScriptInput) -> Vec<String> {
     parse::module_requests(input)
 }
 
+/// The URLs a script points a frame or an object at by a literal (a string,
+/// or a template with no substitutions): `x.src = …`, `x.data = …` and
+/// `x.setAttribute("src" | "data", …)`, in source order, each once. What
+/// they name is not known to be a frame's: the converter reads each and keeps
+/// what is markup. A script that does not parse asks for nothing.
+#[must_use]
+pub fn frame_requests(input: &ScriptInput) -> Vec<String> {
+    parse::frame_requests(input)
+}
+
+/// The handlers a script sets as event handler content attributes by a
+/// literal, `x.setAttribute("on…", "…")`, in source order, each once. Nothing
+/// compiles source at run time, so the converter compiles these beforehand.
+#[must_use]
+pub fn handler_sources(input: &ScriptInput) -> Vec<String> {
+    parse::handler_sources(input)
+}
+
 /// Whether a module specifier names a file relative to its importer or to the
 /// site's root (`./x.js`, `../x.js`, `/x.js`), the only kind a page without an
 /// import map can load. Bare names (`lodash`) and other hosts (`//cdn/x.js`,

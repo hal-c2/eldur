@@ -3486,12 +3486,12 @@ function _jParseInto(doc, parent, src, whole) {
             var gt = src.indexOf(">", pos);
             var inner = src.slice(pos + 2, gt === -1 ? src.length : gt);
             pos = gt === -1 ? src.length : gt + 1;
-            var doctype = /^doctype\s*([^\s>]*)/i.exec(inner);
+            var doctype = /^doctype\s*([^\s>]*)(?:\s+public\s*(?:"([^"]*)"|'([^']*)')(?:\s*(?:"([^"]*)"|'([^']*)'))?|\s+system\s*(?:"([^"]*)"|'([^']*)'))?/i.exec(inner);
             if (doctype && whole && !html && !parent.doctype) {
                 var dt = _jInit(new _JDocumentType(), doc, 10);
                 dt._name = doctype[1].toLowerCase();
-                dt._publicId = "";
-                dt._systemId = "";
+                dt._publicId = doctype[2] || doctype[3] || "";
+                dt._systemId = doctype[4] || doctype[5] || doctype[6] || doctype[7] || "";
                 parent.appendChild(dt);
             } else if (!doctype) {
                 var bogus = _jInit(new _JComment(), doc, 8);
@@ -4475,6 +4475,143 @@ function _frameWindow(raw, doc) {
     return view;
 }
 
+// The documents a frame or an object can load: what the converter read for
+// each URL the page names one by (scripts/frames.rs), as markup for HTML or
+// as a tree for XML, which kept what came before a well-formedness error,
+// with the XHTML scripts in it compiled. Setting `src` (`data` of an object)
+// navigates; the load runs as a task once the element is in the document,
+// replaces its document and fires `load` at it.
+var _frameSources = Object.create(null);
+var _handlerSources = Object.create(null);
+var _pendingFrames = [];
+var _frameLoadsQueued = false;
+
+function frameDocument(url, spec) {
+    _frameSources[url] = spec;
+}
+
+// A handler a script sets as an `on…` attribute's text, compiled beforehand
+// since nothing compiles source at run time.
+function handlerSource(source, fn) {
+    _handlerSources[source] = fn;
+}
+
+// A URL with a query or a fragment the page made up at run time still names
+// the file the converter read.
+function _frameSourceFor(url) {
+    if (url in _frameSources) {
+        return _frameSources[url];
+    }
+    var bare = url.replace(/[?#].*$/, "");
+    return bare in _frameSources ? _frameSources[bare] : null;
+}
+
+// The page's own frames and objects, which load as it does.
+function navigateFrames(list) {
+    for (var i = 0; i < list.length; ++i) {
+        var el = list[i];
+        var raw = _unwrap(el);
+        var url = el.getAttribute(_nodeTag(raw) === "object" ? "data" : "src");
+        if (raw && url !== null) {
+            _frameNavigate(raw, url);
+        }
+    }
+}
+
+function _frameNavigate(raw, url) {
+    _meta(raw).frameUrl = String(url);
+    if (_pendingFrames.indexOf(raw) < 0) {
+        _pendingFrames.push(raw);
+    }
+    _queueFrameLoads();
+}
+
+function _queueFrameLoads() {
+    if (_frameLoadsQueued || _pendingFrames.length === 0) {
+        return;
+    }
+    _frameLoadsQueued = true;
+    setTimeout(_runFrameLoads, 0);
+}
+
+function _runFrameLoads() {
+    _frameLoadsQueued = false;
+    var due = _pendingFrames.filter(_isConnected);
+    _pendingFrames = _pendingFrames.filter(function(raw) { return due.indexOf(raw) < 0; });
+    due.forEach(function(raw) {
+        var m = _meta(raw);
+        var spec = _frameSourceFor(m.frameUrl);
+        if (!spec && _nodeTag(raw) === "object") {
+            return;
+        }
+        if (spec) {
+            _frameLoad(raw, spec);
+        }
+        var ev = createEvent("HTMLEvents");
+        ev.initEvent("load", false, false);
+        wrap(raw).dispatchEvent(ev);
+    });
+}
+
+function _frameLoad(raw, spec) {
+    var doc;
+    if (typeof spec.html === "string") {
+        doc = _jMakeDocument(true, spec.type);
+        _jParseInto(doc, doc, spec.html, true);
+    } else {
+        doc = _jMakeDocument(false, spec.type);
+        spec.tree.forEach(function(node) { _jFromTree(doc, doc, node); });
+    }
+    doc._view = _frameWindow(raw, doc);
+    _meta(raw).frameDocument = doc;
+    (spec.scripts || []).forEach(function(run) {
+        try {
+            run.call(doc._view, doc._view, doc, doc._view);
+        } catch (e) {
+            console.warn("eldur: a script of a frame's document threw: " + e);
+        }
+    });
+    return doc;
+}
+
+// A node of a frame's XML document from the converter's tree: an element
+// `{e: local, ns, p: prefix, a: [[local, ns, prefix, value]], k: children}`,
+// text `{t}`, a CDATA section `{d}`, a comment `{c}`, a processing
+// instruction `{pi: [target, data]}` or a doctype `{dt: [name, public, system]}`.
+function _jFromTree(doc, parent, n) {
+    var node;
+    if (n.e !== undefined) {
+        node = _jMakeElement(doc, n.e, n.ns, n.p);
+        (n.a || []).forEach(function(a) {
+            var attr = _jMakeAttr(doc, a[0], a[1], a[2], a[3]);
+            attr._owner = node;
+            node._attrs.push(attr);
+        });
+        parent.appendChild(node);
+        (n.k || []).forEach(function(kid) { _jFromTree(doc, node, kid); });
+        return;
+    }
+    if (n.t !== undefined) {
+        node = _jMakeText(doc, n.t);
+    } else if (n.d !== undefined) {
+        node = _jInit(new _JCDATASection(), doc, 4);
+        node._data = n.d;
+    } else if (n.c !== undefined) {
+        node = _jInit(new _JComment(), doc, 8);
+        node._data = n.c;
+    } else if (n.pi !== undefined) {
+        node = _jInit(new _JProcessingInstruction(), doc, 7);
+        node._target = n.pi[0];
+        node._data = n.pi[1];
+    } else {
+        node = _jInit(new _JDocumentType(), doc, 10);
+        node._name = n.dt[0];
+        node._publicId = n.dt[1];
+        node._systemId = n.dt[2];
+    }
+    parent.appendChild(node);
+}
+
 // The frame's viewport: its item's size, which its `style` sets.
 function _frameSize(raw) {
     _layoutForRead();
@@ -4489,6 +4626,21 @@ Object.defineProperty(_DRAWN_NODE_PROTO, "contentDocument", {
     get: function() {
         var raw = _unwrap(this);
         return raw && _isFrameTag(String(this.tagName).toLowerCase()) ? _frameDocument(raw) : undefined;
+    },
+    configurable: true
+});
+
+// The SVG document a frame or an object holds; none when it holds another.
+Object.defineProperty(_DRAWN_NODE_PROTO, "getSVGDocument", {
+    get: function() {
+        var el = this;
+        if (!_isFrameTag(String(el.tagName).toLowerCase())) {
+            return undefined;
+        }
+        return function() {
+            var doc = el.contentDocument;
+            return doc && doc._contentType === "image/svg+xml" ? doc : null;
+        };
     },
     configurable: true
 });
