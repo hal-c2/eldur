@@ -677,6 +677,43 @@
    "LC cleared kids=0"
   ]
  },
+ "clear_negative": {
+  "scroll": 0,
+  "scrollHeight": 800,
+  "boxes": {
+   "cb": [
+    20,
+    20,
+    320,
+    192
+   ],
+   "top": [
+    30,
+    30,
+    300,
+    30
+   ],
+   "fl": [
+    54,
+    86,
+    124,
+    48
+   ],
+   "inner": [
+    66,
+    86,
+    100,
+    48
+   ],
+   "smile": [
+    66,
+    122,
+    228,
+    20
+   ]
+  },
+  "log": []
+ },
  "clip_static": {
   "scroll": 0,
   "scrollHeight": 800,

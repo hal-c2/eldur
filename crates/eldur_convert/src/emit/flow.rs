@@ -327,6 +327,13 @@ enum Gap {
 }
 
 impl Gap {
+    fn may_be_negative(&self) -> bool {
+        match self {
+            Gap::Number(n) => *n < 0.0,
+            Gap::Expr(_) => true,
+        }
+    }
+
     /// As a branch of a condition.
     fn branch(&self) -> String {
         match self {
@@ -1178,18 +1185,53 @@ impl Emitter<'_, '_> {
         let mut group = Object::new("Item");
         group.set("Layout.fillWidth", true);
         let Some(mut col) = column.obj else {
-            group.set(
-                "implicitHeight",
-                Value::expr(format!("{row_id}.implicitHeight")),
-            );
             group.push_child(row);
-            // Every block beside the floats collapsed through: their margins
-            // go on past the floats.
+            let Some(clear) = clear_top else {
+                group.set(
+                    "implicitHeight",
+                    Value::expr(format!("{row_id}.implicitHeight")),
+                );
+                // Every block beside the floats collapsed through: their
+                // margins go on past the floats.
+                return (
+                    group,
+                    pending,
+                    pending_cases.cloned(),
+                    column.escaped_top,
+                    None,
+                );
+            };
+            // A clearing block's top margin collapses with those before it
+            // and through the blocks beside the floats, which puts it where
+            // it would be without clearance; the floats may take it lower
+            // (CSS 2.2 §9.5.2). The group is where the margins before it
+            // end, and leaves room for the block's own top margin.
+            let hypothetical = |m: MarginSet| {
+                let mut all = m;
+                all.join(column.escaped_top);
+                all.join(clear);
+                round(all.value() - m.value() - clear.value())
+            };
+            let through = match pending_cases {
+                Some(cases) => cases.each(hypothetical),
+                None => Gap::Number(hypothetical(pending)),
+            };
+            let negative = through.may_be_negative();
+            let through = match through {
+                Gap::Number(n) => fmt_number(n),
+                Gap::Expr(e) => format!("({e})"),
+            };
+            let below = below_clear(clear);
+            set_reach(
+                &mut group,
+                format!("Math.max({through}, {row_id}.y + {row_id}.implicitHeight{below})"),
+                negative,
+            );
             return (
                 group,
                 pending,
                 pending_cases.cloned(),
-                column.escaped_top,
+                MarginSet::default(),
                 None,
             );
         };
@@ -1247,6 +1289,7 @@ impl Emitter<'_, '_> {
             "implicitWidth",
             Value::expr(format!("{row_id}.implicitWidth")),
         );
+        let mut negative = false;
         let (height, bottom, bottom_cases) = match clear_top {
             // The clearing block keeps its own top margin, which the group
             // leaves room for: the column's bottom margins past it, in each
@@ -1261,17 +1304,14 @@ impl Emitter<'_, '_> {
                     Some(cases) => cases.each(past),
                     None => Gap::Number(past(column.escaped_bottom)),
                 };
+                negative = more.may_be_negative();
                 let more = match more {
                     Gap::Number(0.0) => String::new(),
                     Gap::Number(n) if n < 0.0 => format!(" - {}", fmt_number(-n)),
                     Gap::Number(n) => format!(" + {}", fmt_number(n)),
                     Gap::Expr(e) => format!(" + ({e})"),
                 };
-                let below = match round(clear.value()) {
-                    0.0 => String::new(),
-                    px if px < 0.0 => format!(" + {}", fmt_number(-px)),
-                    px => format!(" - {}", fmt_number(px)),
-                };
+                let below = below_clear(clear);
                 (
                     format!(
                         "Math.max({col_id}.implicitHeight{more}, {row_id}.y + {row_id}.implicitHeight{below})"
@@ -1286,7 +1326,7 @@ impl Emitter<'_, '_> {
                 column.escaped_bottom_cases,
             ),
         };
-        group.set("implicitHeight", Value::expr(height));
+        set_reach(&mut group, height, negative);
         // Floats are painted over the blocks' backgrounds (CSS 2.2
         // Appendix E); the lines beside them do not reach them.
         group.push_child(col);
@@ -1520,10 +1560,33 @@ impl Emitter<'_, '_> {
                     );
                 }
             }
-            if let Size::Length(h) = &style.height
-                && let Some(px) = h.as_px()
-            {
-                obj.set("height", number(px + extra_h));
+            // A percentage of a height the float's containing block takes
+            // from its content is `auto`, and `min-height` 0 (CSS 2.2
+            // §10.5, §10.7); `min-height` wins over `max-height`.
+            let limit = |s: &Size| match s {
+                Size::Length(l) => l.as_px(),
+                _ => None,
+            };
+            let (min, max) = (
+                limit(&style.min_height).filter(|&px| px != 0.0),
+                limit(&style.max_height),
+            );
+            match limit(&style.height) {
+                Some(px) => {
+                    let used = super::grid::clamped_px(px, &style.min_height, &style.max_height);
+                    obj.set("height", number(used + extra_h));
+                }
+                None if min.is_some() || max.is_some() => {
+                    let mut h = "implicitHeight".to_owned();
+                    if let Some(max) = max {
+                        h = format!("Math.min({h}, {})", fmt_number(round(max + extra_h)));
+                    }
+                    if let Some(min) = min {
+                        h = format!("Math.max({h}, {})", fmt_number(round(min + extra_h)));
+                    }
+                    obj.set("height", Value::expr(h));
+                }
+                None => {}
             }
             if ml != "0" {
                 obj.set("x", Value::expr(ml.clone()));
@@ -2080,6 +2143,21 @@ impl Emitter<'_, '_> {
     pub(super) fn percent_resolves(&self) -> bool {
         self.percent_height_base.is_some() || self.percent_of_vh.is_some()
     }
+
+    /// Whether a box here has a height of its own, which keeps the
+    /// margins of its last child inside it. A percentage of a containing
+    /// block whose height depends on its content is `auto` (CSS 2.2 §10.5,
+    /// and 0 for `min-height`, §10.7), so margins collapse through it.
+    pub(super) fn has_used_height(&self, style: &ComputedStyle) -> bool {
+        let percent_resolves = self.percent_resolves() || self.percent_of_parent;
+        let definite = |s: &Size| match s {
+            Size::Length(l) if l.as_px() == Some(0.0) => false,
+            Size::Length(Length::Linear(l)) if l.percent != 0.0 => percent_resolves,
+            Size::Length(_) => true,
+            _ => false,
+        };
+        definite(&style.height) || definite(&style.min_height)
+    }
 }
 
 /// Whether a box makes a stacking context: one at `auto` that still
@@ -2094,6 +2172,32 @@ pub(crate) fn holds_percent_height(b: &LayoutBox<'_>) -> bool {
     matches!(&b.content, crate::boxes::Content::Blocks(kids) if kids.iter().any(|k| {
         matches!(&k.style.height, Size::Length(Length::Linear(l)) if l.percent != 0.0)
     }))
+}
+
+/// A group before a clearing block reaches to where that block's top margin
+/// starts, which may be above the group's top when the margin is larger than
+/// the space the floats take: a layout gives an item no less than no height,
+/// so the rest goes on as a negative margin. The reach is the larger of the
+/// blocks' term and the floats', so only a blocks' term that may be negative
+/// needs it.
+fn set_reach(group: &mut Object, reach: String, negative: bool) {
+    group.set("implicitHeight", Value::expr(reach));
+    if negative {
+        group.set(
+            "Layout.bottomMargin",
+            Value::expr("Math.min(0, implicitHeight)"),
+        );
+    }
+}
+
+/// What the floats' bottom edge is less a clearing block's top margin, which
+/// the block adds back, as a term after the edge.
+fn below_clear(clear: MarginSet) -> String {
+    match round(clear.value()) {
+        0.0 => String::new(),
+        px if px < 0.0 => format!(" + {}", fmt_number(-px)),
+        px => format!(" - {}", fmt_number(px)),
+    }
 }
 
 pub(crate) fn has_height(style: &ComputedStyle) -> bool {
