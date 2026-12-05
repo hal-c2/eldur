@@ -7554,6 +7554,37 @@ document.getElementById("im").src = url;"#,
     assert!(!output.contains("Protocol \"blob\" is unknown"), "{output}");
 }
 
+/// Every event is an `Event`: one a page makes, one of the kinds made from
+/// it, and one the runtime dispatches.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script and gave ten `true`s.
+#[test]
+fn qml6_every_event_is_an_event() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"var t = new EventTarget(), seen = "";
+t.addEventListener("x", function (e) { seen = String(e instanceof Event); });
+t.dispatchEvent(new Event("x"));
+log([new Event("a") instanceof Event, new CustomEvent("a") instanceof Event,
+  new ProgressEvent("a") instanceof Event, new ProgressEvent("a") instanceof ProgressEvent,
+  new PromiseRejectionEvent("unhandledrejection", { promise: Promise.resolve() }) instanceof Event,
+  new KeyboardEvent("k") instanceof Event, new MouseEvent("m") instanceof Event,
+  Object.getPrototypeOf(new Event("a")) === Event.prototype, new Event("a").constructor === Event, seen].join(" "));"#,
+        "",
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["true true true true true true true true true true"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A stand-in `Ljos.WebRtc` for qml6, with what the runtime uses of Ljós's
 /// (its `docs/ARCHITECTURE.md`): a peer connection whose data channels open
 /// at once and echo what is sent, in order, as Ljós's `message(data, binary)`
