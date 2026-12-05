@@ -3,12 +3,12 @@ use std::collections::{HashMap, HashSet};
 use oxc_ast::ast::{
     ArrowFunctionBody, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
     AssignmentTargetPropertyIdentifier, AwaitExpression, BinaryExpression, BindingIdentifier,
-    BindingPattern, BindingProperty, CallExpression, CatchClause, ChainElement, Class,
-    ClassElement, ClassType, ComputedMemberExpression, Expression, ForInStatement, ForOfStatement,
-    ForStatement, Function, IdentifierReference, ImportExpression, MethodDefinition,
-    MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind, PropertyDefinition,
-    PropertyKey, ReturnStatement, SimpleAssignmentTarget, Statement, StaticBlock,
-    StaticMemberExpression, UnaryExpression, UpdateExpression, VariableDeclaration,
+    BindingPattern, BindingProperty, BlockStatement, CallExpression, CatchClause, ChainElement,
+    Class, ClassElement, ClassType, ComputedMemberExpression, Expression, ForInStatement,
+    ForOfStatement, ForStatement, Function, FunctionBody, IdentifierReference, ImportExpression,
+    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind,
+    PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget, Statement,
+    StaticBlock, StaticMemberExpression, UnaryExpression, UpdateExpression, VariableDeclaration,
     VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
@@ -277,6 +277,34 @@ impl SharedRewriteState {
     }
 }
 
+/// Where each name bound in the code it visits is used, and whether inside a
+/// function nested in that code.
+struct NamedBefore<'s> {
+    scoping: &'s Scoping,
+    nested: u32,
+    uses: Vec<(SymbolId, u32, bool)>,
+}
+
+impl<'a> Visit<'a> for NamedBefore<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if let Some(symbol) = self.scoping.get_reference(it.reference_id()).symbol_id() {
+            self.uses.push((symbol, it.span.start, self.nested > 0));
+        }
+    }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.nested += 1;
+        walk::walk_function(self, it, flags);
+        self.nested -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.nested += 1;
+        walk::walk_arrow_function_expression(self, it);
+        self.nested -= 1;
+    }
+}
+
 /// Adds the name of each setter `program` declares, in a class or an object
 /// literal, to `names`.
 pub(crate) fn collect_setter_names(
@@ -422,6 +450,9 @@ pub(crate) struct AstLowerer<'a, 'b> {
     /// before they are initialized: its own lexical bindings and its imports
     /// of other lazy modules' ones.
     pub tdz: HashMap<SymbolId, TdzBinding>,
+    /// Span starts of the declarations [`Self::declare_late_bindings_early`]
+    /// moved to the top of their scope: each is left an assignment.
+    late_declarations: HashSet<u32>,
 }
 
 impl<'a, 'b> AstLowerer<'a, 'b> {
@@ -455,6 +486,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             dynamic_imports: HashMap::new(),
             after_load: false,
             tdz: HashMap::new(),
+            late_declarations: HashSet::new(),
         }
     }
 
@@ -854,6 +886,98 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         let queue = self.shared.lifecycle_queue(true);
         let call = self.shared.window_onload();
         format!("Eldur.onloadRef({queue}, {call}).value")
+    }
+
+    /// Qt 6.12.0 warns `qt.qml.usedbeforedeclared` for every name used before
+    /// its declaration in the text, though a function that runs later may name
+    /// a binding declared after it. Each such binding among `stmts`, a function
+    /// body or a block in one, is declared before the first statement instead,
+    /// and its declaration left an assignment. A binding used before its
+    /// declaration outside a nested function keeps it: that use is an error.
+    /// A `var` moves only from the function body itself, which is its scope.
+    fn declare_late_bindings_early(&mut self, stmts: &[Statement<'a>], at: u32, is_body: bool) {
+        if self.fn_depth == 0 {
+            return;
+        }
+        let mut candidates: Vec<(SymbolId, u32, &BindingIdentifier<'a>, bool)> = Vec::new();
+        for stmt in stmts {
+            let Statement::VariableDeclaration(decl) = stmt else {
+                continue;
+            };
+            let is_var = decl.kind == VariableDeclarationKind::Var;
+            if decl.declarations.len() != 1
+                || matches!(
+                    decl.kind,
+                    VariableDeclarationKind::Using | VariableDeclarationKind::AwaitUsing
+                )
+                || (is_var && !is_body)
+            {
+                continue;
+            }
+            let declarator = &decl.declarations[0];
+            let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                continue;
+            };
+            let Some(symbol) = id.symbol_id.get() else {
+                continue;
+            };
+            if declarator.init.is_none()
+                || self.scoping.symbol_span(symbol) != id.span
+                || is_elidable_dom_declarator(declarator, self.bindings, self.resolver)
+            {
+                continue;
+            }
+            candidates.push((symbol, decl.span.start, id, is_var));
+        }
+        if candidates.is_empty() {
+            return;
+        }
+        let Some(first) = stmts.first() else {
+            return;
+        };
+        // An insertion right after the brace would be lost when an async body
+        // is rewritten whole, which keeps only edits strictly inside it.
+        if first.span().start <= at + 1 {
+            return;
+        }
+        let mut uses = NamedBefore {
+            scoping: self.scoping,
+            nested: 0,
+            uses: Vec::new(),
+        };
+        for stmt in stmts {
+            uses.visit_statement(stmt);
+        }
+        let mut lexical = Vec::new();
+        let mut vars = Vec::new();
+        for (symbol, start, id, is_var) in candidates {
+            let mut early = uses
+                .uses
+                .iter()
+                .filter(|(s, at, _)| *s == symbol && *at < start)
+                .peekable();
+            if early.peek().is_none() || !early.all(|(_, _, nested)| *nested) {
+                continue;
+            }
+            self.late_declarations.insert(start);
+            let name = self.bound_name(id).to_string();
+            if is_var {
+                vars.push(name);
+            } else {
+                lexical.push(name);
+            }
+        }
+        let mut declared = String::new();
+        if !lexical.is_empty() {
+            declared.push_str(&format!("let {}; ", lexical.join(", ")));
+        }
+        if !vars.is_empty() {
+            declared.push_str(&format!("var {}; ", vars.join(", ")));
+        }
+        if !declared.is_empty() {
+            let at = first.span().start;
+            self.editor.replace(Span::new(at, at), declared);
+        }
     }
 
     /// `object.prop` written to is a property one of the page's setters may
@@ -2171,6 +2295,20 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
     }
 
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if self.late_declarations.contains(&it.span.start)
+            && let [declarator] = it.declarations.as_slice()
+            && let BindingPattern::BindingIdentifier(id) = &declarator.id
+            && let Some(init) = &declarator.init
+        {
+            self.visit_expression(init);
+            let value = self.editor.extract_and_consume(init.span());
+            let had_semi = self.editor.slice(it.span).trim_end().ends_with(';');
+            let semi = if had_semi { ";" } else { "" };
+            let name = self.bound_name(id).to_string();
+            self.editor
+                .replace(it.span, format!("{name} = {value}{semi}"));
+            return;
+        }
         let hoist_top_var = !self.is_handler_attr
             && self.fn_depth == 0
             && self.class_depth == 0
@@ -2301,6 +2439,20 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                     .replace(it.span, format!("{kw} {}{semi}", out_decls.join(", ")));
             }
         }
+    }
+
+    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+        let at = it
+            .directives
+            .last()
+            .map_or(it.span.start, |directive| directive.span.end);
+        self.declare_late_bindings_early(&it.statements, at, true);
+        walk::walk_function_body(self, it);
+    }
+
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+        self.declare_late_bindings_early(&it.body, it.span.start, false);
+        walk::walk_block_statement(self, it);
     }
 
     fn visit_catch_clause(&mut self, it: &CatchClause<'a>) {
