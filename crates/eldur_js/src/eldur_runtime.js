@@ -905,6 +905,9 @@ var _itemsWalked = 0;
 // page shows here as the page's size.
 var _itemsVisited = 0;
 var _itemsSwept = 0;
+// Each step up from an item to its DOM parent (`_domUp`): a check that walks
+// up to the document on every lookup shows here as the page's depth.
+var _itemsClimbed = 0;
 var _warnedMissingTemplates = {};
 var _componentProbeCache = new Map();
 
@@ -10047,6 +10050,7 @@ function _rawKids(raw, withText, withPseudo, asRuns) {
 // The next item up that a script's DOM has: an out-of-flow box with no parent
 // in the DOM stops here, wherever it is painted.
 function _domUp(raw) {
+    ++_itemsClimbed;
     if (raw.eldurSlot !== undefined) {
         return _logicalParent(raw);
     }
@@ -29178,10 +29182,38 @@ function _treeMemo(kind) {
 }
 
 // An item Qt destroyed since, or one taken out of the page by a write the
-// count does not see, is not found.
+// count does not see, is not found. Qt destroys items between turns, and
+// within a turn the runtime's own writes move the count, so a hit climbs to
+// the document once a turn (`in`, by key), not on every lookup: on Acid3's
+// page the climb cost a lookup more than the rest of it.
+var _treeInLater = false;
+
 function _treeCached(key) {
     var hit = _treeMemo("ids").get(key);
-    return hit === undefined || hit === null || (_live(hit) && _isConnected(hit)) ? hit : undefined;
+    if (hit === undefined || hit === null) {
+        return hit;
+    }
+    if (!_live(hit)) {
+        return undefined;
+    }
+    var seen = _treeMemo("in");
+    if (seen.get(key) === hit) {
+        return hit;
+    }
+    if (!_isConnected(hit)) {
+        return undefined;
+    }
+    seen.set(key, hit);
+    if (!_treeInLater) {
+        _treeInLater = true;
+        Qt.callLater(_treeInForget);
+    }
+    return hit;
+}
+
+function _treeInForget() {
+    _treeInLater = false;
+    delete _treeSeen["in"];
 }
 
 function _treeRemember(key, raw) {
