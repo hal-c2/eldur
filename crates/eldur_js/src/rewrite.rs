@@ -302,6 +302,19 @@ pub(crate) fn rewrite(
             &mut shared.window_globals,
         );
         collect_setter_names(&v.parsed.program, &mut shared.setter_names);
+        // A sloppy script's assignment to a name nothing declares makes it a
+        // property of the window; QML's global object takes no new names. A
+        // module's is strict, and throws.
+        let scoping = &v.parsed.scoping;
+        let sloppy = !matches!(
+            v.input.kind,
+            ScriptKind::Module | ScriptKind::ImportedModule
+        );
+        for (name, refs) in scoping.root_unresolved_references() {
+            if sloppy && refs.iter().any(|&r| scoping.get_reference(r).is_write()) {
+                shared.window_globals.insert(name.to_string());
+            }
+        }
         if matches!(v.input.kind, ScriptKind::Classic) {
             let scoping = &v.parsed.scoping;
             declared_globals.extend(

@@ -132,3 +132,8 @@ fn form_controls() {
 fn input_changes() {
     check("input_changes");
 }
+
+#[test]
+fn implicit_globals() {
+    check("implicit_globals");
+}
