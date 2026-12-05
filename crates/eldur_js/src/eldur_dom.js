@@ -5118,12 +5118,13 @@ function _jMediaFeature(f, frame) {
     if (range && value === null) {
         return null;
     }
-    var size = frame ? _frameSize(frame) : [Number(window.innerWidth) || 0, Number(window.innerHeight) || 0];
     var have;
     var want;
     switch (base) {
     case "width":
     case "height":
+        _jSizeAsked = true;
+        var size = frame ? _frameSize(frame) : [Number(window.innerWidth) || 0, Number(window.innerHeight) || 0];
         have = base === "width" ? size[0] : size[1];
         if (value === null) {
             return have > 0;
@@ -5295,15 +5296,23 @@ function _jMakeSheet(owner, text) {
     return sheet;
 }
 
+// Whether a media query read the viewport's size while rules were gathered.
+var _jSizeAsked = false;
+
 function _jCascade(el, frame) {
     var doc = el._doc;
     var cache = doc._cascadeCache;
-    // Which `@media` blocks hold changes with the frame's size as well.
-    var viewport = frame ? _frameSize(frame).join("x") : "";
-    if (!cache || cache.version !== doc._version || cache.viewport !== viewport) {
+    // Which `@media` blocks hold changes with the frame's size as well; the size
+    // is the page's layout, which only a query on it waits for.
+    var stale = !cache || cache.version !== doc._version
+        || (cache.sized && (frame ? _frameSize(frame).join("x") : "") !== cache.viewport);
+    if (stale) {
         var rules = [];
+        _jSizeAsked = false;
         _jStyleSheetsText(doc).forEach(function(css) { _jRules(css, frame, rules); });
-        cache = doc._cascadeCache = { version: doc._version, viewport: viewport, rules: rules };
+        var sized = _jSizeAsked;
+        cache = doc._cascadeCache = { version: doc._version, sized: sized,
+            viewport: sized && frame ? _frameSize(frame).join("x") : "", rules: rules };
     }
     var winners = {};
     function offer(name, value, important, weight) {

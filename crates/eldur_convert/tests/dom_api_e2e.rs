@@ -316,3 +316,19 @@ fn lookup_walks() {
         ],
     );
 }
+
+/// Acid3's selector tests in small: a frame's computed style lays the page out
+/// only when one of its media queries asks for the frame's size.
+#[test]
+fn frame_style_reads() {
+    check_counts(
+        "frame_style_reads",
+        &[
+            "T right 20",
+            "T page settles 0",
+            "T sized uppercase normal",
+            "T wider uppercase pre",
+            "T done",
+        ],
+    );
+}
