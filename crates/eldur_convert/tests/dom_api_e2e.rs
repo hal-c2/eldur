@@ -202,3 +202,8 @@ fn frame_viewport() {
 fn table_part_setters() {
     check("table_part_setters");
 }
+
+#[test]
+fn svg_dom() {
+    check("svg_dom");
+}

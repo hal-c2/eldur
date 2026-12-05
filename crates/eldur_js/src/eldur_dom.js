@@ -3768,6 +3768,203 @@ _jDefine(_JElement.prototype, {
     form: function() { return _jFormOwner(this); }
 });
 
+// ---------------------------------------------------------------------------
+// SVG geometry (SVG 2 §4.6.10, SVGLength and SVGAnimatedLength): an element's
+// length attributes, read live from the attribute. Nothing animates, so
+// `animVal` says what `baseVal` does.
+// ---------------------------------------------------------------------------
+
+var _SVG_LENGTH_UNITS = ["", "", "%", "em", "ex", "px", "cm", "mm", "in", "pt", "pc"];
+// CSS Values §6.2: user units are px.
+var _SVG_LENGTH_PX = [0, 1, 0, 0, 0, 1, 96 / 2.54, 96 / 25.4, 96, 96 / 72, 16];
+
+function SVGLength() {
+    throw new TypeError("Illegal constructor");
+}
+_withConstants(SVGLength, {
+    SVG_LENGTHTYPE_UNKNOWN: 0, SVG_LENGTHTYPE_NUMBER: 1, SVG_LENGTHTYPE_PERCENTAGE: 2,
+    SVG_LENGTHTYPE_EMS: 3, SVG_LENGTHTYPE_EXS: 4, SVG_LENGTHTYPE_PX: 5, SVG_LENGTHTYPE_CM: 6,
+    SVG_LENGTHTYPE_MM: 7, SVG_LENGTHTYPE_IN: 8, SVG_LENGTHTYPE_PT: 9, SVG_LENGTHTYPE_PC: 10
+});
+
+var _SVG_LENGTH_ATTRS = {
+    svg: ["x", "y", "width", "height"],
+    rect: ["x", "y", "width", "height", "rx", "ry"],
+    circle: ["cx", "cy", "r"],
+    ellipse: ["cx", "cy", "rx", "ry"],
+    line: ["x1", "y1", "x2", "y2"],
+    image: ["x", "y", "width", "height"],
+    foreignObject: ["x", "y", "width", "height"],
+    use: ["x", "y", "width", "height"],
+    pattern: ["x", "y", "width", "height"],
+    mask: ["x", "y", "width", "height"],
+    filter: ["x", "y", "width", "height"],
+    linearGradient: ["x1", "y1", "x2", "y2"],
+    radialGradient: ["cx", "cy", "r", "fx", "fy", "fr"]
+};
+
+// [unit type, number in those units] of a length attribute's text; what does
+// not parse is the attribute's initial value, 0.
+function _jSvgParseLength(text) {
+    var m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(%|[a-zA-Z]*)\s*$/.exec(text === null ? "" : String(text));
+    if (!m) {
+        return null;
+    }
+    var type = _SVG_LENGTH_UNITS.indexOf(m[2].toLowerCase(), 1);
+    return type === -1 ? null : [type, Number(m[1])];
+}
+
+// A length in user units. A document drawn nowhere has no viewport and no
+// font: a percentage is of nothing, and em and ex are of the initial `medium`.
+function _jSvgToPx(type, n) {
+    if (type === 3) {
+        return n * 16;
+    }
+    if (type === 4) {
+        return n * 8;
+    }
+    return n * _SVG_LENGTH_PX[type];
+}
+
+function _jSvgLength(el, attr, animated) {
+    var read = function() {
+        var parsed = _jSvgParseLength(el.getAttribute(attr));
+        return parsed || [1, 0];
+    };
+    var write = function(type, n) {
+        if (animated) {
+            throw _domError("NoModificationAllowedError", "an animated value is read-only");
+        }
+        el.setAttribute(attr, String(n) + _SVG_LENGTH_UNITS[type]);
+    };
+    var length = Object.create(SVGLength.prototype);
+    _jDefine(length, {
+        unitType: function() { return read()[0]; },
+        valueInSpecifiedUnits: {
+            get: function() { return read()[1]; },
+            set: function(v) { write(read()[0], Number(v)); }
+        },
+        value: {
+            get: function() { var l = read(); return _jSvgToPx(l[0], l[1]); },
+            set: function(v) {
+                var type = read()[0];
+                var one = _jSvgToPx(type, 1);
+                write(one === 0 ? 1 : type, one === 0 ? Number(v) : Number(v) / one);
+            }
+        },
+        valueAsString: {
+            get: function() { var l = read(); return String(l[1]) + _SVG_LENGTH_UNITS[l[0]]; },
+            set: function(v) {
+                var parsed = _jSvgParseLength(v);
+                if (!parsed) {
+                    throw _domError("SyntaxError", "not a length: " + v);
+                }
+                write(parsed[0], parsed[1]);
+            }
+        }
+    });
+    length.newValueSpecifiedUnits = function(type, v) {
+        if (!(type >= 1 && type <= 10)) {
+            throw _domError("NotSupportedError", "no length unit " + type);
+        }
+        write(type, Number(v));
+    };
+    length.convertToSpecifiedUnits = function(type) {
+        if (!(type >= 1 && type <= 10)) {
+            throw _domError("NotSupportedError", "no length unit " + type);
+        }
+        var one = _jSvgToPx(type, 1);
+        write(type, one === 0 ? 0 : this.value / one);
+    };
+    return length;
+}
+
+function _jSvgAnimatedLength(el, attr) {
+    var held = el._svgLengths || (el._svgLengths = {});
+    if (!held[attr]) {
+        held[attr] = { baseVal: _jSvgLength(el, attr, false), animVal: _jSvgLength(el, attr, true) };
+    }
+    return held[attr];
+}
+
+// One property per length attribute: an SVG element that has the attribute
+// answers with its SVGAnimatedLength; any other element has no such property,
+// and what a script stores there stays its own.
+["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "fx", "fy", "fr"].forEach(function(attr) {
+    var desc = {};
+    desc[attr] = {
+        get: function() {
+            var names = this._ns === _SVG_NS ? _SVG_LENGTH_ATTRS[this._local] : undefined;
+            return names && names.indexOf(attr) !== -1 ? _jSvgAnimatedLength(this, attr) : undefined;
+        },
+        set: function(v) {
+            var names = this._ns === _SVG_NS ? _SVG_LENGTH_ATTRS[this._local] : undefined;
+            if (!(names && names.indexOf(attr) !== -1)) {
+                Object.defineProperty(this, attr, { value: v, writable: true, enumerable: true, configurable: true });
+            }
+        }
+    };
+    _jDefine(_JElement.prototype, desc);
+});
+
+// SVG 2 §11.10.1, SVGTextContentElement: the characters an element draws,
+// counted in UTF-16 code units, after the white space of its whole `<text>`
+// collapses as CSS's `normal` has it. A document a frame does not show draws
+// nothing, and so has none.
+var _SVG_TEXT_CONTENT = /^(text|tspan|textPath)$/;
+
+function _jSvgNumberOfChars(el) {
+    if (!el._doc || !el._doc._view || _jRoot(el) !== el._doc) {
+        return 0;
+    }
+    var top = el;
+    for (var p = el._parent; p && p._type === 1 && p._ns === _SVG_NS && _SVG_TEXT_CONTENT.test(p._local); p = p._parent) {
+        top = p;
+    }
+    var count = 0;
+    var space = true;
+    var pending = null;
+    var walk = function(node, inside) {
+        var kids = node._kids || [];
+        for (var i = 0; i < kids.length; ++i) {
+            var kid = kids[i];
+            var mine = inside || kid === el;
+            if (kid._type === 3 || kid._type === 4) {
+                var data = kid._data;
+                for (var c = 0; c < data.length; ++c) {
+                    if (/[ \t\n\r\f]/.test(data.charAt(c))) {
+                        if (!space) {
+                            pending = mine;
+                            space = true;
+                        }
+                        continue;
+                    }
+                    if (pending !== null) {
+                        count += pending ? 1 : 0;
+                        pending = null;
+                    }
+                    count += mine ? 1 : 0;
+                    space = false;
+                }
+            } else if (kid._type === 1 && kid._ns === _SVG_NS && _SVG_TEXT_CONTENT.test(kid._local)) {
+                walk(kid, mine);
+            }
+        }
+    };
+    walk(top, top === el);
+    return count;
+}
+
+_jDefine(_JElement.prototype, {
+    getNumberOfChars: function() {
+        if (this._ns !== _SVG_NS || !_SVG_TEXT_CONTENT.test(this._local)) {
+            return undefined;
+        }
+        var el = this;
+        return function() { return _jSvgNumberOfChars(el); };
+    }
+});
+
 // A click: a checkbox toggles and a radio button checks before the event,
 // and both go back if a listener cancels it (HTML's legacy-pre-activation
 // behaviour).
