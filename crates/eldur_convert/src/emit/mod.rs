@@ -817,7 +817,12 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let wanted = b.node.is_some_and(|n| self.wanted.contains(&n));
         let mt = self.vertical_margin(&style.margin.top, line);
         let mb = self.vertical_margin(&style.margin.bottom, line);
-        let bfc_root = independent || establishes_bfc(style) || self.is_top(b.node);
+        // The page's root is the initial containing block's. A component
+        // root is the block it was in the page: its first and last
+        // children's margins collapse through it as there, outside the box
+        // its user places (CSS 2.2 §8.3.1).
+        let page_root = b.node.is_some() && b.node == self.root_node;
+        let bfc_root = independent || establishes_bfc(style) || page_root;
         let top_open = !bfc_root && deco.insets.top == 0.0;
         let bottom_open = !bfc_root && deco.insets.bottom == 0.0 && !has_height(style);
 
