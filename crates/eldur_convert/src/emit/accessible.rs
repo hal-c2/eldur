@@ -442,26 +442,27 @@ pub(crate) fn hidden(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
 }
 
 /// The ARIA roles an element can name itself with whose name comes from
-/// their content (WAI-ARIA 1.2 §5.2.8.6), and the Qt role each is.
+/// their content (WAI-ARIA 1.2 §5.2.8.6), and the Qt role each is, written
+/// whole: a bare `Switch` or `Row` reads as the Qt type of that name.
 const FROM_CONTENT: &[(&str, &str)] = &[
-    ("button", "Button"),
-    ("cell", "Cell"),
-    ("checkbox", "CheckBox"),
-    ("columnheader", "ColumnHeader"),
-    ("gridcell", "Cell"),
-    ("heading", "Heading"),
-    ("link", "Link"),
-    ("menuitem", "MenuItem"),
-    ("menuitemcheckbox", "MenuItem"),
-    ("menuitemradio", "MenuItem"),
-    ("option", "ListItem"),
-    ("radio", "RadioButton"),
-    ("row", "Row"),
-    ("rowheader", "RowHeader"),
-    ("switch", "Switch"),
-    ("tab", "PageTab"),
-    ("tooltip", "ToolTip"),
-    ("treeitem", "TreeItem"),
+    ("button", "Accessible.Button"),
+    ("cell", "Accessible.Cell"),
+    ("checkbox", "Accessible.CheckBox"),
+    ("columnheader", "Accessible.ColumnHeader"),
+    ("gridcell", "Accessible.Cell"),
+    ("heading", "Accessible.Heading"),
+    ("link", "Accessible.Link"),
+    ("menuitem", "Accessible.MenuItem"),
+    ("menuitemcheckbox", "Accessible.MenuItem"),
+    ("menuitemradio", "Accessible.MenuItem"),
+    ("option", "Accessible.ListItem"),
+    ("radio", "Accessible.RadioButton"),
+    ("row", "Accessible.Row"),
+    ("rowheader", "Accessible.RowHeader"),
+    ("switch", "Accessible.Switch"),
+    ("tab", "Accessible.PageTab"),
+    ("tooltip", "Accessible.ToolTip"),
+    ("treeitem", "Accessible.TreeItem"),
 ];
 
 /// Gives the object of `node`, an element that reacts to a tap or takes the
@@ -517,7 +518,7 @@ pub(crate) fn describe_interactive(
                 .filter(|t| !t.is_empty())
         });
     if let Some(role) = role {
-        obj.set("Accessible.role", Value::expr(format!("Accessible.{role}")));
+        obj.set("Accessible.role", Value::expr(role));
     }
     match name {
         Some(name) => {
