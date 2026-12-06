@@ -198,9 +198,81 @@ impl Emitter<'_, '_> {
         let mut obj = self.wrap_with(style, &deco, true, None, parts, false, line);
         obj.set("implicitWidth", number(cw + insets.horizontal()));
         obj.set("implicitHeight", number(ch + insets.vertical()));
+        // Without a poster, the size its metadata gives once it has come:
+        // the sides CSS leaves, or the one its ratio derives.
+        let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
+        let from_metadata = video && natural.is_none() && self.media.contains_key(&node);
+        if from_metadata {
+            let natural = "eldurNaturalSize";
+            let (iw, ih) = (insets.horizontal(), insets.vertical());
+            let loaded = |then: String, otherwise: f32| {
+                Value::expr(format!(
+                    "{natural}.width > 0 && {natural}.height > 0 ? {then} : {}",
+                    fmt_number(round(otherwise))
+                ))
+            };
+            let plus = |v: f32| {
+                if v == 0.0 {
+                    String::new()
+                } else {
+                    format!(" + {}", fmt_number(round(v)))
+                }
+            };
+            let set = match (width, height) {
+                (None, None) if !percent_width => vec![
+                    (
+                        "implicitWidth",
+                        loaded(format!("{natural}.width{}", plus(iw)), cw + iw),
+                    ),
+                    (
+                        "implicitHeight",
+                        loaded(format!("{natural}.height{}", plus(ih)), ch + ih),
+                    ),
+                ],
+                (Some(w), None) if attr_ratio.is_none() => vec![(
+                    "implicitHeight",
+                    loaded(
+                        format!(
+                            "{} * {natural}.height / {natural}.width{}",
+                            fmt_number(round(w)),
+                            plus(ih)
+                        ),
+                        ch + ih,
+                    ),
+                )],
+                (None, Some(h)) if attr_ratio.is_none() && !percent_width => vec![(
+                    "implicitWidth",
+                    loaded(
+                        format!(
+                            "{} * {natural}.width / {natural}.height{}",
+                            fmt_number(round(h)),
+                            plus(iw)
+                        ),
+                        cw + iw,
+                    ),
+                )],
+                _ => Vec::new(),
+            };
+            if !set.is_empty() {
+                obj.members.insert(
+                    0,
+                    Member::PropertyDecl {
+                        ty: "size".to_owned(),
+                        name: natural.to_owned(),
+                        value: Some(Value::expr(format!(
+                            "{player_id}.metaData.value(MediaMetaData.Resolution) ?? Qt.size(0, 0)"
+                        ))),
+                        readonly: true,
+                        required: false,
+                    },
+                );
+                for (name, value) in set {
+                    obj.set(name, value);
+                }
+            }
+        }
         // A percentage or `max-width` makes the width the layout's: the
         // height follows it through the ratio, as an image's does.
-        let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
         let follows = height.is_none() && (percent_width || !matches!(style.max_width, Size::None));
         if follows && let Some(r) = ratio {
             let inner = if insets.horizontal() == 0.0 {

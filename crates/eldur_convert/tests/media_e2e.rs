@@ -401,6 +401,86 @@ fn a_poster_is_fitted_as_in_chromium() {
     );
 }
 
+/// Chromium, `getBoundingClientRect()` of `media/natural.html` at 1280×800:
+/// 300×150 (or 100×150) until the 32×24 clip's metadata comes, then its
+/// size, the insets around it, or the height its ratio gives a width.
+const NATURAL_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaNatural"
+    when: windowShown
+
+    function test_natural() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        for (const [name, w, h] of [["bare", 32, 24], ["framed", 46, 38], ["wide", 100, 75]]) {
+            const video = findChild(page, name)
+            verify(video, name)
+            tryCompare(video, "width", w, 10000, name + " width")
+            tryCompare(video, "height", h, 10000, name + " height")
+        }
+    }
+}
+}
+"##;
+
+/// A video with no poster and no size of its own takes its clip's once its
+/// metadata comes.
+#[test]
+fn a_video_takes_its_clip_s_size_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("natural.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("natural.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-natural-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_natural.qml"), NATURAL_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_natural.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}
+
 /// The page's own `<script>` elements are elements a script finds, as the
 /// samples' analytics snippet does to put its own before the first; one a
 /// script makes is not run, and says so as a file that failed to load.
