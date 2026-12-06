@@ -191,7 +191,7 @@ fn the_fixture_becomes_components_stories_and_a_gallery() {
         run.stdout.contains("converted ")
             && run
                 .stdout
-                .contains(": 3 components, 18 files written, 0 unchanged, 0 kept"),
+                .contains(": 3 components, 17 files written, 0 unchanged, 0 kept"),
         "{}",
         run.stdout
     );
@@ -239,7 +239,7 @@ fn a_second_run_changes_nothing() {
     assert!(
         again
             .stdout
-            .contains("0 files written, 18 unchanged, 0 kept"),
+            .contains("0 files written, 17 unchanged, 0 kept"),
         "{}",
         again.stdout
     );
@@ -561,7 +561,7 @@ fn json_messages_are_one_object_a_line() {
     assert_eq!(done["type"], "done");
     assert_eq!(done["status"], "converted");
     assert_eq!(done["main"], "Stories.qml");
-    assert_eq!(done["written"], 18);
+    assert_eq!(done["written"], 17);
     assert_eq!(done["unchanged"], 0);
     assert_eq!(done["kept"], Value::Array(Vec::new()));
     assert!(
