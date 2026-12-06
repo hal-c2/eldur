@@ -938,7 +938,15 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             let Some(symbol) = id.symbol_id.get() else {
                 continue;
             };
+            // A `const` the page writes to stays `const`, so the write still
+            // throws `TypeError` (`symbol_is_mutated` is false for a `const`).
+            let written = decl.kind == VariableDeclarationKind::Const
+                && self
+                    .scoping
+                    .get_resolved_references(symbol)
+                    .any(|r| r.is_write());
             if declarator.init.is_none()
+                || written
                 || self.scoping.symbol_span(symbol) != id.span
                 || is_elidable_dom_declarator(declarator, self.bindings, self.resolver)
             {
@@ -949,7 +957,9 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         if candidates.is_empty() {
             return;
         }
-        let Some(first) = stmts.first() else {
+        // An elided DOM lookup is removed with its line, and an insertion
+        // before it with it; the statements it skips name nothing that stays.
+        let Some(first) = stmts.iter().find(|stmt| !self.is_elided_statement(stmt)) else {
             return;
         };
         // An insertion right after the brace would be lost when an async body
@@ -995,6 +1005,20 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             let at = first.span().start;
             self.editor.replace(Span::new(at, at), declared);
         }
+    }
+
+    /// `stmt` is a declaration [`Self::visit_variable_declaration`] removes
+    /// whole: every declarator an elided DOM lookup, in a function.
+    fn is_elided_statement(&self, stmt: &Statement<'a>) -> bool {
+        let Statement::VariableDeclaration(decl) = stmt else {
+            return false;
+        };
+        self.fn_depth > 0
+            && self.in_for_header == 0
+            && decl
+                .declarations
+                .iter()
+                .all(|d| is_elidable_dom_declarator(d, self.bindings, self.resolver))
     }
 
     /// `object.prop` written to is a property one of the page's setters may

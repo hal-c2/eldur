@@ -4533,6 +4533,75 @@ function use(s, o) {
     assert!(!js.contains(r#"[("other")]"#), "{js}");
 }
 
+/// A `const` the page writes to keeps its declaration where it was, so the
+/// write after initialization still throws `TypeError` rather than changing
+/// the binding a closure reads. Expected (Playwright's Chromium, launched with
+/// `--disable-gpu`): `written()` returns `"TypeError 1"`.
+#[test]
+fn a_const_written_to_keeps_its_declaration_where_it_was() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "const.js",
+        r#"
+function written() {
+  const read = () => x;
+  const x = 1;
+  let caught = "none";
+  try {
+    x = 2;
+  } catch (e) {
+    caught = e.name;
+  }
+  return caught + " " + read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(js.contains("const x = 1;"), "{js}");
+    assert!(!js.contains("let x;"), "{js}");
+}
+
+/// A binding a closure names first is declared ahead of the first statement
+/// that stays: an elided DOM lookup that opens the body is removed with its
+/// line, which must not take the declaration with it.
+#[test]
+fn a_late_binding_is_declared_when_the_bodys_first_statement_is_elided() {
+    let resolver = FakeResolver::default().with_id("button", 1, "button", TargetKind::Button);
+    let script = classic(
+        "elided.js",
+        r#"
+function run() {
+  "use strict";
+  const button = document.getElementById("button");
+  const read = () => x;
+  let x = 1;
+  button.disabled = true;
+  return read();
+}
+function nested(flag) {
+  if (flag) {
+    const button = document.getElementById("button");
+    const show = () => step;
+    const step = "s";
+    return show();
+  }
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    for expected in [
+        "let x; const read = () => x;",
+        "x = 1;",
+        "let step; const show = () => step;",
+        "step = \"s\";",
+    ] {
+        assert!(js.contains(expected), "{expected:?} missing from\n{js}");
+    }
+    assert!(!js.contains("getElementById"), "{js}");
+}
+
 /// Qt 6.12.0 warns for a name used before its declaration in the text. A
 /// binding only a nested function names first is declared at the top of its
 /// scope and assigned where it was declared; a direct use first is the page's
