@@ -4231,8 +4231,10 @@ MediaStream.prototype.clone = function() {
     return new MediaStream(this._tracks.map(function(t) { return t.clone(); }));
 };
 
-// What holds a page's capture device: the page itself, so that a page gone
-// without stopping its tracks leaves no camera or microphone running.
+// What holds a page's capture devices and peer connections, and the tracks
+// those send: the page itself, so that a page gone without stopping its
+// tracks or closing its connections leaves no camera, microphone or
+// connection running.
 function _deviceParent() {
     return _live(_root) ? _root : _helperParent();
 }
@@ -5058,7 +5060,7 @@ function _rtcMake() {
     }
     var q = null;
     try {
-        q = Qt.createQmlObject("import Ljos.WebRtc 1.0; PeerConnection {}", _helperParent(), "eldur_rtc_peer_connection");
+        q = Qt.createQmlObject("import Ljos.WebRtc 1.0; PeerConnection {}", _deviceParent(), "eldur_rtc_peer_connection");
     } catch (err) {
         q = null;
     }
@@ -5833,7 +5835,7 @@ function _rtcSendTrack(track) {
         return track._send;
     }
     var kind = track.kind === "video" ? "video" : "audio";
-    var send = Qt.createQmlObject("import Ljos.WebRtc 1.0; MediaTrack { kind: \"" + kind + "\" }", _helperParent(), "eldur_rtc_track");
+    var send = Qt.createQmlObject("import Ljos.WebRtc 1.0; MediaTrack { kind: \"" + kind + "\" }", _deviceParent(), "eldur_rtc_track");
     send.label = String(track.label);
     var live = track.readyState === "live";
     if (kind === "video" && live && track._qml) {

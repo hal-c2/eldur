@@ -10458,6 +10458,72 @@ function later(c, up) {
     );
 }
 
+/// A page's peer connections and the tracks they send are its own, as its
+/// camera and microphone are: they stay up while it is covered by another
+/// page of the engine, and go with it when it goes, though it never closed
+/// them.
+#[test]
+fn qml6_a_pages_peer_connections_go_with_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var q, send;
+function open() {
+  navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+    var pc = new RTCPeerConnection();
+    var track = s.getVideoTracks()[0];
+    pc.addTrack(track, s);
+    q = pc._rtc.q;
+    send = track._send;
+    log("opened " + q.connectionState + " " + send.kind);
+  });
+}
+function state(when) {
+  log(when + " " + [q, send].map(function (o) { return typeof o.objectName === "string"; }).join(" "));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.open();
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+                Page.state("covered");
+                root.a.destroy();
+                break;
+            case 1: Page.state("gone"); Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(
+        &FakeResolver::default(),
+        script,
+        &format!("import QtMultimedia\n{main}"),
+        &[FAKE_LJOS_WEBRTC, FAKE_QT_MULTIMEDIA].concat(),
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        ["opened new video", "covered true true", "gone false false"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A paused element shows no new pictures of its stream and plays none of
 /// its sound: its output is taken off the capture session at `pause()` and
 /// put back at `play()`, while the tracks go on for whatever else has them

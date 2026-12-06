@@ -812,7 +812,9 @@ connection, a channel or a transport runs where it was first set among the
 listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
 A connection's tasks are the page's that made it, whichever page is on top
 when Ljós tells of it: a covered page's channel opens in its own document,
-and once that page has gone its connection's tasks are dropped.
+and once that page has gone its connection's tasks are dropped. The
+connection itself, and the tracks it sends, are that page's too: they stay
+up while it is covered and go with it, closed or not.
 
 **RTCPeerConnection.**
 
