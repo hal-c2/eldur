@@ -15244,7 +15244,7 @@ function _dispatchOnPage(raw, type, qtEv) {
     }
     // In one thread the realm has dispatched by now. A worker's answer comes
     // later: what the caller does with this one (a QML handler's `accepted`)
-    // is stage 2's (docs/spec/script-worker.md, Stage 2).
+    // is stage 3's (docs/spec/script-worker.md, Stage 3).
     return !domEv.defaultPrevented;
 }
 
