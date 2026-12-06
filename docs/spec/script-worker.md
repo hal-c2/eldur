@@ -5,8 +5,8 @@ the port, the realm's own promises, microtask, timer and animation-frame
 queues and helpers, its listener lists and event dispatch, traversal
 filters, the observers, fetch's completions, custom elements, handler
 attributes by name and the membrane (§ Stage 1: what is built, § The
-membrane). Stage 2, the realm's mirror of the tree, in progress (§ Stage
-2). Stage 3, the worker transport, waits for ljos (§ What ljos needs to
+membrane). Stage 2 built: the realm's mirror of the tree (§ Stage 2).
+Stage 3, the worker transport, waits for ljos (§ What ljos needs to
 add).
 
 ## Why
@@ -635,7 +635,7 @@ created node, a lookup per crossing. The loop runs at about twice the time
 without a membrane, 80–90 ms of the 100 ms cap. A worker would not run
 test 26 in one turn at all (every crossing is a round trip). The
 structural answer is the realm's mirror (§ Stage 2): a node a script
-creates stays the realm's own until it is put in the page.
+creates stays the realm's own until the host needs it.
 
 **ljos asks `a.b` whether it is a QML value type.** ljos compiles
 `a.b.c = v` to a write through `__ljos_vt(a, "b")`, which takes `a.b` for a
@@ -713,7 +713,7 @@ the design.
 | `matchMedia` `addListener` | (none: a no-op) | — | realm listener, fed "change" by the host |
 | Arguments the host turns into strings (`String(v)` in setters) | a page object's `toString`/`valueOf` | **realm** (built): a set by the attribute's type, the text setters and attribute methods by `String`, other arguments by their own conversion (§ The membrane) | the realm converts before the value crosses (primitives only cross) |
 
-## Stage 2: the realm's mirror (next)
+## Stage 2: the realm's mirror (built)
 
 The mirror comes before the worker transport: it runs in one thread, in
 qml6 and ljos, and stage 3 sends the same batches as messages once ljos has
@@ -721,8 +721,8 @@ the request (§ What ljos needs to add). Its reason is the cost the membrane add
 (§ The membrane, A crossing's cost): Acid3's test 26 loop went from 48–56 ms
 to 80–84 ms, and under load it reaches ljos's 100 ms dispatch cap, where
 Acid3 drops from 96 to 23. The cap stays as it is (a turn never blocks the
-UI). What the loop spends is crossings: every node it makes is a host node
-with a shell and a cycle, and every read of one is a crossing.
+UI). What the loop spent was crossings: every node it made was a host node
+with a shell and a cycle, and every read of one was a crossing.
 
 ### What the realm owns
 
@@ -732,133 +732,162 @@ host. `document.createElement` of the drawn document, `createTextNode` and
 (`HTMLElement`, `Text`, `Comment`, as a host node's shell has) and a record
 (`_M`) holding what DOM says a node is: its type, its name, its attributes
 in order (an element's), its data (a text node's or a comment's), its
-parent and its children. There is no host node and no shell, so no cycle.
+parent and its children, and the number the realm made it with. There is no
+host node, so no host-side cycle.
 
 The realm makes one only where nothing but the tree can tell it from a host
 node, so a native node never behaves differently:
 
 - the drawn document, with no `options` argument, at a name that is valid
-  (InvalidCharacterError otherwise, from the host as now);
+  (InvalidCharacterError otherwise, from the host as before);
 - an element of a tag whose host element has no behaviour of its own before
   it is drawn: the phrasing and flow tags (`a`, `span`, `div`, `p`, `li`,
   `h1`…`h6`, and so on, `_MIRROR_TAGS`). Not a custom element name (a
   hyphen), nor an element that loads, runs, or has state of its own (`img`,
   `script`, `iframe`, `input`, `select`, `option`, `table` and its parts,
-  `template`, `style`, `link`): those are the host's, as now;
+  `template`, `style`, `link`): those are the host's, as before;
 - attributes set with `setAttribute` whose name is a plain lower-case name
   that compiles nothing (`_MIRROR_ATTR`: not `on…`, not `style`).
 
+What a name makes, a tag or none, an attribute's name or none, is worked
+out once per name (`_mirrorTagOf`, `_mirrorAttrOf`).
+
 **What a realm node answers itself:** `nodeType`, `nodeName`, `tagName`,
-`localName`, `namespaceURI`, `parentNode`, `parentElement`, `firstChild`,
-`lastChild`, `previousSibling`, `nextSibling`, `hasChildNodes`,
-`ownerDocument`, `isConnected`, `textContent` (and `Eldur.getText`,
-`Eldur.setText`), `data`, `nodeValue`, `length`, `getAttribute`,
-`hasAttribute`, `setAttribute`, `removeAttribute`, `appendChild`,
-`insertBefore`, `removeChild`, `remove`.
+`localName`, `id`, `className`, `parentNode`, `parentElement`,
+`firstChild`, `lastChild`, `previousSibling`, `nextSibling`,
+`hasChildNodes`, `ownerDocument`, `isConnected`, `textContent` (and
+`Eldur.getText`, `Eldur.setText`), `data`, `nodeValue`, `length`,
+`getAttribute`, `hasAttribute`, `setAttribute`, `removeAttribute`,
+`appendChild`, `insertBefore`, `removeChild`, `remove`. `namespaceURI` is
+not among them: the host's nodes have none (§ Stage 2's gaps).
+
+**Text an element is given by `textContent` stays its own** (the record's
+`x`) until one of its children is read, as the host keeps it: it then
+becomes a Text node, which no one could have seen before. An element placed
+with its text is made by the host with that text, which costs what the
+script's own `textContent` cost; a Text node made for it would be one more
+item.
 
 **Anything else materializes it.** Reading the node's handle (`_H`) is
 what every other path does before it crosses (a method, an attribute, a
 property set, an argument, `instanceof` of a host interface), so the handle
-is an accessor on `Node.prototype` that makes the host node then: the log
-is flushed (below), the node's whole realm tree is made at the host with
-its state (the host's own `createElement`, `createTextNode`,
-`createComment`, `setAttribute`, `appendChild`), and the node keeps the
-host node as its own `_H`, and the host node the node as its shell. From
-then on it is a host node with a shell, as today. A case the realm does not
-answer (an argument that is not a node, a reference child that is not a
-child, a node that is an ancestor) is one of these: the host answers it,
-with its error, so errors are the host's and the same as now.
+is an accessor on `Node.prototype` that makes the host node then
+(`_mirrorHandle`): the held nodes are flushed (below), the node's whole
+realm tree is made at the host with its state, and the node keeps the host
+node as its own `_H`, and the host node the node as its shell. From then on
+it is a host node with a shell. A case the realm does not answer (an
+argument that is not a node, a reference child that is not a child, a node
+that is an ancestor) is one of these: the host answers it, with its error,
+so errors are the host's, the same as before.
 
 **A realm tree holds realm nodes only.** Moving a host node into a realm
-node, or out of a host parent, is the host's operation (the realm node
-is materialized first). So a host node's place among host nodes changes only
-at the host, and a host parent's children are the host's children with the
-realm's nodes put among them.
+node is the host's operation, and the realm node is materialized first. So
+a realm node is the ancestor of no host node: removing one moves no
+NodeIterator whose pointers are both the host's (`_travRemoving` skips
+those iterators, and asks the host nothing for the others).
 
-### What the realm keeps of the host's nodes
+### Held parents: where the realm puts its nodes among the host's
 
-A host node's shell gets a record too, filled lazily, per facet, from the
-host: its parent (`h.parentNode`) and its children (`Host.portKids`). Lazy,
-not at init: init stays as cheap as now (a page that never walks its tree
-reads nothing), and a facet read when needed is exact by construction (the
-host's own getters, which already answer lazy records, inline nodes and
-pending insertions).
+The plan was to mirror each host node's parent and children per epoch. What
+was built is narrower and cheaper: the realm keeps only its own nodes, in
+the host's parents they went into, and none of the host's children.
 
-A facet is valid for one **epoch** (`_epoch`). The epoch moves on:
+A realm node put into a host element that `Host.portMirrorable` allows (a
+drawn element of the page on top whose children are nodes in order, where an
+insertion runs no script, loads nothing and changes nothing but the
+drawing) is **held**: the parent's record gets a run of realm nodes before
+each host child the page inserted before (its anchor, whose record keeps
+the run, `b`, and the parent, `bp`), and one after all of them (`k`). The
+parent goes on `_dirty`. A parent held again after each flush lists nothing
+of the host's, so holding costs the same each pass.
 
-- when the host is entered with something to tell (`_receive`, each
-  message);
-- after any crossing that may change the host's tree: a method not in the
-  pure set (`_PURE`: `getAttribute`, `querySelector`, `getBoundingClientRect`,
-  `cloneNode`, `createElement`, …), any attribute or property set, a
-  lowered setter (`Eldur.setText`), a flush that sent something;
-- at a page switch (`_inPage`'s `portEnter` and `portLeave`), since the
-  document's children are its page's;
-- at the end of the event-loop turn in which a facet was read (one
-  `Qt.callLater` per epoch), and at `reset`.
+The host's nodes do not move while a parent is held, since any other call
+to the host flushes first. A neighbour read (`previousSibling`,
+`nextSibling`, `firstChild`, `lastChild`; `_HELD`) is the host's answer,
+except where a run stands between: `first.nextSibling` is the run's first
+node when the run is before `first`'s next sibling.
 
-So the changes that start at the host are covered without listing them: user
-input that changes `value` or `checked` (not mirrored: properties are the
-host's), a `<details>` toggle (its `open` attribute; host attributes are not
-mirrored), contenteditable's edits (host data and structure), the parser's
-additions (a frame's document, `document.write` through the host), a lazy
-record drawn or a pending insertion carried out (the same node at the host,
-so the same shell): each happens in a host turn, which reaches page code
-only through `_receive` or a crossing, and either moves the epoch on.
+Elsewhere the write goes straight to the host (`_mirrorPlace`): the node's
+subtree is made and placed in one `portApply` call. That covers a parent
+the host does not allow, a comment, a node of another page, and every
+write while a MutationObserver observes (**write-through**): its records
+are the host's, in the order of the writes, as before. Custom element
+reactions stay the host's: no element the realm makes is a custom element
+(no hyphenated name, no `options`), so no reaction is held back.
 
-The realm reads a host node's **tree** from the mirror: `parentNode`,
-`parentElement`, `firstChild`, `lastChild`, `previousSibling`,
-`nextSibling`, `hasChildNodes`. Its attributes and data stay the host's:
-they change at the host far more often (input, `classList`, `style`,
-`dataset`), and no loop measured reads them more than it writes them.
-`document.getElementById` is answered from a per-epoch map, built by asking
-the host once per id.
+### What the realm keeps of the host's answers
+
+The **seen-cache** (`_seenOf`) keeps, by name and handle, what the host
+answered to the reads no held write can change (`_quietGetter`: a node's
+type, names, `id`, `className`, data, `length`, `isConnected`, its parent
+and neighbours, `firstChild`, `lastChild`) and to `getElementById`. The
+quiet methods (`hasChildNodes`, `getAttribute`, `hasAttribute`) do not
+flush but ask the host each time. An answer is valid until the host may
+have moved a node (`_hostMoved` moves on):
+
+- any other crossing (`_cross`), which also flushes first;
+- a call that runs the host's own work (`_hostRuns`: `init`, timers,
+  events, custom elements, frames, message ports);
+- a page switch (`_inPage`);
+- each time the host calls into the realm, and when that returns
+  (`_receive`);
+- a flush that sends anything (`_mirrorApply`);
+- the end of the turn (one `Qt.callLater` per cache).
+
+That is the host's own rule for its parent and children caches
+(`_parentSeenFresh`), so the two agree on when a read can be stale. A
+lookup by id that a held node could answer (`_mirrorHeldId`) flushes and
+asks the host. A write of the page's to a host node is a crossing, so it
+moves `_hostMoved` on too; a change the host makes by itself (input,
+contenteditable, the parser, a lazy record drawn) happens in a host turn,
+which reaches page code only through `_receive` or the end of the turn.
+
+**Seeding is lazy.** Nothing is read at init: a page that never walks its
+tree reads nothing, and an answer read when needed is exact by
+construction (the host's own getters, which already answer lazy records,
+inline nodes and pending insertions). An init-time mirror of the whole
+tree would cost every page the walk, and would still have to be made stale
+by the same list of host-side changes.
 
 ### Writes: a log flushed to the host
 
 A write the realm can carry out itself changes its records and logs nothing
-else: there is no list of operations. A realm node put in a host parent
-marks the parent dirty. The **flush** then sends, per dirty parent, each run
-of realm nodes in its children with the host child that follows the run (or
-none), and the host makes each run's nodes with their subtrees' state and
-inserts them (`Host.portApply`, through its own `createElement`,
-`setAttribute`, `appendChild`, `insertBefore`: its lazy records and pending
-insertions apply as they do to a script's own calls). The host refers to
-each node it makes by the number the realm gave it at creation, and answers
-with the host nodes in that order; the realm binds each (`_H` and the
-shell link).
+else: there is no list of operations. The **flush** (`_mirrorFlush`) sends,
+for each held parent, each run with the host child it is before (or none),
+grouped by page, in one `Host.portApply` call per page. The host makes each
+node with the document's own `createElement`, `createTextNode`,
+`createComment`, `setAttribute` and `setText`, puts it in its parent, and
+then puts its children in it, top-down. A span put into an element off the
+page is classified inline for good, so a subtree built bottom-up and then
+placed would draw its spans inline where the page's CSS makes them blocks.
+The host answers with the nodes in the order the descriptions name them,
+and the realm binds each (`_H` and the shell link).
 
-- **Only what is reachable from a host node at the flush is sent.** A node
-  made, inserted and removed again before the flush (test 26's case) never
-  reaches the host. A node put in a host parent is sent with its subtree's
-  state at the flush, not with its history.
-- **Flush points.** Before every crossing that could see the tree below a
-  dirty parent: any method, attribute or callable not in the no-flush set
-  (`_NOFLUSH`, which reads only a node's own state or its ancestors:
-  `getAttribute`, `hasAttribute`, `nodeName`, `id`, `className`,
-  `document.body`, …), any property set, materializing a node, a page
-  switch; at the end of `_receive` (each message: an event, a timer, a
-  frame, a microtask checkpoint, an observer's records), of `_microDrain`
-  and of `init`; and at the end of the turn (`Qt.callLater`, queued when
-  the first write is logged), before the host's next frame.
-- **Write-through.** A write that someone at the host observes as it
-  happens is the host's, not the realm's: once a MutationObserver
-  observes, a custom element is defined, or the document has a live Range
-  (a Selection's included), putting a realm node in a host parent
-  materializes it and calls the host, which makes the records, the
-  reactions and the boundary updates as now (`Host.portObserved`, read
-  once per epoch). Inside a realm tree nothing is observed: an observer, a
-  range or an iterator root on one of its nodes has materialized it.
-- **Iterators.** Removing a realm node runs the NodeIterators' pre-removing
-  steps in the realm (`_travRemoving`), as the host's `removing` message
-  does for a host node.
+- **Only what is in a held parent at the flush is sent.** A node made,
+  inserted and removed again before the flush (test 26's case) never
+  reaches the host. A node is sent with its subtree's state at the flush,
+  not with its history.
+- **Flush points:** before every crossing but the quiet reads (`_cross`);
+  before materializing a node; at the start and end of `_receive` (each
+  event, timer, frame, microtask checkpoint, observer's records); at the end
+  of `_microDrain`; when the runtime's test counters are read; and at the
+  end of the turn (`Qt.callLater`, queued when the first parent is held),
+  which is before the host draws again.
+- **Observers, reactions and events stay the realm's** and see the same
+  records as before: nothing is held while an observer observes, and
+  dispatch, reached through `_receive` or a crossing, flushes first.
+
+**Transport.** In one thread the flush is a direct call to
+`Host.portApply`. In a worker the same batch is a message: the
+descriptions are plain data, and each names its node by the number the
+realm made it with, which the host keeps as its handle for it.
 
 ### Identity, errors and numbers
 
 A realm node is the page's node for its whole life: when it is
 materialized, the host node takes it as its shell, so `===` holds before and
 after. Errors are the host's: any case the realm does not carry out itself
-is handed to the host as now.
+is handed to the host.
 
 A realm node's number is not a precomputed handle (§ No precomputed
 handles). That rule is about the converter: no number computed from the
@@ -867,16 +896,79 @@ when it runs. These numbers are made at run time, by the realm, when a
 script makes a node, and only name that node to the host in a batch: the
 answer to a lookup is still the tree's, asked when the lookup runs.
 
+### What QuickJS charges
+
+Instruction counts of single operations in ljos's QuickJS (cachegrind,
+calibrated by repeating each in a page), which decided the shape of the hot
+paths:
+
+- A realm-level `var` (`.pragma library`, a closure variable in ljos) is
+  cheap; a page-code global costs about 450 instructions a read, and
+  storing a node in one about 7 000 (the window's set trap).
+- A read of a computed string name (`_seen[key]`, `_methods[name]`) costs
+  600–800, as the name is looked up by its characters: the hot getters
+  keep their table in their closure while `_hostMoved` has not moved.
+- `f.call(...)` costs about 400 more than a plain call; a list built for
+  `apply` more again, so `_viaMethod` calls with up to two arguments
+  without one.
+- A miss of `this[_M]` that walks to `_FWD` costs about 525; an own read
+  about 300.
+- `Object.create(proto)` and a property set made nodes slower than
+  `Object.setPrototypeOf({ [_M]: rec }, proto)`, by about 176 000
+  instructions a pass of test 26, which then reached the cap: the node
+  stays `setPrototypeOf`'s.
+
 ### Measured
 
-Test 26's loop in the converted Acid3, release ljos, after each slice
-(µs per pass, median of 250-pass laps; the whole loop's time; load
-average at the time):
+Test 26's loop in the converted Acid3, release ljos, after each slice: the
+loop's time and µs per pass in 250-pass laps, three runs each, with the load
+average (on a 32-thread machine shared with other builds, so the times
+vary with load); and instructions a pass by cachegrind (the same calls,
+2 000 passes in tasks of 10, less the same page without them).
 
-| | µs/pass | loop | load |
-|---|---|---|---|
-| before (`afbfc295`) | 24–28 | 80–84 ms | 20–40 |
+| after | loop (ms), three runs | µs/pass, laps but the GC's | load | instructions/pass |
+|---|---|---|---|---|
+| before (`afbfc295`) | 81, 82, cut off | 24–28 | 22, 22, 109 | 384 k |
+| realm nodes (`01d40769`) | cut off ×3 | – | 20, 22, 71 | 552 k |
+| held parents (`27b241a7`) | 98, 96, cut off | 28–32 | 24, 22, 55 | 475 k |
+| iterators ask nothing (`349f0da2`) | 99, cut off ×2 | 28–36 | 25, 22, 45 | 373 k |
+| kept answers (`b0f4781a`) | 72, 95, 84 | 20–28 | 26, 23, 33 | 327 k |
+| iterators skipped (`843fa81f`) | 72, 67, 75 | 16–24 | 27, 22, 31 | 318 k |
+| names once (`f0e8b47d`) | 65, 58, 63 | 16–20 | 27, 40, 26 | 297 k |
+| tables kept (`ab51379c`) | 67, 83, 64 | 12–20 | 24, 92, 22 | 287 k |
 
+"Cut off" is ljos's 100 ms cap stopping the loop, which costs Acid3 its
+score. The first slices were slower than before: a realm node costs the
+realm more to make and place than a host node did, and they only pay once
+the reads around it stop crossing (`b0f4781a`). Acid3 with the last
+slice: 96/100 in each of seven runs, at load 16–20 (§ Stage 2's gaps).
+
+The second lap is QuickJS's garbage collector: a pass leaves cycles a
+reference count cannot free (a node and its record, a parent and its
+children), and the collection that falls in the loop costs 17–30 ms. It
+moves to another lap, not away, when the page allocates before the loop;
+Acid3 itself says it wants one there. The rest of the loop, 2 643 passes,
+is now 12–20 µs a pass, 35–50 ms: the goal of 48 ms for the whole loop is
+met by the passes, not with the collection.
+
+The instruction counts run 10 passes a task, so a host read the realm
+then keeps for the turn is paid 200 times in 2 000 passes, where Acid3's
+loop pays it once: they compare the slices, not the loop.
+
+### Stage 2's gaps
+
+- `namespaceURI` is not answered by the host's nodes, so a realm node
+  does not answer it either.
+- A realm node converted to a string is `[object Object]`: the realm's
+  interface prototypes have no `Symbol.toStringTag`.
+- A held parent is a drawn element of the page on top; any other parent is
+  told each write as it is made.
+- The loop is 58–83 ms at load 22–92 against a goal of 48 ms, since the
+  garbage collection in it is 17–30 ms. Under heavier load (above about
+  100 on this machine) it can still reach the 100 ms cap. Each pass leaves
+  a cycle (a link and its text, each node and its record), so a
+  collection falls in the loop whatever a pass allocates, and QuickJS's
+  collection costs by the live heap, not the garbage.
 
 ## Stage 3: what is left
 
@@ -974,9 +1066,10 @@ it, scripts run in one thread, as they do now.
 1. **Split behind the in-thread transport** (built). No change in
    behaviour; every corpus page and e2e test passes in qml6 and ljos. Event
    dispatch, filters, the queues and the membrane are the realm's.
-2. **The realm's mirror** (next; § Stage 2). The realm owns the nodes a
-   script makes and reads the tree without crossing; what it writes is
-   flushed to the host in batches. In one thread, in qml6 and ljos.
+2. **The realm's mirror** (built; § Stage 2). The realm owns the nodes a
+   script makes, and keeps the host's answers while the host cannot have
+   changed them; what it writes is flushed to the host in batches. In one
+   thread, in qml6 and ljos.
 3. **The worker transport,** used when ljos provides item 1 (§ Stage 3).
    The flush's batch is then a message. The e2e tests and Acid1–3 run with
    page scripts in the worker in ljos.
