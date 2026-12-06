@@ -129,14 +129,22 @@ pub(crate) fn collect_window_property_writes(
     impl<'a> Visit<'a> for Writes<'_> {
         fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
             let params = match unwrap_parens(&it.callee) {
-                Expression::FunctionExpression(f) => Some(&f.params.items),
+                // `arguments[i] = v` in a sloppy function with simple
+                // parameters writes the parameter too, which
+                // `symbol_is_mutated` does not see.
+                Expression::FunctionExpression(f)
+                    if !arguments_maps_parameters(f, self.scoping) =>
+                {
+                    Some(&f.params.items)
+                }
                 Expression::ArrowFunctionExpression(f) => Some(&f.params.items),
                 _ => None,
             };
-            for (param, arg) in params.into_iter().flatten().zip(&it.arguments) {
-                let (BindingPattern::BindingIdentifier(bind), Some(arg)) =
-                    (&param.pattern, arg.as_expression())
-                else {
+            // A spread fills an unknown number of parameters, so no argument
+            // after it lines up with its parameter.
+            let args = it.arguments.iter().map_while(|a| a.as_expression());
+            for (param, arg) in params.into_iter().flatten().zip(args) {
+                let BindingPattern::BindingIdentifier(bind) = &param.pattern else {
                     continue;
                 };
                 let Some(sym) = bind.symbol_id.get() else {
@@ -179,6 +187,37 @@ pub(crate) fn collect_window_property_writes(
         passed: HashMap::new(),
     }
     .visit_program(program);
+}
+
+/// Whether `f` has a mapped `arguments` object it names: a sloppy function
+/// with simple parameters whose body (arrow functions included, as they share
+/// it) mentions `arguments`. Its parameters may then change through it.
+fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
+    struct Mentions(bool);
+    impl<'a> Visit<'a> for Mentions {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.0 |= it.name == "arguments";
+        }
+        // A nested function has its own `arguments`.
+        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    }
+    let strict = f
+        .scope_id
+        .get()
+        .is_some_and(|scope| scoping.scope_flags(scope).is_strict_mode());
+    let simple = f.params.rest.is_none()
+        && f.params.items.iter().all(|p| {
+            p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+        });
+    if strict || !simple {
+        return false;
+    }
+    let Some(body) = &f.body else {
+        return false;
+    };
+    let mut mentions = Mentions(false);
+    mentions.visit_function_body(body);
+    mentions.0
 }
 
 pub(crate) fn is_global_document(expr: &Expression<'_>, scoping: &Scoping) -> bool {

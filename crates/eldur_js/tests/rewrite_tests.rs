@@ -3292,6 +3292,32 @@ console.log(GoogleAnalyticsObject, Kept, Moved, Called);
     }
 }
 
+/// A spread argument fills an unknown number of parameters, so the ones after
+/// it are not the arguments written beside them; and in a sloppy function with
+/// simple parameters `arguments[i] = v` writes the parameter itself. Neither
+/// parameter is known to be the window.
+#[test]
+fn a_parameter_after_a_spread_or_written_through_arguments_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(a, b) { b.Spread = 1; })(...[{}, {}], window);
+(function(w) { arguments[0] = {}; w.Mapped = 1; })(window);
+(function(w) { var f = () => { arguments[0] = {}; }; f(); w.Arrow = 1; })(window);
+(function(w) { 'use strict'; arguments[0] = {}; w.Strict = 1; })(window);
+(function(w, x = 1) { arguments[0] = {}; w.Defaulted = 1; })(window);
+(function(w) { function inner() { return arguments; } inner(); w.Inner = 1; })(window);
+console.log(Spread, Mapped, Arrow, Strict, Defaulted, Inner);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Spread, Mapped, Arrow, Eldur.window.Strict, \
+                Eldur.window.Defaulted, Eldur.window.Inner)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
 /// A polyfill sets a browser name the QML global object lacks, then calls it
 /// bare: the bare name is that window property, or it throws ReferenceError.
 /// A name QML's global object has (`JSON`) keeps its own binding.
