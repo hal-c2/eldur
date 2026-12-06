@@ -474,10 +474,114 @@ fn a_known_default_fills_a_property_set_in_some_renderings_only() {
         m.document.root.get("font.bold"),
         Some(&Value::expr("root.strong"))
     );
+    // Qt knows `lineHeight`'s default where the merge does not: a `Binding`
+    // sets it while it is set, and gives Qt's back otherwise.
+    let text = m.document.to_qml();
+    assert_eq!(m.document.root.get("lineHeight"), None, "{text}");
+    assert_eq!(
+        bindings(&m.document.root),
+        vec![("root".to_owned(), "lineHeight".to_owned(), "2".to_owned())],
+        "{text}"
+    );
+    let binding = m
+        .document
+        .root
+        .children()
+        .find(|c| c.type_name == "Binding");
+    assert_eq!(
+        binding.and_then(|b| b.get("when")),
+        Some(&Value::expr("root.strong")),
+        "{text}"
+    );
     assert!(
-        has(&m, "Text.lineHeight is set in some renderings only"),
+        !has(&m, "is set in some renderings only"),
         "{:?}",
         messages(&m)
+    );
+}
+
+#[test]
+fn a_plain_item_has_no_implicit_size_where_it_sets_none() {
+    // An `Item` computes no implicit size of its own: where a rendering sets
+    // none, it is 0, not the other renderings' (a spinner's width taken by
+    // the blank cell before a button's label).
+    let s = spec("Button", &[("loading", boolean())], &[]);
+    let page = |extra: &str| {
+        qml(&format!(
+            "Item {{\n    id: root\n\n    Item {{\n        id: cell\n{extra}    }}\n}}\n"
+        ))
+    };
+    let base = rendering(json!({"loading": false}), &page(""));
+    let loading = rendering(
+        json!({"loading": true}),
+        &page(
+            "        implicitWidth: 40\n        Layout.minimumWidth: 40\n        Layout.preferredWidth: 40\n        Layout.maximumWidth: 40\n",
+        ),
+    );
+    let m = merge(&s, &base, &[loading]);
+    let text = m.document.to_qml();
+    let cell = find_id(&m.document.root, "cell").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        cell.get("implicitWidth"),
+        Some(&Value::expr("root.loading ? 40 : 0")),
+        "{text}"
+    );
+    assert_eq!(
+        cell.get("Layout.minimumWidth"),
+        Some(&Value::expr("root.loading ? 40 : 0")),
+        "{text}"
+    );
+    assert_eq!(
+        cell.get("Layout.preferredWidth"),
+        Some(&Value::expr("root.loading ? 40 : -1")),
+        "{text}"
+    );
+    assert_eq!(
+        cell.get("Layout.maximumWidth"),
+        Some(&Value::expr("root.loading ? 40 : Number.POSITIVE_INFINITY")),
+        "{text}"
+    );
+    assert!(
+        !has(&m, "is set in some renderings only"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn a_binding_reads_the_target_s_own_properties_through_its_id() {
+    // Inside a `Binding`, a bare name is the Binding's or the component
+    // root's, not the target's: `topPadding` must become `label.topPadding`.
+    // An object with no id is given one to be the target.
+    let s = spec("Field", &[("dense", boolean())], &[]);
+    let page = |extra: &str| {
+        qml(&format!(
+            "Item {{\n    id: root\n\n    // <span class=\"label\">\n    Text {{\n        text: \"x\"\n{extra}    }}\n}}\n"
+        ))
+    };
+    let base = rendering(json!({"dense": false}), &page(""));
+    let dense = rendering(
+        json!({"dense": true}),
+        &page("        implicitWidth: contentWidth + topPadding + Math.max(root.width, 2)\n"),
+    );
+    let m = merge(&s, &base, &[dense]);
+    let text = m.document.to_qml();
+    let label = m
+        .document
+        .root
+        .children()
+        .find(|c| c.type_name == "Text")
+        .unwrap_or_else(|| panic!("{text}"));
+    let id = label.id.clone().unwrap_or_else(|| panic!("an id: {text}"));
+    assert_eq!(label.get("implicitWidth"), None, "{text}");
+    assert_eq!(
+        bindings(label),
+        vec![(
+            id.clone(),
+            "implicitWidth".to_owned(),
+            format!("{id}.contentWidth + {id}.topPadding + Math.max(root.width, 2)")
+        )],
+        "{text}"
     );
 }
 
@@ -775,6 +879,7 @@ fn bindings(obj: &Object) -> Vec<(String, String, String)> {
             let text = |n: &str| match b.get(n) {
                 Some(Value::Expr(e)) => e.clone(),
                 Some(Value::String(s)) => s.clone(),
+                Some(v @ (Value::Number(_) | Value::Bool(_))) => value_js(v),
                 other => format!("{other:?}"),
             };
             (text("target"), text("property"), text("value"))

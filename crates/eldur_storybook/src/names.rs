@@ -59,6 +59,12 @@ pub(crate) fn has_signal(type_name: &str, name: &str) -> bool {
         .any(|(_, _, _, signals)| signals.contains(&name))
 }
 
+/// Whether objects of the type are Qt Quick items, which take a `Binding`
+/// as a child. A type the table does not know is taken to be an `Item`.
+pub(crate) fn is_item(type_name: &str) -> bool {
+    class(type_name).is_none() || lineage(type_name).iter().any(|(n, ..)| *n == "QQuickItem")
+}
+
 /// A Qt Quick Controls control: `enabled` drives its disabled look.
 pub(crate) fn is_control(type_name: &str) -> bool {
     lineage(type_name)
