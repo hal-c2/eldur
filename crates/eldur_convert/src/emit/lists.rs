@@ -124,6 +124,17 @@ pub(super) fn disclosure_in_line(obj: &mut Object, marker: &Marker<'_>, own_colo
 }
 
 impl Emitter<'_, '_> {
+    /// What a box whose containing block is the initial one is placed in:
+    /// the page's scrolled content, or a component's root, which stands for
+    /// the initial containing block in a component.
+    fn page_content(&self) -> String {
+        if self.component_node.is_some() {
+            ROOT_ID.to_owned()
+        } else {
+            format!("{FLICKABLE_ID}.contentItem")
+        }
+    }
+
     /// The first line's distance from `b`'s top, and its height. The marker
     /// follows the first line, through the padding and borders on the way.
     fn first_line(&mut self, b: &LayoutBox<'_>) -> (f32, f32) {
@@ -298,7 +309,7 @@ impl Emitter<'_, '_> {
                 from: match (&block_id, node) {
                     (Some(id), _) => id.clone(),
                     (None, Some(_)) => "parent".to_owned(),
-                    (None, None) => "flickable.contentItem".to_owned(),
+                    (None, None) => self.page_content(),
                 },
                 margin,
             }
@@ -474,16 +485,20 @@ impl Emitter<'_, '_> {
                 frame.set("visible", Value::expr(format!("{block}.visible")));
             }
             None => {
+                let content = self.page_content();
+                let view = if self.component_node.is_some() {
+                    ROOT_ID
+                } else {
+                    FLICKABLE_ID
+                };
                 for (axis, function) in [("x", "staticX"), ("y", "staticY")] {
                     frame.set(
                         axis,
-                        Value::expr(format!(
-                            "-{ROOT_ID}.{function}({host}, {FLICKABLE_ID}.contentItem)"
-                        )),
+                        Value::expr(format!("-{ROOT_ID}.{function}({host}, {content})")),
                     );
                 }
-                frame.set("width", Value::expr(format!("{FLICKABLE_ID}.width")));
-                frame.set("height", Value::expr(format!("{FLICKABLE_ID}.height")));
+                frame.set("width", Value::expr(format!("{view}.width")));
+                frame.set("height", Value::expr(format!("{view}.height")));
                 // What it covers still counts for how far the page scrolls.
                 let id = match &obj.id {
                     Some(id) => id.clone(),
