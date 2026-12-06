@@ -598,3 +598,29 @@ fn an_arg_whose_story_value_is_null_is_a_var() {
         .collect();
     assert_eq!(types, [("leadingVisual", "var"), ("count", "var")]);
 }
+
+#[test]
+fn a_handler_present_in_some_renderings_only_is_enabled_by_the_arg() {
+    // Primer's Button: an inactive button has no PointHandler. A pointer
+    // handler is no Item and has no `visible`; Qt refuses to load
+    // `PointHandler { visible: … }`.
+    let s = spec("Button", &[("inactive", boolean())], &[]);
+    let base = rendering(
+        json!({"inactive": false}),
+        &qml("Rectangle {\n    id: root\n\n    PointHandler {\n        id: press\n    }\n}\n"),
+    );
+    let inactive = rendering(
+        json!({"inactive": true}),
+        &qml("Rectangle {\n    id: root\n}\n"),
+    );
+    let m = merge(&s, &base, &[varied(inactive, "inactive")]);
+    let kids: Vec<&Object> = m.document.root.children().collect();
+    assert_eq!(kids.len(), 1, "{}", m.document.to_qml());
+    assert_eq!(kids[0].get("visible"), None, "{}", m.document.to_qml());
+    assert_eq!(
+        kids[0].get("enabled"),
+        Some(&Value::expr("!root.inactive")),
+        "{}",
+        m.document.to_qml()
+    );
+}

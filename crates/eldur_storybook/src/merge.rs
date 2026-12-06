@@ -1878,7 +1878,6 @@ fn lit_value(l: &Lit) -> Value {
     }
 }
 
-/// `visible: cond`, and-ed with a `visible` the object already has.
 /// `Item or a Rectangle` → `an Item or a Rectangle`.
 fn one_of(types: &[&str]) -> String {
     types
@@ -1895,13 +1894,23 @@ fn one_of(types: &[&str]) -> String {
         .join(" or ")
 }
 
+/// `visible: cond`, and-ed with a `visible` the object already has; on an
+/// object that is no Item and so has no `visible` (a pointer handler,
+/// `Connections`, `Shortcut`), `enabled` instead.
 fn and_visible(obj: &mut Object, cond: &str) {
-    let value = match obj.get("visible") {
+    let name = if obj.type_name.ends_with("Handler")
+        || matches!(obj.type_name.as_str(), "Connections" | "Shortcut")
+    {
+        "enabled"
+    } else {
+        "visible"
+    };
+    let value = match obj.get(name) {
         None | Some(Value::Bool(true)) => Value::Expr(cond.to_owned()),
         Some(Value::Bool(false)) => Value::Bool(false),
         Some(v) => Value::Expr(format!("{} && {}", paren(cond), paren(&value_js(v)))),
     };
-    obj.set("visible", value);
+    obj.set(name, value);
 }
 
 /// The handler on a Qt type that fires for a DOM event, when it has one.
