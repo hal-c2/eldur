@@ -421,6 +421,10 @@ impl<'a> Merger<'a> {
                 // Set once the root's id and the property names are known.
                 reference: String::new(),
                 base: Lit::from_json(&value),
+                options: match ty.kind {
+                    ArgKind::Enum => ty.options.iter().flatten().map(Lit::from_json).collect(),
+                    _ => Vec::new(),
+                },
             });
         }
         // The sample each kept rendering is, to name it.
@@ -433,9 +437,12 @@ impl<'a> Merger<'a> {
             // other arg is at its base. Merged again, a repeat is aligned on
             // its own and may take another slot for the same element than
             // its first did, which then shows twice at those args.
-            let earlier = m.variations.iter().skip(1).zip(&kept).find_map(|(w, &j)| {
-                w.as_ref().filter(|w| w.same(&v)).map(|_| j)
-            });
+            let earlier = m
+                .variations
+                .iter()
+                .skip(1)
+                .zip(&kept)
+                .find_map(|(w, &j)| w.as_ref().filter(|w| w.same(&v)).map(|_| j));
             if let Some(j) = earlier {
                 m.diag(
                     Severity::Info,

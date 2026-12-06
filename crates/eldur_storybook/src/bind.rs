@@ -13,6 +13,9 @@ pub(crate) struct ArgInfo {
     pub reference: String,
     /// The base rendering's value.
     pub base: Lit,
+    /// An enum's options, which a condition on it must tell apart even
+    /// where no sample set them; empty for other kinds.
+    pub options: Vec<Lit>,
 }
 
 /// How a rendering differs from the base: `None` for the base itself.
@@ -226,11 +229,11 @@ impl Binder<'_> {
                 .collect();
             let mut out = prev;
             if !falses.is_empty() {
-                let c = self.condition(arg, &falses);
-                out = Expr::and(Expr::not(c), out);
+                let c = self.condition_not(a, &falses);
+                out = Expr::and(c, out);
             }
             if !trues.is_empty() {
-                let c = self.condition(arg, &trues);
+                let c = self.condition(a, &trues);
                 out = Expr::or(c, out);
             }
             return out;
@@ -243,7 +246,14 @@ impl Binder<'_> {
         }
         if let [only] = distinct.as_slice() {
             let keys: Vec<&Lit> = entries.iter().map(|(x, _)| x).collect();
-            let c = self.condition(arg, &keys);
+            let c = self.condition(a, &keys);
+            if let Expr::Lit(Lit::Bool(holds)) = c {
+                return if holds {
+                    Expr::Lit((*only).clone())
+                } else {
+                    prev
+                };
+            }
             return Expr::Js(format!(
                 "{} ? {} : {}",
                 c.into_operand(),
@@ -337,7 +347,7 @@ impl Binder<'_> {
         all_bool: bool,
     ) -> Expr {
         let (arg_a, arg_b) = (&self.args[a], &self.args[b]);
-        let any = |os: &[&Override]| self.pairs_condition(arg_a, arg_b, os);
+        let any = |os: &[&Override]| self.pairs_condition(a, b, os);
         if all_bool {
             let trues: Vec<&Override> = entries
                 .iter()
@@ -375,9 +385,16 @@ impl Binder<'_> {
             let mut out = prev;
             for value in distinct.iter().rev() {
                 let with: Vec<&Override> = entries.iter().filter(|o| o.value.same(value)).collect();
+                let c = any(&with);
+                if let Expr::Lit(Lit::Bool(holds)) = c {
+                    if holds {
+                        out = Expr::Lit((*value).clone());
+                    }
+                    continue;
+                }
                 out = Expr::Js(format!(
                     "{} ? {} : {}",
-                    any(&with).into_operand(),
+                    c.into_operand(),
                     ternary_branch(&value.to_js()),
                     ternary_branch(&out.into_js())
                 ));
@@ -407,7 +424,7 @@ impl Binder<'_> {
     /// True exactly when `a` and `b` take one of the pairs of `os`, as few
     /// terms of the form `a in A && b in B` as grouping by either arg gives:
     /// `root.loading && (root.count === 1 || root.count === 3)`.
-    fn pairs_condition(&self, arg_a: &ArgInfo, arg_b: &ArgInfo, os: &[&Override]) -> Expr {
+    fn pairs_condition(&self, a: usize, b: usize, os: &[&Override]) -> Expr {
         // Terms grouping by the first of each pair: (firsts, seconds).
         fn terms<'l>(pairs: &[(&'l Lit, &'l Lit)]) -> Vec<(Vec<&'l Lit>, Vec<&'l Lit>)> {
             let mut by_first: Vec<(&Lit, Vec<&Lit>)> = Vec::new();
@@ -438,11 +455,11 @@ impl Binder<'_> {
         let (by_a, by_b) = (terms(&ab), terms(&ba));
         let exprs: Vec<Expr> = if by_b.len() < by_a.len() {
             by_b.iter()
-                .map(|(bs, as_)| Expr::and(self.condition(arg_a, as_), self.condition(arg_b, bs)))
+                .map(|(bs, as_)| Expr::and(self.condition(a, as_), self.condition(b, bs)))
                 .collect()
         } else {
             by_a.iter()
-                .map(|(as_, bs)| Expr::and(self.condition(arg_a, as_), self.condition(arg_b, bs)))
+                .map(|(as_, bs)| Expr::and(self.condition(a, as_), self.condition(b, bs)))
                 .collect()
         };
         exprs
@@ -451,26 +468,137 @@ impl Binder<'_> {
             .unwrap_or(Expr::Lit(Lit::Bool(false)))
     }
 
-    /// True exactly when `arg` is one of `values`.
-    fn condition(&self, arg: &ArgInfo, values: &[&Lit]) -> Expr {
-        if arg.kind == ArgKind::Boolean
-            && let [Lit::Bool(b)] = values
+    /// The values `a` is known to take: its base, each sample's, and an
+    /// enum's options, in that order.
+    fn domain(&self, a: usize) -> Vec<Lit> {
+        let arg = &self.args[a];
+        let sampled = self.variations.iter().flatten().flat_map(|v| {
+            std::iter::once((v.arg, &v.value)).chain(v.also.as_ref().map(|(b, x)| (*b, x)))
+        });
+        let mut out = vec![arg.base.clone()];
+        for x in sampled
+            .filter(|(b, _)| *b == a)
+            .map(|(_, x)| x)
+            .chain(&arg.options)
         {
-            return if *b {
-                Expr::Js(arg.reference.clone())
-            } else {
-                Expr::Js(format!("!{}", arg.reference))
-            };
+            if !out.iter().any(|d| d.same(x)) {
+                out.push(x.clone());
+            }
         }
-        let parts: Vec<String> = values
+        out
+    }
+
+    /// True when `a` is one of `values` and false at every other value of
+    /// its [`domain`](Self::domain): what is not known is not told apart,
+    /// so the shortest such condition is written (§4.3).
+    fn condition(&self, a: usize, values: &[&Lit]) -> Expr {
+        let (yes, no) = self.split(a, values);
+        set_condition(&self.args[a], &yes, &no)
+    }
+
+    /// [`condition`](Self::condition)'s negation, in its own shortest form.
+    fn condition_not(&self, a: usize, values: &[&Lit]) -> Expr {
+        let (yes, no) = self.split(a, values);
+        set_condition(&self.args[a], &no, &yes)
+    }
+
+    /// `values`, and the rest of `a`'s domain.
+    fn split(&self, a: usize, values: &[&Lit]) -> (Vec<Lit>, Vec<Lit>) {
+        let domain = self.domain(a);
+        let within = |x: &Lit| values.iter().any(|v| v.same(x));
+        let (mut yes, mut no): (Vec<Lit>, Vec<Lit>) = (Vec::new(), Vec::new());
+        for x in values.iter().copied().chain(&domain) {
+            let side = if within(x) { &mut yes } else { &mut no };
+            if !side.iter().any(|d| d.same(x)) {
+                side.push(x.clone());
+            }
+        }
+        (yes, no)
+    }
+}
+
+/// True at each of `yes` and false at each of `no`, the values of `arg`.
+fn set_condition(arg: &ArgInfo, yes: &[Lit], no: &[Lit]) -> Expr {
+    let r = &arg.reference;
+    if no.is_empty() {
+        return Expr::Lit(Lit::Bool(true));
+    }
+    if yes.is_empty() {
+        return Expr::Lit(Lit::Bool(false));
+    }
+    if let ([Lit::Bool(b)], [Lit::Bool(_)]) = (yes, no) {
+        return Expr::Js(if *b { r.clone() } else { format!("!{r}") });
+    }
+    // Loosely, so that an unset (`undefined`) arg reads as `null` does.
+    let null = Lit::Js("null".to_owned());
+    if let [only] = no
+        && only.same(&null)
+    {
+        return Expr::Js(format!("{r} != null"));
+    }
+    if let [only] = yes
+        && only.same(&null)
+    {
+        return Expr::Js(format!("{r} == null"));
+    }
+    // A threshold where two sampled values or more lie past every other:
+    // `root.count > 0` for 1 and 3, not for one value alone.
+    let nums = |xs: &[Lit]| -> Option<Vec<f64>> {
+        xs.iter()
+            .map(|x| match x {
+                Lit::Num(n) => Some(*n),
+                _ => None,
+            })
+            .collect()
+    };
+    if let (Some(ys), Some(ns)) = (nums(yes), nums(no))
+        && ys.len() >= 2
+    {
+        let fold = |xs: &[f64], f: fn(f64, f64) -> f64, from: f64| xs.iter().copied().fold(from, f);
+        let (y_min, y_max) = (
+            fold(&ys, f64::min, f64::INFINITY),
+            fold(&ys, f64::max, f64::NEG_INFINITY),
+        );
+        let (n_min, n_max) = (
+            fold(&ns, f64::min, f64::INFINITY),
+            fold(&ns, f64::max, f64::NEG_INFINITY),
+        );
+        if y_min > n_max {
+            return Expr::Js(format!("{r} > {}", format_number(n_max)));
+        }
+        if y_max < n_min {
+            return Expr::Js(format!("{r} < {}", format_number(n_min)));
+        }
+    }
+    // The fewer terms: what it is, or what it is not.
+    let (parts, joint) = if no.len() < yes.len() {
+        let parts: Vec<String> = no
             .iter()
-            .map(|v| format!("{} === {}", arg.reference, v.to_js()))
+            .map(|x| {
+                if x.same(&null) {
+                    format!("{r} != null")
+                } else {
+                    format!("{r} !== {}", x.to_js())
+                }
+            })
             .collect();
-        if parts.len() == 1 {
-            Expr::Js(parts.into_iter().next().unwrap_or_default())
-        } else {
-            Expr::Js(format!("({})", parts.join(" || ")))
-        }
+        (parts, " && ")
+    } else {
+        let parts: Vec<String> = yes
+            .iter()
+            .map(|x| {
+                if x.same(&null) {
+                    format!("{r} == null")
+                } else {
+                    format!("{r} === {}", x.to_js())
+                }
+            })
+            .collect();
+        (parts, " || ")
+    };
+    match parts.as_slice() {
+        [one] => Expr::Js(one.clone()),
+        _ => Expr::Js(format!("({})", parts.join(joint))),
     }
 }
 
@@ -581,6 +709,9 @@ impl Expr {
     }
 
     fn not(c: Self) -> Self {
+        if let Self::Lit(Lit::Bool(b)) = c {
+            return Self::Lit(Lit::Bool(!b));
+        }
         let js = c.into_js();
         match js.strip_prefix('!') {
             Some(inner) if !needs_parens_not(inner) => Self::Js(inner.to_owned()),
@@ -589,18 +720,22 @@ impl Expr {
     }
 
     fn and(a: Self, b: Self) -> Self {
-        match b {
-            Self::Lit(Lit::Bool(true)) => a,
-            Self::Lit(Lit::Bool(false)) => Self::Lit(Lit::Bool(false)),
-            b => Self::Js(format!("{} && {}", a.into_operand(), b.into_operand())),
+        match (a, b) {
+            (Self::Lit(Lit::Bool(true)), x) | (x, Self::Lit(Lit::Bool(true))) => x,
+            (Self::Lit(Lit::Bool(false)), _) | (_, Self::Lit(Lit::Bool(false))) => {
+                Self::Lit(Lit::Bool(false))
+            }
+            (a, b) => Self::Js(format!("{} && {}", a.into_operand(), b.into_operand())),
         }
     }
 
     fn or(a: Self, b: Self) -> Self {
-        match b {
-            Self::Lit(Lit::Bool(false)) => a,
-            Self::Lit(Lit::Bool(true)) => Self::Lit(Lit::Bool(true)),
-            b => Self::Js(format!("{} || {}", a.into_operand(), b.into_operand())),
+        match (a, b) {
+            (Self::Lit(Lit::Bool(false)), x) | (x, Self::Lit(Lit::Bool(false))) => x,
+            (Self::Lit(Lit::Bool(true)), _) | (_, Self::Lit(Lit::Bool(true))) => {
+                Self::Lit(Lit::Bool(true))
+            }
+            (a, b) => Self::Js(format!("{} || {}", a.into_operand(), b.into_operand())),
         }
     }
 }
@@ -640,24 +775,28 @@ mod tests {
                 kind: ArgKind::Boolean,
                 reference: "root.primary".into(),
                 base: Lit::Bool(false),
+                options: Vec::new(),
             },
             ArgInfo {
                 name: "size".into(),
                 kind: ArgKind::Enum,
                 reference: "root.size".into(),
                 base: Lit::Str("medium".into()),
+                options: Vec::new(),
             },
             ArgInfo {
                 name: "label".into(),
                 kind: ArgKind::String,
                 reference: "root.label".into(),
                 base: Lit::Str("Button".into()),
+                options: Vec::new(),
             },
             ArgInfo {
                 name: "count".into(),
                 kind: ArgKind::Number,
                 reference: "root.count".into(),
                 base: Lit::Num(2.0),
+                options: Vec::new(),
             },
         ]
     }
@@ -809,9 +948,8 @@ mod tests {
         assert_eq!(
             b,
             Bound::Expr {
-                js:
-                    "(root.primary && (root.size === \"large\" || root.size === \"small\")) ? 1 : 0"
-                        .into(),
+                // Small and large are every sampled size but medium.
+                js: "(root.primary && root.size !== \"medium\") ? 1 : 0".into(),
                 args: vec![0, 1]
             }
         );
@@ -988,7 +1126,7 @@ mod tests {
         assert_eq!(
             b,
             Bound::Expr {
-                js: "!(root.size === \"small\")".into(),
+                js: "root.size !== \"small\"".into(),
                 args: vec![1]
             }
         );
@@ -1006,5 +1144,365 @@ mod tests {
                 args: vec![1]
             }
         );
+    }
+
+    /// Evaluates a condition as JavaScript would, for the forms the binder
+    /// writes: `===`, `!==`, `==`/`!=` against `null`, `<`, `>`, `!`, `&&`,
+    /// `||` and parentheses over `root.*` references and literals. `env`
+    /// gives each reference's value.
+    fn eval(js: &str, env: &[(&str, &Lit)]) -> bool {
+        #[derive(Debug, Clone, PartialEq)]
+        enum V {
+            B(bool),
+            N(f64),
+            S(String),
+            Null,
+        }
+        fn of(l: &Lit) -> V {
+            match l {
+                Lit::Bool(b) => V::B(*b),
+                Lit::Num(n) => V::N(*n),
+                Lit::Str(s) => V::S(s.clone()),
+                Lit::Js(j) if j == "null" => V::Null,
+                Lit::Js(j) => panic!("no value for {j}"),
+            }
+        }
+        struct P<'s> {
+            t: Vec<String>,
+            i: usize,
+            env: &'s [(&'s str, &'s Lit)],
+        }
+        impl P<'_> {
+            fn peek(&self) -> Option<&str> {
+                self.t.get(self.i).map(String::as_str)
+            }
+            fn next(&mut self) -> String {
+                self.i += 1;
+                self.t[self.i - 1].clone()
+            }
+            fn or(&mut self) -> V {
+                let mut v = self.and();
+                while self.peek() == Some("||") {
+                    self.next();
+                    let w = self.and();
+                    v = V::B(v == V::B(true) || w == V::B(true));
+                }
+                v
+            }
+            fn and(&mut self) -> V {
+                let mut v = self.unary();
+                while self.peek() == Some("&&") {
+                    self.next();
+                    let w = self.unary();
+                    v = V::B(v == V::B(true) && w == V::B(true));
+                }
+                v
+            }
+            fn unary(&mut self) -> V {
+                if self.peek() == Some("!") {
+                    self.next();
+                    return V::B(self.unary() != V::B(true));
+                }
+                let a = self.operand();
+                let Some(op) = self.peek().map(str::to_owned) else {
+                    return a;
+                };
+                if !["===", "!==", "==", "!=", "<", ">"].contains(&op.as_str()) {
+                    return a;
+                }
+                self.next();
+                let b = self.operand();
+                V::B(match op.as_str() {
+                    "===" => a == b,
+                    "!==" => a != b,
+                    "==" | "!=" => {
+                        assert!(b == V::Null, "loose comparison with {b:?}");
+                        (a == V::Null) == (op == "==")
+                    }
+                    _ => match (&a, &b) {
+                        (V::N(x), V::N(y)) => {
+                            if op == "<" {
+                                x < y
+                            } else {
+                                x > y
+                            }
+                        }
+                        _ => panic!("{a:?} {op} {b:?}"),
+                    },
+                })
+            }
+            fn operand(&mut self) -> V {
+                let t = self.next();
+                if t == "(" {
+                    let v = self.or();
+                    assert_eq!(self.next(), ")");
+                    return v;
+                }
+                if let Some(s) = t.strip_prefix('"') {
+                    return V::S(s.trim_end_matches('"').to_owned());
+                }
+                match t.as_str() {
+                    "true" => V::B(true),
+                    "false" => V::B(false),
+                    "null" => V::Null,
+                    _ => {
+                        if let Ok(n) = t.parse() {
+                            return V::N(n);
+                        }
+                        let (_, l) = self
+                            .env
+                            .iter()
+                            .find(|(r, _)| *r == t)
+                            .unwrap_or_else(|| panic!("{t} is not given"));
+                        of(l)
+                    }
+                }
+            }
+        }
+        let mut t = Vec::new();
+        let cs: Vec<char> = js.chars().collect();
+        let mut i = 0;
+        while i < cs.len() {
+            let c = cs[i];
+            if c == ' ' {
+                i += 1;
+            } else if c == '"' {
+                let end = (i + 1..cs.len()).find(|&j| cs[j] == '"').expect("closed");
+                t.push(cs[i..=end].iter().collect());
+                i = end + 1;
+            } else if "()".contains(c) {
+                t.push(c.to_string());
+                i += 1;
+            } else if "!=<>&|".contains(c) {
+                let end = (i..cs.len())
+                    .find(|&j| !"!=<>&|".contains(cs[j]))
+                    .unwrap_or(cs.len());
+                let op: String = cs[i..end].iter().collect();
+                // `!root.x` and `!(…)`: a lone `!` is a prefix.
+                if op == "!" || (op.starts_with('!') && !op.contains('=')) {
+                    t.extend(op.chars().map(|c| c.to_string()));
+                } else {
+                    t.push(op);
+                }
+                i = end;
+            } else {
+                let end = (i..cs.len())
+                    .find(|&j| " ()!=<>&|".contains(cs[j]))
+                    .unwrap_or(cs.len());
+                t.push(cs[i..end].iter().collect());
+                i = end;
+            }
+        }
+        let mut p = P { t, i: 0, env };
+        let v = p.or();
+        assert_eq!(p.i, p.t.len(), "{js}: not all read");
+        v == V::B(true)
+    }
+
+    fn arg(name: &str, kind: ArgKind) -> ArgInfo {
+        ArgInfo {
+            name: name.into(),
+            kind,
+            reference: format!("root.{name}"),
+            base: Lit::Bool(false),
+            options: Vec::new(),
+        }
+    }
+
+    /// The domains of Primer's and Carbon's args, and a few more.
+    fn domains() -> Vec<(ArgInfo, Vec<Lit>)> {
+        let strs = |xs: &[&str]| xs.iter().map(|x| Lit::Str((*x).into())).collect::<Vec<_>>();
+        let null = Lit::Js("null".into());
+        let icons = std::iter::once(null.clone())
+            .chain(strs(&[
+                "EyeClosedIcon",
+                "EyeIcon",
+                "SearchIcon",
+                "XIcon",
+                "HeartIcon",
+            ]))
+            .collect();
+        vec![
+            (
+                arg("loading", ArgKind::Boolean),
+                vec![Lit::Bool(false), Lit::Bool(true)],
+            ),
+            (
+                arg("variant", ArgKind::Enum),
+                strs(&["default", "primary", "danger", "invisible", "link"]),
+            ),
+            (arg("leadingVisual", ArgKind::Enum), icons),
+            (
+                arg("renderIcon", ArgKind::Enum),
+                vec![null, Lit::Str("Add".into()), Lit::Str("None".into())],
+            ),
+            (
+                arg("count", ArgKind::Number),
+                vec![Lit::Num(0.0), Lit::Num(1.0), Lit::Num(3.0)],
+            ),
+            (
+                arg("count", ArgKind::Number),
+                vec![
+                    Lit::Num(2.0),
+                    Lit::Num(3.0),
+                    Lit::Num(7.0),
+                    Lit::Num(0.0),
+                    Lit::Num(-1.5),
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_condition_holds_at_every_sampled_point() {
+        // Every subset of every domain: the condition written is true at
+        // each value in it and false at each other value of the domain.
+        for (arg, domain) in domains() {
+            for mask in 0..(1u32 << domain.len()) {
+                let (yes, no): (Vec<(usize, &Lit)>, Vec<(usize, &Lit)>) = domain
+                    .iter()
+                    .enumerate()
+                    .partition(|(i, _)| mask & (1 << i) != 0);
+                let yes: Vec<Lit> = yes.into_iter().map(|(_, x)| x.clone()).collect();
+                let no: Vec<Lit> = no.into_iter().map(|(_, x)| x.clone()).collect();
+                let js = set_condition(&arg, &yes, &no).into_js();
+                for x in &domain {
+                    let want = yes.iter().any(|y| y.same(x));
+                    assert_eq!(
+                        eval(&js, &[(arg.reference.as_str(), x)]),
+                        want,
+                        "{js} at {} = {}",
+                        arg.reference,
+                        x.to_js()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conditions_read_as_thresholds_null_checks_and_what_is_left_out() {
+        let cond = |a: &ArgInfo, yes: &[Lit], no: &[Lit]| set_condition(a, yes, no).into_js();
+        let n = Lit::Num;
+        let s = |x: &str| Lit::Str(x.into());
+        let null = Lit::Js("null".into());
+        let count = arg("count", ArgKind::Number);
+        assert_eq!(cond(&count, &[n(1.0), n(3.0)], &[n(0.0)]), "root.count > 0");
+        assert_eq!(cond(&count, &[n(0.0), n(1.0)], &[n(3.0)]), "root.count < 3");
+        // One value is no threshold.
+        assert_eq!(
+            cond(&count, &[n(7.0)], &[n(2.0), n(3.0)]),
+            "root.count === 7"
+        );
+        // Nor are values on both sides.
+        assert_eq!(
+            cond(&count, &[n(0.0), n(7.0)], &[n(2.0), n(3.0)]),
+            "(root.count === 0 || root.count === 7)"
+        );
+        let icon = arg("leadingVisual", ArgKind::Enum);
+        let icons = [s("EyeIcon"), s("XIcon"), s("HeartIcon")];
+        assert_eq!(
+            cond(&icon, &icons, &[null.clone()]),
+            "root.leadingVisual != null"
+        );
+        assert_eq!(
+            cond(&icon, &[null.clone()], &icons),
+            "root.leadingVisual == null"
+        );
+        let variant = arg("variant", ArgKind::Enum);
+        assert_eq!(
+            cond(
+                &variant,
+                &[s("primary"), s("danger"), s("invisible")],
+                &[s("default"), s("link")]
+            ),
+            "(root.variant !== \"default\" && root.variant !== \"link\")"
+        );
+        assert_eq!(
+            cond(
+                &variant,
+                &[s("primary"), s("danger")],
+                &[s("default"), s("link")]
+            ),
+            "(root.variant === \"primary\" || root.variant === \"danger\")"
+        );
+        assert_eq!(
+            cond(&icon, &[s("EyeIcon"), s("XIcon")], &[null, s("HeartIcon")]),
+            "(root.leadingVisual === \"EyeIcon\" || root.leadingVisual === \"XIcon\")"
+        );
+        assert_eq!(cond(&variant, &[s("primary")], &[]), "true");
+    }
+
+    #[test]
+    fn an_enum_s_options_are_told_apart_though_not_sampled() {
+        // Large and small sampled, extra-large an option no sample set: it
+        // is not taken to be large or small.
+        let mut args = args();
+        args[1].options = ["small", "medium", "large", "xlarge"]
+            .map(|o| Lit::Str(o.into()))
+            .to_vec();
+        let variations = variations();
+        let binder = Binder {
+            args: &args,
+            variations: &variations,
+        };
+        let (large, small) = (Lit::Str("large".into()), Lit::Str("small".into()));
+        assert_eq!(
+            binder.condition(1, &[&large, &small]).into_js(),
+            "(root.size === \"large\" || root.size === \"small\")"
+        );
+        let args = self::args();
+        let binder = Binder {
+            args: &args,
+            variations: &variations,
+        };
+        assert_eq!(
+            binder.condition(1, &[&large, &small]).into_js(),
+            "root.size !== \"medium\""
+        );
+    }
+
+    #[test]
+    fn a_pair_condition_holds_at_every_sampled_pair() {
+        // Each set of primary/size pairs the binder may be asked about, at
+        // every combination of their sampled values.
+        let args = args();
+        let variations = variations();
+        let binder = Binder {
+            args: &args,
+            variations: &variations,
+        };
+        let (da, db) = (binder.domain(0), binder.domain(1));
+        let all: Vec<(Lit, Lit)> = da
+            .iter()
+            .flat_map(|x| db.iter().map(move |y| (x.clone(), y.clone())))
+            .filter(|(x, y)| !x.same(&args[0].base) && !y.same(&args[1].base))
+            .collect();
+        for mask in 1..(1u32 << all.len()) {
+            let os: Vec<Override> = all
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, (x, y))| Override {
+                    a: x.clone(),
+                    b: y.clone(),
+                    value: Lit::Bool(true),
+                })
+                .collect();
+            let refs: Vec<&Override> = os.iter().collect();
+            let js = binder.pairs_condition(0, 1, &refs).into_js();
+            for x in &da {
+                for y in &db {
+                    let want = os.iter().any(|o| o.a.same(x) && o.b.same(y));
+                    assert_eq!(
+                        eval(&js, &[("root.primary", x), ("root.size", y)]),
+                        want,
+                        "{js} at primary = {}, size = {}",
+                        x.to_js(),
+                        y.to_js()
+                    );
+                }
+            }
+        }
     }
 }
