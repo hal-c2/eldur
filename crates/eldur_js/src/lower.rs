@@ -1185,7 +1185,15 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     }
                     // A `<progress>` keeps what was written in its attribute and
                     // clamps what it reads, and a file input's is its files':
-                    // only the runtime knows either.
+                    // only the runtime knows either. A `<meter>`, a target of
+                    // this kind too, may read back the text last written,
+                    // where both elements' `value` is a double.
+                    TargetKind::Progress if op != AssignmentOperator::Assign => {
+                        let read = format!("Number(Eldur.wrap({id}).value)");
+                        format_setter_call_assignment(&read, op, &rhs_str, |val| {
+                            format!("Eldur.wrap({id}).value = {val}")
+                        })
+                    }
                     TargetKind::Progress | TargetKind::File => {
                         format_assignment(&format!("Eldur.wrap({id}).value"), op, &rhs_str)
                     }
