@@ -54,3 +54,26 @@ fn a_gradient_background_imports_shapes() {
         assert!(qml.contains("import QtQuick.Shapes"), "{background}: {qml}");
     }
 }
+
+/// An inset shadow a state rule gives a button is drawn by no `Shape` in the
+/// output, so nothing is imported for it, in a page or in a component.
+#[test]
+fn a_shape_the_output_does_not_keep_is_not_imported() {
+    let html = "<!doctype html><html><head><style>\
+         button{background:#0f62fe;color:white;border:1px solid transparent;padding:15px 64px 15px 16px}\
+         button:focus{box-shadow:inset 0 0 0 1px #0f62fe,inset 0 0 0 2px #fff}\
+         </style></head><body><div id=storybook-root><button data-eldur-root>Button</button></div></body></html>";
+    let input = Input {
+        html: html.to_owned(),
+        url: "/page/index.html".to_owned(),
+    };
+    let page = eldur_convert::convert(&input, &Options::default(), &mut Files);
+    let page = page.main_qml().expect("Main.qml").to_owned();
+    let component = eldur_convert::convert_component(&input, &Options::default(), &mut Files)
+        .document
+        .to_qml();
+    for qml in [page, component] {
+        assert!(!qml.contains("Shape {"), "{qml}");
+        assert!(!qml.contains("import QtQuick.Shapes"), "{qml}");
+    }
+}
