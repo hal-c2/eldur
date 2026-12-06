@@ -88,7 +88,8 @@ pub(super) fn verify(
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }
-        fs::write(&path, contents).with_context(|| format!("failed to write {}", path.display()))?;
+        fs::write(&path, contents)
+            .with_context(|| format!("failed to write {}", path.display()))?;
     }
 
     let mut cases: Vec<Case> = gallery
@@ -118,10 +119,7 @@ pub(super) fn verify(
         });
     }
 
-    let imports = [
-        Import::module("QtQuick"),
-        Import::path(STORIES_DIR, None),
-    ];
+    let imports = [Import::module("QtQuick"), Import::path(STORIES_DIR, None)];
     let report = parity::run(qml, &dir, &cases, &imports, width)?;
     // `read` gives one outcome per case, in order.
     let outcome = |i: usize| &report.outcomes[i];

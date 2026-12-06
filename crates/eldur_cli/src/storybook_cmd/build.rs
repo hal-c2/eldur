@@ -787,9 +787,6 @@ mod tests {
         args.insert("size".to_owned(), Json::from("small"));
         args.remove("block");
         args.insert("count".to_owned(), Json::from(2));
-        assert_eq!(
-            args_label(&base, &args),
-            "count=2 size=\"small\""
-        );
+        assert_eq!(args_label(&base, &args), "count=2 size=\"small\"");
     }
 }

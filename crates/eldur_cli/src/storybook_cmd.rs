@@ -295,8 +295,9 @@ pub(crate) fn execute(
                                 gallery.fall_back(&check);
                             }
                             let text = gallery.finish().into_bytes();
-                            if let Some((_, contents)) =
-                                files.iter_mut().find(|(p, _)| p == Path::new(build::GALLERY))
+                            if let Some((_, contents)) = files
+                                .iter_mut()
+                                .find(|(p, _)| p == Path::new(build::GALLERY))
                             {
                                 *contents = text;
                             }
