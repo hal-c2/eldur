@@ -194,6 +194,31 @@ pub struct Merged {
     /// Arg combinations a second capture should render (§3,
     /// `capture-requests.json`).
     pub capture_requests: Vec<CaptureRequest>,
+    /// The property each explorable arg is, in argTypes order: what a user
+    /// of the component sets to give it a story's args.
+    pub properties: Vec<ArgProperty>,
+    /// The signal each action arg is, in the order they are declared.
+    pub signals: Vec<ArgSignal>,
+}
+
+/// An arg as a property of the merged component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgProperty {
+    pub arg: String,
+    /// `label`, a prefixed name when the plain one is taken on the root
+    /// (`buttonWidth`), or the root's own property (`text`).
+    pub property: String,
+    /// The QML type of the declaration: `bool`, `string`, `real` or `var`.
+    pub ty: String,
+    pub kind: ArgKind,
+}
+
+/// An action arg as a signal of the merged component.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgSignal {
+    pub arg: String,
+    /// The declared signal, or the root's own (`clicked`).
+    pub signal: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

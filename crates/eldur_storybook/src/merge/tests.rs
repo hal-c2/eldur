@@ -509,3 +509,64 @@ fn combinations_are_left_out_with_a_note() {
     assert!(has(&m, "combines a and b"), "{:?}", messages(&m));
     assert_eq!(m.document.root.get("x"), None);
 }
+
+#[test]
+fn the_merged_component_says_which_property_and_signal_each_arg_is() {
+    let s = spec(
+        "Button",
+        &[
+            ("children", string()),
+            ("width", number()),
+            ("size", options(&["small", "large"])),
+            ("disabled", boolean()),
+            ("style", ArgType::new(ArgKind::Unsupported)),
+            ("onClick", ArgType::new(ArgKind::Action)),
+            ("onFocus", ArgType::new(ArgKind::Action)),
+        ],
+        &[("onClick", "click", "n1")],
+    );
+    let make = |args: serde_json::Value, text: &str| {
+        rendering(
+            args,
+            &format!(
+                "// node: n1\n\nimport QtQuick\nimport QtQuick.Controls.Basic\n\nButton {{\n    id: root\n    text: \"{text}\"\n}}\n"
+            ),
+        )
+    };
+    let probe = crate::bind::probe_text("children");
+    let base = make(json!({"children": "Go", "size": "small"}), "Go");
+    let label = make(json!({"children": probe, "size": "small"}), &probe);
+    let m = merge(&s, &base, &[label]);
+    let props: Vec<(&str, &str, &str)> = m
+        .properties
+        .iter()
+        .map(|p| (p.arg.as_str(), p.property.as_str(), p.ty.as_str()))
+        .collect();
+    // `children` is the Button's own `text`; `width` and `size` are taken
+    // on a Button, so they are prefixed, as the document declares them.
+    assert_eq!(
+        props,
+        [
+            ("children", "text", "string"),
+            ("width", "buttonWidth", "real"),
+            ("size", "buttonSize", "string"),
+            ("disabled", "disabled", "bool"),
+        ],
+        "{}",
+        m.document.to_qml()
+    );
+    let signals: Vec<(&str, &str)> = m
+        .signals
+        .iter()
+        .map(|s| (s.arg.as_str(), s.signal.as_str()))
+        .collect();
+    assert_eq!(signals, [("onClick", "clicked"), ("onFocus", "focused")]);
+    let text = m.document.to_qml();
+    for p in &m.properties[1..] {
+        assert!(
+            text.contains(&format!("property {} {}:", p.ty, p.property)),
+            "{text}"
+        );
+    }
+    assert!(text.contains("signal focused()"), "{text}");
+}

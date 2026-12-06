@@ -9,7 +9,8 @@ use crate::bind::{ArgInfo, Binder, Bound, Note, Variation};
 use crate::expr::{Lit, Token, paren, rename_ids, rename_object, rename_value, tokenize};
 use crate::names;
 use crate::{
-    ArgKind, ArgType, CaptureRequest, ComponentSpec, Diagnostic, Merged, Rendering, Severity,
+    ArgKind, ArgProperty, ArgSignal, ArgType, CaptureRequest, ComponentSpec, Diagnostic, Merged,
+    Rendering, Severity,
 };
 
 /// Merges the renderings of one component into one parameterised component.
@@ -23,10 +24,20 @@ pub fn merge(spec: &ComponentSpec, base: &Rendering, samples: &[Rendering]) -> M
     let mut m = Merger::new(spec, base, samples);
     let document = m.run();
     m.requests.sort();
+    let properties = (0..m.args.len())
+        .map(|a| ArgProperty {
+            arg: m.args[a].name.clone(),
+            property: m.prop_name(a).to_owned(),
+            ty: m.decl_type(a).0,
+            kind: m.args[a].kind,
+        })
+        .collect();
     Merged {
         document,
         diagnostics: m.diagnostics,
         capture_requests: m.requests,
+        properties,
+        signals: m.arg_signals,
     }
 }
 
@@ -304,6 +315,8 @@ struct Merger<'a> {
     reported_partial: BTreeSet<String>,
     /// Signals the root declares.
     signals: Vec<String>,
+    /// The signal of each action arg, the root's own included.
+    arg_signals: Vec<ArgSignal>,
     /// The id of a slot's `Loader`, by its first shape's node index.
     slot_loaders: BTreeMap<usize, String>,
     /// (Loader id, shape id) by shape node index.
@@ -341,6 +354,7 @@ impl<'a> Merger<'a> {
             used_args: BTreeSet::new(),
             reported_partial: BTreeSet::new(),
             signals: Vec::new(),
+            arg_signals: Vec::new(),
             slot_loaders: BTreeMap::new(),
             shape_scopes: BTreeMap::new(),
             scope: Vec::new(),
@@ -1074,6 +1088,10 @@ impl<'a> Merger<'a> {
                     subject,
                     format!("is the root {root_type}'s own signal {natural}"),
                 );
+                self.arg_signals.push(ArgSignal {
+                    arg,
+                    signal: natural,
+                });
                 continue;
             }
             let clash = names::taken_on(&root_type, &natural)
@@ -1093,6 +1111,10 @@ impl<'a> Merger<'a> {
                 natural
             };
             signals.push(name.clone());
+            self.arg_signals.push(ArgSignal {
+                arg: arg.clone(),
+                signal: name.clone(),
+            });
             match probe {
                 Some((event, _)) if !targets.is_empty() => {
                     for t in targets {
