@@ -4596,6 +4596,13 @@ function _travRoot(root) {
 }
 
 function _travIsInclusiveAncestor(a, b) {
+    // A node only the realm has holds no node the host has (one put into it
+    // makes the host build it first), so the host need not be asked: a page
+    // that keeps an iterator would otherwise climb the page from its
+    // reference on each removal of such a node.
+    if (_mr(a) !== null && _mr(b) === null) {
+        return false;
+    }
     for (var n = b; n; n = n.parentNode) {
         if (n === a) {
             return true;
