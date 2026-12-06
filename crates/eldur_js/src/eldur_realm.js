@@ -2788,7 +2788,7 @@ function setOnBound(item, eventType, handler) {
 // realm's, so a name a script computes (`window["on" + t] = f`) is heard as
 // one it writes out, which the translator makes `Eldur.setOn`.
 // The types are the host's table (a worker's host sends it when it connects;
-// docs/spec/script-worker.md, Stage 2); a host that is only the port has none.
+// docs/spec/script-worker.md, Stage 3); a host that is only the port has none.
 (Host._ON_EVENT_TYPES || []).forEach(function(type) {
     [Element.prototype, Document.prototype, Window.prototype].forEach(function(proto) { _onAccessor(proto, type); });
 });
