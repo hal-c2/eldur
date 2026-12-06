@@ -142,6 +142,17 @@ jobs:
             echo "$f: $(fc-match "$f" -f '%{family[0]}'); a ✓ from: $(fc-match -s "$f:charset=2713" -f '%{family[0]}, ' | head -c 120)"
           done
           fc-list -f '%{family[0]} %{style[0]} %{fontversion} %{file}\n' | grep -E 'Liberation|JetBrains|Nimbus Sans Regular|Noto Sans Regular|Noto Serif Regular' | sort
+      # QtMultimedia's FFmpeg backend looks for PipeWire and VA-API when it
+      # loads, and its audio needs a PulseAudio server; a desktop has all
+      # three, a bare runner none, and each one missing is a warning that
+      # fails media_e2e's no-warnings rule. With no sound card, PulseAudio
+      # plays into its null sink.
+      - name: Give QtMultimedia what a desktop has
+        run: |
+          sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            libpipewire-0.3-0t64 libva2 libva-drm2 libva-x11-2 pulseaudio pulseaudio-utils
+          pulseaudio --daemonize=yes --exit-idle-time=-1
+          pactl info | grep -E '^(Server Name|Default Sink)'
       - uses: Swatinem/rust-cache@v2.9.3
       - run: mise run setup
       # Fails if qmltestrunner, qmllint or qml6 is found but is not the pinned
