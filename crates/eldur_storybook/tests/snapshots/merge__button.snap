@@ -23,6 +23,47 @@ Button {
     font.weight: 700
     background: Loader {
         sourceComponent: buttonControl.primary ? rectangleComponent : itemComponent
+
+        Component {
+            id: itemComponent
+
+            Item {
+                Shape {
+                    id: boxInset
+                    anchors.fill: parent
+
+                    ShapePath {
+                        strokeWidth: -1
+                        fillColor: "#26000000"
+                        fillRule: ShapePath.OddEvenFill
+
+                        PathRectangle {
+                            width: boxInset.width
+                            height: boxInset.height
+                            radius: ({ "small": 36, "large": 48 })[buttonControl.buttonSize] ?? 42
+                        }
+
+                        PathRectangle {
+                            x: 1
+                            y: 1
+                            width: Math.max(0, boxInset.width - 2)
+                            height: Math.max(0, boxInset.height - 2)
+                            radius: ({ "small": 35, "large": 47 })[buttonControl.buttonSize] ?? 41
+                        }
+                    }
+                }
+            }
+        }
+
+        Component {
+            id: rectangleComponent
+
+            Rectangle {
+                color: "#1ea7fd"
+                radius: 42
+                antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
+            }
+        }
     }
     topPadding: ({ "small": 10, "large": 12 })[buttonControl.buttonSize] ?? 11
     rightPadding: ({ "small": 16, "large": 24 })[buttonControl.buttonSize] ?? 20
@@ -43,47 +84,6 @@ Button {
     FontMetrics {
         id: buttonControlWords
         font: buttonControl.font
-    }
-
-    Component {
-        id: itemComponent
-
-        Item {
-            Shape {
-                id: boxInset
-                anchors.fill: parent
-
-                ShapePath {
-                    strokeWidth: -1
-                    fillColor: "#26000000"
-                    fillRule: ShapePath.OddEvenFill
-
-                    PathRectangle {
-                        width: boxInset.width
-                        height: boxInset.height
-                        radius: ({ "small": 36, "large": 48 })[buttonControl.buttonSize] ?? 42
-                    }
-
-                    PathRectangle {
-                        x: 1
-                        y: 1
-                        width: Math.max(0, boxInset.width - 2)
-                        height: Math.max(0, boxInset.height - 2)
-                        radius: ({ "small": 35, "large": 47 })[buttonControl.buttonSize] ?? 41
-                    }
-                }
-            }
-        }
-    }
-
-    Component {
-        id: rectangleComponent
-
-        Rectangle {
-            color: "#1ea7fd"
-            radius: 42
-            antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
-        }
     }
 }
 

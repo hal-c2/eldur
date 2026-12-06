@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "storybook": { "version": "8.6.19", "renderer": "react" },
+  "viewport": { "width": 1280, "height": 800 },
+  "components": [{
+    "name": "Chip",
+    "titles": ["Example/Chip"],
+    "argsStory": "example-chip--plain",
+    "argTypes": {
+      "outlined": { "kind": "boolean", "default": false }
+    },
+    "stories": [{
+      "id": "example-chip--plain", "name": "Plain", "kind": "args",
+      "args": { "outlined": false },
+      "html": "base.html"
+    }],
+    "samples": [
+      { "html": "outlined.html", "args": { "outlined": true }, "varied": "outlined" }
+    ],
+    "actions": []
+  }]
+}
