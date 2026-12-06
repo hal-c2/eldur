@@ -41,7 +41,7 @@ flowchart LR
 | `eldur_convert` | Box tree and the HTML/CSS → QML mapping | the above |
 | `eldur_cache` | Content-addressed build cache (BLAKE3) | blake3 (ideas from ljos-ui) |
 | `eldur_fetch` | A page given by `http(s)` URL and its sub-resources, as `eldur_convert::Resources`, bounded | ureq 3 on rustls (ring, the platform's verifier), url, data-url |
-| `eldur_cli` | `eldur convert/watch/check` | clap, notify |
+| `eldur_cli` | `eldur convert/watch/check/storybook` | clap, notify |
 
 Why these parsers: html5ever is the spec-complete HTML parser (MIT/Apache).
 swc_css_parser implements CSS Syntax 3 error recovery (a bad declaration
