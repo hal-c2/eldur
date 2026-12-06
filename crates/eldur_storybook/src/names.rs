@@ -47,6 +47,12 @@ pub(crate) fn has_property(type_name: &str, name: &str) -> bool {
         .any(|(_, _, props, _)| props.contains(&name))
 }
 
+/// Whether the table knows the Qt type, so a property can be declared with
+/// it and its members checked.
+pub(crate) fn is_known(type_name: &str) -> bool {
+    class(type_name).is_some()
+}
+
 pub(crate) fn has_signal(type_name: &str, name: &str) -> bool {
     lineage(type_name)
         .iter()

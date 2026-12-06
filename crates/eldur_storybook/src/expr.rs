@@ -238,6 +238,13 @@ pub(crate) fn rename_ids(src: &str, renames: &BTreeMap<String, String>) -> Strin
     if renames.is_empty() {
         return src.to_owned();
     }
+    map_names(src, |word, _| renames.get(word).cloned())
+}
+
+/// Calls `f` with each name in scope in `src` (an identifier that is not a
+/// member, outside strings and comments) and the source after it; where
+/// `f` gives a replacement, the name is replaced.
+pub(crate) fn map_names(src: &str, mut f: impl FnMut(&str, &[char]) -> Option<String>) -> String {
     let chars: Vec<char> = src.chars().collect();
     let mut out = String::with_capacity(src.len());
     let mut i = 0;
@@ -259,9 +266,12 @@ pub(crate) fn rename_ids(src: &str, renames: &BTreeMap<String, String>) -> Strin
             // An object literal's key (`{ root: 1 }`) is not a name either,
             // but the converter writes none, and telling one from a ternary's
             // `a ? b : c` needs a parser; members are what matter.
-            match renames.get(&word) {
-                Some(to) if !preceded_by_dot(&chars, start) => out.push_str(to),
-                _ => out.push_str(&word),
+            match (!preceded_by_dot(&chars, start))
+                .then(|| f(&word, &chars[i..]))
+                .flatten()
+            {
+                Some(to) => out.push_str(&to),
+                None => out.push_str(&word),
             }
         } else if c.is_ascii_digit() {
             // `1e5`'s `e` is not an identifier.
@@ -275,6 +285,43 @@ pub(crate) fn rename_ids(src: &str, renames: &BTreeMap<String, String>) -> Strin
         }
     }
     out
+}
+
+/// The names in scope that `src` reads (see [`map_names`]).
+pub(crate) fn free_names(src: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    map_names(src, |word, _| {
+        out.insert(word.to_owned());
+        None
+    });
+    out
+}
+
+/// Whether `after`, the source after a name, assigns to a member of it
+/// (`.x = 1`, `.x += 1`, `.x++`) rather than reading one.
+pub(crate) fn assigns_member(after: &[char]) -> bool {
+    if after.first() != Some(&'.') {
+        return false;
+    }
+    let mut i = 1;
+    while i < after.len() && is_ident_part(after[i]) {
+        i += 1;
+    }
+    while i < after.len() && after[i].is_whitespace() {
+        i += 1;
+    }
+    let rest: String = after[i..after.len().min(i + 4)].iter().collect();
+    if rest.starts_with("++") || rest.starts_with("--") {
+        return true;
+    }
+    let op_end = rest
+        .find(|c: char| !matches!(c, '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?'))
+        .unwrap_or(rest.len());
+    rest[op_end..].starts_with('=') && !rest[op_end..].starts_with("==") && {
+        // `<=`, `>=` compare; `<<=`, `>>=` assign.
+        let op = &rest[..op_end];
+        !matches!(op, "<" | ">") && !(op.is_empty() && rest[1..].starts_with('>'))
+    }
 }
 
 /// Renames ids in every expression of a value, objects inside it included.
@@ -365,6 +412,30 @@ mod tests {
     #[test]
     fn identifiers_with_digits_and_hex_stay_text() {
         assert_eq!(tokenize("x1 + 0xff"), vec![Token::Text("x1 + 0xff".into())]);
+    }
+
+    #[test]
+    fn free_names_are_names_in_scope() {
+        let names = free_names("parent.width + Math.ceil(mark?.x) + \"label\" // other");
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            vec!["Math", "mark", "parent"]
+        );
+    }
+
+    #[test]
+    fn member_assignments_are_told_from_reads() {
+        let after = |s: &str| s.chars().collect::<Vec<_>>();
+        assert!(assigns_member(&after(".x = 1")));
+        assert!(assigns_member(&after(".x += 1")));
+        assert!(assigns_member(&after(".x++")));
+        assert!(assigns_member(&after(".x >>= 1")));
+        assert!(!assigns_member(&after(".x == 1")));
+        assert!(!assigns_member(&after(".x <= 1")));
+        assert!(!assigns_member(&after(".x >= 1")));
+        assert!(!assigns_member(&after(".x => 1")));
+        assert!(!assigns_member(&after(".x + 1")));
+        assert!(!assigns_member(&after(" + 1")));
     }
 
     #[test]
