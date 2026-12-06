@@ -138,7 +138,11 @@ fn a_video_poster_and_media_files_are_named_by_the_file_too() {
     names.sort();
     assert_eq!(
         names,
-        ["assets/media/clip.webm", "assets/media/tone.ogg", "assets/p.svg"],
+        [
+            "assets/media/clip.webm",
+            "assets/media/tone.ogg",
+            "assets/p.svg"
+        ],
         "{qml}"
     );
     assert!(qml.contains("\"assets/p.svg\""), "{qml}");
