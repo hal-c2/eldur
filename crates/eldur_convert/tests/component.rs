@@ -229,3 +229,38 @@ fn convert_writes_a_component_as_main_qml() {
     assert_eq!(files, others);
     assert_eq!(output.diagnostics, component.diagnostics);
 }
+
+fn inline_case(body: &str) -> ComponentOutput {
+    let html = format!(
+        "<!doctype html><html><head><style>body{{margin:0;padding:16px}}</style></head>\
+         <body><div id=\"storybook-root\">{body}</div></body></html>"
+    );
+    eldur_convert::convert_component(
+        &Input {
+            html,
+            url: "inline.html".to_owned(),
+        },
+        &Options::default(),
+        &mut NoResources,
+    )
+}
+
+/// A `Flow` computes its implicit size, which is read-only on it:
+/// `Flow { implicitWidth: 1248 }` does not load, so an item around it
+/// carries the width, as around a layout.
+/// Chromium: the wrapping row is 1248 wide (1280 less the body's padding).
+#[test]
+fn a_block_level_flow_root_is_wrapped_to_carry_its_width() {
+    let out = inline_case(
+        "<div data-eldur-root style=\"display:flex;flex-wrap:wrap;gap:16px\">\
+         <button>One</button><button>Two</button><button>Three</button></div>",
+    );
+    let qml = out.document.to_qml();
+    let root = &out.document.root;
+    assert_eq!(root.type_name, "Item", "{qml}");
+    assert_eq!(number(&qml, "implicitWidth"), Some(1248.0), "{qml}");
+    let inner = root.children().next().expect("the Flow");
+    assert_eq!(inner.type_name, "Flow", "{qml}");
+    assert!(inner.get("implicitWidth").is_none(), "{qml}");
+    assert_eq!(root.id.as_deref(), Some("root"), "{qml}");
+}

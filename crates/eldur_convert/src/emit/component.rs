@@ -61,11 +61,12 @@ impl Emitter<'_, '_> {
                 if name == "x" || name == "y" || name.starts_with("anchors.") || name.starts_with("Layout."))
         });
         // A layout computes its own implicit size, so a set one would not
-        // hold: an item around it carries the width.
+        // hold, and a Flow's is read-only, so it would not load: an item
+        // around it carries the width.
         if root.width.is_some()
             && matches!(
                 obj.type_name.as_str(),
-                "ColumnLayout" | "RowLayout" | "GridLayout"
+                "ColumnLayout" | "RowLayout" | "GridLayout" | "Flow"
             )
         {
             let mut inner = obj;
