@@ -1,0 +1,57 @@
+<!doctype html>
+<html><head><title>Seen reads</title></head>
+<body>
+<div id="list"><p id="one">one</p><p id="two">two</p><p id="three">three</p></div>
+<div id="text">a</div>
+<button id="go">go</button>
+<script>
+// The realm keeps what the host answered to reads of the page's nodes while
+// the host can have changed nothing: each read here follows one of the ways
+// the host's nodes change, and sees the change.
+var list = document.getElementById('list');
+var one = document.getElementById('one');
+var two = document.getElementById('two');
+var three = document.getElementById('three');
+function n(x) { return x === null ? 'null' : x.nodeType === 3 ? '#' + x.data : x.id || x.nodeName; }
+
+// Read, then the page's own writes to the host's nodes.
+var before = n(one.nextSibling) + ' ' + n(list.lastChild) + ' ' + n(document.getElementById('two'));
+list.removeChild(two);
+var after = n(one.nextSibling) + ' ' + n(list.lastChild) + ' ' + n(document.getElementById('two')) + ' ' + two.parentNode;
+two.id = 'second';
+list.insertBefore(two, one);
+console.log('T writes ' + before + ' / ' + after + ' / ' + n(list.firstChild) + ' ' + n(one.previousSibling) + ' ' +
+  n(document.getElementById('second')) + ' ' + document.getElementById('two'));
+
+// A listener the host calls in the middle of its own work, which moves nodes
+// the caller read before and reads after.
+var go = document.getElementById('go');
+var seen = n(three.previousSibling);
+go.addEventListener('click', function () {
+  seen += ' ' + n(list.lastChild);
+  list.appendChild(one);
+  seen += ' ' + n(list.lastChild);
+});
+go.click();
+console.log('T listener ' + seen + ' ' + n(three.nextSibling) + ' ' + n(three.previousSibling) + ' ' + n(list.lastChild));
+
+// Text the host replaces, and markup it parses.
+var text = document.getElementById('text');
+text.appendChild(document.createTextNode('b'));
+var parts = text.firstChild.data + ' ' + n(text.firstChild.nextSibling);
+text.textContent = 'ab';
+parts += ' / ' + text.firstChild.data + ' ' + text.firstChild.nextSibling;
+text.innerHTML = '<i id="it">x</i>y';
+console.log('T text ' + parts + ' / ' + n(text.firstChild) + ' ' + n(text.lastChild) + ' ' +
+  (document.getElementById('it') === text.firstChild) + ' ' + n(document.getElementById('it').nextSibling));
+
+// The next task, after the host's own work in between.
+setTimeout(function () {
+  list.textContent = '';
+  setTimeout(function () {
+    console.log('T later ' + list.firstChild + ' ' + one.parentNode + ' ' + document.getElementById('second') + ' ' +
+      n(document.body.firstElementChild) + ' ' + n(text.firstChild));
+    console.log('T done');
+  }, 0);
+}, 0);
+</script></body></html>

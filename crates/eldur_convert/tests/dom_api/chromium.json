@@ -397,6 +397,13 @@
     "T first true",
     "T done"
   ],
+  "seen_reads": [
+    "T writes two three two / three three null null / second second second null",
+    "T listener one three one one second one",
+    "T text a #b / ab null / it #y true #y",
+    "T later null null null list it",
+    "T done"
+  ],
   "setter_values": [
     "T title tag:1 text tag:2",
     "T tabIndex 4",
