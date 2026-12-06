@@ -813,6 +813,11 @@ was set as an element's `srcObject` is not shown until `srcObject` is set
 again. Ljós has no `AudioInput`, so a `getUserMedia` that asks for audio
 rejects with `NotReadableError` there (§15): pc1 asks for both, so in Ljós
 it gets no stream; a page that asks for video alone gets the camera.
+Two differences are Ljós's own (hal-c2/ljos-ui#1047): a transceiver added
+by kind arrives with a stream of Ljós's making, where Chromium gives the
+page's stream ids, or none; and the answering connection turns
+`connecting` while it applies the offer, where Chromium waits until both
+descriptions are applied.
 `iceServers` are handed to
 Ljós, which gathers host candidates only, so STUN and TURN servers are not
 used and two peers connect only on a network they share. Certificates
