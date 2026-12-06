@@ -349,6 +349,52 @@ fn two_components_of_one_name_and_a_qt_name_are_renamed() {
 }
 
 #[test]
+fn an_args_story_the_component_cannot_express_shows_its_own_rendering() {
+    let tmp = TempDir::new("unexpressed");
+    let capture = edited_fixture(&tmp.path, |capture| {
+        for component in capture["components"].as_array_mut().expect("components") {
+            for story in component["stories"].as_array_mut().expect("stories") {
+                match story["id"].as_str() {
+                    // Not in argTypes, so not a property of Button.
+                    Some("components-button--label-only") => {
+                        story["args"]["hasIconOnly"] = true.into();
+                    }
+                    // `raised` is a bool property of Card.
+                    Some("widgets-card--default") => story["args"]["raised"] = "yes".into(),
+                    _ => {}
+                }
+            }
+        }
+    });
+    let out = tmp.path.join("out");
+    let run = run(&args(&capture, &out), &no_tools());
+
+    let gallery = read(&out.join("Stories.qml"));
+    assert!(gallery.contains("ButtonLabelOnly {"), "{gallery}");
+    assert!(gallery.contains("CardDefault {"), "{gallery}");
+    assert!(!gallery.contains("label: \"Only\""), "{gallery}");
+    // The stories the component can express are still instances of it.
+    assert!(gallery.contains("label: \"Hello\""), "{gallery}");
+    let messages: Vec<&str> = run
+        .outcome
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    for wanted in [
+        "the story components-button--label-only sets hasIconOnly, which is not a property of \
+         Button; the gallery shows the story's own rendering",
+        "the story widgets-card--default sets raised to \"yes\", which is not a bool for \
+         Card.raised; the gallery shows the story's own rendering",
+    ] {
+        assert!(
+            messages.iter().any(|m| m.ends_with(wanted)),
+            "{wanted}\n{messages:#?}"
+        );
+    }
+}
+
+#[test]
 fn components_picks_by_name_title_or_last_segment() {
     for pick in ["Card", "Widgets/Card", "card"] {
         let tmp = TempDir::new("pick");

@@ -574,15 +574,16 @@ impl Gallery {
                     .prop("font.pixelSize", 14.0)
                     .prop("color", "#606060"),
             );
-            let mut object = match (&section.merged, entry.story.kind) {
+            let instance = match (&section.merged, entry.story.kind) {
                 (Some(merged), StoryKind::Args) => {
                     instance(&section.name, entry.story, merged, diags)
                 }
-                _ => {
-                    self.uses_stories = true;
-                    Object::new(entry.file.clone())
-                }
+                _ => None,
             };
+            let mut object = instance.unwrap_or_else(|| {
+                self.uses_stories = true;
+                Object::new(entry.file.clone())
+            });
             if entry.story.layout.as_deref() == Some("fullscreen") {
                 object.set("width", Value::expr("parent.width"));
             }
@@ -622,9 +623,13 @@ impl Gallery {
 }
 
 /// The merged component `name`, given `story`'s args as its properties, in
-/// argTypes order.
-fn instance(name: &str, story: &Story, merged: &MergedInfo, diags: &mut Diags) -> Object {
+/// argTypes order; `None` when an arg it sets has no property to go to, or
+/// a value its property cannot hold. The story's own rendering shows it
+/// then: an instance without that arg would be another story (Carbon's
+/// Icon Button sets `hasIconOnly`, which is not in its argTypes).
+fn instance(name: &str, story: &Story, merged: &MergedInfo, diags: &mut Diags) -> Option<Object> {
     let mut object = Object::new(name);
+    let mut expressed = true;
     for property in &merged.properties {
         let Some(value) = story.args.get(&property.arg) else {
             continue;
@@ -633,34 +638,38 @@ fn instance(name: &str, story: &Story, merged: &MergedInfo, diags: &mut Diags) -
             Some(v) => {
                 object.set(&property.property, v);
             }
-            None => diags.push(
-                Severity::Info,
-                "storybook",
-                GALLERY.to_owned(),
-                format!(
-                    "the story {} sets {} to {value}, which is not a {} for {name}.{}; \
-                     the gallery shows it without",
-                    story.id, property.arg, property.ty, property.property
-                ),
-            ),
+            None => {
+                expressed = false;
+                diags.push(
+                    Severity::Info,
+                    "storybook",
+                    GALLERY.to_owned(),
+                    format!(
+                        "the story {} sets {} to {value}, which is not a {} for {name}.{}; \
+                         the gallery shows the story's own rendering",
+                        story.id, property.arg, property.ty, property.property
+                    ),
+                );
+            }
         }
     }
     for (arg, value) in &story.args {
         let property = merged.properties.iter().any(|p| p.arg == *arg);
         if !property && merged.base_args.get(arg) != Some(value) {
+            expressed = false;
             diags.push(
                 Severity::Info,
                 "storybook",
                 GALLERY.to_owned(),
                 format!(
                     "the story {} sets {arg}, which is not a property of {name}; \
-                     the gallery shows it without",
+                     the gallery shows the story's own rendering",
                     story.id
                 ),
             );
         }
     }
-    object
+    expressed.then_some(object)
 }
 
 /// An arg's value as the merged property of type `ty` takes it.
