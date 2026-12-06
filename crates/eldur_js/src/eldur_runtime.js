@@ -771,35 +771,55 @@ function _detailsSummary(raw) {
     return _rawElementChildren(raw).filter(function(k) { return _nodeTag(k) === "summary"; })[0];
 }
 
-// Its first summary opens and closes it, whichever summary that is now.
+// Its first summary opens and closes it, whichever summary that is now. That
+// is the summary's activation behaviour (HTML §4.11.1), the host's to run
+// after the page's listeners (`_detailsActivate`), not a listener: the
+// page's listeners are the realm's, and a host function cannot go there
+// (docs/spec/script-worker.md, § Events). A summary's click is heard as a
+// listener's is.
 function _detailsWire(summary) {
     var m = _meta(summary);
     if (m.detailsWired) {
         return;
     }
     m.detailsWired = true;
-    wrap(summary).addEventListener("click", function(ev) {
-        // A restyle may have made it another item, which took the listener.
-        var now = m.raw || summary;
-        if (!_detailsToggles(now) || _detailsControlInside(ev.target, now)) {
-            return;
+    listenerAdded(summary, "click");
+    listenerConnect(summary, "click");
+}
+
+// The click's activation target, if a summary: the target, or an ancestor
+// the click bubbles to. `stopPropagation` stops no activation behaviour.
+function _detailsActivate(path, domEv) {
+    var at = -1;
+    for (var i = 0; i < path.length && (i === 0 || domEv.bubbles); ++i) {
+        var node = path[i];
+        if (node !== document && node !== window && _itemMeta.has(node) && _meta(node).detailsWired) {
+            at = i;
+            break;
         }
-        // A virtual one has no item of its own to focus.
-        if (typeof now.forceActiveFocus === "function") {
-            now.forceActiveFocus();
-        } else {
-            focus(now);
+    }
+    if (at < 0) {
+        return;
+    }
+    var m = _meta(path[at]);
+    var now = m.raw || path[at];
+    if (!_detailsToggles(now) || _detailsControlInside(domEv.target, now)) {
+        return;
+    }
+    // A virtual one has no item of its own to focus.
+    if (typeof now.forceActiveFocus === "function") {
+        now.forceActiveFocus();
+    } else {
+        focus(now);
+    }
+    // The toggle waits for what the page's listeners say, and is for the
+    // summary the details has once they are done.
+    _afterThisDispatch(domEv, function() {
+        var then = m.raw || now;
+        if (_detailsToggles(then)) {
+            var up = _elementParent(then);
+            wrap(up).open = !_meta(up).detailsOpen;
         }
-        // Last on its element, and the page's listeners further up have yet to
-        // run: the toggle waits for what they say, and is for the summary
-        // the details has once they are done.
-        _afterThisDispatch(ev, function() {
-            var then = m.raw || summary;
-            if (_detailsToggles(then)) {
-                var at = _elementParent(then);
-                wrap(at).open = !_meta(at).detailsOpen;
-            }
-        });
     });
 }
 
@@ -1498,9 +1518,7 @@ function portConnect(receive, intrinsics) {
 // In one thread the realm handles the message before this returns; the host
 // uses nothing it does.
 function _portPost(message) {
-    if (_portReceive) {
-        _portReceive(message);
-    }
+    return _portReceive ? _portReceive(message) : undefined;
 }
 
 // The host's microtask checkpoint: the realm runs the page's jobs.
@@ -6184,9 +6202,7 @@ function _meta(item) {
             attrs: {},
             dataset: {},
             styles: {},
-            listeners: {},
-            onceListeners: {},
-            onHandlers: {},
+            heard: {},
             connected: {},
             wrapper: null
         };
@@ -6221,9 +6237,7 @@ function _meta(item) {
             attrs: initialAttrs,
             dataset: initialData,
             styles: {},
-            listeners: {},
-            onceListeners: {},
-            onHandlers: {},
+            heard: {},
             connected: {},
             wrapper: null
         };
@@ -13898,7 +13912,7 @@ function EventTarget() {
     var selfTarget = {
         __eldurEventTarget: true,
         addEventListener: function(type, fn, opts) {
-            _addListener(selfTarget, type, fn, opts);
+            _realm.events.addListener({ raw: selfTarget, store: _listenerMeta(selfTarget) }, type, fn, opts);
         },
         removeEventListener: function(type, fn) {
             unlisten(selfTarget, type, fn);
@@ -15296,26 +15310,32 @@ function _dispatchOnPage(raw, type, qtEv) {
         domEv.cancelable = false;
     }
     var path = _eventPath(raw);
-    domEv._path = path.map(_eventTarget);
+    var targets = path.map(_eventTarget);
+    domEv._path = targets;
+    if (type === "click") {
+        _detailsActivate(path, domEv);
+    }
     // A listener can make another page, which is the document then: the
     // event's remaining document and window listeners are not that page's.
     var gen = _docGen;
-    for (var down = path.length - 1; down > 0 && !domEv._propagationStopped; --down) {
-        _runListeners(path[down], "capture:" + type, type, domEv, 1, gen);
+    var native = _micro.native;
+    _micro.native = false;
+    var go;
+    try {
+        go = _portPost({
+            kind: "event",
+            event: domEv,
+            path: targets,
+            stores: path.map(_listenerMeta),
+            paged: path.map(function(node) { return _eventPaged(node, type); }),
+            passiveByDefault: path.map(function(node) { return _passiveByDefault(node, type); }),
+            gen: gen,
+            native: native
+        });
+    } finally {
+        _micro.native = native;
     }
-    if (!domEv._propagationStopped) {
-        _runListeners(raw, "capture:" + type, type, domEv, 2, gen);
-    }
-    if (!domEv._propagationStopped) {
-        _runListeners(raw, type, type, domEv, 2, gen);
-    }
-    for (var up = 1; up < path.length && domEv.bubbles && !domEv._propagationStopped; ++up) {
-        _runListeners(path[up], type, type, domEv, 3, gen);
-    }
-    domEv.currentTarget = null;
-    domEv.eventPhase = 0;
-    domEv._path = [];
-    if (domEv._afterDispatch && !domEv.defaultPrevented) {
+    if (go !== false && domEv._afterDispatch && !domEv.defaultPrevented) {
         var after = domEv._afterDispatch;
         domEv._afterDispatch = null;
         // A listener that made another page the document leaves this
@@ -15358,68 +15378,24 @@ function _eventPath(raw) {
     return path;
 }
 
-// `gen` is the document's when the event started: `document` and `window`
-// hear it only while it still is, checked before each of their listeners.
-// Those of theirs kept on a page's root (`resize`, `scroll`) also need that
-// page to be the document, whoever dispatched at it.
-function _runListeners(raw, key, type, domEv, phase, gen) {
-    var rootKept = _ROOT_HEARS[type] === true && _roots.indexOf(raw) !== -1;
-    var paged = raw === document || raw === window || rootKept;
-    var heard = function() {
-        return _docGen === gen && (!rootKept || raw === _root);
-    };
-    if (paged && !heard()) {
-        return;
+// `document` and `window` hear an event only while their page is still the
+// document it started in (1). Those of theirs kept on a page's root (`resize`,
+// `scroll`) also need that page to be the document, whoever dispatched at it (2).
+function _eventPaged(raw, type) {
+    if (raw === document || raw === window) {
+        return 1;
     }
-    var m = _listenerMeta(raw);
-    var list = m.listeners[key];
-    if (!list || list.length === 0) {
-        return;
-    }
-    var target = _eventTarget(raw);
-    domEv.currentTarget = target;
-    domEv.eventPhase = phase;
-    var onceList = m.onceListeners[key];
-    var copy = list.slice();
-    for (var i = 0; i < copy.length; ++i) {
-        var fn = copy[i];
-        if (paged && !heard()) {
-            break;
-        }
-        // One removed by a listener before it runs does not run.
-        var at = list.indexOf(fn);
-        if (at === -1) {
-            continue;
-        }
-        // Its own registration's, before a once listener's goes.
-        var passive = _isPassive(m, key, fn, raw, type);
-        // A once listener that ran is removed as any other, its signal's record too.
-        if (onceList && onceList.indexOf(fn) !== -1) {
-            _dropListener(m, key, fn);
-        }
-        domEv._passive = passive;
-        // With no script under it, a listener's end is where promises run.
-        var native = _micro.native;
-        _micro.native = false;
-        fn.call(target, domEv);
-        _micro.native = native;
-        if (native) {
-            _microCheckpoint();
-        }
-        domEv._passive = false;
-        if (domEv._immediateStopped) {
-            break;
-        }
-    }
+    return _ROOT_HEARS[type] === true && _roots.indexOf(raw) !== -1 ? 2 : 0;
 }
 
-// What the listener said, or Chromium's default: scrolling doesn't wait for a
-// wheel listener high enough up to be on every page.
-function _isPassive(m, key, fn, raw, type) {
-    var said = m.passive && m.passive[key];
-    if (said && said.has(fn)) {
-        return said.get(fn);
-    }
+// Asked by the realm before each listener of a target `_eventPaged` marked.
+function eventHeard(gen, target, paged) {
+    return _docGen === gen && (paged !== 2 || _unwrap(target) === _root);
+}
+
+// Chromium's default where a listener said nothing: scrolling doesn't wait for
+// a wheel listener high enough up to be on every page.
+function _passiveByDefault(raw, type) {
     return (type === "wheel" || type === "mousewheel" || type === "touchstart" || type === "touchmove")
         && (raw === document || raw === window || raw === _root || _nodeTag(raw) === "body");
 }
@@ -15771,21 +15747,13 @@ function _connectSignalOnce(raw, type) {
     return false;
 }
 
+// A node wrapper's `addEventListener`: the lists are the realm's.
 function listen(item, eventType, handler, options) {
-    if (item && !_isDomTarget(item) && typeof item.addEventListener === "function") {
-        return item.addEventListener(eventType, handler, options);
-    }
-    var raw = _listenerHome(item, eventType);
-    // An event no signal delivers (a custom one, say) can still be dispatched.
-    if (_addListener(raw, eventType, handler, options)) {
-        _connectSignalOnce(raw === document || raw === window ? _root : raw, String(eventType));
-    }
+    return _realm.events.listen(item, eventType, handler, options);
 }
 
-// For events QML handlers already deliver (keys, a form's submit): the
-// generated handler calls `dispatchEvent`, there is nothing to connect.
 function listenBound(item, eventType, handler, options) {
-    _addListener(_listenerHome(item, eventType), eventType, handler, options);
+    _realm.events.listenBound(item, eventType, handler, options);
 }
 
 // `document` and `window` are on the path of a bubbling event, each with its
@@ -15812,23 +15780,14 @@ var _documentListeners = _freshListeners();
 var _windowListeners = _freshListeners();
 
 function _freshListeners() {
-    return { listeners: {}, onceListeners: {}, onHandlers: {} };
+    return { heard: {} };
 }
 
-// A signal the host keeps would keep a gone page's whole set alive.
+// A signal the page keeps would keep a gone page's whole set alive: the realm
+// lets go of the record's listeners' signals.
 function _detachAborts(store) {
-    if (!store || !store.aborts) {
-        return;
-    }
-    Object.keys(store.aborts).forEach(function(key) {
-        store.aborts[key].forEach(_detachAbort);
-    });
-    store.aborts = {};
-}
-
-function _detachAbort(reg) {
-    if (typeof reg.signal.removeEventListener === "function") {
-        reg.signal.removeEventListener("abort", reg.onAbort);
+    if (store) {
+        _portPost({ kind: "forget", store: store });
     }
 }
 
@@ -15840,93 +15799,43 @@ function _listenerMeta(raw) {
     return raw === window ? _windowListeners : _meta(raw);
 }
 
-function _isCapture(options) {
-    return options === true || Boolean(options && typeof options === "object" && options.capture);
+// The realm's listener lists are keyed by the host's record of the node, and
+// the realm tells the host how many listen for each type
+// (docs/spec/script-worker.md, § Events).
+function isEventHome(item) {
+    return _isDomTarget(item);
 }
 
-// One option of `addEventListener`, read once.
-// Qt 6.11: a named read (`options.signal`) at a site that has only seen a data
-// property calls a getter found there twice; a computed read calls it once.
-function _listenerOption(options, name) {
-    return options[name];
+function listenerHome(item, eventType) {
+    var raw = _listenerHome(item, eventType);
+    return { raw: raw, store: _listenerMeta(raw) };
 }
 
-// `addEventListener`'s options as a browser reads them: each once, in the
-// order `capture`, `once`, `passive`, `signal`, before anything else, a null
-// callback included, since a getter among them may run the page's code. A
-// value that is not an object is the capture flag.
-function _listenerOptions(options) {
-    var said = { capture: false, once: false, passive: undefined, signal: undefined };
-    if (options === null || options === undefined) {
-        return said;
-    }
-    if (typeof options !== "object" && typeof options !== "function") {
-        said.capture = Boolean(options);
-        return said;
-    }
-    said.capture = Boolean(_listenerOption(options, "capture"));
-    said.once = Boolean(_listenerOption(options, "once"));
-    var passive = _listenerOption(options, "passive");
-    said.passive = passive === undefined ? undefined : Boolean(passive);
-    var signal = _listenerOption(options, "signal");
-    if (signal !== undefined
-        && (signal === null || typeof signal !== "object" || typeof signal.addEventListener !== "function")) {
-        throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': "
-            + "Failed to read the 'signal' property from 'AddEventListenerOptions': "
-            + "Failed to convert value to 'AbortSignal'.");
-    }
-    said.signal = signal;
-    return said;
-}
-
-function _addListener(item, eventType, handler, options) {
-    var said = _listenerOptions(options);
-    if (!item || typeof handler !== "function") {
-        return false;
-    }
-    var raw = item === document || item === window ? item : _unwrap(item);
-    var type = String(eventType);
-    var key = said.capture ? "capture:" + type : type;
-    if (said.signal && said.signal.aborted) {
-        return false;
-    }
-    var m = _listenerMeta(raw);
-    if (!m.listeners[key]) {
-        m.listeners[key] = [];
-    }
-    if (m.listeners[key].indexOf(handler) === -1) {
-        m.listeners[key].push(handler);
-        if (said.once) {
-            if (!m.onceListeners[key]) {
-                m.onceListeners[key] = [];
-            }
-            if (m.onceListeners[key].indexOf(handler) === -1) {
-                m.onceListeners[key].push(handler);
-            }
-        }
-        if (said.passive !== undefined) {
-            m.passive = m.passive || {};
-            m.passive[key] = m.passive[key] || new Map();
-            m.passive[key].set(handler, said.passive);
-        }
-        if (said.signal) {
-            // From the set it went into: the page may no longer be the document.
-            // The abort drops this registration only, not one made after it.
-            var reg = { signal: said.signal, onAbort: null };
-            reg.onAbort = function() {
-                if (m.aborts && m.aborts[key] && m.aborts[key].get(handler) === reg) {
-                    _dropListener(m, key, handler);
-                }
-            };
-            m.aborts = m.aborts || {};
-            m.aborts[key] = m.aborts[key] || new Map();
-            m.aborts[key].set(handler, reg);
-            said.signal.addEventListener("abort", reg.onAbort);
-        }
-    }
+function listenerAdded(raw, type) {
     _inInstallFor(raw, type);
     _wantForControls(type);
-    return true;
+}
+
+function listenerConnect(raw, type) {
+    return _connectSignalOnce(raw === document || raw === window ? _root : raw, type);
+}
+
+// `counts`: how many listen for `key`, and how many of those said `passive`
+// true (`quiet`) or false (`active`).
+function listenersHeard(store, key, counts) {
+    if (!store.heard) {
+        store.heard = {};
+    }
+    if (counts.n > 0) {
+        store.heard[key] = counts;
+    } else {
+        delete store.heard[key];
+    }
+}
+
+function _heardCount(m, key) {
+    var counts = m.heard ? m.heard[key] : null;
+    return counts ? counts.n : 0;
 }
 
 // A control takes the press or the key for itself and tells only its own
@@ -15985,56 +15894,11 @@ function connected(item, eventType) {
 }
 
 function unlisten(item, eventType, handler, options) {
-    if (item && !_isDomTarget(item) && typeof item.removeEventListener === "function") {
-        return item.removeEventListener(eventType, handler);
-    }
-    if (!item || typeof handler !== "function") {
-        return;
-    }
-    var m = _listenerMeta(_listenerHome(item, eventType));
-    _dropListener(m, _isCapture(options) ? "capture:" + eventType : String(eventType), handler);
-}
-
-function _dropListener(m, type, handler) {
-    var reg = m.aborts && m.aborts[type] ? m.aborts[type].get(handler) : null;
-    if (reg) {
-        m.aborts[type].delete(handler);
-        _detachAbort(reg);
-    }
-    // What it said goes with it: the same function added again says its own.
-    if (m.passive && m.passive[type]) {
-        m.passive[type].delete(handler);
-    }
-    var list = m.listeners[type];
-    if (!list) {
-        return;
-    }
-    var idx = list.indexOf(handler);
-    if (idx !== -1) {
-        list.splice(idx, 1);
-    }
-    var onceList = m.onceListeners[type];
-    if (onceList) {
-        var onceIdx = onceList.indexOf(handler);
-        if (onceIdx !== -1) {
-            onceList.splice(onceIdx, 1);
-        }
-    }
+    return _realm.events.unlisten(item, eventType, handler, options);
 }
 
 function setOn(item, eventType, handler) {
-    if (!item) {
-        return handler;
-    }
-    var raw = _listenerHome(item, eventType);
-    var type = String(eventType);
-    _setOnSlot(raw, type, handler);
-    if (typeof handler === "function") {
-        if (!_connectSignalOnce(raw === document || raw === window ? _root : raw, type)) {
-            console.warn("eldur: dynamic on" + type + " handler cannot bind to a QML signal");
-        }
-    }
-    return handler;
+    return _realm.events.setOn(item, eventType, handler);
 }
 
 function fireSubmit(item) {
@@ -16063,29 +15927,7 @@ function inlineNode(key) {
 
 // An attribute's handler, for an event QML handlers deliver.
 function setOnBound(item, eventType, handler) {
-    _setOnSlot(_listenerHome(item, eventType), String(eventType), handler);
-}
-
-// Among the listeners where it was first set; a new function keeps the place.
-// Setting null gives the place up (measured in Chromium).
-function _setOnSlot(raw, type, handler) {
-    var m = _listenerMeta(raw);
-    var isFn = typeof handler === "function";
-    m.onHandlers[type] = isFn ? handler : null;
-    if (!m.onSlots) {
-        m.onSlots = {};
-    }
-    if (isFn && !m.onSlots[type]) {
-        m.onSlots[type] = function(domEv) {
-            if (m.onHandlers[type].call(this, domEv) === false) {
-                domEv.preventDefault();
-            }
-        };
-        _addListener(raw, type, m.onSlots[type], undefined);
-    } else if (!isFn && m.onSlots[type]) {
-        unlisten(raw, type, m.onSlots[type], undefined);
-        m.onSlots[type] = null;
-    }
+    _realm.events.setOnBound(item, eventType, handler);
 }
 
 function dispatchEvent(item, domEv) {
@@ -18034,17 +17876,10 @@ function _swapRawItemCarried(oldRaw, component, fallbackQmlSrc) {
     for (ei = 0; ei < cKeys.length; ++ei) {
         eventTypes[cKeys[ei]] = true;
     }
-    var lKeys = Object.keys(m.listeners);
+    // An `on…` handler is among the listeners.
+    var lKeys = Object.keys(m.heard || {});
     for (ei = 0; ei < lKeys.length; ++ei) {
-        if (m.listeners[lKeys[ei]] && m.listeners[lKeys[ei]].length > 0) {
-            eventTypes[lKeys[ei].replace("capture:", "")] = true;
-        }
-    }
-    var oKeys = Object.keys(m.onHandlers);
-    for (ei = 0; ei < oKeys.length; ++ei) {
-        if (typeof m.onHandlers[oKeys[ei]] === "function") {
-            eventTypes[oKeys[ei]] = true;
-        }
+        eventTypes[lKeys[ei].replace("capture:", "")] = true;
     }
     m.connected = {};
     var evNames = Object.keys(eventTypes);
@@ -25056,10 +24891,12 @@ function _vTapHandler(text) {
     }
 }
 
+// A summary hears its click for its activation behaviour (`_detailsWire`).
 function _hasListeners(m, type) {
-    var bubble = m.listeners[type];
-    var capture = m.listeners["capture:" + type];
-    return Boolean((bubble && bubble.length > 0) || (capture && capture.length > 0));
+    if (type === "click" && m.detailsWired) {
+        return true;
+    }
+    return _heardCount(m, type) > 0 || _heardCount(m, "capture:" + type) > 0;
 }
 
 function _vReconnect(node) {
@@ -25648,11 +25485,12 @@ function _inCanvasAt(scene) {
 // A wheel only passive listeners hear scrolls without waiting, and cannot be stopped.
 function _inWheelWaits(raw) {
     return _eventPath(raw).some(function(node) {
-        var m = _listenerMeta(node);
-        return Object.keys(m.listeners).some(function(key) {
-            return key.indexOf("wheel") === 0 && m.listeners[key].some(function(fn) {
-                return !_isPassive(m, key, fn, node, "wheel");
-            });
+        var heard = _listenerMeta(node).heard || {};
+        var quietByDefault = _passiveByDefault(node, "wheel");
+        return Object.keys(heard).some(function(key) {
+            var c = heard[key];
+            return key.indexOf("wheel") === 0
+                && (c.active > 0 || !quietByDefault && c.n > c.quiet + c.active);
         });
     });
 }

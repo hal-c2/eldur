@@ -53,8 +53,6 @@ var inlineNode = _host("inlineNode");
 var InputEvent = _host("InputEvent");
 var IntersectionObserver = _host("IntersectionObserver");
 var KeyboardEvent = _host("KeyboardEvent");
-var listen = _host("listen");
-var listenBound = _host("listenBound");
 var localStorage = _host("localStorage");
 var location = _host("location");
 var matchMedia = _host("matchMedia");
@@ -78,8 +76,6 @@ var sessionStorage = _host("sessionStorage");
 var setAttribute = _host("setAttribute");
 var setClassName = _host("setClassName");
 var setInnerHTML = _host("setInnerHTML");
-var setOn = _host("setOn");
-var setOnBound = _host("setOnBound");
 var setStyle = _host("setStyle");
 var setText = _host("setText");
 var setTitle = _host("setTitle");
@@ -87,7 +83,6 @@ var staticCollection = _host("staticCollection");
 var staticNodeList = _host("staticNodeList");
 var SVGLength = _host("SVGLength");
 var toggleAttribute = _host("toggleAttribute");
-var unlisten = _host("unlisten");
 var unsupported = _host("unsupported");
 var URLSearchParams = _host("URLSearchParams");
 var WheelEvent = _host("WheelEvent");
@@ -676,7 +671,7 @@ function onloadRef(listeners, call) {
 // listener on `document` is never called, since `load` is dispatched at
 // `window` alone.
 function queueListener(listeners, target, type, callback, options) {
-    var said = Host._listenerOptions(options);
+    var said = _listenerOptions(options);
     if (callback === null || callback === undefined) {
         return;
     }
@@ -980,6 +975,431 @@ function _frameRun(timestamp) {
 }
 
 // ---------------------------------------------------------------------------
+// Event listeners and dispatch (DOM §2.6–2.10): the lists are the realm's,
+// keyed by the host's record of the node (`Host.listenerHome`). The host makes
+// the event and its path, and does what a dispatch not cancelled does; the
+// realm calls the listeners. The host is told how many listen for each type,
+// which it needs to connect a node's signals and to know whether a wheel waits.
+// ---------------------------------------------------------------------------
+
+// Kept on the host's record itself, under a name only the realm uses: not a
+// WeakMap, as Qt's crashes in a lookup once a key has been collected, nor a
+// Map, which would keep every node that ever had a listener. With the
+// membrane they are the node's realm object's (§ The membrane).
+function _evLists(store) {
+    return store.realmEvents || null;
+}
+
+function _evRecord(store) {
+    var rec = store.realmEvents;
+    if (!rec) {
+        rec = { listeners: {}, once: {}, passive: {}, aborts: {}, onHandlers: {}, onSlots: {} };
+        store.realmEvents = rec;
+    }
+    return rec;
+}
+
+// What listens for `key` (a type, or "capture:" and a type) at `store`, for the
+// host: how many, and how many said `passive` true or false.
+function _evReport(store, key, rec) {
+    var list = rec.listeners[key] || [];
+    var said = rec.passive[key];
+    var counts = { n: list.length, quiet: 0, active: 0 };
+    if (said) {
+        said.forEach(function(value) {
+            if (value) {
+                ++counts.quiet;
+            } else {
+                ++counts.active;
+            }
+        });
+    }
+    Host.listenersHeard(store, key, counts);
+}
+
+function _isCapture(options) {
+    return options === true || Boolean(options && typeof options === "object" && options.capture);
+}
+
+// One option of `addEventListener`, read once.
+// Qt 6.11: a named read (`options.signal`) at a site that has only seen a data
+// property calls a getter found there twice; a computed read calls it once.
+function _listenerOption(options, name) {
+    return options[name];
+}
+
+// `addEventListener`'s options as a browser reads them: each once, in the
+// order `capture`, `once`, `passive`, `signal`, before anything else, a null
+// callback included, since a getter among them may run the page's code. A
+// value that is not an object is the capture flag.
+function _listenerOptions(options) {
+    var said = { capture: false, once: false, passive: undefined, signal: undefined };
+    if (options === null || options === undefined) {
+        return said;
+    }
+    if (typeof options !== "object" && typeof options !== "function") {
+        said.capture = Boolean(options);
+        return said;
+    }
+    said.capture = Boolean(_listenerOption(options, "capture"));
+    said.once = Boolean(_listenerOption(options, "once"));
+    var passive = _listenerOption(options, "passive");
+    said.passive = passive === undefined ? undefined : Boolean(passive);
+    var signal = _listenerOption(options, "signal");
+    if (signal !== undefined
+        && (signal === null || typeof signal !== "object" || typeof signal.addEventListener !== "function")) {
+        throw new TypeError("Failed to execute 'addEventListener' on 'EventTarget': "
+            + "Failed to read the 'signal' property from 'AddEventListenerOptions': "
+            + "Failed to convert value to 'AbortSignal'.");
+    }
+    said.signal = signal;
+    return said;
+}
+
+// `home` is what `Host.listenerHome` gave: the node (or `document`, `window`)
+// and the host's record of it.
+function _addListener(home, eventType, handler, options) {
+    var said = _listenerOptions(options);
+    if (!home.raw || typeof handler !== "function") {
+        return false;
+    }
+    var type = String(eventType);
+    var key = said.capture ? "capture:" + type : type;
+    if (said.signal && said.signal.aborted) {
+        return false;
+    }
+    var store = home.store;
+    var m = _evRecord(store);
+    if (!m.listeners[key]) {
+        m.listeners[key] = [];
+    }
+    if (m.listeners[key].indexOf(handler) === -1) {
+        m.listeners[key].push(handler);
+        if (said.once) {
+            if (!m.once[key]) {
+                m.once[key] = [];
+            }
+            if (m.once[key].indexOf(handler) === -1) {
+                m.once[key].push(handler);
+            }
+        }
+        if (said.passive !== undefined) {
+            m.passive[key] = m.passive[key] || new Map();
+            m.passive[key].set(handler, said.passive);
+        }
+        if (said.signal) {
+            // From the set it went into: the page may no longer be the document.
+            // The abort drops this registration only, not one made after it.
+            var reg = { signal: said.signal, onAbort: null };
+            reg.onAbort = function() {
+                if (m.aborts[key] && m.aborts[key].get(handler) === reg) {
+                    _dropListener(store, key, handler);
+                }
+            };
+            m.aborts[key] = m.aborts[key] || new Map();
+            m.aborts[key].set(handler, reg);
+            said.signal.addEventListener("abort", reg.onAbort);
+        }
+        _evReport(store, key, m);
+    }
+    Host.listenerAdded(home.raw, type);
+    return true;
+}
+
+function _detachAbort(reg) {
+    if (typeof reg.signal.removeEventListener === "function") {
+        reg.signal.removeEventListener("abort", reg.onAbort);
+    }
+}
+
+function _dropListener(store, key, handler) {
+    var m = _evLists(store);
+    if (!m) {
+        return;
+    }
+    var reg = m.aborts[key] ? m.aborts[key].get(handler) : null;
+    if (reg) {
+        m.aborts[key].delete(handler);
+        _detachAbort(reg);
+    }
+    // What it said goes with it: the same function added again says its own.
+    if (m.passive[key]) {
+        m.passive[key].delete(handler);
+    }
+    var list = m.listeners[key];
+    if (!list) {
+        return;
+    }
+    var idx = list.indexOf(handler);
+    if (idx !== -1) {
+        list.splice(idx, 1);
+    }
+    var onceList = m.once[key];
+    if (onceList) {
+        var onceIdx = onceList.indexOf(handler);
+        if (onceIdx !== -1) {
+            onceList.splice(onceIdx, 1);
+        }
+    }
+    _evReport(store, key, m);
+}
+
+// A record the host lets go (a gone page's `document` and `window`): a signal
+// the page keeps would keep its whole set alive.
+function _forgetListeners(store) {
+    var m = _evLists(store);
+    if (!m) {
+        return;
+    }
+    Object.keys(m.aborts).forEach(function(key) {
+        m.aborts[key].forEach(_detachAbort);
+    });
+    m.aborts = {};
+}
+
+function listen(item, eventType, handler, options) {
+    if (item && !Host.isEventHome(item) && typeof item.addEventListener === "function") {
+        return item.addEventListener(eventType, handler, options);
+    }
+    var home = Host.listenerHome(item, eventType);
+    // An event no signal delivers (a custom one, say) can still be dispatched.
+    if (_addListener(home, eventType, handler, options)) {
+        Host.listenerConnect(home.raw, String(eventType));
+    }
+    return undefined;
+}
+
+// For events QML handlers already deliver (keys, a form's submit): the
+// generated handler calls `dispatchEvent`, there is nothing to connect.
+function listenBound(item, eventType, handler, options) {
+    _addListener(Host.listenerHome(item, eventType), eventType, handler, options);
+}
+
+function unlisten(item, eventType, handler, options) {
+    if (item && !Host.isEventHome(item) && typeof item.removeEventListener === "function") {
+        return item.removeEventListener(eventType, handler);
+    }
+    if (!item || typeof handler !== "function") {
+        return undefined;
+    }
+    var home = Host.listenerHome(item, eventType);
+    _dropListener(home.store, _isCapture(options) ? "capture:" + eventType : String(eventType), handler);
+    return undefined;
+}
+
+function setOn(item, eventType, handler) {
+    if (!item) {
+        return handler;
+    }
+    var home = Host.listenerHome(item, eventType);
+    var type = String(eventType);
+    _setOnSlot(home, type, handler);
+    if (typeof handler === "function" && !Host.listenerConnect(home.raw, type)) {
+        console.warn("eldur: dynamic on" + type + " handler cannot bind to a QML signal");
+    }
+    return handler;
+}
+
+// An attribute's handler, for an event QML handlers deliver.
+function setOnBound(item, eventType, handler) {
+    _setOnSlot(Host.listenerHome(item, eventType), String(eventType), handler);
+}
+
+// Among the listeners where it was first set; a new function keeps the place.
+// Setting null gives the place up (measured in Chromium).
+function _setOnSlot(home, type, handler) {
+    var m = _evRecord(home.store);
+    var isFn = typeof handler === "function";
+    m.onHandlers[type] = isFn ? handler : null;
+    if (isFn && !m.onSlots[type]) {
+        m.onSlots[type] = function(domEv) {
+            if (m.onHandlers[type].call(this, domEv) === false) {
+                domEv.preventDefault();
+            }
+        };
+        _addListener(home, type, m.onSlots[type], undefined);
+    } else if (!isFn && m.onSlots[type]) {
+        _dropListener(home.store, type, m.onSlots[type]);
+        m.onSlots[type] = null;
+    }
+}
+
+// What an element's `on…` property reads.
+function _onHandler(store, type) {
+    var m = _evLists(store);
+    var handler = m ? m.onHandlers[type] : null;
+    return typeof handler === "function" ? handler : null;
+}
+
+// A browser's one event, which the host made: `path` is its targets from the
+// target up, fixed when it started, `stores` the host's records of them. A
+// target the host marked in `paged` hears only while the host says so (its
+// page may have stopped being the document). Capture listeners from the root
+// down, then the rest from the target up. Answers whether the event is still
+// to have its default action.
+function _dispatch(message) {
+    var domEv = message.event;
+    var path = message.path;
+    var type = String(domEv.type);
+    var down;
+    var up;
+    for (down = path.length - 1; down > 0 && !domEv._propagationStopped; --down) {
+        _runListeners(message, down, "capture:" + type, 1);
+    }
+    if (!domEv._propagationStopped) {
+        _runListeners(message, 0, "capture:" + type, 2);
+    }
+    if (!domEv._propagationStopped) {
+        _runListeners(message, 0, type, 2);
+    }
+    for (up = 1; up < path.length && domEv.bubbles && !domEv._propagationStopped; ++up) {
+        _runListeners(message, up, type, 3);
+    }
+    domEv.currentTarget = null;
+    domEv.eventPhase = 0;
+    domEv._path = [];
+    return !domEv.defaultPrevented;
+}
+
+function _runListeners(message, at, key, phase) {
+    var domEv = message.event;
+    var target = message.path[at];
+    var paged = message.paged[at];
+    var heard = function() {
+        return Host.eventHeard(message.gen, target, paged);
+    };
+    if (paged && !heard()) {
+        return;
+    }
+    var store = message.stores[at];
+    var m = _evLists(store);
+    var list = m ? m.listeners[key] : null;
+    if (!list || list.length === 0) {
+        return;
+    }
+    domEv.currentTarget = target;
+    domEv.eventPhase = phase;
+    var onceList = m.once[key];
+    var copy = list.slice();
+    for (var i = 0; i < copy.length; ++i) {
+        var fn = copy[i];
+        if (paged && !heard()) {
+            break;
+        }
+        // One removed by a listener before it runs does not run.
+        if (list.indexOf(fn) === -1) {
+            continue;
+        }
+        // Its own registration's, before a once listener's goes.
+        var said = m.passive[key];
+        var passive = said && said.has(fn) ? said.get(fn) : message.passiveByDefault[at];
+        // A once listener that ran is removed as any other, its signal's record too.
+        if (onceList && onceList.indexOf(fn) !== -1) {
+            _dropListener(store, key, fn);
+        }
+        domEv._passive = passive;
+        fn.call(target, domEv);
+        // With no script under it, a listener's end is where promises run.
+        if (message.native) {
+            _microDrain();
+        }
+        domEv._passive = false;
+        if (domEv._immediateStopped) {
+            break;
+        }
+    }
+}
+
+// Events at nodes that are never drawn (a document a script made): their
+// listeners are kept by the node, each with its capture flag.
+// On the node, as `_evRecord` keeps them on the record.
+function _nodeLists(node) {
+    return node._realmListeners || null;
+}
+
+function _nodeListen(node, type, fn, options) {
+    if (typeof fn !== "function" && !(fn && typeof fn.handleEvent === "function")) {
+        return;
+    }
+    var capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+    var once = Boolean(options && typeof options === "object" && options.once);
+    var list = node._realmListeners || (node._realmListeners = []);
+    for (var i = 0; i < list.length; ++i) {
+        if (list[i].type === String(type) && list[i].fn === fn && list[i].capture === capture) {
+            return;
+        }
+    }
+    list.push({ type: String(type), fn: fn, capture: capture, once: once, removed: false });
+}
+
+function _nodeUnlisten(node, type, fn, options) {
+    var capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+    var list = _nodeLists(node) || [];
+    for (var i = 0; i < list.length; ++i) {
+        var l = list[i];
+        if (l.type === String(type) && l.fn === fn && l.capture === capture) {
+            l.removed = true;
+            list.splice(i, 1);
+            return;
+        }
+    }
+}
+
+// The host has set the target and the path (DOM §2.9 "dispatch").
+function _nodeDispatch(message) {
+    var ev = message.event;
+    var path = message.path;
+    var target = path[0];
+    for (var i = path.length - 1; i >= 1 && !ev._propagationStopped; --i) {
+        ev.eventPhase = 1;
+        _nodeInvoke(path[i], ev, true);
+    }
+    if (!ev._propagationStopped) {
+        ev.eventPhase = 2;
+        _nodeInvoke(target, ev, null);
+    }
+    if (ev.bubbles) {
+        for (var j = 1; j < path.length && !ev._propagationStopped; ++j) {
+            ev.eventPhase = 3;
+            _nodeInvoke(path[j], ev, false);
+        }
+    }
+    return !ev.defaultPrevented;
+}
+
+// The listeners of `node` for the phase: capture ones (`capture` true),
+// bubble ones (false), or all at the target (null).
+function _nodeInvoke(node, ev, capture) {
+    ev.currentTarget = node;
+    var list = _nodeLists(node);
+    if (!list) {
+        return;
+    }
+    var snapshot = list.slice();
+    for (var i = 0; i < snapshot.length; ++i) {
+        var l = snapshot[i];
+        if (l.removed || l.type !== ev.type || (capture !== null && l.capture !== capture)) {
+            continue;
+        }
+        if (l.once) {
+            _nodeUnlisten(node, l.type, l.fn, l.capture);
+        }
+        try {
+            if (typeof l.fn === "function") {
+                l.fn.call(node, ev);
+            } else {
+                l.fn.handleEvent(ev);
+            }
+        } catch (e) {
+            console.warn("eldur: uncaught exception in a listener: " + (e && e.message ? e.message : e));
+        }
+        if (ev._immediateStopped) {
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The port: what the host says to the realm, and what the realm hands it.
 // ---------------------------------------------------------------------------
 
@@ -1000,8 +1420,10 @@ function _inPage(page, fn, self, args) {
     }
 }
 
-// A message from the host. The host never waits for an answer: in one
-// thread this runs before `post` returns, in a worker it runs when it comes.
+// A message from the host: in one thread this runs before `post` returns, in
+// a worker it runs when it comes. Only an event has an answer (whether its
+// default action is still to be done), which in a worker comes back as a
+// message of its own.
 function _receive(message) {
     switch (message.kind) {
     case "microtasks":
@@ -1013,6 +1435,13 @@ function _receive(message) {
         break;
     case "frame":
         _frameRun(message.timestamp);
+        break;
+    case "event":
+        return _dispatch(message);
+    case "nodeEvent":
+        return _nodeDispatch(message);
+    case "forget":
+        _forgetListeners(message.store);
         break;
     case "reset":
         // A job, timer or frame callback the last page queued would run in
@@ -1026,6 +1455,7 @@ function _receive(message) {
     default:
         console.error("eldur: the realm has no message " + message.kind);
     }
+    return undefined;
 }
 
 // The host still runs some page code itself (observers, fetch, animations,
@@ -1038,6 +1468,19 @@ Host.portConnect(_receive, {
     cause: function() { return _micro.cause; },
     setCause: function(cause) { _micro.cause = cause; },
     setTimeout: setTimeout,
+    // What the host's own objects (a node wrapper's `addEventListener` and
+    // `on…`, an `EventTarget`, a never-drawn node) still call.
+    events: {
+        listen: listen,
+        listenBound: listenBound,
+        unlisten: unlisten,
+        setOn: setOn,
+        setOnBound: setOnBound,
+        addListener: _addListener,
+        onHandler: _onHandler,
+        nodeListen: _nodeListen,
+        nodeUnlisten: _nodeUnlisten
+    },
     window: {
         Promise: Promise,
         queueMicrotask: queueMicrotask,

@@ -2152,32 +2152,13 @@ function _jImplementation(doc) {
 // Events on nodes that are never drawn (DOM 2.9, "dispatch").
 // ---------------------------------------------------------------------------
 
+// The listeners are the realm's (docs/spec/script-worker.md, § Events).
 function _jListen(node, type, fn, options) {
-    if (typeof fn !== "function" && !(fn && typeof fn.handleEvent === "function")) {
-        return;
-    }
-    var capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
-    var once = Boolean(options && typeof options === "object" && options.once);
-    var list = node._listeners || (node._listeners = []);
-    for (var i = 0; i < list.length; ++i) {
-        if (list[i].type === String(type) && list[i].fn === fn && list[i].capture === capture) {
-            return;
-        }
-    }
-    list.push({ type: String(type), fn: fn, capture: capture, once: once, removed: false });
+    _realm.events.nodeListen(node, type, fn, options);
 }
 
 function _jUnlisten(node, type, fn, options) {
-    var capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
-    var list = node._listeners || [];
-    for (var i = 0; i < list.length; ++i) {
-        var l = list[i];
-        if (l.type === String(type) && l.fn === fn && l.capture === capture) {
-            l.removed = true;
-            list.splice(i, 1);
-            return;
-        }
-    }
+    _realm.events.nodeUnlisten(node, type, fn, options);
 }
 
 function _jParentForEvents(node, ev) {
@@ -2202,58 +2183,13 @@ function _jDispatch(target, ev) {
         path.push(n);
     }
     ev._path = path.slice();
-    for (var i = path.length - 1; i >= 1 && !ev._propagationStopped; --i) {
-        ev.eventPhase = 1;
-        _jInvoke(path[i], ev, true);
-    }
-    if (!ev._propagationStopped) {
-        ev.eventPhase = 2;
-        _jInvoke(target, ev, null);
-    }
-    if (ev.bubbles) {
-        for (var j = 1; j < path.length && !ev._propagationStopped; ++j) {
-            ev.eventPhase = 3;
-            _jInvoke(path[j], ev, false);
-        }
-    }
+    _portPost({ kind: "nodeEvent", event: ev, path: path });
     ev.eventPhase = 0;
     ev.currentTarget = null;
     ev._dispatching = false;
     ev._propagationStopped = false;
     ev._immediateStopped = false;
     return !ev.defaultPrevented;
-}
-
-// The listeners of `node` for the phase: capture ones (`capture` true),
-// bubble ones (false), or all at the target (null).
-function _jInvoke(node, ev, capture) {
-    ev.currentTarget = node;
-    var list = node._listeners;
-    if (!list) {
-        return;
-    }
-    var snapshot = list.slice();
-    for (var i = 0; i < snapshot.length; ++i) {
-        var l = snapshot[i];
-        if (l.removed || l.type !== ev.type || (capture !== null && l.capture !== capture)) {
-            continue;
-        }
-        if (l.once) {
-            _jUnlisten(node, l.type, l.fn, l.capture);
-        }
-        try {
-            if (typeof l.fn === "function") {
-                l.fn.call(node, ev);
-            } else {
-                l.fn.handleEvent(ev);
-            }
-        } catch (e) {
-            console.warn("eldur: uncaught exception in a listener: " + (e && e.message ? e.message : e));
-        }
-        if (ev._immediateStopped) {
-            return;
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5001,8 +4937,7 @@ Object.keys(_BUBBLES).concat(["load", "error", "abort", "focus", "blur", "scroll
     "mouseenter", "mouseleave", "pointerenter", "pointerleave", "toggle", "invalid"]).forEach(function(type) {
     Object.defineProperty(_DRAWN_NODE_PROTO, "on" + type, {
         get: function() {
-            var handler = _listenerMeta(_listenerHome(this, type)).onHandlers[type];
-            return typeof handler === "function" ? handler : null;
+            return _realm.events.onHandler(_listenerMeta(_listenerHome(this, type)), type);
         },
         set: function(handler) {
             setOn(this, type, handler);
