@@ -126,8 +126,8 @@ ColumnLayout {
     // <span class="where" node="n8">
     Text {
         id: where
-        text: "mark at " + face.mark?.x
-        visible: (!chip.outlined) && face.mark?.visible
+        text: "mark at " + (face.mark?.x ?? 0)
+        visible: (!chip.outlined) && (face.mark?.visible ?? true)
     }
 
     // <ul class="tags" node="n6">

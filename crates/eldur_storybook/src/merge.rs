@@ -7,8 +7,8 @@ use eldur_qml::{Document, Import, Member, Object, Value};
 
 use crate::bind::{ArgInfo, Binder, Bound, Note, Variation};
 use crate::expr::{
-    Lit, Token, assigns_member, free_names, map_names, paren, rename_ids, rename_object, rename_value,
-    tokenize,
+    Lit, Token, assigns_member, free_names, map_names, paren, rename_ids, rename_object,
+    rename_value, tokenize,
 };
 use crate::names;
 use crate::{
@@ -1676,7 +1676,10 @@ impl<'a> Merger<'a> {
             // The slot is named by its Loader's id, the element's, rather than
             // by whichever shape was seen first.
             // An id `emit_shapes` made up names nothing the reader knows.
-            let own = loader.id.as_ref().filter(|id| !self.given_loader_ids.contains(*id));
+            let own = loader
+                .id
+                .as_ref()
+                .filter(|id| !self.given_loader_ids.contains(*id));
             let subject = match (own, path.rsplit_once('.')) {
                 (Some(id), Some((parent, _))) => format!("{parent}.{id}"),
                 _ => path.to_owned(),
@@ -1730,7 +1733,9 @@ impl<'a> Merger<'a> {
             let present: Vec<&Value> = values.iter().flatten().collect();
             if !present.iter().all(|v| self.placeable(v)) {
                 if matches!(name.as_str(), "width" | "height")
-                    && present.iter().any(|v| matches!(v, Value::Expr(e) if free_names(e).contains("parent")))
+                    && present
+                        .iter()
+                        .any(|v| matches!(v, Value::Expr(e) if free_names(e).contains("parent")))
                 {
                     self.diag(
                         Severity::Warning,
@@ -1846,7 +1851,9 @@ impl<'a> Merger<'a> {
             let Some(scoped) = ids.get(&id) else { continue };
             let reads = member_reads(&code, &id);
             let ty = if names::is_known(&scoped.type_name)
-                && reads.iter().all(|m| names::has_property(&scoped.type_name, m))
+                && reads
+                    .iter()
+                    .all(|m| names::has_property(&scoped.type_name, m))
             {
                 scoped.type_name.clone()
             } else {
@@ -1875,7 +1882,9 @@ impl<'a> Merger<'a> {
                         },
                     );
                 }
-                if let Some(shape) = find_by_id(root, component).and_then(|c| c.children_mut().next()) {
+                if let Some(shape) =
+                    find_by_id(root, component).and_then(|c| c.children_mut().next())
+                {
                     shape.push_child(
                         Object::new("Binding")
                             .prop("target", Value::expr(loader_id.clone()))
@@ -2134,8 +2143,14 @@ fn loader_default(name: &str) -> Option<String> {
     let js = match name {
         "width" => "implicitWidth",
         "height" => "implicitHeight",
-        "anchors.fill" | "anchors.centerIn" | "anchors.left" | "anchors.right" | "anchors.top"
-        | "anchors.bottom" | "anchors.horizontalCenter" | "anchors.verticalCenter"
+        "anchors.fill"
+        | "anchors.centerIn"
+        | "anchors.left"
+        | "anchors.right"
+        | "anchors.top"
+        | "anchors.bottom"
+        | "anchors.horizontalCenter"
+        | "anchors.verticalCenter"
         | "anchors.baseline" => "undefined",
         "Layout.preferredWidth"
         | "Layout.preferredHeight"
@@ -2144,10 +2159,57 @@ fn loader_default(name: &str) -> Option<String> {
         "Layout.minimumWidth" | "Layout.minimumHeight" | "Layout.alignment" => "0",
         "Layout.maximumWidth" | "Layout.maximumHeight" => "Number.POSITIVE_INFINITY",
         "Layout.rowSpan" | "Layout.columnSpan" => "1",
-        n if n.starts_with("anchors.") && (n.ends_with("Margin") || n.ends_with("Offset") || n == "anchors.margins") => "0",
+        n if n.starts_with("anchors.")
+            && (n.ends_with("Margin") || n.ends_with("Offset") || n == "anchors.margins") =>
+        {
+            "0"
+        }
         n => return known_default(n).map(|v| value_js(&v)),
     };
     Some(js.to_owned())
+}
+
+/// `face.mark?.visible` is `undefined` while the shape is not loaded, which
+/// a `bool` property refuses with a warning: a read of a member whose
+/// default is known falls back to it, `(face.mark?.visible ?? true)`. The
+/// parentheses are needed: `??` may not be mixed with `&&` or `||`.
+fn with_defaults(src: &str, prefixes: &BTreeSet<String>) -> String {
+    let mut out = String::new();
+    let mut rest = src;
+    // The earliest read first, whichever id it is of.
+    while let Some((at, prefix)) = prefixes
+        .iter()
+        .filter_map(|p| rest.find(p.as_str()).map(|at| (at, p)))
+        .min()
+    {
+        let before = rest[..at].chars().next_back();
+        let tail = &rest[at + prefix.len()..];
+        let len = tail
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(tail.len());
+        let member = &tail[..len];
+        let next = tail[len..].trim_start().chars().next();
+        let plain = before.is_none_or(|c| !(c.is_alphanumeric() || c == '_' || c == '.'))
+            && !matches!(next, Some('(' | '.' | '[' | '?'));
+        match member_default(member).filter(|_| plain && len > 0) {
+            Some(default) => {
+                out.push_str(&rest[..at]);
+                out.push_str(&format!("({prefix}{member} ?? {default})"));
+            }
+            None => out.push_str(&rest[..at + prefix.len() + len]),
+        }
+        rest = &rest[at + prefix.len() + len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A member's value on an object that is not there, where it is known.
+fn member_default(name: &str) -> Option<String> {
+    match name {
+        "width" | "height" | "implicitWidth" | "implicitHeight" => Some("0".to_owned()),
+        n => known_default(n).map(|v| value_js(&v)),
+    }
 }
 
 /// Where an id is declared: inside which of the merge's Components,
@@ -2229,7 +2291,8 @@ fn qualify_tree(
     needs: &mut BTreeSet<(Vec<String>, String)>,
 ) {
     let mut fix = |src: &str, chain: &[String]| -> String {
-        map_names(src, |word, after| {
+        let mut optional_reads = BTreeSet::new();
+        let out = map_names(src, |word, after| {
             let scoped = ids.get(word)?;
             let common = scoped
                 .chain
@@ -2243,8 +2306,15 @@ fn qualify_tree(
             let loader = loader_of.get(&scoped.chain[common])?;
             needs.insert((scoped.chain[common..].to_vec(), word.to_owned()));
             let optional = after.first() == Some(&'.') && !assigns_member(after);
-            Some(format!("{loader}.{word}{}", if optional { "?" } else { "" }))
-        })
+            if optional {
+                optional_reads.insert(format!("{loader}.{word}?."));
+            }
+            Some(format!(
+                "{loader}.{word}{}",
+                if optional { "?" } else { "" }
+            ))
+        });
+        with_defaults(&out, &optional_reads)
     };
     fn fix_value(v: &mut Value, chain: &[String], fix: &mut impl FnMut(&str, &[String]) -> String) {
         match v {

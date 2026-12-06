@@ -422,7 +422,10 @@ fn a_child_whose_type_changes_is_loaded() {
         .collect();
     assert_eq!(components.len(), 2, "{text}");
     assert!(
-        !m.document.root.children().any(|c| c.type_name == "Component"),
+        !m.document
+            .root
+            .children()
+            .any(|c| c.type_name == "Component"),
         "{text}"
     );
     assert!(
@@ -702,8 +705,16 @@ fn a_loader_takes_the_size_its_shapes_took_from_their_parent() {
     let text = m.document.to_qml();
     let loader = find_id(&m.document.root, "face").unwrap_or_else(|| panic!("{text}"));
     assert_eq!(loader.type_name, "Loader", "{text}");
-    assert_eq!(loader.get("width"), Some(&Value::expr("parent.width")), "{text}");
-    assert_eq!(loader.get("height"), Some(&Value::expr("parent.height")), "{text}");
+    assert_eq!(
+        loader.get("width"),
+        Some(&Value::expr("parent.width")),
+        "{text}"
+    );
+    assert_eq!(
+        loader.get("height"),
+        Some(&Value::expr("parent.height")),
+        "{text}"
+    );
     for id in ["faceRectangle", "faceRowLayout"] {
         let shape = find_id(&m.document.root, id).unwrap_or_else(|| panic!("{id}: {text}"));
         assert_eq!(shape.get("width"), None, "{text}");
@@ -741,10 +752,16 @@ fn where_shapes_sit_differently_the_loader_asks_which_one_it_loaded() {
     let (note, tag) = (loaders[0], loaders[1]);
     // The same in both shapes, so as it is; set in one only, so the other's
     // default where that one is not loaded.
-    assert_eq!(note.get("Layout.fillWidth"), Some(&Value::Bool(true)), "{text}");
+    assert_eq!(
+        note.get("Layout.fillWidth"),
+        Some(&Value::Bool(true)),
+        "{text}"
+    );
     assert_eq!(
         note.get("Layout.preferredHeight"),
-        Some(&Value::expr("sourceComponent === rectangleComponent ? 6 : -1")),
+        Some(&Value::expr(
+            "sourceComponent === rectangleComponent ? 6 : -1"
+        )),
         "{text}"
     );
     // In a Flow, which does not size its children, a shape without a size
@@ -767,7 +784,12 @@ fn where_shapes_sit_differently_the_loader_asks_which_one_it_loaded() {
     find_all(&m.document.root, "Component", &mut shapes);
     for c in shapes {
         let shape = c.children().next().unwrap_or_else(|| panic!("{text}"));
-        for name in ["width", "height", "Layout.fillWidth", "Layout.preferredHeight"] {
+        for name in [
+            "width",
+            "height",
+            "Layout.fillWidth",
+            "Layout.preferredHeight",
+        ] {
             assert_eq!(shape.get(name), None, "{name}: {text}");
         }
     }
@@ -807,14 +829,15 @@ fn an_id_inside_a_shape_is_read_through_its_loader() {
         .find(|c| c.type_name == "Text")
         .unwrap_or_else(|| panic!("{text}"));
     // Before the Loader has loaded, or with the other shape, there is no
-    // mark: reads of its members are optional.
+    // mark: reads of its members are optional, and give the member's
+    // default rather than `undefined`, which a typed property refuses.
     assert_eq!(
         label.get("text"),
-        Some(&Value::expr("\"at \" + face.mark?.x")),
+        Some(&Value::expr("\"at \" + (face.mark?.x ?? 0)")),
         "{text}"
     );
     assert!(
-        matches!(label.get("visible"), Some(Value::Expr(e)) if e.contains("face.mark?.visible")),
+        matches!(label.get("visible"), Some(Value::Expr(e)) if e.contains("(face.mark?.visible ?? true)")),
         "{text}"
     );
     assert!(text.contains("property Item target: face.mark\n"), "{text}");
@@ -822,11 +845,7 @@ fn an_id_inside_a_shape_is_read_through_its_loader() {
 
 #[test]
 fn an_id_two_loaders_deep_is_passed_up_through_both() {
-    let s = spec(
-        "Chip",
-        &[("outer", boolean()), ("inner", boolean())],
-        &[],
-    );
+    let s = spec("Chip", &[("outer", boolean()), ("inner", boolean())], &[]);
     let page = |outer: &str, inner: &str, label: &str| {
         qml(&format!(
             "ColumnLayout {{\n    id: root\n\n    // <div node=\"n2\">\n    {outer} {{\n        id: box\n\n        // <span node=\"n3\">\n        {inner} {{\n            id: face\n\n            // <i node=\"n4\">\n            Item {{\n                id: deep\n            }}\n        }}\n    }}\n{label}}}\n"
@@ -847,7 +866,10 @@ fn an_id_two_loaders_deep_is_passed_up_through_both() {
     );
     let m = merge(&s, &base, &[outer, inner]);
     let text = m.document.to_qml();
-    assert!(text.contains("text: \"at \" + box.deep?.x"), "{text}");
+    assert!(
+        text.contains("text: \"at \" + (box.deep?.x ?? 0)"),
+        "{text}"
+    );
     let outer_loader = find_id(&m.document.root, "box").unwrap_or_else(|| panic!("{text}"));
     let inner_loader = find_id(&m.document.root, "face").unwrap_or_else(|| panic!("{text}"));
     assert_eq!(outer_loader.type_name, "Loader", "{text}");
@@ -860,7 +882,8 @@ fn an_id_two_loaders_deep_is_passed_up_through_both() {
         vec![("box".to_owned(), "deep".to_owned(), "face.deep".to_owned())],
         "{text}"
     );
-    let inner_shape = find_id(&m.document.root, "faceRectangle").unwrap_or_else(|| panic!("{text}"));
+    let inner_shape =
+        find_id(&m.document.root, "faceRectangle").unwrap_or_else(|| panic!("{text}"));
     assert_eq!(
         bindings(inner_shape),
         vec![("face".to_owned(), "deep".to_owned(), "deep".to_owned())],
