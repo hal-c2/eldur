@@ -1,0 +1,7 @@
+---
+source: crates/eldur_convert/tests/component.rs
+assertion_line: 57
+expression: "diagnostics.join(\"\\n\")"
+---
+warning[convert]: fallback-body.html:13: no element is marked data-eldur-root; the first element of <body>, <div class="notice">, is the component
+warning[js]: fallback-body.html: a component is converted without its scripts: 1 <script> and 1 event handler attribute left out

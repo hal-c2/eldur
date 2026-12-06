@@ -6,6 +6,7 @@
 mod accessible;
 pub(crate) mod background;
 mod carry;
+pub(crate) mod component;
 mod controls;
 pub(crate) use controls::control_fonts_json;
 mod components;
@@ -18,7 +19,7 @@ mod grid;
 mod ids;
 mod image;
 mod inline;
-mod qt_members;
+pub(crate) mod qt_members;
 use background::ELDUR_BACKGROUND_LAYER_QML;
 pub(crate) use components::components;
 use decoration::{
@@ -109,6 +110,10 @@ pub(crate) struct Emitter<'a, 'd> {
     /// §2.11.2); it is not painted again.
     canvas_node: Option<NodeId>,
     root_node: Option<NodeId>,
+    /// The component's root element (`RootKind::Component`): like the
+    /// root element, it holds its floats, margins and overlays, but its
+    /// overflow is its own, not a viewport's.
+    component_node: Option<NodeId>,
     /// The `overflow` the root element or the body hands to the viewport.
     viewport_overflow: (Overflow, Overflow),
     /// The page has a table, so the root needs the table solver.
@@ -332,6 +337,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             tapped_labels: HashSet::new(),
             canvas_node: None,
             root_node: None,
+            component_node: None,
             viewport_overflow: (Overflow::Visible, Overflow::Visible),
             has_table: false,
             positioned_child: false,
@@ -446,7 +452,8 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 }
                 window
             }
-            RootKind::Item => {
+            // A component is emitted by `Self::component`, never here.
+            RootKind::Item | RootKind::Component => {
                 let mut item = Object::new("Item").with_id(ROOT_ID);
                 // An `Item` has no title of its own: the host shows the page's
                 // from here, and `document.title` reads and writes it, so each
@@ -661,7 +668,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let own_context = b.kind != BoxKind::Block
             || independent
             || establishes_bfc(&b.style)
-            || (b.node.is_some() && b.node == self.root_node);
+            || self.is_top(b.node);
         let outer_wrap = if own_context { self.wrap.take() } else { None };
         let rising = std::mem::take(&mut self.rise_out);
         let outer_rising = std::mem::replace(&mut self.rising, rising);
@@ -692,7 +699,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let column_child = std::mem::take(&mut self.column_child);
         let page = b
             .node
-            .is_some_and(|n| Some(n) == self.doc.body() || Some(n) == self.root_node);
+            .is_some_and(|n| Some(n) == self.doc.body() || self.is_top(Some(n)));
         let stop = page
             || ((boxes::is_containing_block(style) || layout_item) && style.z_index.is_some())
             || boxes::is_context_at_auto(style);
@@ -809,8 +816,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let wanted = b.node.is_some_and(|n| self.wanted.contains(&n));
         let mt = self.vertical_margin(&style.margin.top, line);
         let mb = self.vertical_margin(&style.margin.bottom, line);
-        let bfc_root =
-            independent || establishes_bfc(style) || (b.node.is_some() && b.node == self.root_node);
+        let bfc_root = independent || establishes_bfc(style) || self.is_top(b.node);
         let top_open = !bfc_root && deco.insets.top == 0.0;
         let bottom_open = !bfc_root && deco.insets.bottom == 0.0 && !has_height(style);
 
@@ -1277,7 +1283,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
         let style = &*b.style;
         let page = b
             .node
-            .is_some_and(|n| Some(n) == self.doc.body() || Some(n) == self.root_node);
+            .is_some_and(|n| Some(n) == self.doc.body() || self.is_top(Some(n)));
         if boxes::is_out_of_flow(style) {
             // Its block has the overlay's own `z` to see to. Without the
             // rules, the runtime reads that `z` here, to lift its block by
@@ -1462,8 +1468,24 @@ impl<'a, 'd> Emitter<'a, 'd> {
             if self.markers {
                 e.obj.members.push(Member::Comment(dynamic::marker(node)));
             }
+            if self.component_node.is_some()
+                && let Some(value) = self
+                    .doc
+                    .element(node)
+                    .and_then(|el| el.attr(crate::component::NODE_ATTR))
+            {
+                e.obj
+                    .members
+                    .push(Member::Comment(format!("{}{value}", component::PROVENANCE)));
+            }
         }
         e
+    }
+
+    /// Whether `node` is the root of what is emitted: the root element, or
+    /// a component's root.
+    fn is_top(&self, node: Option<NodeId>) -> bool {
+        node.is_some() && (node == self.root_node || node == self.component_node)
     }
 
     /// Replaced elements and form controls have no emitter yet: an empty

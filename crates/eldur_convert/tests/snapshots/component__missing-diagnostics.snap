@@ -1,0 +1,6 @@
+---
+source: crates/eldur_convert/tests/component.rs
+assertion_line: 57
+expression: "diagnostics.join(\"\\n\")"
+---
+error[convert]: missing.html:5: no element is marked data-eldur-root, and #storybook-root has no element that generates a box; the component is empty

@@ -15,7 +15,9 @@ use crate::boxes::{describe, node_line};
 use crate::diag::Diagnostics;
 use crate::emit::{Form, Target};
 
-/// The scripts of a page and what they refer to.
+/// The scripts of a page and what they refer to. The default is a page
+/// without scripts.
+#[derive(Default)]
 pub(crate) struct Scripts {
     pub inputs: Vec<ScriptInput>,
     pub analysis: Analysis,

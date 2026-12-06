@@ -91,6 +91,32 @@ pub(crate) struct Inputs<'a> {
     pub scripts: Option<&'a Scripts>,
     /// Set when this is the probe document of the templates.
     pub probe: Option<&'a Probe>,
+    /// The root element of a component (`RootKind::Component`): only its
+    /// subtree is emitted, as a component rather than a window.
+    pub component: Option<super::component::Root>,
+}
+
+/// The box tree an emission lays out: the root element's, or the
+/// component root's (`Inputs::component`).
+fn box_tree<'a>(
+    cx: &Inputs<'a>,
+    styles: &'a StyleMap,
+    uncounted: Option<&'a HashSet<NodeId>>,
+    diags: &mut Diagnostics,
+) -> Option<boxes::LayoutBox<'a>> {
+    let own = cx.probe.map(|p| &p.inline_items);
+    match cx.component {
+        Some(root) => boxes::build_component(
+            cx.doc,
+            styles,
+            root.node,
+            Some(cx.wanted),
+            own,
+            uncounted,
+            diags,
+        ),
+        None => boxes::build_with(cx.doc, styles, Some(cx.wanted), own, uncounted, diags),
+    }
 }
 
 /// What a probe emission (`super::templates`) adds: class conditions on
@@ -191,6 +217,21 @@ pub(crate) struct Emission {
     pub inline_covered: std::collections::BTreeSet<NodeId>,
 }
 
+impl Emission {
+    /// A component without a root element: an empty item.
+    pub(crate) fn empty_component() -> Self {
+        Self {
+            root: Object::new("Item").with_id(ROOT_ID),
+            targets: BTreeMap::new(),
+            forms: BTreeMap::new(),
+            imports: BTreeSet::new(),
+            gated: false,
+            probe: ProbeOut::default(),
+            inline_covered: BTreeSet::new(),
+        }
+    }
+}
+
 /// The QML tree of the page, with conditional bindings when
 /// `options.state_variants` is on and some condition changes a style.
 pub(crate) fn emit(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
@@ -220,14 +261,7 @@ pub(crate) fn emit(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
 }
 
 fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
-    let tree = boxes::build_with(
-        cx.doc,
-        cx.styles,
-        Some(cx.wanted),
-        cx.probe.map(|p| &p.inline_items),
-        None,
-        diags,
-    );
+    let tree = box_tree(cx, cx.styles, None, diags);
     let body = cx.doc.body().and_then(|b| cx.styles.style(b));
     let mut emitter = Emitter::new(cx.doc, cx.styles, cx.options, diags, cx.wanted);
     emitter.images = cx.images.clone();
@@ -269,7 +303,10 @@ fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
             emitter.ids.reserve(id);
         }
     }
-    let root = emitter.document(tree.as_ref(), body);
+    let root = match cx.component {
+        Some(root) => emitter.component(tree.as_ref(), root),
+        None => emitter.document(tree.as_ref(), body),
+    };
     cx.svgs.borrow_mut().append(&mut emitter.svgs);
     Emission {
         root,
@@ -1708,14 +1745,7 @@ impl Dynamic<'_, '_> {
     ) -> Emitted {
         #[cfg(test)]
         PAGE_EMISSIONS.with(|c| c.set(c.get() + 1));
-        let tree = boxes::build_with(
-            cx.doc,
-            styles,
-            Some(cx.wanted),
-            cx.probe.map(|p| &p.inline_items),
-            Some(&collapsed),
-            diags,
-        );
+        let tree = box_tree(cx, styles, Some(&collapsed), diags);
         let body = cx.doc.body().and_then(|b| styles.style(b));
         let mut emitter = Emitter::new(cx.doc, styles, cx.options, diags, cx.wanted);
         emitter.images = cx.images.clone();
@@ -1756,7 +1786,10 @@ impl Dynamic<'_, '_> {
         emitter.hideable = across.hideable.clone();
         emitter.restack_contexts = across.contexts.clone();
         emitter.collapsed = collapsed.clone();
-        let root = emitter.document(tree.as_ref(), body);
+        let root = match cx.component {
+            Some(root) => emitter.component(tree.as_ref(), root),
+            None => emitter.document(tree.as_ref(), body),
+        };
         cx.svgs.borrow_mut().append(&mut emitter.svgs);
         let emitted = Emitted {
             root,

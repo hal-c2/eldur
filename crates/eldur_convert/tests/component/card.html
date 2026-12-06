@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Card / Default</title>
+<style>
+  :root { --surface: #f8f9fa; --line: #dee2e6; --gap: 12px; }
+  body { margin: 0; font-family: sans-serif; color: #212529; }
+  .sb-main-padded { padding: 16px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 20px;
+    margin: 10px 0;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 20px; }
+  .card p { margin: 0 0 var(--gap); line-height: 1.5; }
+  .actions { display: flex; gap: var(--gap); }
+  .actions button { padding: 6px 12px; font: inherit; }
+</style>
+</head>
+<body class="sb-show-main sb-main-padded">
+<div id="storybook-root">
+  <article class="card" data-eldur-root data-eldur-node="n1">
+    <h3 data-eldur-node="n2">Weekly report</h3>
+    <p data-eldur-node="n3">Seven new issues were opened and <strong data-eldur-node="n4">five</strong> were closed.</p>
+    <div class="actions" data-eldur-node="n5">
+      <button type="button" data-eldur-node="n6">Open</button>
+      <button type="button" data-eldur-node="n7">Dismiss</button>
+    </div>
+  </article>
+</div>
+</body>
+</html>
