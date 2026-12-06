@@ -335,7 +335,8 @@ impl Emitter<'_, '_> {
         gradient: Option<Object>,
         line: Option<u32>,
     ) -> Object {
-        self.imports.insert("QtQuick.Shapes");
+        // EldurBackgroundLayer.qml imports Shapes itself; a gradient tile's
+        // `Shape` was imported for by the one who built it.
         let (padding, content) = self.background_box_insets(style, line);
         let none = Insets {
             top: 0.0,
