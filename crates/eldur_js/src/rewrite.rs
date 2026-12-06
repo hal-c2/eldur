@@ -173,6 +173,10 @@ impl DomResolver for StaticOnly<'_> {
     fn original(&self, query: &DomQuery) -> Vec<QmlTarget> {
         self.inner.original(query)
     }
+
+    fn names_items(&self) -> bool {
+        self.inner.names_items()
+    }
 }
 
 pub(crate) fn rewrite(

@@ -413,6 +413,12 @@ pub trait DomResolver {
     fn original(&self, query: &DomQuery) -> Vec<QmlTarget> {
         self.resolve(query)
     }
+    /// Whether page code may name a QML item. Not in realm mode
+    /// (`docs/spec/script-worker.md`): `this` in handler code is then the
+    /// node the dispatch calls it with, never the element's item.
+    fn names_items(&self) -> bool {
+        true
+    }
 }
 
 /// A function in `page.js` the converter wires to a QML signal handler.
