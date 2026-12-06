@@ -4394,18 +4394,11 @@ function _frameWindow(raw, doc) {
 // navigates; the load runs as a task once the element is in the document,
 // replaces its document and fires `load` at it.
 var _frameSources = Object.create(null);
-var _handlerSources = Object.create(null);
 var _pendingFrames = [];
 var _frameLoadsQueued = false;
 
 function frameDocument(url, spec) {
     _frameSources[url] = spec;
-}
-
-// A handler a script sets as an `on…` attribute's text, compiled beforehand
-// since nothing compiles source at run time.
-function handlerSource(source, fn) {
-    _handlerSources[source] = fn;
 }
 
 // A URL with a query or a fragment the page made up at run time still names

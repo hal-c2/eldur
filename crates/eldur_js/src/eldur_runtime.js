@@ -12633,8 +12633,9 @@ function _attributeSet(raw, m, name, val) {
     } else if ((name === "src" && (_nodeTag(raw) === "iframe" || _nodeTag(raw) === "frame"))
             || (name === "data" && _nodeTag(raw) === "object")) {
         _frameNavigate(raw, val);
-    } else if (name.length > 2 && name.slice(0, 2) === "on" && typeof _handlerSources[val] === "function") {
-        setOn(raw, name.slice(2), _handlerSources[val]);
+    } else if (name.length > 2 && name.slice(0, 2) === "on") {
+        // The realm keeps the functions compiled from such text.
+        _portPost({ kind: "attribute", item: raw, type: name.slice(2), source: String(val) });
     } else if (name === "src" && _sourceItem(raw)) {
         var shown = _sourceItem(raw);
         shown.source = _imageSource(val);
@@ -15665,9 +15666,11 @@ function inlineNode(key) {
     return found;
 }
 
-// An attribute's handler, for an event QML handlers deliver.
-function setOnBound(item, eventType, handler) {
-    _realm.events.setOnBound(item, eventType, handler);
+// Main.qml's handler attributes, by the number of the table its page.js
+// handed the realm and the functions' names: no function crosses
+// (docs/spec/script-worker.md, The membrane).
+function handlerAttributes(table, attributes) {
+    _portPost({ kind: "handlerAttributes", table: Number(table), attributes: attributes });
 }
 
 function dispatchEvent(item, domEv) {

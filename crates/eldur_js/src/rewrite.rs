@@ -281,12 +281,16 @@ pub(crate) fn rewrite(
     let mut shared = SharedRewriteState {
         reads_attributes: analysis.reads_attributes,
         keeps_cascade: analysis.needs_cascade(),
+        dispatch_by_path: analysis.dispatch_by_path,
         ..SharedRewriteState::default()
     };
     let mut claimed_top_names = HashSet::new();
-    // Reserve `__eldur_init` and all user identifiers so generated helper names never collide.
-    shared.used_names.insert("__eldur_init".to_string());
-    claimed_top_names.insert("__eldur_init".to_string());
+    // Reserve `__eldur_init`, `__eldur_handlers` and all user identifiers so
+    // generated helper names never collide.
+    for reserved in ["__eldur_init", "__eldur_handlers"] {
+        shared.used_names.insert(reserved.to_string());
+        claimed_top_names.insert(reserved.to_string());
+    }
     claimed_top_names.insert("Eldur".to_string());
     for v in &valid_scripts {
         collect_program_declared_names(&v.parsed.program, &mut shared.used_names);
@@ -1359,6 +1363,27 @@ impl<'a> PageBuilder<'a> {
         }
         if !self.out.module_fns.is_empty() {
             sections.push(self.out.module_fns.join("\n\n"));
+        }
+        // The handler attributes' functions, handed to the realm as page.js
+        // loads, before Main.qml sets the attributes at the end of the same
+        // creation. Main.qml passes the number the realm gives back and the
+        // functions' names, so no function crosses from the host, and a
+        // frame's page made in between keeps a table of its own.
+        if self.shared.dispatch_by_path {
+            let named: BTreeSet<&str> = self
+                .shared
+                .bindings
+                .iter()
+                .map(|b| b.function.as_str())
+                .filter(|f| !self.shared.redispatching_slots.iter().any(|r| r == f))
+                .collect();
+            if !named.is_empty() {
+                let entries: Vec<String> = named.iter().map(|f| format!("    {f}: {f}")).collect();
+                sections.push(format!(
+                    "var __eldur_handlers = Eldur.handlerTable({{\n{}\n}});",
+                    entries.join(",\n")
+                ));
+            }
         }
 
         debug_assert_no_top_declaration(&self.out.init_stmts);

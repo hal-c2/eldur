@@ -1171,6 +1171,7 @@ fn wire_by_path(
     scripts: &Scripts,
 ) -> Vec<String> {
     let mut start = Vec::new();
+    let mut attributes = Vec::new();
     let mut keys: BTreeSet<(String, &str)> = BTreeSet::new();
     let mut inline_nodes = BTreeSet::new();
     for binding in &js.bindings {
@@ -1190,9 +1191,8 @@ fn wire_by_path(
         }
         let bound = matches!(event, "keydown" | "keyup" | "submit");
         if !js.redispatching_slots.contains(&binding.function) {
-            let setter = if bound { "setOnBound" } else { "setOn" };
-            start.push(format!(
-                "Eldur.{setter}({id}, {event:?}, Page.{});",
+            attributes.push(format!(
+                "{{ item: {id}, type: {event:?}, name: {:?}, bound: {bound} }}",
                 binding.function
             ));
         }
@@ -1216,6 +1216,16 @@ fn wire_by_path(
         } else if bound {
             keys.insert((id.clone(), event));
         }
+    }
+    // By name, from the table page.js handed the realm as it loaded
+    // (`__eldur_handlers`): no function crosses from Main.qml
+    // (docs/spec/script-worker.md, The membrane). `bound`: an event QML
+    // delivers itself, a key or a form's submit.
+    if !attributes.is_empty() {
+        start.push(format!(
+            "Eldur.handlerAttributes(Page.__eldur_handlers, [{}]);",
+            attributes.join(", ")
+        ));
     }
     // A form with no listener of its own starts the path of its submit too.
     if scripts.analysis.may_hear("submit") {
