@@ -442,12 +442,12 @@ fn convert(source: &Source<'_>, html: &str, diags: &mut Diags) -> eldur_convert:
     output
 }
 
-/// Whether the merge takes the `k`th sample: one that varies one arg and
-/// rendered. A pair's sample is for a later merge of combinations.
+/// Whether the merge takes the `k`th sample: one that varies one arg, or a
+/// pair sample (`--pairs`, §3), and rendered. A pair sample has no
+/// `varied`; the merge reads which two args it set from its args.
 fn takes_sample(sample: &eldur_storybook::Sample, raw: &Json) -> bool {
-    sample.varied.is_some()
+    (sample.varied.is_some() || raw.get("pair").is_some_and(Json::is_array))
         && raw.get("error").is_none_or(Json::is_null)
-        && raw.get("pair").is_none_or(Json::is_null)
         && !sample.html.is_empty()
 }
 
