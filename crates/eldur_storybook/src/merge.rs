@@ -422,11 +422,30 @@ impl<'a> Merger<'a> {
                 base: Lit::from_json(&value),
             });
         }
+        // The sample each kept rendering is, to name it.
+        let mut kept: Vec<usize> = Vec::new();
         for (k, sample) in samples.iter().enumerate() {
-            if let Some(v) = m.variation_of(k, sample) {
-                m.renderings.push(sample);
-                m.variations.push(Some(v));
+            let Some(v) = m.variation_of(k, sample) else {
+                continue;
+            };
+            // The capture's pair samples repeat a one-arg sample where the
+            // other arg is at its base. Merged again, a repeat is aligned on
+            // its own and may take another slot for the same element than
+            // its first did, which then shows twice at those args.
+            let earlier = m.variations.iter().skip(1).zip(&kept).find_map(|(w, &j)| {
+                w.as_ref().filter(|w| w.same(&v)).map(|_| j)
+            });
+            if let Some(j) = earlier {
+                m.diag(
+                    Severity::Info,
+                    format!("{} sample {}", spec.name, k + 1),
+                    format!("has the args of sample {}; left out", j + 1),
+                );
+                continue;
             }
+            kept.push(k);
+            m.renderings.push(sample);
+            m.variations.push(Some(v));
         }
         m.renames = vec![BTreeMap::new(); m.renderings.len()];
         m

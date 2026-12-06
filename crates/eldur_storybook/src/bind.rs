@@ -25,6 +25,19 @@ pub(crate) struct Variation {
     pub also: Option<(usize, Lit)>,
 }
 
+impl Variation {
+    /// Whether `other` sets the same args to the same values.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.arg == other.arg
+            && self.value.same(&other.value)
+            && match (&self.also, &other.also) {
+                (None, None) => true,
+                (Some((a, x)), Some((b, y))) => a == b && x.same(y),
+                _ => false,
+            }
+    }
+}
+
 /// A pair sample's value where it is not what the one-arg binding gives.
 struct Override {
     a: Lit,
