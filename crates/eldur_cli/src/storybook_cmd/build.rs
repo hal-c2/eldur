@@ -172,6 +172,7 @@ pub(super) fn build(source: &Source<'_>, filter: &[String]) -> anyhow::Result<Bu
                 story,
                 title: title.to_owned(),
                 file,
+                document: unheaded(&output.document),
             });
             converted.insert(story.id.as_str(), output);
         }
@@ -287,9 +288,14 @@ pub(super) fn build(source: &Source<'_>, filter: &[String]) -> anyhow::Result<Bu
             report.renderings = 1 + sample_renderings.len();
             report.properties = merged.properties.len();
             report.signals = merged.signals.len();
+            let renderings = std::iter::once(&base_rendering)
+                .chain(&sample_renderings)
+                .map(|r| (r.args.clone(), unheaded(&r.document)))
+                .collect();
             section.merged = Some(MergedInfo {
                 base_args: base_rendering.args,
                 properties: merged.properties,
+                renderings,
             });
         }
 
@@ -477,11 +483,45 @@ struct StoryEntry<'a> {
     title: String,
     /// The type name of its file under `stories/`.
     file: String,
+    /// Its own rendering, converted, without the header.
+    document: Document,
 }
 
 struct MergedInfo {
     base_args: BTreeMap<String, Json>,
     properties: Vec<ArgProperty>,
+    /// The args and converted document (without the header) of each
+    /// rendering the merge took: the args story's and its samples'.
+    renderings: Vec<(BTreeMap<String, Json>, Document)>,
+}
+
+/// `doc` without its header, which names the story, to compare renderings.
+fn unheaded(doc: &Document) -> Document {
+    Document {
+        header: Vec::new(),
+        ..doc.clone()
+    }
+}
+
+/// Whether `entry`, an args story, renders as no rendering the merge took
+/// with the same args does: its render ignores its args (Carbon's Skeleton
+/// draws a skeleton whatever they are), so the merged component given its
+/// args would show another story. A story whose args no rendering had
+/// cannot be checked, and is not.
+fn renders_otherwise(entry: &StoryEntry<'_>, merged: &MergedInfo) -> bool {
+    let mut args = merged.base_args.clone();
+    args.extend(entry.story.args.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let mut same_args = merged.renderings.iter().filter(|(taken, _)| {
+        // An arg one side leaves out is its default on that side.
+        args.iter()
+            .all(|(k, v)| taken.get(k).is_none_or(|t| t == v))
+    });
+    match same_args.next() {
+        None => false,
+        Some(first) => std::iter::once(first)
+            .chain(same_args)
+            .all(|(_, document)| *document != entry.document),
+    }
 }
 
 /// One component's part of the gallery.
@@ -575,6 +615,19 @@ impl Gallery {
                     .prop("color", "#606060"),
             );
             let instance = match (&section.merged, entry.story.kind) {
+                (Some(merged), StoryKind::Args) if renders_otherwise(entry, merged) => {
+                    diags.push(
+                        Severity::Info,
+                        "storybook",
+                        GALLERY.to_owned(),
+                        format!(
+                            "the story {} renders otherwise than {} does with its args; \
+                             the gallery shows the story's own rendering",
+                            entry.story.id, section.name
+                        ),
+                    );
+                    None
+                }
                 (Some(merged), StoryKind::Args) => {
                     instance(&section.name, entry.story, merged, diags)
                 }
