@@ -126,6 +126,7 @@ pub fn serialize_options(options: &eldur_convert::Options) -> String {
     let root = match options.root {
         eldur_convert::RootKind::Window => "window",
         eldur_convert::RootKind::Item => "item",
+        eldur_convert::RootKind::Component => "component",
     };
     // `serde_json::Map` without `preserve_order` is backed by `BTreeMap`, so
     // object keys are always emitted in deterministic lexicographical order.

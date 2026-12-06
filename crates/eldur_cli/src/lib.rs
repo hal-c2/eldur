@@ -57,6 +57,11 @@ pub enum RootArg {
     Window,
     /// Emit an embeddable `Item`.
     Item,
+    /// Emit one element as a component: the element marked
+    /// `data-eldur-root` (else the first of `#storybook-root` or `<body>`),
+    /// styled by the whole page, with no window or page around it, as
+    /// `Main.qml`.
+    Component,
 }
 
 impl From<RootArg> for eldur_convert::RootKind {
@@ -64,6 +69,7 @@ impl From<RootArg> for eldur_convert::RootKind {
         match value {
             RootArg::Window => Self::Window,
             RootArg::Item => Self::Item,
+            RootArg::Component => Self::Component,
         }
     }
 }
