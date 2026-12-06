@@ -719,6 +719,33 @@ fn a_sampled_pair_decides_where_both_args_are_set() {
 }
 
 #[test]
+fn a_rendering_with_the_args_of_an_earlier_one_is_merged_once() {
+    // Primer's pair samples repeat `count=1` with the other arg at its
+    // base; aligned again, its counter can land in the slot another
+    // rendering made, and both slots then show it.
+    let s = spec("Button", &[("count", number()), ("wrap", boolean())], &[]);
+    let make = |args: serde_json::Value, children: &str| {
+        rendering(
+            args,
+            &qml(&format!("Row {{\n    id: root\n{children}}}\n")),
+        )
+    };
+    let label = "\n    // <span class=\"label\">\n    Text {\n        text: \"Button\"\n    }\n";
+    let counter = "\n    // <span class=\"counter\">\n    Rectangle {\n        width: 20\n    }\n";
+    let base = make(json!({"count": 0, "wrap": false}), label);
+    let count = make(json!({"count": 1, "wrap": false}), &format!("{label}{counter}"));
+    let wrapped = make(json!({"count": 1, "wrap": true}), &format!("{counter}{label}"));
+    let once = merge(&s, &base, &[count.clone(), wrapped.clone()]);
+    let twice = merge(&s, &base, &[count.clone(), wrapped, count]);
+    assert_eq!(twice.document.to_qml(), once.document.to_qml());
+    assert!(
+        has(&twice, "Button sample 3 has the args of sample 1; left out"),
+        "{:?}",
+        messages(&twice)
+    );
+}
+
+#[test]
 fn the_merged_component_says_which_property_and_signal_each_arg_is() {
     let s = spec(
         "Button",
