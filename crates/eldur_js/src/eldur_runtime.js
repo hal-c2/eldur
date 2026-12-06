@@ -12377,71 +12377,320 @@ function _camelToKebab(propName) {
     });
 }
 
-// `name: value` pairs of a declaration text, names in kebab case.
-// A declaration list split at its `;`s, not those in strings or `url(...)`,
-// with each comment, and any quote or bracket in it, a space: the tokenizer
-// drops a comment but still ends a token there. An unquoted `url(` is one
-// token up to its first `)`, so a `/*`, a quote or a `(` in it is text.
-function _splitDecls(text) {
-    var out = [];
-    var cur = "";
-    var depth = 0;
-    var quote = "";
-    var url = -1;
-    for (var i = 0; i < text.length; ++i) {
-        var c = text.charAt(i);
-        if (!quote && url < 0 && c === "/" && text.charAt(i + 1) === "*") {
-            var end = text.indexOf("*/", i + 2);
-            i = end < 0 ? text.length : end + 1;
-            cur += " ";
-            continue;
-        }
-        if (c === ";" && !quote && depth === 0) {
-            out.push(cur);
-            cur = "";
-            continue;
-        }
-        cur += c;
-        if (c === "\\") {
-            // An escaped character is never a quote, a bracket or a `;`.
-            cur += text.charAt(++i);
-        } else if (url >= 0) {
-            if (c === ")") {
-                depth = url;
-                url = -1;
-            }
-        } else if (quote) {
-            if (c === quote) {
-                quote = "";
-            }
-        } else if (c === "\"" || c === "'") {
-            quote = c;
-        } else if (c === "(") {
-            if (url < 0 && /(^|[^\w-])url\($/i.test(cur) && !/^\s*["']/.test(text.slice(i + 1))) {
-                url = depth;
-            }
-            ++depth;
-        } else if (c === ")") {
-            depth = Math.max(0, depth - 1);
-        }
-    }
-    out.push(cur);
-    return out;
+// A style attribute's declarations as CSS Syntax 3 reads them, and which of
+// them CSSOM keeps: eldur_css's `declarations` and `kept_declarations`
+// (cascade.rs), which Chromium 158 measured, so the runtime and the converter
+// read a `style` attribute alike.
+function _cssIsNewline(c) {
+    return c === "\n" || c === "\r" || c === "\f";
 }
 
-function _parseDecls(text) {
-    var out = [];
-    var decls = _splitDecls(String(text));
-    for (var i = 0; i < decls.length; ++i) {
-        var colon = decls[i].indexOf(":");
-        if (colon <= 0) {
+function _cssIsSpace(c) {
+    return c === " " || c === "\t" || _cssIsNewline(c);
+}
+
+function _cssNonPrintable(c) {
+    var n = c.charCodeAt(0);
+    return n <= 8 || n === 11 || (n >= 14 && n <= 31) || n === 127;
+}
+
+// The character of a name at `i` with a `\` escape decoded, and where the
+// next starts; `ch` is null when an escaped newline or the end ends the name.
+function _cssIdentChar(s, i) {
+    var c = s.charAt(i++);
+    if (c !== "\\") {
+        return { ch: c, next: i };
+    }
+    var hex = 0;
+    var digits = 0;
+    while (digits < 6 && i < s.length && /[0-9a-fA-F]/.test(s.charAt(i))) {
+        hex = hex * 16 + parseInt(s.charAt(i), 16);
+        ++digits;
+        ++i;
+    }
+    if (digits === 0) {
+        if (i >= s.length) {
+            return { ch: null, next: i };
+        }
+        var e = s.charAt(i++);
+        return { ch: _cssIsNewline(e) ? null : e, next: i };
+    }
+    if (i < s.length && _cssIsSpace(s.charAt(i))) {
+        // CR LF is one newline, so one whitespace.
+        i += s.charAt(i) === "\r" && s.charAt(i + 1) === "\n" ? 2 : 1;
+    }
+    var ok = hex !== 0 && hex <= 0x10ffff && !(hex >= 0xd800 && hex <= 0xdfff);
+    return { ch: ok ? String.fromCodePoint(hex) : "�", next: i };
+}
+
+// Where an unquoted `url(` token that starts at `i` has its `(` behind it, or
+// -1: the name `url` in any case and with any escapes, then `(` and a first
+// non-space that is not a quote (`url("…")` is a function).
+function _cssUnquotedUrl(s, i) {
+    var c = s.charAt(i);
+    if (c !== "u" && c !== "U" && c !== "\\") {
+        return -1;
+    }
+    var want = "url";
+    for (var w = 0; w < 3; ++w) {
+        if (i >= s.length) {
+            return -1;
+        }
+        var r = _cssIdentChar(s, i);
+        if (r.ch === null || r.ch.length !== 1 || r.ch.toLowerCase() !== want.charAt(w)) {
+            return -1;
+        }
+        i = r.next;
+    }
+    if (s.charAt(i) !== "(") {
+        return -1;
+    }
+    ++i;
+    var j = i;
+    while (j < s.length && _cssIsSpace(s.charAt(j))) {
+        ++j;
+    }
+    var q = s.charAt(j);
+    return q === "\"" || q === "'" ? -1 : i;
+}
+
+// The declarations of a `style` attribute: split at a `;` outside strings,
+// escapes, comments, `url(` tokens and `()`, `[]` and `{}` blocks. Each has
+// its text with each comment a space, its text as written, where its first
+// `:` is in each, where its last `!` outside strings and blocks is in `raw`,
+// how many such `!`s it has, and whether it holds a bad string, a bad url
+// or a closer of no open block.
+function _cssDeclarationParts(style) {
+    var s = String(style);
+    var parts = [];
+    var text = "";
+    var raw = "";
+    var colon = null;
+    var bang = -1;
+    var bad = false;
+    var bangs = 0;
+    // The closers of the blocks open here, innermost last: a `]` inside `(`
+    // closes nothing.
+    var closers = [];
+    // Whether what came last continues a name: `#url(` is no `url(` token.
+    var inName = false;
+    var i = 0;
+    var both = function(t) {
+        text += t;
+        raw += t;
+    };
+    while (i < s.length) {
+        var c = s.charAt(i);
+        var url = inName ? -1 : _cssUnquotedUrl(s, i);
+        if (url >= 0) {
+            // It reads to its `)` as one token, comments, quotes and `;` too.
+            both(s.slice(i, url));
+            i = url;
+            while (i < s.length && _cssIsSpace(s.charAt(i))) {
+                both(s.charAt(i++));
+            }
+            var spaced = false;
+            while (i < s.length) {
+                var u = s.charAt(i++);
+                both(u);
+                if (u === ")") {
+                    break;
+                }
+                if (_cssIsSpace(u)) {
+                    spaced = true;
+                    continue;
+                }
+                if (u === "\\") {
+                    if (i < s.length && !_cssIsNewline(s.charAt(i))) {
+                        both(s.charAt(i++));
+                    } else {
+                        bad = true;
+                    }
+                } else if (u === "\"" || u === "'" || u === "(" || _cssNonPrintable(u)) {
+                    bad = true;
+                }
+                bad = bad || spaced;
+            }
+            inName = false;
             continue;
         }
-        var k = decls[i].slice(0, colon).trim();
-        var v = decls[i].slice(colon + 1).trim();
-        if (k && v) {
-            out.push([k.indexOf("--") === 0 ? k : k.toLowerCase(), v]);
+        ++i;
+        if (c === "\\") {
+            var r = _cssIdentChar(s, i - 1);
+            both(s.slice(i - 1, r.next));
+            i = r.next;
+            inName = r.ch !== null;
+        } else if (c === "\"" || c === "'") {
+            both(c);
+            // A newline ends a string unescaped, a bad one; the end of the
+            // text ends one well.
+            while (i < s.length) {
+                var q = s.charAt(i);
+                if (_cssIsNewline(q)) {
+                    bad = true;
+                    break;
+                }
+                both(q);
+                ++i;
+                if (q === c) {
+                    break;
+                }
+                if (q === "\\" && i < s.length) {
+                    var e = s.charAt(i++);
+                    both(e);
+                    if (e === "\r" && s.charAt(i) === "\n") {
+                        both(s.charAt(i++));
+                    }
+                }
+            }
+            inName = false;
+        } else if (c === "/" && s.charAt(i) === "*") {
+            // A comment is a space between the tokens on either side.
+            raw += "/*";
+            ++i;
+            var last = " ";
+            while (i < s.length) {
+                var k = s.charAt(i++);
+                raw += k;
+                if (last === "*" && k === "/") {
+                    break;
+                }
+                last = k;
+            }
+            inName = false;
+            text += " ";
+        } else if (c === ";" && closers.length === 0) {
+            parts.push({ text: text, raw: raw, colon: colon, bang: bang, bad: bad, bangs: bangs });
+            text = "";
+            raw = "";
+            colon = null;
+            bang = -1;
+            bad = false;
+            bangs = 0;
+            inName = false;
+        } else {
+            if (c === "(") {
+                closers.push(")");
+            } else if (c === "[") {
+                closers.push("]");
+            } else if (c === "{") {
+                closers.push("}");
+            } else if (c === ")" || c === "]" || c === "}") {
+                if (closers.length > 0 && closers[closers.length - 1] === c) {
+                    closers.pop();
+                } else {
+                    bad = true;
+                }
+            } else if (c === "!" && closers.length === 0) {
+                ++bangs;
+                bang = raw.length;
+            } else if (c === ":" && colon === null) {
+                colon = [text.length, raw.length];
+            }
+            inName = /[A-Za-z0-9_#@-]/.test(c) || c.charCodeAt(0) >= 128;
+            both(c);
         }
+    }
+    parts.push({ text: text, raw: raw, colon: colon, bang: bang, bad: bad, bangs: bangs });
+    return parts.filter(function(p) { return p.text.trim() !== ""; });
+}
+
+// A custom property's value, its text after the `:` with comments kept, as
+// Chromium writes it back: as written but for whitespace and comments at
+// either end. A last `\` that escapes nothing turns into the quote of a
+// string it ends, else U+FFFD; but after a `/` one left before a newline
+// stays, with that newline.
+function _cssCustomValue(raw) {
+    var i = 0;
+    var start = -1;
+    var end = 0;
+    var openQuote = "";
+    var lone = false;
+    while (i < raw.length) {
+        if (raw.charAt(i) === "/" && raw.charAt(i + 1) === "*") {
+            var close = raw.indexOf("*/", i + 2);
+            i = close < 0 ? raw.length : close + 2;
+            continue;
+        }
+        var c = raw.charAt(i);
+        if (_cssIsSpace(c)) {
+            ++i;
+            continue;
+        }
+        if (start < 0) {
+            start = i;
+        }
+        openQuote = "";
+        lone = false;
+        ++i;
+        if (c === "\"" || c === "'") {
+            for (;;) {
+                if (i >= raw.length) {
+                    openQuote = c;
+                    break;
+                }
+                var q = raw.charAt(i);
+                if (q === c) {
+                    ++i;
+                    break;
+                }
+                i += q === "\\" ? Math.min(2, raw.length - i) : 1;
+            }
+        } else if (c === "\\") {
+            if (i < raw.length && !_cssIsNewline(raw.charAt(i))) {
+                ++i;
+            } else {
+                lone = true;
+            }
+        }
+        end = i;
+    }
+    if (start < 0) {
+        return "";
+    }
+    var value = raw.slice(start, end);
+    if (value.charAt(value.length - 1) === "\\") {
+        if (end < raw.length && lone && value.indexOf("/") >= 0) {
+            value += raw.charAt(end);
+        } else {
+            value = value.slice(0, -1) + (openQuote || "�");
+        }
+    }
+    return value;
+}
+
+// The `[name, value]` declarations CSSOM parses of a `style` attribute, in
+// order, names lowercased but custom ones, an important one's value ending
+// ` !important`. Not one holding a bad string, a bad url, a closer of no open
+// block or a `!` other than a last `!important` (CSS Syntax 3, 5.4.6), and not
+// an empty one but a custom property's.
+function _parseDecls(text) {
+    var out = [];
+    var parts = _cssDeclarationParts(text);
+    for (var p = 0; p < parts.length; ++p) {
+        var part = parts[p];
+        if (!part.colon) {
+            continue;
+        }
+        var name = part.text.slice(0, part.colon[0]).trim();
+        var value = part.text.slice(part.colon[0] + 1).trim();
+        var important = part.bang >= 0
+            && _cssCustomValue(part.raw.slice(part.bang + 1)).toLowerCase() === "important";
+        if (!name || part.bad || part.bangs > (important ? 1 : 0)) {
+            continue;
+        }
+        var custom = name.indexOf("--") === 0;
+        if (custom) {
+            value = _cssCustomValue(part.raw.slice(part.colon[1] + 1, important ? part.bang : part.raw.length));
+        } else if (important) {
+            var b = value.lastIndexOf("!");
+            value = value.slice(0, b).replace(/\s+$/, "");
+        }
+        if (value === "" && !custom) {
+            continue;
+        }
+        name = custom ? name : name.replace(/[A-Z]/g, function(ch) { return ch.toLowerCase(); });
+        out.push([name, important ? (value === "" ? "" : value + " ") + "!important" : value]);
     }
     return out;
 }
@@ -12468,14 +12717,18 @@ function _styleDecls(raw, m) {
         }
         var camel = k.indexOf("--") === 0 ? k : _kebabToCamel(k);
         var v;
+        // An empty custom property is a declaration; anything else empty is
+        // one a script cleared.
+        var empty = false;
         if (Object.prototype.hasOwnProperty.call(m.styles, camel)) {
             v = m.styles[camel];
         } else {
             var won = _winningDecl(attr, k);
             v = won.value + (won.important ? " !important" : "");
+            empty = v === "" && k.indexOf("--") === 0;
         }
         seen[k] = true;
-        if (v !== "") {
+        if (v !== "" || empty) {
             out.push([k, v]);
         }
     }
@@ -31455,15 +31708,18 @@ function _gInlineDecls(raw, m) {
         var important = /!\s*important\s*$/i.test(text);
         out.push([prop, text.replace(/!\s*important\s*$/i, "").trim(), important]);
     };
-    var parts = m.staticStyle.split(";");
+    // What the parser keeps of the attribute: a `;` in a string or a block
+    // ends nothing, and an invalid `display` is dropped.
+    var parts = _parseDecls(m.staticStyle);
     for (var p = 0; p < parts.length; ++p) {
-        var colon = parts[p].indexOf(":");
-        if (colon > 0) {
-            var staticProp = parts[p].slice(0, colon).trim().toLowerCase();
-            // A script's write, or its clearing, replaced the attribute's.
-            if (!Object.prototype.hasOwnProperty.call(m.styles, staticProp.indexOf("--") === 0 ? staticProp : _kebabToCamel(staticProp))) {
-                push(staticProp, parts[p].slice(colon + 1).trim());
-            }
+        var staticProp = parts[p][0];
+        // A script's write, or its clearing, replaced the attribute's.
+        if (Object.prototype.hasOwnProperty.call(m.styles, staticProp.indexOf("--") === 0 ? staticProp : _kebabToCamel(staticProp))) {
+            continue;
+        }
+        var kept = _winningDecl([parts[p]], staticProp);
+        if (kept) {
+            push(staticProp, kept.value + (kept.important ? " !important" : ""));
         }
     }
     for (var s = 0; s < keys.length; ++s) {
