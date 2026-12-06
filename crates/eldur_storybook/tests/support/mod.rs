@@ -5,6 +5,7 @@
 
 #[path = "../../src/qml_read.rs"]
 mod qml_read;
+pub mod qt;
 
 use std::path::{Path, PathBuf};
 

@@ -141,6 +141,7 @@ mod capture;
 mod expr;
 mod merge;
 mod names;
+pub mod parity;
 mod qt_types;
 
 #[cfg(test)]
