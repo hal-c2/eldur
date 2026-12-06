@@ -179,8 +179,8 @@ export function chooseArgsStory(candidates) {
 }
 
 /**
- * The entries to visit. A --components name matches a title (exactly, or
- * its last segment, or that segment in PascalCase) and pulls in the titles
+ * The entries to visit. A --components name matches a title (whole, or
+ * its last segment, or that segment in PascalCase; case aside) and pulls in the titles
  * below a matching one; those are kept only if they turn out to be the
  * same component (decided after grouping, see keepGroups).
  */
@@ -188,7 +188,9 @@ export function selectEntries(entries, { components, stories }) {
   let selected = entries.map((e) => ({ ...e, exact: true }));
   if (stories && stories.length) selected = selected.filter((e) => stories.includes(e.id));
   if (components && components.length) {
-    const matches = (title, c) => title === c || lastSegment(title) === c || pascal(lastSegment(title)) === c;
+    // Case aside, as a person types `--components button` for `Button`.
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const matches = (title, c) => same(title, c) || same(lastSegment(title), c) || same(pascal(lastSegment(title)), c);
     const exactTitles = new Set(selected.filter((e) => components.some((c) => matches(e.title, c))).map((e) => e.title));
     selected = selected
       .filter((e) => exactTitles.has(e.title) || [...exactTitles].some((t) => e.title.startsWith(`${t}/`)))
