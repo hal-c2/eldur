@@ -791,8 +791,8 @@ pub(crate) const QT_TYPES: &[&str] = &[
     "YAnimator",
 ];
 
-/// For each module a component imports only when it uses it, every name
-/// the module exports, sorted.
+/// For each module a component imports only when it uses it (and any QML
+/// file, for `QtQuick.Shapes`), every name the module exports, sorted.
 pub(crate) const MODULE_EXPORTS: &[(&str, &[&str])] = &[
     (
         "QtQuick.Layouts",
@@ -880,6 +880,18 @@ pub(crate) const MODULE_EXPORTS: &[(&str, &[&str])] = &[
             "VerticalHeaderView",
             "VerticalHeaderViewDelegate",
             "WeekNumberColumn",
+        ],
+    ),
+    // From Qt 6.11's `QtQuick/Shapes/plugins.qmltypes`.
+    (
+        "QtQuick.Shapes",
+        &[
+            "ConicalGradient",
+            "LinearGradient",
+            "RadialGradient",
+            "Shape",
+            "ShapeGradient",
+            "ShapePath",
         ],
     ),
 ];

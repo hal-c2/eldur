@@ -481,11 +481,13 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
                 .is_none_or(|alias| body.contains(&format!("{alias}.")))
     });
     // A page's window is a Controls type and its body a layout; a
-    // component may need neither module.
-    if component {
-        qml.imports
-            .retain(|i| crate::component::module_used(&i.uri, &body));
-    }
+    // component may need neither module. A `Shape` is imported where one is
+    // made, but the object holding it can be left out afterwards (a state's
+    // inset shadow on a control that draws its own background), and
+    // qmllint reports the import then.
+    qml.imports.retain(|i| {
+        (!component && i.uri != "QtQuick.Shapes") || crate::component::module_used(&i.uri, &body)
+    });
     let main = qml.to_qml();
     // The runtime first: what is left of it decides which components it makes.
     let runtime = if let Some(at) = files
