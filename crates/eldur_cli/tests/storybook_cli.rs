@@ -394,6 +394,47 @@ fn an_args_story_the_component_cannot_express_shows_its_own_rendering() {
     }
 }
 
+/// Carbon's Skeleton story has args but a render that ignores them and
+/// draws another component: with its args, the merged component would show
+/// the args story's rendering, which its own is not.
+#[test]
+fn an_args_story_whose_render_ignores_its_args_shows_its_own_rendering() {
+    let tmp = TempDir::new("ignores-args");
+    let capture = edited_fixture(&tmp.path, |capture| {
+        let button = &mut capture["components"][0];
+        let mut skeleton = button["stories"][1].clone();
+        skeleton["id"] = "components-button--skeleton".into();
+        skeleton["name"] = "Skeleton".into();
+        skeleton["args"] = serde_json::json!({});
+        // Another component's markup: the primary button's.
+        skeleton["html"] = button["stories"][3]["html"].clone();
+        skeleton["root"] = button["stories"][3]["root"].clone();
+        button["stories"]
+            .as_array_mut()
+            .expect("stories")
+            .push(skeleton);
+    });
+    let out = tmp.path.join("out");
+    let run = run(&args(&capture, &out), &no_tools());
+
+    let gallery = read(&out.join("Stories.qml"));
+    assert!(gallery.contains("ButtonSkeleton {}"), "{gallery}");
+    assert!(!gallery.contains("Button {}"), "{gallery}");
+    // The args story and a story the samples do not cover stay instances.
+    assert!(gallery.contains("label: \"Hello\""), "{gallery}");
+    assert!(gallery.contains("label: \"Only\""), "{gallery}");
+    let wanted = "the story components-button--skeleton renders otherwise than Button does \
+                  with its args; the gallery shows the story's own rendering";
+    assert!(
+        run.outcome
+            .diagnostics
+            .iter()
+            .any(|d| d.message.ends_with(wanted)),
+        "{wanted}\n{:#?}",
+        run.outcome.diagnostics
+    );
+}
+
 #[test]
 fn components_picks_by_name_title_or_last_segment() {
     for pick in ["Card", "Widgets/Card", "card"] {
