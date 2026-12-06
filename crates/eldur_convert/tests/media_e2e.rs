@@ -129,10 +129,19 @@ fn run(name: &str, html: &str, want: &[&str]) -> Result<(), String> {
             problems.push(format!("Eldur did not say: {w}"));
         }
     }
-    let logged: Vec<String> = text
+    let mut logged: Vec<String> = text
         .lines()
         .filter_map(|l| l.find("MD ").map(|at| l[at..].to_owned()))
         .collect();
+    // Lines a page marks `MD ~` are what the machine's devices decide, which
+    // `MD ~cameras` says: they are compared only when Chromium's machine had
+    // what this one has, and left out of both logs when not.
+    let cameras = |l: &&str| l.starts_with("MD ~cameras ");
+    let mut want = want.to_vec();
+    if logged.iter().map(String::as_str).find(cameras) != want.iter().copied().find(cameras) {
+        logged.retain(|l| !l.starts_with("MD ~"));
+        want.retain(|l| !l.starts_with("MD ~"));
+    }
     for i in 0..logged.len().max(want.len()) {
         let (got, chromium) = (logged.get(i), want.get(i));
         if got.map(String::as_str) != chromium.copied() {

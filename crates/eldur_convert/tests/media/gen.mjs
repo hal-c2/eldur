@@ -18,7 +18,8 @@ const { writeRecording, drainConsole, requireLogged } = await import(path.join(r
 
 const { chromium } = await loadPlaywright();
 const browser = await chromium.launch({
-  args: ["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+  // No GPU: headless Chromium's GPU process fails on some machines' drivers.
+  args: ["--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required", "--disable-gpu"],
 });
 const page = await browser.newPage({
   viewport: { width: 1280, height: 800 },
