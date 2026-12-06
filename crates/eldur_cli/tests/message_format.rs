@@ -78,7 +78,9 @@ fn parse_args(argv: &[&str]) -> ConvertArgs {
     let cli = Cli::try_parse_from(argv).expect("parse args");
     match cli.command {
         CliCommand::Convert(args) | CliCommand::Watch(args) => args,
-        CliCommand::Check(_) => panic!("expected convert or watch args"),
+        CliCommand::Check(_) | CliCommand::Storybook(_) => {
+            panic!("expected convert or watch args")
+        }
     }
 }
 

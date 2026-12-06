@@ -394,7 +394,7 @@ fn execute_convert_url(
     })
 }
 
-fn validate_relative_output_path(rel: &Path) -> anyhow::Result<()> {
+pub(crate) fn validate_relative_output_path(rel: &Path) -> anyhow::Result<()> {
     if rel.as_os_str().is_empty() {
         bail!("refusing to write empty output file path");
     }
@@ -467,7 +467,7 @@ fn write_convert_outputs(
 ///
 /// Skipping identical files avoids unnecessary reloads in `qml6` / `qmlscene`,
 /// and atomic rename ensures live-reloaders never observe a half-written file.
-fn write_if_changed(target: &Path, contents: &[u8]) -> anyhow::Result<bool> {
+pub(crate) fn write_if_changed(target: &Path, contents: &[u8]) -> anyhow::Result<bool> {
     if let Ok(existing) = fs::read(target)
         && existing == contents
     {
