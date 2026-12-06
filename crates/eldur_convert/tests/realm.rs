@@ -38,11 +38,34 @@ fn a_literal_lookup_is_the_runtimes_to_answer() {
     assert!(js.contains("Eldur.document.getElementById('p')"), "{js}");
     assert!(js.contains("Eldur.document.querySelector('#b')"), "{js}");
     // Neither the item's id nor a wrap of it: the realm holds no item.
-    for named in ["Eldur.wrap(p)", "Eldur.wrap(b)", "p.text", "Page.p", "rootItem.p"] {
+    for named in [
+        "Eldur.wrap(p)",
+        "Eldur.wrap(b)",
+        "p.text",
+        "Page.p",
+        "rootItem.p",
+    ] {
         assert!(!js.contains(named), "{named} in\n{js}");
     }
     // The listener hears its click through the runtime's dispatch, not a
     // handler the converter wired to the button.
     let qml = out.main_qml().expect("Main.qml");
     assert!(!qml.contains("__eldur_on_click"), "{qml}");
+}
+
+#[test]
+fn a_handler_attributes_this_is_the_node_dispatch_gives_it() {
+    let out = convert(
+        "<button id=b onclick=\"this.textContent = 2\">x</button>\
+         <div id=d onclick=\"console.log(this.id)\">y</div><script>var z = 1;</script>",
+    );
+    let js = page_js(&out);
+    assert!(js.contains("console.log(this.id)"), "{js}");
+    assert!(
+        js.contains("Eldur.setText(__o, __v), __v))(this, 2)"),
+        "{js}"
+    );
+    for named in ["Eldur.wrap(d)", "b.text"] {
+        assert!(!js.contains(named), "{named} in\n{js}");
+    }
 }

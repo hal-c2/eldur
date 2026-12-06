@@ -891,6 +891,11 @@ impl DomResolver for Resolver<'_> {
         self.generated_text
     }
 
+    // Page code is the realm's (`docs/spec/script-worker.md`).
+    fn names_items(&self) -> bool {
+        false
+    }
+
     fn resolve(&self, query: &DomQuery) -> Vec<QmlTarget> {
         if self.scripts.analysis.live_queries.contains(query) {
             return Vec::new();

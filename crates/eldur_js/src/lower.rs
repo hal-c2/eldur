@@ -500,7 +500,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         handler_final_stmt_span: Option<Span>,
     ) -> Self {
         let mut lowerer = Self::new(source, scoping, bindings, resolver, shared);
-        lowerer.this_stack = vec![Some(target)];
+        lowerer.this_stack = vec![resolver.names_items().then_some(target)];
         lowerer.is_handler_attr = true;
         lowerer.handler_final_stmt_span = handler_final_stmt_span;
         lowerer
