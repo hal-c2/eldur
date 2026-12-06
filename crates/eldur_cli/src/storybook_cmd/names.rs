@@ -47,7 +47,7 @@ impl Names {
     /// after it that makes it free; with why, when it is not `wanted`.
     pub(super) fn claim(&mut self, wanted: &str) -> (String, Option<Renamed>) {
         let base = match pascal(wanted) {
-            s if s.is_empty() => "Component".to_owned(),
+            s if s.is_empty() => "Unnamed".to_owned(),
             s => s,
         };
         let why = if RESERVED.binary_search(&base.as_str()).is_ok() {
@@ -122,6 +122,11 @@ mod tests {
             names.claim("EldurBackgroundLayer"),
             ("EldurBackgroundLayer2".to_owned(), Some(Renamed::Eldur))
         );
-        assert_eq!(names.claim(""), ("Component".to_owned(), None));
+        assert_eq!(names.claim(""), ("Unnamed".to_owned(), None));
+        // QML's own Component is not shadowed.
+        assert_eq!(
+            names.claim("Component"),
+            ("Component2".to_owned(), Some(Renamed::Reserved))
+        );
     }
 }
