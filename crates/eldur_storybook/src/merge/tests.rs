@@ -535,7 +535,27 @@ fn unsampled_and_unsupported_args_are_reported() {
 }
 
 #[test]
-fn combinations_are_left_out_with_a_note() {
+fn a_combination_of_more_than_two_args_is_left_out_with_a_note() {
+    let s = spec(
+        "Box",
+        &[("a", boolean()), ("b", boolean()), ("c", boolean())],
+        &[],
+    );
+    let base = rendering(
+        json!({"a": false, "b": false, "c": false}),
+        &qml("Item {\n    id: root\n}\n"),
+    );
+    let all = rendering(
+        json!({"a": true, "b": true, "c": true}),
+        &qml("Item {\n    id: root\n    x: 1\n}\n"),
+    );
+    let m = merge(&s, &base, &[all]);
+    assert!(has(&m, "combines a, b and c"), "{:?}", messages(&m));
+    assert_eq!(m.document.root.get("x"), None);
+}
+
+#[test]
+fn a_pair_sample_alone_binds_both_args() {
     let s = spec("Box", &[("a", boolean()), ("b", boolean())], &[]);
     let base = rendering(
         json!({"a": false, "b": false}),
@@ -546,8 +566,52 @@ fn combinations_are_left_out_with_a_note() {
         &qml("Item {\n    id: root\n    x: 1\n}\n"),
     );
     let m = merge(&s, &base, &[both]);
-    assert!(has(&m, "combines a and b"), "{:?}", messages(&m));
-    assert_eq!(m.document.root.get("x"), None);
+    assert_eq!(
+        m.document.root.get("x"),
+        Some(&Value::expr("(root.a && root.b) ? 1 : 0"))
+    );
+    assert!(!has(&m, "combines"), "{:?}", messages(&m));
+}
+
+#[test]
+fn a_sampled_pair_decides_where_both_args_are_set() {
+    let s = spec(
+        "Button",
+        &[
+            ("primary", boolean()),
+            ("size", options(&["small", "medium"])),
+        ],
+        &[],
+    );
+    let make = |args: serde_json::Value, color: &str| {
+        rendering(
+            args,
+            &qml(&format!(
+                "Rectangle {{\n    id: root\n    color: \"{color}\"\n}}\n"
+            )),
+        )
+    };
+    let base = make(json!({"primary": false, "size": "medium"}), "#ffffff");
+    let primary = make(json!({"primary": true, "size": "medium"}), "#1ea7fd");
+    let small = make(json!({"primary": false, "size": "small"}), "#eeeeee");
+    // The pair samples, the combinations at a base included, as the
+    // capture's --pairs writes them.
+    let both = make(json!({"primary": true, "size": "small"}), "#0b5394");
+    let again = make(json!({"primary": true, "size": "medium"}), "#1ea7fd");
+    let m = merge(&s, &base, &[primary, small, both, again]);
+    assert_eq!(
+        m.document.root.get("color"),
+        Some(&Value::expr(
+            "(root.primary && root.buttonSize === \"small\") ? \"#0b5394\" : \
+             (root.buttonSize === \"small\" ? \"#eeeeee\" : (root.primary ? \"#1ea7fd\" : \"#ffffff\"))"
+        ))
+    );
+    assert!(
+        !has(&m, "combination was not sampled"),
+        "{:?}",
+        messages(&m)
+    );
+    assert!(m.capture_requests.is_empty(), "{:?}", m.capture_requests);
 }
 
 #[test]

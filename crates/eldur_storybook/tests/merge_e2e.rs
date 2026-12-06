@@ -230,3 +230,16 @@ fn field_lints_and_loads() {
 fn chip_lints_and_loads() {
     check(&write("chip", &["", "outlined: true"]));
 }
+
+#[test]
+fn badge_lints_and_loads() {
+    check(&write(
+        "badge",
+        &[
+            "",
+            "tone: \"danger\"",
+            "muted: true",
+            "tone: \"danger\"\nmuted: true",
+        ],
+    ));
+}

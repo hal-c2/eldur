@@ -22,6 +22,7 @@ QML with `qmllint` and loads it in `qml6`.
 | `button` | Storybook's template `Button` (storybookjs/storybook, MIT), converted by Eldur | an enum lookup, a boolean, a probed string, a `background` whose type changes (a `Loader`), an unsupported `color` arg, a Button root's own `clicked` |
 | `alert` | Bootstrap's dismissible alert (twbs/bootstrap, MIT) | a child present in some renderings (`visible:`), an action wired to a child, a probed title, a three-option enum |
 | `field` | Bootstrap's form control with validation feedback (twbs/bootstrap, MIT) | a child whose type changes (`TextField`/`TextArea`), two args on one colour (a capture request), `disabled` |
+| `badge` | Hand-written for Eldur, no third-party content | two args on one colour with pair samples (`--pairs`), whose combination neither one-arg sample predicts |
 | `chip` | Hand-written for Eldur, no third-party content | shapes in a `background:`, a sized `contentItem` child, a Layout child and a Flow child (the `Loader` takes their size and place); an id inside a shape read from outside it |
 
 `fixture-preview` is different: the whole capture of the capture script's

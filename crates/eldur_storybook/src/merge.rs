@@ -411,7 +411,8 @@ impl<'a> Merger<'a> {
         });
     }
 
-    /// Which arg a sample changed, and to what.
+    /// Which arg a sample changed, and to what; for a pair sample (two args
+    /// changed, none said to vary), both.
     fn variation_of(&mut self, k: usize, sample: &Rendering) -> Option<Variation> {
         let base = self.renderings[0];
         let differs = |name: &str, a: usize| {
@@ -458,13 +459,36 @@ impl<'a> Merger<'a> {
                     self.diag(Severity::Info, subject, "has the base args; left out");
                     return None;
                 }
+                [x, y] => {
+                    // A pair sample (§3): it corrects the one-arg bindings
+                    // where both args are set.
+                    let value_of = |name: &String, a: usize| {
+                        sample
+                            .args
+                            .get(name)
+                            .map(Lit::from_json)
+                            .unwrap_or_else(|| self.args[a].base.clone())
+                    };
+                    let (ax, ay) = (self.arg_index[x], self.arg_index[y]);
+                    let ((a, na), (b, nb)) = if ax < ay {
+                        ((ax, x), (ay, y))
+                    } else {
+                        ((ay, y), (ax, x))
+                    };
+                    return Some(Variation {
+                        arg: a,
+                        value: value_of(na, a),
+                        also: Some((b, value_of(nb, b))),
+                    });
+                }
                 several => {
+                    let (last, rest) = several.split_last().expect("three or more");
                     self.diag(
                         Severity::Info,
                         subject,
                         format!(
-                            "combines {}; combinations are not merged yet, so it is left out",
-                            several.join(" and ")
+                            "combines {} and {last}; only pairs are merged, so it is left out",
+                            rest.join(", ")
                         ),
                     );
                     return None;
@@ -486,7 +510,11 @@ impl<'a> Merger<'a> {
             return None;
         }
         let _ = base;
-        Some(Variation { arg: a, value })
+        Some(Variation {
+            arg: a,
+            value,
+            also: None,
+        })
     }
 
     fn n(&self) -> usize {
@@ -1238,11 +1266,22 @@ impl<'a> Merger<'a> {
             self.used_args.extend(args.iter().copied());
             for (i, &a) in args.iter().enumerate() {
                 for &b in &args[i + 1..] {
-                    self.conflict(a, b, path);
+                    if !self.pair_sampled(a, b) {
+                        self.conflict(a, b, path);
+                    }
                 }
             }
         }
         bound
+    }
+
+    /// Whether pair samples of `a` and `b` (`a` first in argTypes order)
+    /// were merged, so their combination is known rather than guessed.
+    fn pair_sampled(&self, a: usize, b: usize) -> bool {
+        self.variations
+            .iter()
+            .flatten()
+            .any(|v| v.arg == a && v.also.as_ref().is_some_and(|(x, _)| *x == b))
     }
 
     fn conflict(&mut self, a: usize, b: usize, path: &str) {
@@ -2126,7 +2165,11 @@ impl<'a> Merger<'a> {
             if self.used_args.contains(&a) {
                 continue;
             }
-            let sampled = self.variations.iter().flatten().any(|v| v.arg == a);
+            let sampled = self
+                .variations
+                .iter()
+                .flatten()
+                .any(|v| v.arg == a || v.also.as_ref().is_some_and(|(x, _)| *x == a));
             let message = if sampled {
                 "changes nothing in its samples; its property is declared and nothing reads it"
             } else {

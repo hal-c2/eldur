@@ -20,6 +20,16 @@ pub(crate) struct ArgInfo {
 pub(crate) struct Variation {
     pub arg: usize,
     pub value: Lit,
+    /// A pair sample's second arg (after `arg` in argTypes order) and its
+    /// value: the rendering has both set away from their bases.
+    pub also: Option<(usize, Lit)>,
+}
+
+/// A pair sample's value where it is not what the one-arg binding gives.
+struct Override {
+    a: Lit,
+    b: Lit,
+    value: Lit,
 }
 
 pub(crate) struct Binder<'a> {
@@ -59,11 +69,17 @@ impl Binder<'_> {
         if values.iter().all(|(_, v)| v.same(v0)) {
             return Bound::Same(v0.clone());
         }
-        // Points per arg, in argTypes order.
+        // Points per arg, in argTypes order; pair samples apart, as they
+        // only correct what the one-arg points give.
         let mut points: Vec<Vec<(Lit, Lit)>> = vec![Vec::new(); self.args.len()];
+        let mut pair_points: Vec<(&Variation, &Lit)> = Vec::new();
         for (r, v) in values {
             if let Some(Some(var)) = self.variations.get(*r) {
-                points[var.arg].push((var.value.clone(), v.clone()));
+                if var.also.is_some() {
+                    pair_points.push((var, v));
+                } else {
+                    points[var.arg].push((var.value.clone(), v.clone()));
+                }
             }
         }
         let mut continuous: Vec<(usize, String)> = Vec::new();
@@ -78,15 +94,18 @@ impl Binder<'_> {
                 None => {}
             }
         }
-        if continuous.is_empty() && discrete.is_empty() {
+        let overrides = self.overrides(&pair_points, &continuous, &discrete, v0);
+        if continuous.is_empty() && discrete.is_empty() && overrides.is_empty() {
             return Bound::Same(v0.clone());
         }
         let mut args: Vec<usize> = continuous
             .iter()
             .map(|(a, _)| *a)
             .chain(discrete.iter().map(|(a, _)| *a))
+            .chain(overrides.iter().flat_map(|((a, b), _)| [*a, *b]))
             .collect();
         args.sort_unstable();
+        args.dedup();
         // A template or a fit gives the value for every value of its arg, so
         // it is the fallback the discrete args override. Of two, the later
         // decides (§3), and the caller reports the pair.
@@ -97,6 +116,11 @@ impl Binder<'_> {
         };
         for (a, entries) in &discrete {
             js = self.wrap(*a, entries, js, all_bool);
+        }
+        // A sampled combination knows better than the guess, so it decides
+        // over every one-arg piece.
+        for ((a, b), entries) in &overrides {
+            js = self.wrap_pair(*a, *b, entries, js, all_bool);
         }
         Bound::Expr {
             js: js.into_js(),
@@ -222,6 +246,158 @@ impl Binder<'_> {
             "({{ {} }})[{}] ?? {}",
             pairs.join(", "),
             arg.reference,
+            paren(&prev.into_js())
+        ))
+    }
+
+    /// The pair points whose value is not the one the one-arg pieces give,
+    /// grouped by pair in argTypes order. A point is kept when a template or
+    /// fit of one of its args would have to be evaluated to tell.
+    fn overrides(
+        &self,
+        pair_points: &[(&Variation, &Lit)],
+        continuous: &[(usize, String)],
+        discrete: &[(usize, Vec<(Lit, Lit)>)],
+        v0: &Lit,
+    ) -> Vec<((usize, usize), Vec<Override>)> {
+        let mut out: Vec<((usize, usize), Vec<Override>)> = Vec::new();
+        for (var, v) in pair_points {
+            let Some((b, vb)) = &var.also else { continue };
+            let (a, va) = (var.arg, &var.value);
+            let at = |d: usize| {
+                if d == a {
+                    Some(va)
+                } else if d == *b {
+                    Some(vb)
+                } else {
+                    None
+                }
+            };
+            // The later discrete arg decides, as `wrap` nests them.
+            let from_discrete = discrete.iter().rev().find_map(|(d, entries)| {
+                let x = at(*d)?;
+                entries
+                    .iter()
+                    .find(|(k, _)| k.key() == x.key())
+                    .map(|(_, y)| y)
+            });
+            let guess = match from_discrete {
+                Some(y) => Some(y),
+                None => match continuous.last() {
+                    Some((d, _)) if at(*d).is_some() => None,
+                    _ => Some(v0),
+                },
+            };
+            if guess.is_some_and(|g| g.same(v)) {
+                continue;
+            }
+            let group = match out.iter().position(|(k, _)| *k == (a, *b)) {
+                Some(i) => &mut out[i].1,
+                None => {
+                    out.push(((a, *b), Vec::new()));
+                    &mut out.last_mut().expect("just pushed").1
+                }
+            };
+            if !group
+                .iter()
+                .any(|o| o.a.key() == va.key() && o.b.key() == vb.key())
+            {
+                group.push(Override {
+                    a: va.clone(),
+                    b: vb.clone(),
+                    value: (*v).clone(),
+                });
+            }
+        }
+        out.sort_by_key(|(k, _)| *k);
+        out
+    }
+
+    /// `prev`, overridden where `a` and `b` take one of `entries`' pairs of
+    /// values: a lookup keyed by both when the values differ.
+    fn wrap_pair(
+        &self,
+        a: usize,
+        b: usize,
+        entries: &[Override],
+        prev: Expr,
+        all_bool: bool,
+    ) -> Expr {
+        let (arg_a, arg_b) = (&self.args[a], &self.args[b]);
+        let both = |o: &Override| {
+            Expr::and(
+                self.condition(arg_a, &[&o.a]),
+                self.condition(arg_b, &[&o.b]),
+            )
+        };
+        let any = |os: &[&Override]| {
+            os.iter()
+                .map(|o| both(o))
+                .reduce(Expr::or)
+                .unwrap_or(Expr::Lit(Lit::Bool(false)))
+        };
+        if all_bool {
+            let trues: Vec<&Override> = entries
+                .iter()
+                .filter(|o| o.value == Lit::Bool(true))
+                .collect();
+            let falses: Vec<&Override> = entries
+                .iter()
+                .filter(|o| o.value == Lit::Bool(false))
+                .collect();
+            let mut out = prev;
+            if !falses.is_empty() {
+                out = Expr::and(Expr::not(any(&falses)), out);
+            }
+            if !trues.is_empty() {
+                out = Expr::or(any(&trues), out);
+            }
+            return out;
+        }
+        let mut distinct: Vec<&Lit> = Vec::new();
+        for o in entries {
+            if !distinct.iter().any(|d| d.same(&o.value)) {
+                distinct.push(&o.value);
+            }
+        }
+        // A separator no key holds, so that two pairs never share a key.
+        let keys: Vec<String> = entries
+            .iter()
+            .flat_map(|o| [o.a.key(), o.b.key()])
+            .collect();
+        let separator = ["|", "/", ";", "~"]
+            .into_iter()
+            .find(|s| !keys.iter().any(|k| k.contains(s)));
+        let (Some(sep), false) = (separator, distinct.len() == 1) else {
+            // One value, or no separator: a ternary per value.
+            let mut out = prev;
+            for value in distinct.iter().rev() {
+                let with: Vec<&Override> = entries.iter().filter(|o| o.value.same(value)).collect();
+                out = Expr::Js(format!(
+                    "{} ? {} : {}",
+                    any(&with).into_operand(),
+                    ternary_branch(&value.to_js()),
+                    ternary_branch(&out.into_js())
+                ));
+            }
+            return out;
+        };
+        let pairs: Vec<String> = entries
+            .iter()
+            .map(|o| {
+                format!(
+                    "{}: {}",
+                    eldur_qml::quote_string(&format!("{}{sep}{}", o.a.key(), o.b.key())),
+                    o.value.to_js()
+                )
+            })
+            .collect();
+        Expr::Js(format!(
+            "({{ {} }})[{} + {} + {}] ?? {}",
+            pairs.join(", "),
+            arg_a.reference,
+            eldur_qml::quote_string(sep),
+            arg_b.reference,
             paren(&prev.into_js())
         ))
     }
@@ -438,7 +614,27 @@ mod tests {
     }
 
     fn variations() -> Vec<Option<Variation>> {
-        let v = |arg, value| Some(Variation { arg, value });
+        let v = |arg, value| {
+            Some(Variation {
+                arg,
+                value,
+                also: None,
+            })
+        };
+        let pair = |value: &str, count: f64| {
+            Some(Variation {
+                arg: 0,
+                value: Lit::Bool(true),
+                also: Some((
+                    if value.is_empty() { 3 } else { 1 },
+                    if value.is_empty() {
+                        Lit::Num(count)
+                    } else {
+                        Lit::Str(value.into())
+                    },
+                )),
+            })
+        };
         vec![
             None,
             v(0, Lit::Bool(true)),
@@ -447,6 +643,10 @@ mod tests {
             v(2, Lit::Str(probe_text("label"))),
             v(3, Lit::Num(3.0)),
             v(3, Lit::Num(7.0)),
+            // Pair samples: primary with size, and primary with count.
+            pair("large", 0.0),
+            pair("small", 0.0),
+            pair("", 7.0),
         ]
     }
 
@@ -463,6 +663,113 @@ mod tests {
 
     fn all(f: impl Fn(usize) -> Lit) -> Vec<(usize, Lit)> {
         (0..7).map(|r| (r, f(r))).collect()
+    }
+
+    /// The one-arg renderings and the pair ones.
+    fn with_pairs(f: impl Fn(usize) -> Lit) -> Vec<(usize, Lit)> {
+        (0..10).map(|r| (r, f(r))).collect()
+    }
+
+    fn colour(r: usize, pairs: [&str; 3]) -> Lit {
+        Lit::Str(
+            match r {
+                1 => "blue",
+                3 => "red",
+                7..=9 => pairs[r - 7],
+                _ => "white",
+            }
+            .into(),
+        )
+    }
+
+    #[test]
+    fn a_sampled_pair_that_differs_from_the_guess_overrides_it() {
+        // primary and large together are purple, not the red the later
+        // arg would give.
+        let (b, notes) = bind(&with_pairs(|r| colour(r, ["purple", "blue", "blue"])));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "(root.primary && root.size === \"large\") ? \"purple\" : \
+                     (root.size === \"large\" ? \"red\" : (root.primary ? \"blue\" : \"white\"))"
+                    .into(),
+                args: vec![0, 1]
+            }
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn a_sampled_pair_the_guess_gets_right_adds_nothing() {
+        // red where size is large, blue where primary and size is small or
+        // count is 7: what the one-arg binding gives.
+        let (b, _) = bind(&with_pairs(|r| colour(r, ["red", "blue", "blue"])));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "root.size === \"large\" ? \"red\" : (root.primary ? \"blue\" : \"white\")"
+                    .into(),
+                args: vec![0, 1]
+            }
+        );
+    }
+
+    #[test]
+    fn several_pair_values_are_a_lookup_keyed_by_both_args() {
+        let (b, _) = bind(&with_pairs(|r| colour(r, ["purple", "teal", "blue"])));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "({ \"true|large\": \"purple\", \"true|small\": \"teal\" })\
+                     [root.primary + \"|\" + root.size] ?? \
+                     (root.size === \"large\" ? \"red\" : (root.primary ? \"blue\" : \"white\"))"
+                    .into(),
+                args: vec![0, 1]
+            }
+        );
+    }
+
+    #[test]
+    fn a_pair_alone_binds_both_args() {
+        // Only primary with count 7 changes it: neither arg does alone.
+        let (b, _) = bind(&with_pairs(|r| Lit::Num(if r == 9 { 1.0 } else { 0.0 })));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "(root.primary && root.count === 7) ? 1 : 0".into(),
+                args: vec![0, 3]
+            }
+        );
+        let (b, _) = bind(&with_pairs(|r| Lit::Bool(r == 7)));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "root.primary && root.size === \"large\"".into(),
+                args: vec![0, 1]
+            }
+        );
+    }
+
+    #[test]
+    fn a_pair_with_a_template_arg_is_kept_as_sampled() {
+        // count is fitted (y = x + 6 through 2, 3, 7); primary with count 7
+        // is not predictable from the fit and primary together, so it is
+        // written down.
+        let (b, _) = bind(&with_pairs(|r| {
+            Lit::Num(match r {
+                5 => 9.0,
+                6 => 13.0,
+                9 => 20.0,
+                _ => 8.0,
+            })
+        }));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js: "(root.primary && root.count === 7) ? 20 : root.count + 6".into(),
+                args: vec![0, 3]
+            }
+        );
     }
 
     #[test]
