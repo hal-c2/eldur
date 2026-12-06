@@ -5,9 +5,11 @@
 //! resource, `page.js`, imported by the generated `Main.qml` as
 //! `import "page.js" as Page` (no `.pragma library`, so its code sees the
 //! QML ids of the component that imports it). DOM look-ups that can be
-//! resolved at conversion time become those ids; the rest go through a
-//! small runtime, `eldur_runtime.js` (shipped by this crate, see
-//! [`RUNTIME_JS`]), imported from `page.js` with `.import "eldur_runtime.js" as Eldur`.
+//! resolved at conversion time become those ids; the rest go through the
+//! page realm, `eldur_realm.js` ([`REALM_JS`]), imported from `page.js` with
+//! `.import "eldur_realm.js" as Eldur`, which reaches the runtime,
+//! `eldur_runtime.js` ([`RUNTIME_JS`]), through its port
+//! (docs/spec/script-worker.md).
 //!
 //! Two passes, because the converter must know which elements scripts
 //! touch (to give them ids and the right QML type) before it builds QML,
@@ -30,6 +32,12 @@ pub const RUNTIME_JS: &str = concat!(
     include_str!("eldur_runtime.js"),
     include_str!("eldur_dom.js")
 );
+
+/// The page realm every generated `page.js` imports as `Eldur`
+/// (`eldur_realm.js`, docs/spec/script-worker.md): the page's side of the
+/// split, which reaches the runtime ([`RUNTIME_JS`], the document host) only
+/// through its port. Written whole next to `page.js`.
+pub const REALM_JS: &str = include_str!("eldur_realm.js");
 
 /// The font module generated pages and the runtime import (`eldur_fonts.js`).
 pub const FONTS_JS: &str = include_str!("eldur_fonts.js");

@@ -1,5 +1,6 @@
 ---
 source: crates/eldur_convert/tests/corpus.rs
+assertion_line: 63
 expression: file_list(&output)
 ---
 EldurBackgroundLayer.qml
@@ -16,5 +17,6 @@ Main.qml
 eldur_filter.frag
 eldur_filter.frag.qsb
 eldur_fonts.js
+eldur_realm.js
 eldur_runtime.js
 page.js

@@ -117,6 +117,7 @@ fn the_files_a_page_needs() {
                 "eldur_filter.frag",
                 "eldur_filter.frag.qsb",
                 "eldur_fonts.js",
+                "eldur_realm.js",
                 "eldur_runtime.js",
                 "page.js",
             ][..],
