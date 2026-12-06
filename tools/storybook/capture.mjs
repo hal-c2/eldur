@@ -25,13 +25,16 @@ export const FORMAT_VERSION = 1;
 const USAGE = `usage: node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
          [--components <name,...>] [--stories <id,...>]
          [--max-samples-per-component 64] [--viewport 1280x800]
-         [--shared-sheets] [--timeout-ms 15000] [--quiet]
+         [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000] [--quiet]
 
 Drives the Storybook's preview in headless Chromium and writes capture.json,
 stories/, samples/ and assets/ to the capture directory (see
 tools/storybook/README.md). A static build directory is served on a loopback
-port for the run. --shared-sheets stores each rebuilt sheet once, in
-assets/, and links it, instead of a <style> per sheet in every snapshot.`;
+port for the run. Each rebuilt sheet is stored once, in assets/, and linked;
+--no-shared-sheets puts a <style> per sheet in every snapshot instead.
+--pairs takes [{"component": "Button", "args": ["a", "b"]}, ...] (the
+capture-requests.json eldur storybook writes, or a path to it) and adds
+samples of each pair's arg value combinations.`;
 
 // ------------------------------------------------------------- arg kinds
 
@@ -149,7 +152,30 @@ export function storyEntries(index) {
   const raw = index.entries || index.stories || {};
   return Object.values(raw)
     .filter((e) => (e.type ? e.type === "story" : !(e.parameters && e.parameters.docsOnly)))
-    .map((e) => ({ id: e.id, title: e.title || e.kind, name: e.name, tags: e.tags || [], componentPath: e.componentPath }));
+    .map((e) => ({ id: e.id, title: e.title || e.kind, name: e.name, exportName: e.exportName, tags: e.tags || [], componentPath: e.componentPath }));
+}
+
+// The names a Storybook gives the story meant for trying args, best first.
+// A story with more args is not a better one to vary: Carbon's
+// IconButtonWithBadge has more than its Default, and is a variant.
+const ARGS_STORY_NAMES = [["playground"], ["default"], ["primary", "basic"]];
+
+/**
+ * The args story among `candidates` (stories whose args drive them, each
+ * `{ name, exportName, argCount }`): a conventional name first, then the
+ * most args, then the first. Returns the chosen candidate or null.
+ */
+export function chooseArgsStory(candidates) {
+  const rank = (c) => {
+    const names = [c.name, c.exportName].filter(Boolean).map((n) => String(n).toLowerCase().replace(/[\s_-]+/g, ""));
+    const i = ARGS_STORY_NAMES.findIndex((group) => group.some((g) => names.includes(g)));
+    return i < 0 ? ARGS_STORY_NAMES.length : i;
+  };
+  let best = null;
+  for (const c of candidates) {
+    if (!best || rank(c) < rank(best) || (rank(c) === rank(best) && c.argCount > best.argCount)) best = c;
+  }
+  return best;
 }
 
 /**
@@ -420,7 +446,8 @@ export async function capture(options) {
     maxSamples = 64,
     viewport = { width: 1280, height: 800 },
     timeoutMs = 15000,
-    sharedSheets = false,
+    sharedSheets = true,
+    pairs = [],
     log = () => {},
   } = options;
   const started = Date.now();
@@ -506,7 +533,7 @@ export async function capture(options) {
       viewport,
       components: [],
       source,
-      options: { components, stories, maxSamplesPerComponent: maxSamples, sharedSheets },
+      options: { components, stories, maxSamplesPerComponent: maxSamples, sharedSheets, pairs: pairs.map((p) => ({ component: p.component, args: p.args })) },
       failures,
     };
     const usedNames = new Set();
@@ -553,10 +580,12 @@ export async function capture(options) {
       }
       if (renderings.length === 0) continue;
 
-      const argsCandidates = renderings
-        .filter((x) => x.kind === "args")
-        .sort((a, b) => b.v.meta.initialArgCount - a.v.meta.initialArgCount);
-      const argsR = argsCandidates[0] || null;
+      const argsR =
+        chooseArgsStory(
+          renderings
+            .filter((x) => x.kind === "args")
+            .map((x) => ({ x, name: x.v.entry.name, exportName: x.v.entry.exportName, argCount: x.v.meta.initialArgCount })),
+        )?.x || null;
 
       // Samples: the args story with one arg varied at a time (§2.2).
       const samples = [];
@@ -604,6 +633,47 @@ export async function capture(options) {
             const back = await preview.reset([p.name]);
             if (!back.ok) visit = await preview.visit(id);
           }
+        }
+
+        // Pairs (§3): every combination of two args' values, for an
+        // interaction the one-at-a-time samples cannot show.
+        for (const pair of pairs.filter((q) => q.component === name)) {
+          const [pa, pb] = pair.args.map((a) => plan.find((p) => p.name === a));
+          if (!pa || !pb || !EXPLORED.has(pa.kind) || !EXPLORED.has(pb.kind) || !pa.values.length || !pb.values.length) {
+            unexplored.push({ pair: pair.args, reason: "kind" });
+            continue;
+          }
+          // Each arg's base value is one of its combinations too.
+          const valuesOf = (p) => (p.base === undefined || p.values.some((v) => Object.is(v, p.base)) ? p.values : [p.base, ...p.values]);
+          const combos = valuesOf(pa).flatMap((va) => valuesOf(pb).map((vb) => [va, vb]));
+          if (combos.length > maxSamples) {
+            unexplored.push({ pair: pair.args, reason: "cap" });
+            continue;
+          }
+          visit = await preview.visit(id);
+          if (!visit.ok) {
+            unexplored.push({ pair: pair.args, reason: "error" });
+            continue;
+          }
+          let broke = false;
+          for (const [va, vb] of combos) {
+            const u = await preview.update({ [pa.name]: va, [pb.name]: vb });
+            if (!u.ok) {
+              fail({ stage: "pair", story: id, arg: `${pa.name},${pb.name}`, value: [va, vb], event: u.event, message: u.message });
+              broke = true;
+              break;
+            }
+            await preview.settle();
+            const snap = await preview.snapshot();
+            const signature = await preview.signature();
+            n += 1;
+            const baseArgs = { ...argsR.v.meta.args };
+            for (const q of plan) if (baseArgs[q.name] === undefined && q.base !== undefined && q.kind !== "action") baseArgs[q.name] = q.base;
+            samples.push({ n, snap, args: { ...baseArgs, [pa.name]: va, [pb.name]: vb }, pair: [pa.name, pb.name], values: [va, vb], changed: signature !== argsR.signature, error: u.event === "playFunctionThrewException" ? u.message : undefined });
+          }
+          if (broke) unexplored.push({ pair: pair.args, reason: "error" });
+          const back = await preview.reset([pa.name, pb.name]);
+          if (!back.ok) preview.current = null;
         }
 
         // Actions (§0.5): recorders in place of the callback args.
@@ -689,7 +759,9 @@ export async function capture(options) {
           const root = rootOf(s.snap, level, ref);
           const file = `${dir}/${s.n}.html`;
           await writeFile(path.join(out, file), await finish(s.snap.html, root.node, "../../"));
-          const sample = { html: file, args: s.args, varied: s.varied, value: s.value, changed: s.changed, root: root.node, rootVia: root.via };
+          const sample = s.pair
+            ? { html: file, args: s.args, pair: s.pair, values: s.values, changed: s.changed, root: root.node, rootVia: root.via }
+            : { html: file, args: s.args, varied: s.varied, value: s.value, changed: s.changed, root: root.node, rootVia: root.via };
           if (s.error) sample.error = s.error;
           comp.samples.push(sample);
         }
@@ -712,6 +784,22 @@ export async function capture(options) {
   }
 }
 
+/**
+ * The pairs of --pairs: an array (or `{ requests: [...] }`) of
+ * `{ component, args: [a, b] }`; other keys (capture-requests.json's
+ * `properties`) are ignored.
+ */
+export function parsePairs(json) {
+  const list = Array.isArray(json) ? json : json && Array.isArray(json.requests) ? json.requests : null;
+  if (!list) throw new Error("expected an array of {component, args: [a, b]}");
+  return list.map((p, i) => {
+    if (!p || typeof p.component !== "string" || !Array.isArray(p.args) || p.args.length !== 2 || !p.args.every((a) => typeof a === "string")) {
+      throw new Error(`entry ${i} is not {component, args: [a, b]}`);
+    }
+    return { component: p.component, args: [p.args[0], p.args[1]] };
+  });
+}
+
 async function main(argv) {
   let parsed;
   try {
@@ -726,7 +814,10 @@ async function main(argv) {
         viewport: { type: "string", default: "1280x800" },
         "timeout-ms": { type: "string", default: "15000" },
         quiet: { type: "boolean", short: "q", default: false },
+        // Kept so a command written for the old opt-in still runs.
         "shared-sheets": { type: "boolean", default: false },
+        "no-shared-sheets": { type: "boolean", default: false },
+        pairs: { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -750,6 +841,16 @@ async function main(argv) {
     console.error("--max-samples-per-component takes a whole number");
     return 2;
   }
+  let pairs = [];
+  if (values.pairs) {
+    const text = /^\s*[[{]/.test(values.pairs) ? values.pairs : readFileSync(values.pairs, "utf8");
+    try {
+      pairs = parsePairs(JSON.parse(text));
+    } catch (err) {
+      console.error(`--pairs: ${err.message}`);
+      return 2;
+    }
+  }
   const result = await capture({
     source: positionals[0],
     out: values.out,
@@ -758,7 +859,8 @@ async function main(argv) {
     maxSamples,
     viewport: parseViewport(values.viewport),
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000,
-    sharedSheets: values["shared-sheets"],
+    sharedSheets: !values["no-shared-sheets"],
+    pairs,
     log: values.quiet ? () => {} : (m) => console.error(m),
   });
   const n = result.components.reduce((a, c) => a + c.stories.length + c.samples.length, 0);

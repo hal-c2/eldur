@@ -16,7 +16,7 @@ not installed: the capture talks to the preview a Storybook already serves.
 node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
     [--components <name,...>] [--stories <id,...>]
     [--max-samples-per-component 64] [--viewport 1280x800]
-    [--shared-sheets] [--timeout-ms 15000] [--quiet]
+    [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000] [--quiet]
 ```
 
 - **Source.** The source is a Storybook URL (`https://…/`, or its
@@ -35,7 +35,9 @@ node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
 - **Requests.** They are sequential: one preview page, one story at a
   time. The capture reads `index.json` (or `stories.json`), `project.json`
   and the assets the snapshots reference, and nothing else.
-- **`--shared-sheets`.** See [Sheets](#sheets).
+- **`--no-shared-sheets`.** See [Sheets](#sheets). `--shared-sheets`, the
+  default now, is still accepted.
+- **`--pairs`.** See [Pairs](#pairs).
 - **`--timeout-ms`.** It bounds each wait for a story to render.
 - **Tests.** `mise run storybook:test` runs `test_capture.mjs`
   (node:test) offline against [`fixtures/preview/`](fixtures/preview), a
@@ -50,8 +52,8 @@ capture/
   capture.json
   stories/<story-id>.html          the story with its own args
   stories/<story-id>.png           its Chromium screenshot (verification)
-  samples/<story-id>/<n>.html      renderings of the args story, one arg varied
-  assets/<sha256-16><ext>          images, fonts (and sheets with --shared-sheets)
+  samples/<story-id>/<n>.html      renderings of the args story, one arg (or a --pairs pair) varied
+  assets/<sha256-16><ext>          images, fonts and sheets (sheets inline with --no-shared-sheets)
 ```
 
 The capture directory is self-contained: every reference in a snapshot is
@@ -78,7 +80,8 @@ same name and in the same place.
     "components": ["Components/Button"],
     "stories": [],
     "maxSamplesPerComponent": 64,
-    "sharedSheets": false
+    "sharedSheets": true,
+    "pairs": []                   // the --pairs pairs, as {component, args}
   },
   "failures": [ /* + see Failures */ ],
   "stats": {                      // +
@@ -123,9 +126,13 @@ becomes `Button2`.
   changed one at a time, and if the rendering changes the story is an
   `args` story. Otherwise it is a `render` story, which ignores its args
   (galleries such as `Variants` or `Sizes`).
-- **Choice.** The args story is the `args` story with the most
-  `initialArgs`, so a gallery that declares many args but ignores them is
-  never chosen.
+- **Choice.** Among the `args` stories, one whose name or export name is
+  `Playground` wins, then `Default`, then `Primary` or `Basic` (case,
+  spaces, `-` and `_` ignored); without one, the story with the most
+  `initialArgs`. A gallery that declares many args but ignores them is a
+  `render` story and never chosen. The name comes first because a variant
+  can declare more args than the story meant for trying them (Carbon's
+  `IconButtonWithBadge` and its `Default`).
 
 ### An argType
 
@@ -187,6 +194,19 @@ and nesting stops at depth 6.
 }
 ```
 
+A **pair sample** (from `--pairs`) has no `varied` or `value`, so §2's
+readers take it for a combination sample:
+
+```jsonc
+{
+  "html": "samples/components-button--playground/9.html",
+  "args": { "variant": "danger", "size": "lg", "disabled": false },
+  "pair": ["variant", "size"],     // + the two args set
+  "values": ["danger", "lg"],      // + their values, in that order
+  "changed": true, "root": "n7", "rootVia": "structural"
+}
+```
+
 `n` counts up from 1 across the component's samples. A sample whose
 `changed` is false is kept: it says that the arg has no visible effect at
 that base.
@@ -223,6 +243,7 @@ Each `stage` carries these fields besides `message`:
 | `render` | A story errored, threw, is missing, or did not finish rendering within `--timeout-ms` (`event`: `storyErrored`, `storyThrewException`, `storyMissing`, `timeout`, `meta`, `evaluate`). The story is left out. | `story`, `event` |
 | `trial` | Changing or resetting an arg while deciding the story's kind failed. | `story`, `arg`, `event` |
 | `sample` | Rendering a sample failed. The arg is listed as unexplored with reason `error`. | `story`, `arg`, `value`, `event` |
+| `pair` | Rendering a pair sample failed. The pair is listed as unexplored with reason `error`. | `story`, `arg` (`a,b`), `value` (`[a, b]`), `event` |
 | `actions` | The action probe could not run. | `story`, `event` |
 | `asset` | An asset or sheet could not be fetched. The snapshot keeps its absolute URL. | `url` |
 
@@ -269,6 +290,24 @@ unexplored, with its reason:
 
 **What the cap counts.** It counts samples only. The authored stories are
 always captured.
+
+### Pairs
+
+`--pairs` takes JSON, or a file of it: `[{"component": "Button", "args":
+["variant", "size"]}, …]`, or `{"requests": [...]}`. It is the shape of
+the `capture-requests.json` that `eldur storybook` writes when the merge
+could not tell from one-at-a-time samples which of two args sets a property
+(§3), and other keys there are ignored. `component` is the capture's name
+for the component (`components[].name`).
+
+- For each pair of the component's args story, every combination of the two
+  args' values is rendered: the base value and the values the arg's kind
+  explores (§2.2), the other args at the base.
+- The pair samples come after the one-at-a-time ones and count separately
+  against `--max-samples-per-component`: a pair whose combinations do not
+  fit is left whole.
+- A pair left out is listed in `unexplored` as `{ "pair": [a, b], "reason":
+  … }`: `kind` (an arg is unknown or not explorable), `cap` or `error`.
 
 ## Snapshots
 
@@ -394,13 +433,15 @@ URLs, are resolved against the document and copied into
 - If the fetch fails, the sheet stays a `<link>`, and the `@import` stays
   an `@import`, with the absolute URL.
 
-**`--shared-sheets`.** It moves each head `<style>` into
-`assets/<sha256-16>.css` and links it. The same sheet is then stored once
+**Shared sheets.** Each head `<style>` is moved into
+`assets/<sha256-16>.css` and linked. The same sheet is then stored once
 per capture rather than once per snapshot.
 
 - This matters on large design systems: Carbon's sheets are 1.4 MB per
   snapshot, about 64 MB for one component.
-- The default stays inline `<style>`, as §2.1 specifies.
+- `--no-shared-sheets` keeps an inline `<style>` per sheet, as §2.1
+  specifies; sharing became the default so a capture of a design system
+  stays small enough to convert.
 - `eldur convert` reads linked sheets from local files.
 - Shadow roots keep their sheets inline.
 

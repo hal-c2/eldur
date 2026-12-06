@@ -17,8 +17,10 @@ import {
   INPAGE_SOURCE,
   argPlan,
   capture,
+  chooseArgsStory,
   groupStories,
   markRoot,
+  parsePairs,
   parseSummary,
   selectEntries,
   storyEntries,
@@ -210,6 +212,42 @@ describe("index and grouping", () => {
     ]);
     assert.equal(groups.length, 1);
     assert.equal(groups[0].stories.length, 2);
+  });
+});
+
+describe("the args story", () => {
+  const c = (name, argCount, exportName = undefined) => ({ name, exportName, argCount });
+
+  test("a conventional name wins over more args: Playground, Default, then Primary or Basic", () => {
+    // Carbon's Button: IconButtonWithBadge has more args than Default.
+    assert.equal(chooseArgsStory([c("Icon Button With Badge", 9), c("Default", 6)]).name, "Default");
+    assert.equal(chooseArgsStory([c("Primary", 9), c("Default", 2), c("Playground", 1)]).name, "Playground");
+    assert.equal(chooseArgsStory([c("Large", 9), c("Basic", 2)]).name, "Basic");
+    assert.equal(chooseArgsStory([c("Large", 9), c("Primary", 2)]).name, "Primary");
+    // Case and separators do not matter, and the export name counts.
+    assert.equal(chooseArgsStory([c("Wide", 9), c("Overview", 2, "PLAYGROUND")]).name, "Overview");
+    assert.equal(chooseArgsStory([c("Wide", 9), c("play_ground", 1)]).name, "play_ground");
+  });
+
+  test("without one, the most args, then the first", () => {
+    assert.equal(chooseArgsStory([c("A", 2), c("B", 5), c("C", 5)]).name, "B");
+    assert.equal(chooseArgsStory([c("Default", 2), c("Default", 3)]).argCount, 3);
+    assert.equal(chooseArgsStory([]), null);
+  });
+});
+
+describe("--pairs", () => {
+  test("takes capture-requests.json's entries and ignores their other keys", () => {
+    assert.deepEqual(parsePairs([{ component: "Button", args: ["primary", "size"], properties: ["x"] }]), [
+      { component: "Button", args: ["primary", "size"] },
+    ]);
+    assert.deepEqual(parsePairs({ requests: [{ component: "B", args: ["a", "b"] }] }), [{ component: "B", args: ["a", "b"] }]);
+  });
+
+  test("rejects what is not a pair", () => {
+    assert.throws(() => parsePairs({}), /expected an array/);
+    assert.throws(() => parsePairs([{ component: "B", args: ["a"] }]), /entry 0/);
+    assert.throws(() => parsePairs([{ args: ["a", "b"] }]), /entry 0/);
   });
 });
 
@@ -541,11 +579,66 @@ describe("capture of the fake preview", { skip: noBrowser }, () => {
     const b = r.components[0];
     // An arg whose values do not all fit is left whole; a later one that fits is taken.
     assert.deepEqual(b.samples.map((s) => s.varied), ["label", "primary", "disabled"]);
+    assert.equal(r.options.sharedSheets, true);
     assert.deepEqual(b.unexplored, [
       { arg: "size", reason: "cap" },
       { arg: "count", reason: "cap" },
       { arg: "style", reason: "kind" },
     ]);
     assert.equal(r.options.maxSamplesPerComponent, 3);
+  });
+
+  test("sheets are shared by default; --no-shared-sheets inlines them", async () => {
+    const shared = readFileSync(path.join(out, "stories/components-button--playground.html"), "utf8");
+    assert.equal(result.options.sharedSheets, true);
+    assert.match(shared, /<link rel="stylesheet" href="\.\.\/assets\/[0-9a-f]{16}\.css">/);
+    const out3 = path.join(tmpRoot, "capture-inline");
+    const r = await capture({ source: FIXTURE, out: out3, browser, timeoutMs: 3000, components: ["Widgets/Card"], sharedSheets: false });
+    assert.equal(r.options.sharedSheets, false);
+    const inline = readFileSync(path.join(out3, r.components[0].stories[0].html), "utf8");
+    assert.ok(/<style>/.test(inline) && !/<link rel="stylesheet"/.test(inline));
+  });
+
+  test("--pairs samples every combination of two args' values, base values included", async () => {
+    const out4 = path.join(tmpRoot, "capture-pairs");
+    const r = await capture({
+      source: FIXTURE,
+      out: out4,
+      browser,
+      timeoutMs: 3000,
+      components: ["Components/Button"],
+      pairs: [
+        { component: "Button", args: ["primary", "size"] },
+        { component: "Button", args: ["label", "style"] },
+        { component: "Other", args: ["a", "b"] },
+      ],
+    });
+    const b = r.components[0];
+    const pairs = b.samples.filter((s) => s.pair);
+    assert.deepEqual(
+      pairs.map((s) => s.values),
+      [
+        [false, "medium"],
+        [false, "small"],
+        [false, "large"],
+        [true, "medium"],
+        [true, "small"],
+        [true, "large"],
+      ],
+    );
+    for (const s of pairs) {
+      assert.deepEqual(s.pair, ["primary", "size"]);
+      assert.equal(s.varied, undefined, "a pair sample is a combination one (§2)");
+      assert.equal(s.args.primary, s.values[0]);
+      assert.equal(s.args.size, s.values[1]);
+      assert.equal(s.args.label, "Hello");
+    }
+    assert.ok(pairs.find((s) => s.values[0] && s.values[1] === "large").changed);
+    const html = readFileSync(path.join(out4, pairs[5].html), "utf8");
+    assert.match(html, /<button data-eldur-node="n6" data-eldur-root class="btn btn-large primary"/);
+    // The one-at-a-time samples are still all there, before the pairs.
+    assert.equal(b.samples.filter((s) => s.varied).length, 7);
+    assert.deepEqual(b.unexplored.filter((u) => u.pair), [{ pair: ["label", "style"], reason: "kind" }]);
+    assert.deepEqual(r.options.pairs.length, 3);
   });
 });
