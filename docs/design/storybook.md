@@ -309,6 +309,54 @@ emitted.
 - A block-level root, or `layout: 'fullscreen'`: `implicitWidth` from
   Chromium's rendered width, and the width is the parent's to set.
 
+As built (slice 2):
+
+- **Which element.** The first element marked `data-eldur-root`; a second
+  marked element gets a warning. Without one, the first element child of
+  `#storybook-root` that generates a box, or of `<body>` on a page with no
+  `#storybook-root`, with a warning that counts the elements left out. An
+  empty `#storybook-root`, or a marked root with `display: none`, is an
+  error and the component is an empty `Item { id: root }`.
+- **Width.** `implicitWidth` is the root's border-box width at the
+  conversion viewport, computed by walking its ancestors' widths, margins,
+  borders and padding (Eldur's own layout, which the e2e tests hold to
+  Chromium's). An ancestor that lays its children out other than as
+  blocks (flex, grid, table) or a floating root stops the walk at that
+  ancestor's content width, with a note. A root whose object is a layout
+  (`ColumnLayout`, which computes its own implicit size) is wrapped in an
+  `Item` that carries the width.
+- **Fullscreen.** `data-eldur-root="fullscreen"` (a token of the
+  attribute's value), or Storybook's `sb-main-fullscreen` class on
+  `<body>`. It gives an inline-level root the full available width too.
+- **Placement.** The margins, `x`/`y`, anchors and `Layout.*` that placed
+  the root in its parent's flow are dropped: they are the user's.
+- **Ids.** `root` is reserved, as in a page. The root object gets
+  `id: root`; an id it already had (its element's, or one a state
+  binding needed) is renamed with every reference to it. Every other id
+  is claimed from the same per-file set as in a page, so ids stay unique
+  within the file.
+- **Nothing around it.** No window, `Flickable`, scroll bars or canvas
+  background. Absolute and fixed boxes whose containing block is the
+  initial one are placed in an `Item { id: initialContainingBlock }`
+  filling the root (fixed ones with a warning: there is no window to fix
+  them to). Fragment links emit the root's `fragmentRequested(link)`
+  signal, as there is no page to scroll. `QtQuick.Controls.Basic` and
+  `QtQuick.Layouts` are imported only when the component uses them.
+- **Scripts.** Left out, with one warning that counts the `<script>`s and
+  event handler attributes; the story's behaviour comes from the merge's
+  signals (§4.4).
+- **`data-eldur-*`.** Never in the QML. `data-eldur-node` is read from
+  the element, and `provenance` lists each object made from a marked
+  element, by its path of indices among the `Member::Child`ren from the
+  root (`[]` is the root). A marked element that becomes part of a text
+  run (`<strong>` in a `<p>`) is not an object and has no entry.
+- **`eldur convert --root component`** writes the component as
+  `Main.qml`, as `convert` with `RootKind::Component` does; `qml6` and
+  `ljos run` open it at its own size.
+- **Not yet.** `vw`/`vh` lengths resolve against the root's size, not a
+  window's. A `<details>` no longer toggles (its toggling is a script).
+  Images and fonts the page uses outside the component are still written.
+
 ### 4.2 Alignment
 
 The renderings of one component are aligned against the base rendering,
