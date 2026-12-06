@@ -118,3 +118,30 @@ fn a_file_inside_the_page_directory_keeps_its_folders() {
     let qml = out.main_qml().expect("Main.qml");
     assert_eq!(assets(&out), ["assets/img/x.svg", "assets/x.svg"], "{qml}");
 }
+
+#[test]
+fn a_video_poster_and_media_files_are_named_by_the_file_too() {
+    // A poster outside the page's directory takes its file name; a media
+    // file below it keeps its folders, however the reference spells them.
+    let out = convert(
+        "<!doctype html><html><body>\
+         <video poster=\"../assets/p.svg\" src=\"media/../media/clip.webm\" width=8 height=8></video>\
+         <audio controls><source src=\"./media/tone.ogg\"></audio></body></html>",
+        &[
+            ("/cap/assets/p.svg", DOT),
+            ("/cap/stories/media/clip.webm", "webm"),
+            ("/cap/stories/media/tone.ogg", "ogg"),
+        ],
+    );
+    let qml = out.main_qml().expect("Main.qml");
+    let mut names = assets(&out);
+    names.sort();
+    assert_eq!(
+        names,
+        ["assets/media/clip.webm", "assets/media/tone.ogg", "assets/p.svg"],
+        "{qml}"
+    );
+    assert!(qml.contains("\"assets/p.svg\""), "{qml}");
+    assert!(qml.contains("\"assets/media/clip.webm\""), "{qml}");
+    assert!(qml.contains("\"assets/media/tone.ogg\""), "{qml}");
+}
