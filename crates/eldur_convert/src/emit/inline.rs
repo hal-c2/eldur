@@ -1010,10 +1010,10 @@ impl Emitter<'_, '_> {
                     // the fade goes on an item around it, as with a margin.
                     let wrap = (fade < 1.0 || owner.is_some())
                         && animates_opacity(&a.style, &self.styles.keyframes);
-                    // The runtime finds the box in an item that places it by
-                    // its key, and that item carries a fade it declares.
-                    let declare = self.runtime_dom || self.hides_items;
-                    let mark = (self.runtime_dom && owner.is_some()) || (declare && fade < 1.0);
+                    // The runtime finds the box in an item that places it, by
+                    // its key, and shows and hides that item with it; that
+                    // item carries a fade it declares.
+                    let declare = self.places_marked();
                     let mut placed = if part.own {
                         obj
                     } else {
@@ -1023,7 +1023,7 @@ impl Emitter<'_, '_> {
                             part.margins,
                             part.side_margins,
                             wrap,
-                            mark,
+                            declare,
                         )
                     };
                     if let Some(pseudo) = pseudo {
@@ -1455,8 +1455,13 @@ impl Emitter<'_, '_> {
         Some(label_id)
     }
 
-    /// A button whose width is given wraps its label at the spaces its
-    /// `white-space` lets break, as Chromium's does.
+    /// Whether an item placing a box says so (`eldurPlacesBox`): a script
+    /// can hide the box, and the runtime then hides that item, or its room
+    /// would stay on the line.
+    fn places_marked(&self) -> bool {
+        self.runtime_dom || self.hides_items
+    }
+
     /// An `Item` of `width` holding the inline-block `text`, which wraps in it.
     fn fixed_text_box(&mut self, mut text: Object, a: &LayoutBox<'_>, width: f32) -> Object {
         let id = match text.id.clone() {
@@ -1470,14 +1475,10 @@ impl Emitter<'_, '_> {
             }
         };
         let mut holder = Object::new("Item");
-        // Shown or hidden as a whole, so it keeps no room when hidden.
-        if let Some(pos) = text
-            .members
-            .iter()
-            .position(|m| matches!(m, Member::Property { name, .. } if name == "visible"))
-        {
-            holder.members.push(text.members.remove(pos));
+        if self.places_marked() {
+            mark_places_box(&mut holder);
         }
+        take_visible(&mut holder, &mut text);
         holder.set("implicitWidth", number(width));
         holder.set("width", number(width));
         holder.set(
@@ -1490,6 +1491,8 @@ impl Emitter<'_, '_> {
         holder
     }
 
+    /// A button whose width is given wraps its label at the spaces its
+    /// `white-space` lets break, as Chromium's does.
     fn wrapping_fixed(&mut self, obj: &mut Object, style: &ComputedStyle) {
         if obj.type_name == "Button"
             && !matches!(style.white_space, WhiteSpace::NoWrap | WhiteSpace::Pre)
@@ -1593,19 +1596,36 @@ impl Emitter<'_, '_> {
             }),
         );
         if mark {
-            wrapper.members.insert(
-                0,
-                Member::PropertyDecl {
-                    ty: "bool".to_owned(),
-                    name: "eldurPlacesBox".to_owned(),
-                    value: Some(Value::Bool(true)),
-                    readonly: true,
-                    required: false,
-                },
-            );
+            mark_places_box(&mut wrapper);
         }
+        take_visible(&mut wrapper, &mut obj);
         wrapper.push_child(obj);
         wrapper
+    }
+}
+
+fn mark_places_box(item: &mut Object) {
+    item.members.insert(
+        0,
+        Member::PropertyDecl {
+            ty: "bool".to_owned(),
+            name: "eldurPlacesBox".to_owned(),
+            value: Some(Value::Bool(true)),
+            readonly: true,
+            required: false,
+        },
+    );
+}
+
+/// Moves `boxed`'s `visible` to the item placing it, which is shown or
+/// hidden as a whole, so it keeps no room on its line when hidden.
+fn take_visible(item: &mut Object, boxed: &mut Object) {
+    if let Some(pos) = boxed
+        .members
+        .iter()
+        .position(|m| matches!(m, Member::Property { name, .. } if name == "visible"))
+    {
+        item.members.push(boxed.members.remove(pos));
     }
 }
 

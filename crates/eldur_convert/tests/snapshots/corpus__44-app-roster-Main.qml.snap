@@ -1720,6 +1720,8 @@ ApplicationWindow {
 
                     // <button id="prev">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: prev.implicitWidth + 4
                         width: prev.width + 4
                         height: prev.height
@@ -1779,6 +1781,8 @@ ApplicationWindow {
 
                     // <button id="next">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: next.implicitWidth + 4
                         width: next.width + 4
                         height: next.height

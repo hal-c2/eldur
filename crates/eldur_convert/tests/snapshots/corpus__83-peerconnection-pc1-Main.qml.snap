@@ -166,6 +166,7 @@ ApplicationWindow {
                         // <video id="localVideo">
                         Item {
                             property string eldurVAlign: "top"
+                            readonly property bool eldurPlacesBox: true
 
                             implicitWidth: localVideo.implicitWidth + 20
                             width: localVideo.width + 20
@@ -209,6 +210,7 @@ ApplicationWindow {
                         // <video id="remoteVideo">
                         Item {
                             property string eldurVAlign: "top"
+                            readonly property bool eldurPlacesBox: true
 
                             implicitWidth: remoteVideo.implicitWidth
                             width: remoteVideo.width
@@ -261,6 +263,8 @@ ApplicationWindow {
 
                         // <button id="startButton">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: startButton.implicitWidth + 20
                             width: startButton.width + 20
                             height: startButton.height
@@ -311,6 +315,8 @@ ApplicationWindow {
 
                         // <button id="callButton">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: callButton.implicitWidth + 20
                             width: callButton.width + 20
                             height: callButton.height

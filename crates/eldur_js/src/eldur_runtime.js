@@ -9317,10 +9317,22 @@ function _setShown(raw, shown) {
     _zShowing(raw, function() { _setShownNow(raw, shown); });
 }
 
+// The item whose `visible` says whether `raw` shows: the converter places a
+// box a margin or a width sets around it in an item of its own
+// (`eldurPlacesBox`), which would keep the box's room on its line were the box
+// hidden in it. The converter puts the box's own `visible` there too.
+function _shownItem(raw) {
+    var at = raw;
+    while (at.parent && at.parent.eldurPlacesBox === true && _placedBox(at.parent) === at) {
+        at = at.parent;
+    }
+    return at;
+}
+
 function _setShownNow(raw, shown) {
     _holdFocus();
-    _layoutChanged(raw.parent);
     var slot = raw.eldurSlot;
+    _layoutChanged(slot ? raw.parent : _shownItem(raw).parent);
     if (slot && raw.eldurBlock === undefined) {
         raw.visible = Qt.binding(function() {
             return shown && (slot.parent ? slot.parent.visible : false);
@@ -9330,7 +9342,7 @@ function _setShownNow(raw, shown) {
             _inlineHold(raw, slot, "visible", shown);
         }
     } else {
-        _inlineHold(raw, raw, "visible", shown);
+        _inlineHold(raw, _shownItem(raw), "visible", shown);
     }
 }
 
@@ -11601,7 +11613,7 @@ function _setStyleAt(item, prop, value) {
                             return slot.parent ? slot.parent.visible : false;
                         });
                     } else {
-                        _inlineRelease(raw, raw, "visible");
+                        _inlineRelease(raw, _shownItem(raw), "visible");
                     }
                 });
             } else {
@@ -37127,18 +37139,19 @@ function _gShowAsRules(raw) {
 function _gShowUnslotted(raw, display) {
     {
         _holdFocus();
-        _layoutChanged(raw.parent);
-        _inlineRelease(raw, raw, "visible");
+        var shown = _shownItem(raw);
+        _layoutChanged(shown.parent);
+        _inlineRelease(raw, shown, "visible");
         var written = String(_meta(raw).styles.display || "") !== "";
-        if (raw.parent && raw.parent.visible === false) {
+        if (shown.parent && shown.parent.visible === false) {
             // `visible` reads false under a hidden parent, whatever it was told.
             if (display === "none") {
-                _inlineHold(raw, raw, "visible", false);
+                _inlineHold(raw, shown, "visible", false);
             }
             _gWatchShown(raw);
-        } else if (written || (display === "none") === (raw.visible === true)) {
+        } else if (written || (display === "none") === (shown.visible === true)) {
             // A class change must not reach what an inline display decides.
-            _inlineHold(raw, raw, "visible", display !== "none");
+            _inlineHold(raw, shown, "visible", display !== "none");
             if (!written) {
                 _gWatchShown(raw);
             }

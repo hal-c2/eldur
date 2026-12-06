@@ -338,6 +338,8 @@ ApplicationWindow {
 
                     // <input id="filter">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: filter.implicitWidth
                         width: filter.width
                         height: filter.height + 12

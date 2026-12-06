@@ -362,6 +362,8 @@ ApplicationWindow {
 
                     // <input id="field">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: field.implicitWidth + 12
                         width: field.width + 12
                         height: field.height + 12
@@ -400,6 +402,8 @@ ApplicationWindow {
 
                     // <button id="go">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: go.implicitWidth + 12
                         width: go.width + 12
                         height: go.height + 12

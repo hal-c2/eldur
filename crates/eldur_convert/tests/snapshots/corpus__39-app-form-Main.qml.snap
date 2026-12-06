@@ -532,6 +532,8 @@ ApplicationWindow {
 
                             // <input id="terms">
                             Item {
+                                readonly property bool eldurPlacesBox: true
+
                                 implicitWidth: terms.implicitWidth + 7
                                 width: terms.width + 7
                                 height: terms.height + 6
