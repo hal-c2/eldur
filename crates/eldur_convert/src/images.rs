@@ -180,7 +180,10 @@ fn copy(
     if let Some(asset) = copied.get(&resource.resolved) {
         return Some(asset.clone());
     }
-    let path = unique_path(asset_path(&asset_name(src, &resolved)), &images.files);
+    let path = unique_path(
+        asset_path(&copy_name(src, &resolved, &resource.resolved, cx.base)),
+        &images.files,
+    );
     // The size is read from the file as written, before the copy drops
     // what Chromium ignores: how Chromium sizes it depends on those.
     let (natural, contents) = match kind {
@@ -294,6 +297,7 @@ pub(crate) fn add_background_files(
             );
             continue;
         };
+        let resolved = std::mem::take(&mut resource.resolved);
         resource.bytes = drawable(resource.bytes);
         let known = images
             .by_node
@@ -307,7 +311,10 @@ pub(crate) fn add_background_files(
                 })
             });
         let source = known.unwrap_or_else(|| {
-            let path = unique_path(asset_path(&asset_name(&url, &url)), &images.files);
+            let path = unique_path(
+                asset_path(&copy_name(&url, &url, &resolved, base)),
+                &images.files,
+            );
             let source = path.to_string_lossy().replace('\\', "/");
             images.files.push(OutputFile {
                 path,
@@ -317,6 +324,49 @@ pub(crate) fn add_background_files(
         });
         images.backgrounds.insert(url, source);
     }
+}
+
+/// The name of the copy of a file the resolver read at `file`, referenced
+/// as `written` (`resolved` against `<base href>`) from the page at `page`.
+/// A local file is named by where it is, so that every reference to it,
+/// from the page or from a sheet elsewhere, gives it the same name: its
+/// path below the page's directory, or its file name when it is outside
+/// it, whose steps out are no folder of the output. When the resolver's
+/// path and the page's cannot be compared (one absolute, the other not),
+/// the reference as written names it.
+fn copy_name(written: &str, resolved: &str, file: &str, page: &str) -> String {
+    if resolved.contains("://") || file.contains("://") {
+        return asset_name(written, resolved);
+    }
+    let absolute = |p: &str| p.starts_with('/') || p.as_bytes().get(1) == Some(&b':');
+    if file.is_empty() || absolute(file) != absolute(page) {
+        return asset_name(written, resolved);
+    }
+    let (file, page) = (file.replace('\\', "/"), page.replace('\\', "/"));
+    let file = lexical_segments(&file);
+    let mut dir = lexical_segments(&page);
+    dir.pop();
+    let name = match file.strip_prefix(dir.as_slice()) {
+        Some(below) if !below.is_empty() && below[0] != ".." => below.join("/"),
+        _ => file.last().map_or_else(String::new, |s| (*s).to_owned()),
+    };
+    sanitized(&name, false)
+}
+
+/// The segments of a path with its `.` steps dropped and each `..` taking
+/// the segment before it; a `..` with nothing before it stays.
+fn lexical_segments(path: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|l| *l != "..") => {
+                out.pop();
+            }
+            p => out.push(p),
+        }
+    }
+    out
 }
 
 /// What names a copied file: the path as written, or a remote URL's path
@@ -332,11 +382,23 @@ fn asset_name(written: &str, resolved: &str) -> String {
         None => written,
     };
     let path = path.split(['?', '#']).next().unwrap_or(path);
+    sanitized(path, true)
+}
+
+/// `path` with what no file name, or no `source` Qt reads back, can hold
+/// replaced by `_`, segment by segment; `decode` first decodes each
+/// segment's `%XX`, as a URL's are and a file's own path's are not.
+fn sanitized(path: &str, decode: bool) -> String {
     // Each segment decoded alone: an encoded `/` stays in its name, so no
     // name becomes a folder another file's name already is.
     path.split('/')
         .map(|segment| {
-            percent_decoded(segment)
+            let segment = if decode {
+                percent_decoded(segment)
+            } else {
+                segment.to_owned()
+            };
+            segment
                 .chars()
                 .map(|c| {
                     let bad = c.is_control()
