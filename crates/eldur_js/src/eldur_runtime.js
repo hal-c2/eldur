@@ -581,6 +581,9 @@ function init(rootItem, baseUrl, documentUrl) {
     _gPaintTable = null;
     _gWarned = {};
     _gStateRules = null;
+    // What the old page's rules named is no answer for this page's.
+    _gNamedWords = new Map();
+    _gSeenWords = new Map();
     if (_vHasRules() && _root) {
         // What the converter wrote for a `Text` holds until the rules that
         // match its nodes change, so they must be read before any write.
@@ -1311,6 +1314,7 @@ function _pageCacheSave() {
         vModels: _vModels, vRules: _vRules, vStateRules: _vStateRules,
         gCascadeRules: _gCascadeRules, gPaintTable: _gPaintTable, gWarned: _gWarned,
         gStateRules: _gStateRules, gLive: _gLive, gLiveTemplates: _gLiveTemplates,
+        gNamedWords: _gNamedWords, gSeenWords: _gSeenWords,
         gStaticBase: _gStaticBase, gStaticControls: _gStaticControls,
         gClosedHidden: _gClosedHidden, gStaticRoot: _gStaticRoot, gSchemed: _gSchemed,
         documentListeners: _documentListeners, windowListeners: _windowListeners,
@@ -1340,6 +1344,7 @@ function _pageCacheLoad(c, keepHistory) {
     _vModels = c.vModels; _vRules = c.vRules; _vStateRules = c.vStateRules;
     _gCascadeRules = c.gCascadeRules; _gPaintTable = c.gPaintTable; _gWarned = c.gWarned;
     _gStateRules = c.gStateRules; _gLive = c.gLive; _gLiveTemplates = c.gLiveTemplates;
+    _gNamedWords = c.gNamedWords; _gSeenWords = c.gSeenWords;
     _gStaticBase = c.gStaticBase; _gStaticControls = c.gStaticControls;
     _gClosedHidden = c.gClosedHidden; _gStaticRoot = c.gStaticRoot; _gSchemed = c.gSchemed;
     _documentListeners = c.documentListeners; _windowListeners = c.windowListeners;

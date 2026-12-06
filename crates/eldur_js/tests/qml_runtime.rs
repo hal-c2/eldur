@@ -10631,3 +10631,46 @@ log("src " + (document.getElementById("preview").src === url) + " " + (document.
         out.page_js
     );
 }
+
+/// Whether a rule could see a progress bar's numbers is asked of the page's
+/// own rules: a page whose rule names `[value` restyles for a write to one,
+/// though a page under it, whose rules do not, asked first; and a callback
+/// of the covered page still asks that page's.
+#[test]
+fn qml6_whether_a_rule_sees_a_bars_value_is_the_pages_own() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function seen(tag, bar) { console.log("FAPI " + tag + " " + !Eldur._gAttrUnseen(bar, "value")); }
+"#;
+    let main = r#"Item {
+    id: root
+    Component {
+        id: pageMaker
+        Item {
+            property string eldurCascadeRules
+            Item { property string eldurTag: "progress" }
+        }
+    }
+    Component.onCompleted: {
+        var a = pageMaker.createObject(root, { objectName: "A",
+            eldurCascadeRules: '[{"sel":"span","spec":[0,0,1],"ua":false,"layer":0,"decls":[["color","blue"]]}]' });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.seen("A", a.children[0]);
+        var b = pageMaker.createObject(root, { objectName: "B",
+            eldurCascadeRules: '[{"sel":"progress[value=3] + span","spec":[0,1,2],"ua":false,"layer":0,"decls":[["color","red"]]}]' });
+        (Page.__eldur_init || Eldur.init)(b);
+        Page.seen("B", b.children[0]);
+        Eldur._asPage(a, function () { Page.seen("A covered", a.children[0]); });
+        Page.seen("B again", b.children[0]);
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["A false", "B true", "A covered false", "B again true"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
