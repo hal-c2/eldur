@@ -1363,6 +1363,7 @@ function _pageForgetDead() {
             }
         });
     });
+    _blobUrlsForgetDead();
     _detachDeadRoots();
 }
 
@@ -3812,7 +3813,18 @@ function _blobDataUrl(bytes, type) {
 
 // --- Object URLs (FileAPI §8) ----------------------------------------------
 
+// Each URL's Blob and the page that made it: a page's URLs are revoked when
+// it unloads (FileAPI §8.3), so a page gone without revoking them leaves
+// none of its Blobs kept here.
 var _blobUrls = {};
+
+function _blobUrlsForgetDead() {
+    Object.keys(_blobUrls).forEach(function(url) {
+        if (!_live(_blobUrls[url].page)) {
+            delete _blobUrls[url];
+        }
+    });
+}
 
 function _uuid4() {
     var hex = "";
@@ -3836,7 +3848,15 @@ function _blobAt(url) {
     }
     var hash = s.indexOf("#");
     var key = hash === -1 ? s : s.slice(0, hash);
-    return Object.prototype.hasOwnProperty.call(_blobUrls, key) ? _blobUrls[key] : null;
+    if (!Object.prototype.hasOwnProperty.call(_blobUrls, key)) {
+        return null;
+    }
+    // Its page may have gone with no other page made since to forget it.
+    if (!_live(_blobUrls[key].page)) {
+        delete _blobUrls[key];
+        return null;
+    }
+    return _blobUrls[key].blob;
 }
 
 var _warnedOnce = {};
@@ -3888,7 +3908,7 @@ _URL.createObjectURL = function(obj) {
         throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
     }
     var url = "blob:" + location.origin + "/" + _uuid4();
-    _blobUrls[url] = obj;
+    _blobUrls[url] = { blob: obj, page: _root };
     return url;
 };
 _URL.revokeObjectURL = function(url) {

@@ -7872,6 +7872,77 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
     );
 }
 
+/// What `log(…)` and an uncaught error said, in order, in a qml6 run's
+/// output.
+fn fapi_lines(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|l| {
+            l.find("FAPI ")
+                .map(|at| l[at + 5..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect()
+}
+
+/// An object URL is its page's: another page of the engine fetches it while
+/// the page that made it is up, covered or not, and once that page has gone
+/// the URL names nothing and its Blob is not kept (FileAPI §8.3: a
+/// document's blob URL store entries are revoked when it unloads).
+#[test]
+fn qml6_an_object_url_goes_with_its_page() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var url;
+function make() { url = URL.createObjectURL(new Blob(["kept"])); }
+function get(when) {
+  fetch(url).then(function (r) { return r.text(); })
+    .then(function (t) { log(when + " " + t); }, function (e) { log(when + " " + e.name + ": " + e.message); });
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    property var b
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.make();
+        b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Eldur.init)(b);
+        Page.get("covered");
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.a.destroy(); break;
+            case 1: Page.get("gone"); break;
+            case 2:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "C" }));
+                console.log("FAPI kept " + Object.keys(Eldur._blobUrls).length);
+                Qt.quit();
+                break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["covered kept", "gone TypeError: Failed to fetch", "kept 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// QML's `Image` knows no `blob:` scheme, so an `<img>` given an object URL
 /// is shown from a `data:` URL of the Blob's bytes, while the page still sees
 /// the URL it set (Chromium loads the same 1×1 PNG, `naturalWidth` 1). A
