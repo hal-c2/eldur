@@ -6783,7 +6783,9 @@ function report() { return seen.join(","); }
 
 /// qml6 has no `Ljos.WebRtc`: the constructor is there for a feature test,
 /// making a connection throws `NotSupportedError` (and says so once), and the
-/// page goes on. The value classes need no module.
+/// page goes on. The value classes need no module, nor do the RTP classes a
+/// page tests or asks (`RTCRtpSender.getCapabilities`), nor `RTCTrackEvent`'s
+/// checks.
 #[test]
 fn qml6_a_peer_connection_without_ljos_webrtc_throws_not_supported() {
     if !has_binary("qml6") {
@@ -6816,6 +6818,11 @@ function start() {
     try { new RTCIceCandidate({}); seen.push("no throw"); } catch (e) { seen.push(e.name); }
     var end = new RTCIceCandidate({ candidate: "", sdpMid: "0" });
     seen.push(end.foundation === null, end.type === null);
+    seen.push([typeof RTCRtpSender, typeof RTCRtpReceiver, typeof RTCRtpTransceiver, typeof RTCTrackEvent].join(" "));
+    seen.push(RTCRtpSender.getCapabilities("audio").codecs[0].mimeType, RTCRtpReceiver.getCapabilities("video").codecs[0].mimeType,
+        String(RTCRtpSender.getCapabilities("text")));
+    try { new RTCTrackEvent("track", {}); seen.push("no throw"); } catch (e) { seen.push(String(e)); }
+    try { new RTCRtpTransceiver(); seen.push("no throw"); } catch (e) { seen.push(String(e)); }
     setTimeout(function () { seen.push("still running"); }, 0);
 }
 function report() { return seen.join(" ; "); }
@@ -6841,7 +6848,10 @@ function report() { return seen.join(" ; "); }
          1 ; rtp ; udp ; 2122260223 ; 192.168.1.5 ; 50000 ; host ; true ; \
          {{\"candidate\":\"candidate:1 1 udp 2122260223 192.168.1.5 50000 typ host generation 0\",\
          \"sdpMid\":\"0\",\"sdpMLineIndex\":0,\"usernameFragment\":\"abcd\"}} ; \
-         TypeError ; true ; true ; still running"
+         TypeError ; true ; true ; function function function function ; audio/opus ; video/H264 ; null ; \
+         TypeError: Failed to construct 'RTCTrackEvent': Failed to read the 'receiver' property from \
+         'RTCTrackEventInit': Required member is undefined. ; \
+         TypeError: Failed to construct 'RTCRtpTransceiver': Illegal constructor ; still running"
     );
     assert!(
         output.contains(&expected),
@@ -7191,12 +7201,24 @@ fn file_api_trace(
     items: &str,
     modules: &[(&str, &str)],
 ) -> (Vec<String>, String, JsOutput) {
+    file_api_trace_importing(resolver, "", body, items, modules)
+}
+
+/// [`file_api_trace`] with `imports` (lines such as `import QtMultimedia`)
+/// before the page's root item.
+fn file_api_trace_importing(
+    resolver: &FakeResolver,
+    imports: &str,
+    body: &str,
+    items: &str,
+    modules: &[(&str, &str)],
+) -> (Vec<String>, String, JsOutput) {
     let script = format!("{FILE_API_PRELUDE}function start() {{\n{body}\n}}\n");
     let (output, out) = run_page_with_modules(
         resolver,
         &script,
         &format!(
-            r#"Item {{
+            r#"{imports}Item {{
     id: root
     {items}
     Component.onCompleted: {{
@@ -7722,15 +7744,32 @@ log([new Event("a") instanceof Event, new CustomEvent("a") instanceof Event,
 /// sent and not yet delivered, after the turn that sent them, and signals
 /// `bufferedAmountLow` when delivering takes it from above
 /// `bufferedAmountLowThreshold` to it or below.
+///
+/// Its media part has the types and members of Ljós's M2b
+/// (`ljos_webrtc/src/types.rs`): `MediaTrack`, `RtpTransceiver`, `RtpSender`,
+/// `RtpReceiver`, and a connection's `addTrack`, `addTransceiver`, lists and
+/// `track` signal. Offers and answers are JSEP's in miniature: a section per
+/// transceiver with its mid, direction and msid; answering intersects the
+/// directions; `track` is told for each section the other end began sending,
+/// after the signaling state and before the request resolves, as Ljós's
+/// `sync()` tells it. A received track unmutes 20 ms after the answer when
+/// the other end's sender sends a live, enabled track that makes media
+/// (audio, a camera or the "bars" pattern), as Ljós's does at its first
+/// packet; `close()` stops the transceivers and ends the received tracks,
+/// as Ljós's `closed()`. A received track's `videoOutput` is logged.
 const FAKE_LJOS_WEBRTC: &[(&str, &str)] = &[
     (
         "Ljos/WebRtc/qmldir",
-        "module Ljos.WebRtc\nPeerConnection 1.0 PeerConnection.qml\nDataChannel 1.0 DataChannel.qml\n",
+        "module Ljos.WebRtc\nPeerConnection 1.0 PeerConnection.qml\nDataChannel 1.0 DataChannel.qml\n\
+         MediaTrack 1.0 MediaTrack.qml\nRtpTransceiver 1.0 RtpTransceiver.qml\n\
+         RtpSender 1.0 RtpSender.qml\nRtpReceiver 1.0 RtpReceiver.qml\n",
     ),
     (
         "Ljos/WebRtc/PeerConnection.qml",
         r#"import QtQuick
+import "hub.js" as Hub
 QtObject {
+    id: pc
     property var iceServers: []
     property string iceTransportPolicy: "all"
     property string bundlePolicy: "balanced"
@@ -7746,15 +7785,350 @@ QtObject {
     property var pendingLocalDescription: null
     property var currentRemoteDescription: null
     property var pendingRemoteDescription: null
+    property var txs: []
+    property bool isClosed: false
+    property int serial: 0
+    property int requests: 0
+    property int version: 0
+    property int mids: 0
+    property bool needs: false
+    property var jobs: []
     signal negotiationNeeded()
     signal iceCandidate(var candidate)
     signal dataChannel(var channel)
     signal resolved(int request, var value)
     signal rejected(int request, string name, string message)
+    signal track(var receiver, var track, var transceiver, var streams)
+    Component.onCompleted: serial = Hub.add(pc)
+    property Timer runner: Timer {
+        interval: 0
+        onTriggered: {
+            var now = pc.jobs;
+            pc.jobs = [];
+            now.forEach(function (job) { job(); });
+        }
+    }
+    property Timer linker: Timer {
+        interval: 20
+        onTriggered: pc.link()
+    }
+    function later(job) {
+        jobs.push(job);
+        runner.start();
+    }
+    function fail(name, message) {
+        throw new Error(name + ": " + message);
+    }
+    // An operation's request id; it settles in a later turn, in order.
+    function request(work) {
+        var id = ++requests;
+        later(function () {
+            if (pc.isClosed)
+                return;
+            var value;
+            try {
+                value = work();
+            } catch (e) {
+                var m = /^([A-Za-z]*Error): ([\s\S]*)$/.exec(String(e.message));
+                pc.rejected(id, m ? m[1] : "OperationError", m ? m[2] : String(e.message));
+                return;
+            }
+            pc.resolved(id, value === undefined ? null : value);
+        });
+        return id;
+    }
+    function sends(d) { return d === "sendrecv" || d === "sendonly"; }
+    function receives(d) { return d === "sendrecv" || d === "recvonly"; }
+    function reverse(d) { return d === "sendonly" ? "recvonly" : d === "recvonly" ? "sendonly" : d; }
+    function direction(s, r) { return s && r ? "sendrecv" : s ? "sendonly" : r ? "recvonly" : "inactive"; }
+    function need() {
+        if (needs || isClosed)
+            return;
+        needs = true;
+        later(function () {
+            pc.needs = false;
+            if (!pc.isClosed && pc.signalingState === "stable")
+                pc.negotiationNeeded();
+        });
+    }
+    function make(kind, dir, track, streams) {
+        var remote = Qt.createComponent("MediaTrack.qml").createObject(pc, {
+            kind: kind, fakeRemote: true, fakeMuted: true, fakeTrackId: Hub.uuid()
+        });
+        var tx = Qt.createComponent("RtpTransceiver.qml").createObject(pc, {
+            direction: dir, fakeKind: kind, fakeStreams: streams || [], fakeId: Hub.uuid()
+        });
+        tx.sender = Qt.createComponent("RtpSender.qml").createObject(tx, { track: track || null });
+        tx.receiver = Qt.createComponent("RtpReceiver.qml").createObject(tx, { track: remote });
+        txs.push(tx);
+        return tx;
+    }
+    function given(track) {
+        if (!track || typeof track !== "object" || track.trackId === undefined || track.readyState === undefined)
+            fail("TypeError", "a MediaTrack is needed");
+        if (track.readyState === "ended")
+            fail("InvalidStateError", "the track has ended");
+        return track;
+    }
+    function sentAlready(track) {
+        return txs.some(function (t) { return t.sender.track === track && !t.fakeStopped; });
+    }
+    function strings(list) {
+        return list ? Array.prototype.slice.call(list).map(String) : [];
+    }
+    function addTrack(track, streams) {
+        given(track);
+        if (isClosed)
+            fail("InvalidStateError", "the connection is closed");
+        if (sentAlready(track))
+            fail("InvalidAccessError", "the track is already sent on this connection");
+        var ids = strings(streams);
+        var tx = null;
+        for (var i = 0; i < txs.length && !tx; ++i) {
+            var t = txs[i];
+            if (!t.fakeStopped && t.fakeKind === track.kind && !t.sender.track && !t.fakeSent)
+                tx = t;
+        }
+        if (tx) {
+            tx.sender.track = track;
+            tx.fakeStreams = ids;
+            tx.direction = tx.direction === "recvonly" ? "sendrecv" : tx.direction === "inactive" ? "sendonly" : tx.direction;
+        } else {
+            tx = make(track.kind, "sendrecv", track, ids);
+        }
+        need();
+        return tx.sender;
+    }
+    function addTransceiver(what, init) {
+        var dir = "sendrecv";
+        if (init && init.direction !== undefined) {
+            dir = String(init.direction);
+            if (["sendrecv", "sendonly", "recvonly", "inactive"].indexOf(dir) < 0)
+                fail("TypeError", "not a transceiver's direction");
+        }
+        var streams = init ? strings(init.streams) : [];
+        var track = null;
+        var kind;
+        if (what && typeof what === "object") {
+            track = given(what);
+            kind = track.kind;
+        } else {
+            kind = String(what);
+            if (kind !== "audio" && kind !== "video")
+                fail("TypeError", "a transceiver is for \"audio\" or \"video\"");
+        }
+        if (isClosed)
+            fail("InvalidStateError", "the connection is closed");
+        if (track && sentAlready(track))
+            fail("InvalidAccessError", "the track is already sent on this connection");
+        var tx = make(kind, dir, track, streams);
+        need();
+        return tx;
+    }
+    function getTransceivers() { return txs.slice(); }
+    function getSenders() { return txs.filter(function (t) { return !t.fakeStopped; }).map(function (t) { return t.sender; }); }
+    function getReceivers() { return txs.filter(function (t) { return !t.fakeStopped; }).map(function (t) { return t.receiver; }); }
+    // A media section as JSEP writes it: its mid, direction and, when it
+    // sends, the msid of what it sends ("-" for no stream).
+    function section(t, dir) {
+        var lines = ["m=" + t.fakeKind + " " + (t.fakeStopped ? 0 : 9) + " UDP/TLS/RTP/SAVPF 96", "a=mid:" + t.fakeMid, "a=" + dir];
+        if (sends(dir)) {
+            var id = t.sender.track ? t.sender.track.trackId : t.fakeId;
+            (t.fakeStreams.length ? t.fakeStreams : ["-"]).forEach(function (s) { lines.push("a=msid:" + s + " " + id); });
+        }
+        return lines.join("\r\n");
+    }
+    function sdp(sections) {
+        version += 1;
+        return ["v=0", "o=- " + serial + " " + version + " IN IP4 127.0.0.1", "s=-", "t=0 0"].concat(sections).join("\r\n") + "\r\n";
+    }
+    function parse(text) {
+        var out = [];
+        var serialOf = /^o=- (\d+) /m.exec(text);
+        String(text).split(/\r?\n/).forEach(function (l) {
+            if (l.indexOf("m=") === 0) {
+                var parts = l.substring(2).split(" ");
+                out.push({ kind: parts[0], rejected: parts[1] === "0", dir: "sendrecv", mid: null, streams: [], track: null });
+                return;
+            }
+            var s = out[out.length - 1];
+            if (!s)
+                return;
+            if (/^a=(sendrecv|sendonly|recvonly|inactive)$/.test(l))
+                s.dir = l.substring(2);
+            else if (l.indexOf("a=mid:") === 0)
+                s.mid = l.substring(6);
+            else if (l.indexOf("a=msid:") === 0) {
+                var p = l.substring(7).split(" ");
+                if (p[0] !== "-" && s.streams.indexOf(p[0]) < 0)
+                    s.streams.push(p[0]);
+                s.track = p[1] || null;
+            }
+        });
+        out.serial = serialOf ? Number(serialOf[1]) : 0;
+        return out;
+    }
+    function byMid(mid) {
+        for (var i = 0; i < txs.length; ++i) {
+            if (txs[i].fakeMid === mid)
+                return txs[i];
+        }
+        return null;
+    }
+    function offer() {
+        var sections = [];
+        txs.forEach(function (t) {
+            if (t.fakeMid === "") {
+                if (t.fakeStopped)
+                    return;
+                t.fakeMid = String(pc.mids++);
+            }
+            sections.push(pc.section(t, t.fakeStopped ? "inactive" : t.direction));
+        });
+        return { type: "offer", sdp: sdp(sections) };
+    }
+    function answer() {
+        if (signalingState !== "have-remote-offer")
+            fail("InvalidStateError", "there is no remote offer to answer");
+        var sections = parse(remoteDescription.sdp).map(function (r) {
+            var t = pc.byMid(r.mid);
+            var dir = r.rejected || t.fakeStopped ? "inactive"
+                : pc.direction(pc.sends(t.direction) && pc.receives(r.dir), pc.receives(t.direction) && pc.sends(r.dir));
+            return pc.section(t, dir);
+        });
+        return { type: "answer", sdp: sdp(sections) };
+    }
+    function createOffer(options) {
+        return request(function () { return pc.offer(); });
+    }
+    function createAnswer(options) {
+        return request(function () { return pc.answer(); });
+    }
+    function setLocalDescription(desc) {
+        return request(function () {
+            var d = desc;
+            if (!d)
+                d = pc.signalingState === "have-remote-offer" ? pc.answer() : pc.offer();
+            d = { type: String(d.type), sdp: String(d.sdp) };
+            pc.localDescription = d;
+            if (d.type === "offer") {
+                pc.pendingLocalDescription = d;
+                pc.txs.forEach(function (t) { if (t.fakeMid !== "") t.mid = t.fakeMid; });
+                pc.signalingState = "have-local-offer";
+            } else {
+                pc.currentLocalDescription = d;
+                pc.pendingLocalDescription = null;
+                pc.currentRemoteDescription = pc.remoteDescription;
+                pc.pendingRemoteDescription = null;
+                pc.parse(d.sdp).forEach(function (s) { pc.settle(pc.byMid(s.mid), s.dir); });
+                pc.signalingState = "stable";
+                pc.connect();
+            }
+        });
+    }
+    function setRemoteDescription(desc) {
+        return request(function () {
+            var d = { type: String(desc.type), sdp: String(desc.sdp) };
+            var sections = pc.parse(d.sdp);
+            pc.remoteDescription = d;
+            pc.peer = sections.serial;
+            if (d.type === "offer") {
+                pc.pendingRemoteDescription = d;
+                sections.forEach(function (s) {
+                    var t = pc.byMid(s.mid);
+                    for (var i = 0; i < pc.txs.length && !t; ++i) {
+                        var c = pc.txs[i];
+                        if (c.fakeMid === "" && !c.fakeStopped && c.fakeKind === s.kind)
+                            t = c;
+                    }
+                    if (!t)
+                        t = pc.make(s.kind, "recvonly", null, []);
+                    t.fakeMid = s.mid;
+                    t.mid = s.mid;
+                    t.fakeRemote = s;
+                });
+                pc.signalingState = "have-remote-offer";
+            } else {
+                pc.currentRemoteDescription = d;
+                pc.pendingRemoteDescription = null;
+                pc.currentLocalDescription = pc.localDescription;
+                pc.pendingLocalDescription = null;
+                sections.forEach(function (s) {
+                    var t = pc.byMid(s.mid);
+                    t.fakeRemote = s;
+                    pc.settle(t, pc.reverse(s.dir));
+                });
+                pc.signalingState = "stable";
+                pc.connect();
+            }
+            pc.announce();
+        });
+    }
+    property int peer: 0
+    function settle(t, dir) {
+        if (!t || t.fakeStopped)
+            return;
+        t.currentDirection = dir;
+        if (sends(dir))
+            t.fakeSent = true;
+    }
+    // `track` for each section the other end began sending, as Ljós's
+    // sync() tells it: after the state, before the request resolves.
+    function announce() {
+        txs.forEach(function (t) {
+            var r = t.fakeRemote;
+            if (r && !r.rejected && pc.sends(r.dir) && !t.fakeStopped) {
+                if (!t.fakeTold) {
+                    t.fakeTold = true;
+                    if (r.track)
+                        t.receiver.track.fakeTrackId = r.track;
+                    pc.track(t.receiver, t.receiver.track, t, r.streams);
+                }
+            } else {
+                t.fakeTold = false;
+            }
+        });
+    }
+    function connect() {
+        iceConnectionState = "connected";
+        connectionState = "connected";
+        linker.start();
+        var other = Hub.find(peer);
+        if (other)
+            other.linker.start();
+    }
+    // A received track unmutes at its first packet: when the other end's
+    // sender sends a live, enabled track that makes media.
+    function link() {
+        var other = Hub.find(peer);
+        if (!other || isClosed || other.isClosed)
+            return;
+        txs.forEach(function (t) {
+            var o = other.byMid(t.fakeMid);
+            var l = o && o.sender.track;
+            if (!t.fakeStopped && receives(t.currentDirection) && l && sends(o.currentDirection) && l.enabled
+                    && l.readyState === "live" && (l.kind === "audio" || l.camera || l.pattern === "bars"))
+                t.receiver.track.fakeMuted = false;
+        });
+    }
+    function addIceCandidate(candidate) {
+        return request(function () {});
+    }
     function createDataChannel(label, init) {
         return Qt.createComponent("DataChannel.qml").createObject(this, { label: label });
     }
-    function close() {}
+    // As Ljós's closed(): stopped transceivers, ended received tracks.
+    function close() {
+        if (isClosed)
+            return;
+        isClosed = true;
+        txs.forEach(function (t) {
+            t.fakeStopped = true;
+            t.direction = "stopped";
+            t.currentDirection = null;
+            t.receiver.track.fakeReadyState = "ended";
+        });
+    }
 }
 "#,
     ),
@@ -7843,6 +8217,112 @@ QtObject {
         put(copy, true, copy.byteLength);
     }
     function close() {}
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/MediaTrack.qml",
+        r#"import QtQuick
+import "hub.js" as Hub
+QtObject {
+    property string kind: ""
+    property string label: ""
+    // Ljós's readonly properties: only the module sets them.
+    readonly property string trackId: fakeTrackId
+    property bool enabled: true
+    readonly property bool muted: fakeMuted
+    readonly property string readyState: fakeReadyState
+    property var camera: null
+    property real tone: 0
+    property string pattern: ""
+    property var videoOutput: null
+    readonly property bool remote: fakeRemote
+    property string fakeTrackId: ""
+    property bool fakeMuted: false
+    property string fakeReadyState: "live"
+    property bool fakeRemote: false
+    signal ended()
+    Component.onCompleted: {
+        if (kind === "")
+            kind = camera || pattern !== "" ? "video" : "audio";
+        if (fakeTrackId === "")
+            fakeTrackId = Hub.uuid();
+    }
+    onVideoOutputChanged: console.log("FAPI fake videoOutput " + (videoOutput ? videoOutput.objectName : "null"))
+    function stop() {
+        fakeReadyState = "ended";
+    }
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/RtpTransceiver.qml",
+        r#"import QtQuick
+QtObject {
+    property var mid: null
+    property string direction: "sendrecv"
+    property var currentDirection: null
+    property var sender: null
+    property var receiver: null
+    // The fake's own bookkeeping, which Ljós keeps natively.
+    property string fakeKind: ""
+    property string fakeMid: ""
+    property string fakeId: ""
+    property var fakeStreams: []
+    property var fakeRemote: null
+    property bool fakeStopped: false
+    property bool fakeTold: false
+    property bool fakeSent: false
+    function stop() {
+        if (fakeStopped)
+            return;
+        fakeStopped = true;
+        direction = "stopped";
+        currentDirection = null;
+        receiver.track.fakeReadyState = "ended";
+    }
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/RtpSender.qml",
+        r#"import QtQuick
+QtObject {
+    property var track: null
+    property int packetsSent: 0
+    property real bytesSent: 0
+    property int framesEncoded: 0
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/RtpReceiver.qml",
+        r#"import QtQuick
+QtObject {
+    property var track: null
+    property int packetsReceived: 0
+    property real bytesReceived: 0
+    property int framesDecoded: 0
+    property real audioLevel: 0
+}
+"#,
+    ),
+    (
+        "Ljos/WebRtc/hub.js",
+        r#".pragma library
+// The fake connections of a run, so one end can see the other's senders.
+var connections = [];
+var made = 0;
+function add(pc) {
+    connections.push(pc);
+    return connections.length;
+}
+function find(serial) {
+    return connections[serial - 1] || null;
+}
+function uuid() {
+    made += 1;
+    return "fake-track-" + made;
 }
 "#,
     ),
@@ -8096,5 +8576,506 @@ ch.onopen = function () {
         ["added 5 3 4 4 3 65536"],
         "{output}\npage.js:\n{}",
         out.page_js
+    );
+}
+
+/// A stand-in `QtMultimedia` with one camera and one microphone, as
+/// Chromium's fake devices are named, for a page that calls `getUserMedia`
+/// in qml6 off-screen, which has none. Imported before Qt's own, it hides
+/// it, so it also has the members of `MediaPlayer`, `AudioOutput`,
+/// `VideoOutput` and `CaptureSession` the runtime uses: what a case checks
+/// with it is where Eldur sends media, not how Qt plays it (and Qt's
+/// `VideoOutput` needs a GPU off-screen).
+const FAKE_QT_MULTIMEDIA: &[(&str, &str)] = &[
+    (
+        "QtMultimedia/qmldir",
+        "module QtMultimedia\nMediaDevices 6.0 MediaDevices.qml\nCamera 6.0 Camera.qml\n\
+         AudioInput 6.0 AudioInput.qml\nAudioOutput 6.0 AudioOutput.qml\n\
+         MediaPlayer 6.0 MediaPlayer.qml\nVideoOutput 6.0 VideoOutput.qml\n\
+         CaptureSession 6.0 CaptureSession.qml\n",
+    ),
+    (
+        "QtMultimedia/MediaDevices.qml",
+        r#"import QtQuick
+QtObject {
+    property var videoInputs: [{ id: "fake-camera", description: "fake_device_0", isDefault: true }]
+    property var audioInputs: [{ id: "fake-mic", description: "Fake Default Audio Input", isDefault: true }]
+    property var audioOutputs: []
+}
+"#,
+    ),
+    (
+        "QtMultimedia/Camera.qml",
+        r#"import QtQuick
+QtObject {
+    property var cameraDevice: null
+    property bool active: false
+    property int error: 0
+    property string errorString: ""
+    property var cameraFormat: ({ resolution: Qt.size(640, 480), maxFrameRate: 30 })
+    signal errorOccurred(int error, string errorString)
+}
+"#,
+    ),
+    (
+        "QtMultimedia/AudioInput.qml",
+        r#"import QtQuick
+QtObject {
+    property var device: null
+    property bool muted: false
+    property real volume: 1
+}
+"#,
+    ),
+    (
+        "QtMultimedia/AudioOutput.qml",
+        r#"import QtQuick
+QtObject {
+    property var device: null
+    property bool muted: false
+    property real volume: 1
+}
+"#,
+    ),
+    (
+        "QtMultimedia/MediaPlayer.qml",
+        r#"import QtQuick
+QtObject {
+    property url source
+    property var audioOutput: null
+    property var videoOutput: null
+    property int mediaStatus: 0
+    property int playbackState: 0
+    property int loops: 1
+    property real position: 0
+    property var videoTracks: []
+    property int activeVideoTrack: -1
+    property var metaData: null
+    signal errorOccurred(int error, string errorString)
+    function play() { playbackState = 1; }
+    function pause() { playbackState = 2; }
+    function stop() { playbackState = 0; }
+    function setPosition(p) { position = p; }
+}
+"#,
+    ),
+    (
+        "QtMultimedia/VideoOutput.qml",
+        r#"import QtQuick
+Item {
+    property rect sourceRect: Qt.rect(0, 0, 0, 0)
+}
+"#,
+    ),
+    (
+        "QtMultimedia/CaptureSession.qml",
+        r#"import QtQuick
+QtObject {
+    property var camera: null
+    property var videoOutput: null
+    property var audioInput: null
+    property var audioOutput: null
+}
+"#,
+    ),
+];
+
+/// WebRTC's peerconnection/pc1 sample, as its `call()` does it: the camera
+/// and microphone added to one connection, offered to a second, answered.
+/// The second hears both tracks in one stream, then the call is hung up.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`, fake devices) ran
+/// the same script and logged these lines, but for one: its remote audio
+/// track unmuted (`audio muted false`). Ljós cannot capture a microphone,
+/// so Eldur sends a microphone track as no media, as Chromium sends a track
+/// that makes none, and says so once: the far end's track stays muted.
+#[test]
+fn qml6_a_call_sends_the_camera_and_the_far_end_hears_its_tracks() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let modules = [FAKE_LJOS_WEBRTC, FAKE_QT_MULTIMEDIA].concat();
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"var pc1, pc2, local, a, v, first = null;
+function tx(pc) { return pc.getTransceivers().map(function (t) { return t.mid + "/" + t.direction + "/" + t.currentDirection; }).join(" "); }
+var unmuted = new Promise(function (resolve) {
+  navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (stream) {
+    local = stream;
+    a = stream.getAudioTracks()[0];
+    v = stream.getVideoTracks()[0];
+    pc1 = new RTCPeerConnection({});
+    pc2 = new RTCPeerConnection({});
+    pc1.onicecandidate = function (e) { pc2.addIceCandidate(e.candidate); };
+    pc2.onicecandidate = function (e) { pc1.addIceCandidate(e.candidate); };
+    pc2.addEventListener("signalingstatechange", function () { log("pc2 signaling " + pc2.signalingState); });
+    pc2.ontrack = function (e) {
+      var s = e.streams[0];
+      if (first === null) {
+        first = s;
+      }
+      log("track " + [e.track.kind, e instanceof RTCTrackEvent, e instanceof Event, e.type, e.target === pc2, e.bubbles,
+        e.cancelable, e.track.id === (e.track.kind === "audio" ? a : v).id, e.streams.length, s.id === local.id, s === first,
+        s.getTracks().length, e.transceiver.mid, e.receiver === e.transceiver.receiver, e.track === e.receiver.track,
+        e.track.muted, e.track.readyState, e.track.label, pc2.signalingState].join(" "));
+      if (e.track.kind === "video") {
+        e.track.onunmute = function () { resolve(); };
+      }
+    };
+    stream.getTracks().forEach(function (t) { pc1.addTrack(t, stream); });
+    log("added " + tx(pc1));
+    return pc1.createOffer({ offerToReceiveAudio: 1, offerToReceiveVideo: 1 });
+  }).then(function (offer) {
+    log("offer " + offer.type + " " + tx(pc1));
+    return pc1.setLocalDescription(offer).then(function () {
+      log("pc1 local " + tx(pc1));
+      return pc2.setRemoteDescription(offer);
+    });
+  }).then(function () {
+    log("pc2 remote " + tx(pc2));
+    return pc2.createAnswer();
+  }).then(function (answer) {
+    log("answer " + answer.type + " " + tx(pc2));
+    return pc2.setLocalDescription(answer).then(function () {
+      log("pc2 local " + tx(pc2));
+      return pc1.setRemoteDescription(answer);
+    });
+  }).then(function () {
+    log("pc1 remote " + tx(pc1));
+    log("pc2 sends " + pc2.getTransceivers().map(function (t) { return t.sender.track; }).join(" "));
+    log("pc1 hears " + pc1.getReceivers().map(function (r) { return r.track.kind + " " + r.track.muted + " " + r.track.label; }).join(", "));
+  }).catch(function (e) { log("failed " + err(e)); });
+});
+unmuted.then(function () {
+  var s = pc2.getReceivers().map(function (r) { return r.track; });
+  log("video unmuted; audio muted " + s[0].muted);
+  s.forEach(function (t) { t.onended = function (e) { log(t.kind + " ended " + t.readyState + " " + (e instanceof Event)); }; });
+  pc2.close();
+  log("closed " + s.map(function (t) { return t.readyState; }).join(" ") + " " + first.active + " " + tx(pc2));
+  log("lists " + [pc2.getTransceivers().length, pc2.getSenders().length, pc2.getReceivers().length].join(" "));
+  setTimeout(function () { log("later " + first.active); }, 0);
+});"#,
+        "",
+        &modules,
+    );
+    assert_eq!(
+        said,
+        [
+            "added null/sendrecv/null null/sendrecv/null",
+            "offer offer null/sendrecv/null null/sendrecv/null",
+            "pc1 local 0/sendrecv/null 1/sendrecv/null",
+            "pc2 signaling have-remote-offer",
+            "track audio true true track true false false true 1 true true 2 0 true true true live remote audio have-remote-offer",
+            "track video true true track true false false true 1 true true 2 1 true true true live remote video have-remote-offer",
+            "pc2 remote 0/recvonly/null 1/recvonly/null",
+            "answer answer 0/recvonly/null 1/recvonly/null",
+            "pc2 signaling stable",
+            "pc2 local 0/recvonly/recvonly 1/recvonly/recvonly",
+            "pc1 remote 0/sendrecv/sendonly 1/sendrecv/sendonly",
+            "pc2 sends",
+            "pc1 hears audio true remote audio, video true remote video",
+            "video unmuted; audio muted true",
+            "closed live live true null/stopped/stopped null/stopped/stopped",
+            "lists 2 2 2",
+            "audio ended ended true",
+            "video ended ended true",
+            "later false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert_eq!(
+        output
+            .matches("Ljos.WebRtc cannot send a microphone")
+            .count(),
+        1,
+        "{output}"
+    );
+}
+
+/// Senders, receivers and transceivers are the same objects however they
+/// are reached, and `addTrack`, `addTransceiver` and the direction refuse
+/// what Chromium refuses, with its words.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`, fake devices) ran
+/// the same script and logged these lines, but for one: it removed the track
+/// (`removeTrack ok`), which Eldur does not do yet.
+#[test]
+fn qml6_rtp_senders_receivers_and_transceivers_keep_their_identity() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let modules = [FAKE_LJOS_WEBRTC, FAKE_QT_MULTIMEDIA].concat();
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"function t(name, f) { try { log(name + " " + f()); } catch (e) { log(name + " threw " + err(e)); } }
+var pc = new RTCPeerConnection({});
+t("ctor sender", function () { return new RTCRtpSender(); });
+t("ctor receiver", function () { return new RTCRtpReceiver(); });
+t("ctor transceiver", function () { return new RTCRtpTransceiver(); });
+t("event none", function () { return new RTCTrackEvent("track"); });
+t("event empty", function () { return new RTCTrackEvent("track", {}); });
+t("addTrack none", function () { return pc.addTrack(); });
+t("addTrack object", function () { return pc.addTrack({}); });
+t("kind", function () { return pc.addTransceiver("bogus"); });
+t("direction", function () { return pc.addTransceiver("audio", { direction: "nope" }); });
+var at = pc.addTransceiver("audio", { direction: "sendonly" });
+t("audio", function () { return [at.direction, at.mid, at.currentDirection, at.sender.track, at.receiver.track.kind, at.receiver.track.muted, at.receiver.track.readyState, at.receiver.track.label].join(" "); });
+t("names", function () { return [at.constructor.name, at.sender.constructor.name, at.receiver.constructor.name, at.sender instanceof RTCRtpSender, at.receiver instanceof RTCRtpReceiver, at instanceof RTCRtpTransceiver].join(" "); });
+t("same", function () { return [pc.getTransceivers()[0] === at, pc.getSenders()[0] === at.sender, pc.getReceivers()[0] === at.receiver, pc.getReceivers()[0].track === at.receiver.track].join(" "); });
+at.direction = "nonsense";
+t("bad direction set", function () { return at.direction; });
+t("stopped set", function () { at.direction = "stopped"; return at.direction; });
+at.direction = "inactive";
+t("inactive set", function () { return at.direction; });
+navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+  var v = s.getVideoTracks()[0], a = s.getAudioTracks()[0];
+  var sender = pc.addTrack(v, s);
+  t("added", function () { return [sender instanceof RTCRtpSender, sender.track === v, pc.getSenders()[1] === sender, pc.getTransceivers()[1].sender === sender, pc.getTransceivers().length, pc.getTransceivers()[1].direction].join(" "); });
+  t("again", function () { return pc.addTrack(v, s); });
+  t("streams", function () { return pc.addTrack(a, "x"); });
+  var as = pc.addTrack(a);
+  t("audio reuse", function () { return [pc.getTransceivers().length, pc.getTransceivers()[0].sender === as, as.track === a, at.direction].join(" "); });
+  t("removeTrack", function () { pc.removeTrack(sender); return "ok"; });
+  pc.close();
+  t("closed addTrack", function () { return pc.addTrack(v, s); });
+  t("closed addTransceiver", function () { return pc.addTransceiver("audio"); });
+  t("closed lists", function () { return [pc.getTransceivers().length, pc.getSenders().length, pc.getReceivers().length, pc.getTransceivers()[0] === at, at.direction, at.currentDirection, at.mid].join(" "); });
+  t("closed set", function () { at.direction = "sendrecv"; return at.direction; });
+});"#,
+        "",
+        &modules,
+    );
+    assert_eq!(
+        said,
+        [
+            "ctor sender threw TypeError: Failed to construct 'RTCRtpSender': Illegal constructor",
+            "ctor receiver threw TypeError: Failed to construct 'RTCRtpReceiver': Illegal constructor",
+            "ctor transceiver threw TypeError: Failed to construct 'RTCRtpTransceiver': Illegal constructor",
+            "event none threw TypeError: Failed to construct 'RTCTrackEvent': 2 arguments required, but only 1 present.",
+            "event empty threw TypeError: Failed to construct 'RTCTrackEvent': Failed to read the 'receiver' property from 'RTCTrackEventInit': Required member is undefined.",
+            "addTrack none threw TypeError: Failed to execute 'addTrack' on 'RTCPeerConnection': 1 argument required, but only 0 present.",
+            "addTrack object threw TypeError: Failed to execute 'addTrack' on 'RTCPeerConnection': parameter 1 is not of type 'MediaStreamTrack'.",
+            "kind threw TypeError: Failed to execute 'addTransceiver' on 'RTCPeerConnection': The argument provided as parameter 1 is not a valid MediaStreamTrack kind ('audio' or 'video').",
+            "direction threw TypeError: Failed to execute 'addTransceiver' on 'RTCPeerConnection': Failed to read the 'direction' property from 'RTCRtpTransceiverInit': The provided value 'nope' is not a valid enum value of type RTCRtpTransceiverDirection.",
+            "audio sendonly    audio true live remote audio",
+            "names RTCRtpTransceiver RTCRtpSender RTCRtpReceiver true true true",
+            "same true true true true",
+            "bad direction set sendonly",
+            "stopped set threw TypeError: Failed to set the 'direction' property on 'RTCRtpTransceiver': Invalid RTCRtpTransceiverDirection.",
+            "inactive set inactive",
+            "added true true true true 2 sendrecv",
+            "again threw InvalidAccessError: Failed to execute 'addTrack' on 'RTCPeerConnection': A sender already exists for the track.",
+            "streams threw TypeError: Failed to execute 'addTrack' on 'RTCPeerConnection': parameter 2 is not of type 'MediaStream'.",
+            "audio reuse 2 true true sendonly",
+            "removeTrack threw NotSupportedError: RTCPeerConnection.removeTrack is not supported by Ljos.WebRtc yet",
+            "closed addTrack threw InvalidStateError: Failed to execute 'addTrack' on 'RTCPeerConnection': The RTCPeerConnection's signalingState is 'closed'.",
+            "closed addTransceiver threw InvalidStateError: Failed to execute 'addTransceiver' on 'RTCPeerConnection': The RTCPeerConnection's signalingState is 'closed'.",
+            "closed lists 2 2 2 true stopped stopped",
+            "closed set threw InvalidStateError: Failed to set the 'direction' property on 'RTCRtpTransceiver': The peer connection is closed.",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// `createOffer`'s legacy `offerToReceiveAudio`/`offerToReceiveVideo`, as
+/// Chromium handles them: each is a `long`; 1 adds a receiving transceiver
+/// of its kind when none receives, 0 or less stops the kind's receiving,
+/// and more than 1 rejects the offer before anything changes.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script and logged these lines.
+#[test]
+fn qml6_legacy_offer_options_add_and_turn_transceivers() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"function tx(pc) { return pc.getTransceivers().map(function (t) { return t.receiver.track.kind + ":" + t.direction; }).join(" "); }
+function run(name, setup, options) {
+  var pc = new RTCPeerConnection({});
+  setup(pc);
+  return pc.createOffer(options).then(function (o) {
+    log(name + " " + tx(pc) + " m=" + (o.sdp.match(/^m=/mg) || []).length);
+  }, function (e) { log(name + " rejected " + err(e) + " " + tx(pc)); });
+}
+var steps = [
+  ["none", function () {}, { offerToReceiveAudio: 1, offerToReceiveVideo: true }],
+  ["undefined", function () {}, undefined],
+  ["negative", function (pc) { pc.addTransceiver("audio"); }, { offerToReceiveAudio: -1 }],
+  ["false", function (pc) { pc.addTransceiver("audio"); pc.addTransceiver("video", { direction: "recvonly" }); }, { offerToReceiveAudio: false, offerToReceiveVideo: 0 }],
+  ["sendonly", function (pc) { pc.addTransceiver("audio", { direction: "sendonly" }); pc.addTransceiver("video", { direction: "inactive" }); }, { offerToReceiveAudio: 1, offerToReceiveVideo: 1 }],
+  ["receives", function (pc) { pc.addTransceiver("audio", { direction: "recvonly" }); pc.addTransceiver("video"); }, { offerToReceiveAudio: 1, offerToReceiveVideo: 1 }],
+  ["stopped", function (pc) { pc.addTransceiver("audio").stop(); }, { offerToReceiveAudio: 1 }],
+  ["two", function (pc) { pc.addTransceiver("audio"); }, { offerToReceiveAudio: 2, offerToReceiveVideo: 1 }]
+];
+[-1, 0.5, 1.9, "1", "", null, NaN, Infinity, true, 3].forEach(function (v) {
+  steps.push([String(v), function (pc) { pc.addTransceiver("audio"); pc.addTransceiver("video", { direction: "inactive" }); },
+    { offerToReceiveAudio: v, offerToReceiveVideo: v }]);
+});
+steps.reduce(function (p, s) { return p.then(function () { return run(s[0], s[1], s[2]); }); }, Promise.resolve());"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "none audio:recvonly video:recvonly m=2",
+            "undefined  m=0",
+            "negative audio:sendonly m=1",
+            "false audio:sendonly video:inactive m=2",
+            "sendonly audio:sendonly video:inactive audio:recvonly video:recvonly m=4",
+            "receives audio:recvonly video:sendrecv m=2",
+            "stopped audio:stopped audio:recvonly m=1",
+            "two rejected InvalidAccessError: Failed to execute 'createOffer' on 'RTCPeerConnection': CreateOffer called with invalid options. audio:sendrecv",
+            "-1 audio:sendonly video:inactive m=2",
+            "0.5 audio:sendonly video:inactive m=2",
+            "1.9 audio:sendrecv video:inactive video:recvonly m=3",
+            "1 audio:sendrecv video:inactive video:recvonly m=3",
+            " audio:sendonly video:inactive m=2",
+            "null audio:sendonly video:inactive m=2",
+            "NaN audio:sendonly video:inactive m=2",
+            "Infinity audio:sendonly video:inactive m=2",
+            "true audio:sendrecv video:inactive video:recvonly m=3",
+            "3 rejected InvalidAccessError: Failed to execute 'createOffer' on 'RTCPeerConnection': CreateOffer called with invalid options. audio:sendrecv video:inactive",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A stopped transceiver, and `RTCTrackEvent` made by a script.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script and logged these lines, but for one: it still listed the stopped
+/// transceiver's sender and receiver (`1 1 1`) until a negotiation ends, where
+/// Ljós drops them at once.
+#[test]
+fn qml6_a_stopped_transceiver_ends_its_track_and_track_events_are_made() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"function t(name, f) { try { log(name + " " + f()); } catch (e) { log(name + " threw " + err(e)); } }
+var pc = new RTCPeerConnection({});
+var x = pc.addTransceiver("video");
+var r = x.receiver.track;
+r.onended = function () { log("ended event"); };
+r.onmute = function () { log("mute event"); };
+x.stop();
+t("stopped", function () { return [x.direction, x.currentDirection, x.mid, r.readyState, pc.getTransceivers().length, pc.getSenders().length, pc.getReceivers().length].join(" "); });
+t("set", function () { x.direction = "sendrecv"; return x.direction; });
+t("stop again", function () { x.stop(); return x.direction; });
+var y = pc.addTransceiver("audio");
+var e = new RTCTrackEvent("track", { receiver: y.receiver, track: y.receiver.track, transceiver: y });
+t("event", function () { return [e instanceof RTCTrackEvent, e instanceof Event, e.type, e.streams.length, Array.isArray(e.streams), Object.isFrozen(e.streams), e.track === y.receiver.track, e.bubbles, e.receiver === y.receiver, e.transceiver === y].join(" "); });
+t("event no track", function () { return new RTCTrackEvent("track", { receiver: y.receiver, transceiver: y }); });
+t("event no transceiver", function () { return new RTCTrackEvent("track", { receiver: y.receiver, track: y.receiver.track }); });
+t("event bad", function () { return new RTCTrackEvent("track", { receiver: {}, track: y.receiver.track, transceiver: y }); });
+t("protos", function () { return [typeof RTCRtpTransceiver.prototype.setCodecPreferences, typeof RTCRtpSender.prototype.replaceTrack, typeof RTCRtpSender.getCapabilities, Object.getPrototypeOf(RTCTrackEvent.prototype) === Event.prototype, y.sender.transport, y.receiver.transport, typeof y.receiver.getContributingSources].join(" "); });
+setTimeout(function () { log("later " + r.readyState); }, 50);"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "stopped stopped   live 1 0 0",
+            "set threw InvalidStateError: Failed to set the 'direction' property on 'RTCRtpTransceiver': The transceiver is stopping.",
+            "stop again stopped",
+            "event true true track 0 true true true false true true",
+            "event no track threw TypeError: Failed to construct 'RTCTrackEvent': Failed to read the 'track' property from 'RTCTrackEventInit': Required member is undefined.",
+            "event no transceiver threw TypeError: Failed to construct 'RTCTrackEvent': Failed to read the 'transceiver' property from 'RTCTrackEventInit': Required member is undefined.",
+            "event bad threw TypeError: Failed to construct 'RTCTrackEvent': Failed to read the 'receiver' property from 'RTCTrackEventInit': Failed to convert value to 'RTCRtpReceiver'.",
+            "protos function function function true   function",
+            "ended event",
+            "later ended",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// `video.srcObject = remoteStream` shows the received video track in the
+/// element's `VideoOutput`, through Ljós's `videoOutput` of that track, and
+/// `srcObject = null` takes it away. A received audio track is not played,
+/// and the page is told so once.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script and logged these lines but the fake module's two `fake
+/// videoOutput` ones, which show where Eldur put the track's pictures.
+#[test]
+fn qml6_a_received_stream_shows_in_a_video_element() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("remote", 1, "remoteVideo", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var pc1 = new RTCPeerConnection({}), pc2 = new RTCPeerConnection({});
+var video = document.getElementById("remote");
+var s = new MediaStream();
+pc1.addTransceiver("video", { streams: [s] });
+pc1.addTransceiver("audio", { streams: [s] });
+pc2.ontrack = function (e) {
+  log("track " + e.track.kind + " " + e.streams.length + " " + (e.streams[0].id === s.id) + " " + e.streams[0].getTracks().length);
+  if (video.srcObject !== e.streams[0]) {
+    video.srcObject = e.streams[0];
+    log("set " + (video.srcObject === e.streams[0]));
+  }
+};
+pc1.createOffer().then(function (o) {
+  return pc1.setLocalDescription(o).then(function () { return pc2.setRemoteDescription(o); });
+}).then(function () { return pc2.createAnswer(); }).then(function (a) {
+  return pc2.setLocalDescription(a).then(function () { return pc1.setRemoteDescription(a); });
+}).then(function () {
+  log("done " + video.srcObject.getTracks().length + " " + video.srcObject.getVideoTracks()[0].muted);
+  video.srcObject = null;
+  log("cleared " + video.srcObject);
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: remoteVideo
+        objectName: "remote"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: remotePlayer
+        readonly property var eldurVideoOutput: remoteOut
+        readonly property bool eldurAutoplay: true
+        VideoOutput {
+            id: remoteOut
+            objectName: "remoteOut"
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: remotePlayer
+            audioOutput: AudioOutput {}
+            videoOutput: remoteOut
+        }
+    }"#,
+        &[FAKE_LJOS_WEBRTC, FAKE_QT_MULTIMEDIA].concat(),
+    );
+    assert_eq!(
+        said,
+        [
+            "track video 1 true 2",
+            "fake videoOutput remoteOut",
+            "set true",
+            "track audio 1 true 2",
+            "done 2 true",
+            "fake videoOutput null",
+            "cleared null",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert_eq!(
+        output
+            .matches("Ljos.WebRtc does not play a received audio track")
+            .count(),
+        1,
+        "{output}"
     );
 }

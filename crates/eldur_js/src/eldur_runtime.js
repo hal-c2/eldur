@@ -4348,7 +4348,9 @@ Object.defineProperties(MediaStreamTrack.prototype, {
             }
         }
     },
-    muted: { configurable: true, get: function() { return false; } }
+    // A device's track is never muted here; a received one is until media
+    // comes (WebRTC §5.3).
+    muted: { configurable: true, get: function() { return this._muted === true; } }
 });
 MediaStreamTrack.prototype.stop = function() {
     if (this.readyState === "ended") {
@@ -4423,6 +4425,16 @@ function _track(kind, device, qml, constraints) {
 // What a track's device does now: a camera runs while some live track of it
 // is enabled; a microphone is muted while none is.
 function _trackFeeds(track) {
+    // What a connection sends of it (WebRTC): Ljós's track, which ends with
+    // it, and sends a camera only while enabled.
+    var send = track._send;
+    if (send) {
+        if (track.readyState !== "live") {
+            send.stop();
+        } else if (send.camera) {
+            send.enabled = track._enabled;
+        }
+    }
     var q = track._qml;
     if (!q) {
         return;
@@ -4673,6 +4685,7 @@ function _mediaState(raw) {
         stream: null,
         session: null,
         sessionAudio: null,
+        remoteVideo: null,
         pending: [],
         error: null,
         sinkId: "",
@@ -4807,6 +4820,10 @@ function _mediaDropSession(raw, st) {
         st.sessionAudio.destroy();
         st.sessionAudio = null;
     }
+    if (st.remoteVideo) {
+        st.remoteVideo.videoOutput = null;
+        st.remoteVideo = null;
+    }
     if (raw.eldurVideoOutput) {
         raw.eldurPlayer.videoOutput = raw.eldurVideoOutput;
     }
@@ -4844,6 +4861,17 @@ function _mediaSetStream(raw, stream) {
         player.videoOutput = null;
         session.camera = video._qml;
         session.videoOutput = raw.eldurVideoOutput;
+    }
+    // A track a connection receives (WebRTC): Ljós shows its pictures in a
+    // `VideoOutput` itself. Its sound is not played yet.
+    var received = stream.getVideoTracks().filter(function(t) { return t._remote && t.readyState === "live"; })[0];
+    if (!video && received && raw.eldurVideoOutput) {
+        player.videoOutput = null;
+        received._remote.videoOutput = raw.eldurVideoOutput;
+        st.remoteVideo = received._remote;
+    }
+    if (stream.getAudioTracks().some(function(t) { return t._remote; })) {
+        _warnOnce("rtc-remote-audio", "eldur: Ljos.WebRtc does not play a received audio track yet: a media element shows a received stream's video only");
     }
     var audio = stream.getAudioTracks().filter(function(t) { return t._qml; })[0];
     if (audio && "audioInput" in session) {
@@ -5785,6 +5813,393 @@ function _rtcConfigure(q, c) {
     q.bundlePolicy = c.bundlePolicy;
 }
 
+// --- Media: senders, receivers, transceivers (W3C WebRTC §5) ----------------
+// Each wraps one of Ljós's `RtpSender`, `RtpReceiver`, `RtpTransceiver`, made
+// once per connection, so a page reaches the same object however it asks.
+
+var _RTC_DIRECTIONS = ["sendrecv", "sendonly", "recvonly", "inactive", "stopped"];
+
+function RTCRtpSender() {
+    throw new TypeError("Failed to construct 'RTCRtpSender': Illegal constructor");
+}
+
+function RTCRtpReceiver() {
+    throw new TypeError("Failed to construct 'RTCRtpReceiver': Illegal constructor");
+}
+
+function RTCRtpTransceiver() {
+    throw new TypeError("Failed to construct 'RTCRtpTransceiver': Illegal constructor");
+}
+
+function _rtcMediaNotSupported(what) {
+    return _domError("NotSupportedError", what + " is not supported by Ljos.WebRtc yet");
+}
+
+// What Ljós negotiates: Opus, and H.264 Constrained Baseline.
+function _rtcCapabilities(kind) {
+    if (kind === "audio") {
+        return {
+            codecs: [{ mimeType: "audio/opus", clockRate: 48000, channels: 2, sdpFmtpLine: "minptime=10;useinbandfec=1" }],
+            headerExtensions: []
+        };
+    }
+    if (kind === "video") {
+        return {
+            codecs: [{
+                mimeType: "video/H264", clockRate: 90000,
+                sdpFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42c01e"
+            }],
+            headerExtensions: []
+        };
+    }
+    return null;
+}
+
+Object.defineProperties(RTCRtpSender.prototype, {
+    track: { configurable: true, enumerable: true, get: function() { return this._track; } },
+    transport: { configurable: true, enumerable: true, get: function() { return null; } },
+    rtcpTransport: { configurable: true, enumerable: true, get: function() { return null; } },
+    dtmf: { configurable: true, enumerable: true, get: function() { return null; } },
+    replaceTrack: {
+        configurable: true, writable: true,
+        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.replaceTrack")); }
+    },
+    setStreams: {
+        configurable: true, writable: true,
+        value: function() { throw _rtcMediaNotSupported("RTCRtpSender.setStreams"); }
+    },
+    getParameters: {
+        configurable: true, writable: true,
+        value: function() { throw _rtcMediaNotSupported("RTCRtpSender.getParameters"); }
+    },
+    setParameters: {
+        configurable: true, writable: true,
+        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.setParameters")); }
+    },
+    getStats: {
+        configurable: true, writable: true,
+        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.getStats")); }
+    }
+});
+RTCRtpSender.getCapabilities = function(kind) {
+    return _rtcCapabilities(String(kind));
+};
+
+Object.defineProperties(RTCRtpReceiver.prototype, {
+    track: { configurable: true, enumerable: true, get: function() { return this._track; } },
+    transport: { configurable: true, enumerable: true, get: function() { return null; } },
+    rtcpTransport: { configurable: true, enumerable: true, get: function() { return null; } },
+    getContributingSources: { configurable: true, writable: true, value: function() { return []; } },
+    getSynchronizationSources: { configurable: true, writable: true, value: function() { return []; } },
+    getStats: {
+        configurable: true, writable: true,
+        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpReceiver.getStats")); }
+    }
+});
+RTCRtpReceiver.getCapabilities = function(kind) {
+    return _rtcCapabilities(String(kind));
+};
+
+function _rtcSetDirectionError(message) {
+    return "Failed to set the 'direction' property on 'RTCRtpTransceiver': " + message;
+}
+
+Object.defineProperties(RTCRtpTransceiver.prototype, {
+    // A closed connection's transceivers read as stopped (§5.4), whatever
+    // Ljós last said.
+    mid: {
+        configurable: true, enumerable: true,
+        get: function() {
+            var mid = this._pc._rtc.closed ? null : _rtcNullable(this._q.mid);
+            return mid === null ? null : String(mid);
+        }
+    },
+    sender: { configurable: true, enumerable: true, get: function() { return this._sender; } },
+    receiver: { configurable: true, enumerable: true, get: function() { return this._receiver; } },
+    direction: {
+        configurable: true, enumerable: true,
+        get: function() {
+            return this._pc._rtc.closed ? "stopped" : String(this._q.direction);
+        },
+        set: function(value) {
+            var d = String(value);
+            if (_RTC_DIRECTIONS.indexOf(d) < 0) {
+                // An enum attribute ignores what is not one of its values.
+                console.warn("The provided value '" + d + "' is not a valid enum value of type RTCRtpTransceiverDirection.");
+                return;
+            }
+            if (this._pc._rtc.closed) {
+                throw _domError("InvalidStateError", _rtcSetDirectionError("The peer connection is closed."));
+            }
+            if (String(this._q.direction) === "stopped") {
+                throw _domError("InvalidStateError", _rtcSetDirectionError("The transceiver is stopping."));
+            }
+            if (d === "stopped") {
+                throw new TypeError(_rtcSetDirectionError("Invalid RTCRtpTransceiverDirection."));
+            }
+            this._q.direction = d;
+        }
+    },
+    currentDirection: {
+        configurable: true, enumerable: true,
+        get: function() {
+            if (this._pc._rtc.closed) {
+                return "stopped";
+            }
+            var d = _rtcNullable(this._q.currentDirection);
+            return d === null ? null : String(d);
+        }
+    },
+    stop: {
+        configurable: true, writable: true,
+        value: function() {
+            var pc = this._pc;
+            if (pc._rtc.closed) {
+                throw _domError("InvalidStateError", "Failed to execute 'stop' on 'RTCRtpTransceiver': The peer connection is closed.");
+            }
+            if (String(this._q.direction) === "stopped") {
+                return;
+            }
+            this._q.stop();
+            // The received track ends after this script, as Chromium's does.
+            var track = this._receiver._track;
+            pc._rtc.task(function() {
+                _rtcTrackEnded(track);
+            });
+        }
+    },
+    setCodecPreferences: {
+        configurable: true, writable: true,
+        value: function() { throw _rtcMediaNotSupported("RTCRtpTransceiver.setCodecPreferences"); }
+    }
+});
+
+// The track a receiver gives: a `MediaStreamTrack` over Ljós's received
+// `MediaTrack`, muted until media comes, as W3C's is (§5.3).
+function _rtcRemoteTrack(pc, q) {
+    var t = Object.create(MediaStreamTrack.prototype);
+    _mtInit(t);
+    Object.defineProperty(t, "_qml", { value: null, writable: true });
+    Object.defineProperty(t, "_device", { value: { id: "", description: "" } });
+    Object.defineProperty(t, "_enabled", { value: true, writable: true });
+    Object.defineProperty(t, "_constraints", { value: undefined, writable: true });
+    Object.defineProperty(t, "_deviceId", { value: "" });
+    Object.defineProperty(t, "_remote", { value: q });
+    Object.defineProperty(t, "_muted", { value: Boolean(q.muted), writable: true });
+    t.kind = String(q.kind);
+    // The id the other end's description names, once it does.
+    Object.defineProperty(t, "id", { configurable: true, enumerable: true, get: function() { return String(q.trackId); } });
+    t.label = "remote " + t.kind;
+    t.readyState = String(q.readyState) === "ended" ? "ended" : "live";
+    t.contentHint = "";
+    t.onended = null;
+    t.onmute = null;
+    t.onunmute = null;
+    q.mutedChanged.connect(function() {
+        var muted = Boolean(q.muted);
+        pc._rtc.task(function() {
+            if (t.readyState === "ended" || t._muted === muted) {
+                return;
+            }
+            t._muted = muted;
+            _mtDispatch(t, Event(muted ? "mute" : "unmute"));
+        });
+    });
+    q.readyStateChanged.connect(function() {
+        if (String(q.readyState) === "ended") {
+            pc._rtc.task(function() {
+                _rtcTrackEnded(t);
+            });
+        }
+    });
+    return t;
+}
+
+function _rtcTrackEnded(t) {
+    if (t.readyState === "ended") {
+        return;
+    }
+    t.readyState = "ended";
+    _mtDispatch(t, Event("ended"));
+}
+
+// The wrapper of Ljós's transceiver `qt`, made the first time it is reached.
+function _rtcTransceiver(pc, qt) {
+    var st = pc._rtc;
+    for (var i = 0; i < st.transceivers.length; ++i) {
+        if (st.transceivers[i]._q === qt) {
+            return st.transceivers[i];
+        }
+    }
+    var t = Object.create(RTCRtpTransceiver.prototype);
+    var sender = Object.create(RTCRtpSender.prototype);
+    Object.defineProperty(sender, "_q", { value: qt.sender });
+    Object.defineProperty(sender, "_track", { value: null, writable: true });
+    var receiver = Object.create(RTCRtpReceiver.prototype);
+    Object.defineProperty(receiver, "_q", { value: qt.receiver });
+    Object.defineProperty(receiver, "_track", { value: _rtcRemoteTrack(pc, qt.receiver.track) });
+    Object.defineProperty(t, "_q", { value: qt });
+    Object.defineProperty(t, "_pc", { value: pc });
+    Object.defineProperty(t, "_sender", { value: sender });
+    Object.defineProperty(t, "_receiver", { value: receiver });
+    st.transceivers.push(t);
+    return t;
+}
+
+// `getTransceivers`, `getSenders` or `getReceivers`: Ljós's list, as
+// wrappers; after `close()`, every transceiver the connection had (§4.4.1.6
+// leaves them, stopped).
+function _rtcList(pc, method) {
+    var st = pc._rtc;
+    var all;
+    if (st.closed) {
+        all = st.final;
+    } else {
+        all = [];
+        var txs = st.q.getTransceivers();
+        for (var i = 0; i < txs.length; ++i) {
+            all.push(_rtcTransceiver(pc, txs[i]));
+        }
+    }
+    if (method === "getTransceivers") {
+        return all.slice();
+    }
+    var part = method === "getSenders" ? "_sender" : "_receiver";
+    if (st.closed) {
+        return all.map(function(t) { return t[part]; });
+    }
+    var listed = st.q[method]();
+    var out = [];
+    for (var j = 0; j < listed.length; ++j) {
+        for (var k = 0; k < all.length; ++k) {
+            if (all[k][part]._q === listed[j]) {
+                out.push(all[k][part]);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+// The `MediaTrack` Ljós sends for `track`, made the first time it is sent.
+// Ljós sends a camera, a pattern or an application's sound; Eldur gives it
+// the camera, and sends a microphone or any other track as no media: the
+// other end's track stays muted, as Chromium's does for a track that makes
+// none. Ljós names the track: its id becomes the page's track's.
+function _rtcSendTrack(track) {
+    if (track._send) {
+        return track._send;
+    }
+    var kind = track.kind === "video" ? "video" : "audio";
+    var send = Qt.createQmlObject("import Ljos.WebRtc 1.0; MediaTrack { kind: \"" + kind + "\" }", _helperParent(), "eldur_rtc_track");
+    send.label = String(track.label);
+    var live = track.readyState === "live";
+    if (kind === "video" && live && track._qml) {
+        send.camera = track._qml;
+        send.enabled = track._enabled;
+    } else {
+        send.enabled = false;
+        if (live && kind === "audio") {
+            _warnOnce("rtc-send-audio", "eldur: Ljos.WebRtc cannot send a microphone yet: an audio track is sent as no media, and the other end's track stays muted");
+        } else if (live) {
+            _warnOnce("rtc-send-video", "eldur: Ljos.WebRtc sends only a camera's video: this video track is sent as no media, and the other end's track stays muted");
+        }
+    }
+    Object.defineProperty(track, "_send", { value: send });
+    if (!track._remote) {
+        track.id = String(send.trackId);
+    }
+    return send;
+}
+
+// The sender wrapper of Ljós's sender `qs`.
+function _rtcSenderOf(pc, qs) {
+    var txs = _rtcList(pc, "getTransceivers");
+    for (var i = 0; i < txs.length; ++i) {
+        if (txs[i]._sender._q === qs) {
+            return txs[i]._sender;
+        }
+    }
+    return null;
+}
+
+// `createOffer`'s legacy `offerToReceiveAudio` and `offerToReceiveVideo`, as
+// Chromium takes them (Ljós does not): each a `long`; 1 adds a receiving
+// transceiver of its kind unless one receives, 0 or less stops the kind's
+// transceivers receiving, and more than 1 is refused before anything changes.
+function _rtcOfferToReceive(st, options) {
+    if (!options || typeof options !== "object") {
+        return null;
+    }
+    var want = [];
+    [["audio", "offerToReceiveAudio"], ["video", "offerToReceiveVideo"]].forEach(function(pair) {
+        var v = options[pair[1]];
+        if (v !== undefined) {
+            want.push({ kind: pair[0], n: Number(v) | 0 });
+        }
+    });
+    if (want.some(function(w) { return w.n > 1; })) {
+        return _domError("InvalidAccessError", "Failed to execute 'createOffer' on 'RTCPeerConnection': CreateOffer called with invalid options.");
+    }
+    want.forEach(function(w) {
+        var txs = st.q.getTransceivers();
+        var ofKind = [];
+        for (var i = 0; i < txs.length; ++i) {
+            if (String(txs[i].direction) !== "stopped" && String(txs[i].receiver.track.kind) === w.kind) {
+                ofKind.push(txs[i]);
+            }
+        }
+        if (w.n <= 0) {
+            ofKind.forEach(function(t) {
+                var d = String(t.direction);
+                if (d === "sendrecv") {
+                    t.direction = "sendonly";
+                } else if (d === "recvonly") {
+                    t.direction = "inactive";
+                }
+            });
+        } else if (!ofKind.some(function(t) { var d = String(t.direction); return d === "sendrecv" || d === "recvonly"; })) {
+            st.q.addTransceiver(w.kind, { direction: "recvonly", streams: [] });
+        }
+    });
+    return null;
+}
+
+// W3C WebRTC §5.7: the `track` event.
+function RTCTrackEvent(type, init) {
+    if (arguments.length < 2) {
+        throw new TypeError("Failed to construct 'RTCTrackEvent': 2 arguments required, but only " + arguments.length + " present.");
+    }
+    var i = init === undefined || init === null ? {} : init;
+    var member = function(name, type, typeName) {
+        var v = i[name];
+        if (v === undefined) {
+            throw new TypeError("Failed to construct 'RTCTrackEvent': Failed to read the '" + name + "' property from 'RTCTrackEventInit': Required member is undefined.");
+        }
+        if (!(v instanceof type)) {
+            throw new TypeError("Failed to construct 'RTCTrackEvent': Failed to read the '" + name + "' property from 'RTCTrackEventInit': Failed to convert value to '" + typeName + "'.");
+        }
+        return v;
+    };
+    var receiver = member("receiver", RTCRtpReceiver, "RTCRtpReceiver");
+    var streams = i.streams === undefined ? [] : Array.prototype.slice.call(i.streams);
+    var track = member("track", MediaStreamTrack, "MediaStreamTrack");
+    var transceiver = member("transceiver", RTCRtpTransceiver, "RTCRtpTransceiver");
+    var e = Event(type, i);
+    e.receiver = receiver;
+    e.track = track;
+    e.streams = Object.freeze(streams);
+    e.transceiver = transceiver;
+    _rtcTrackEventProto();
+    return Object.setPrototypeOf(e, RTCTrackEvent.prototype);
+}
+
+function _rtcTrackEventProto() {
+    if (Object.getPrototypeOf(RTCTrackEvent.prototype) !== Event.prototype) {
+        Object.setPrototypeOf(RTCTrackEvent.prototype, Event.prototype);
+    }
+}
+
 function RTCPeerConnection(config) {
     if (!new.target) {
         throw new TypeError("Failed to construct 'RTCPeerConnection': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
@@ -5799,7 +6214,8 @@ function RTCPeerConnection(config) {
     var self = this;
     var st = {
         q: q, config: c, pending: {}, closed: false, channels: [], sctp: null,
-        signalingState: "stable", iceGatheringState: "new", iceConnectionState: "new", connectionState: "new"
+        signalingState: "stable", iceGatheringState: "new", iceConnectionState: "new", connectionState: "new",
+        transceivers: [], final: null, streams: {}, task: null
     };
     Object.defineProperty(this, "_rtc", { value: st });
     var task = function(fn) {
@@ -5809,6 +6225,8 @@ function RTCPeerConnection(config) {
             }
         }, 0);
     };
+    st.task = task;
+    _rtcTrackEventProto();
     _RTC_STATES.forEach(function(pair) {
         var name = pair[0];
         var type = pair[1];
@@ -5863,6 +6281,31 @@ function RTCPeerConnection(config) {
                 ch._dc.readyState = String(qc.readyState);
             }
             _mtDispatch(self, new RTCDataChannelEvent("datachannel", { channel: ch }));
+        });
+    });
+    // Told while a description is applied, before its request resolves: the
+    // track joins its streams now, and the event follows (§4.4.1.5, "process
+    // the addition of a remote track"). A stream is the connection's for its
+    // id, the same object in each event that names it.
+    q.track.connect(function(qr, qtrack, qt, streams) {
+        var tx = _rtcTransceiver(self, qt);
+        var track = tx._receiver._track;
+        var ids = streams ? Array.prototype.slice.call(streams) : [];
+        var list = ids.map(function(id) {
+            var key = String(id);
+            var stream = st.streams[key];
+            if (!stream) {
+                stream = new MediaStream([]);
+                stream.id = key;
+                st.streams[key] = stream;
+            }
+            if (stream._tracks.indexOf(track) < 0) {
+                stream._tracks.push(track);
+            }
+            return stream;
+        });
+        task(function() {
+            _mtDispatch(self, new RTCTrackEvent("track", { receiver: tx._receiver, track: track, transceiver: tx, streams: list }));
         });
     });
     // An operation that settles after close() never settles (§4.4.1.2).
@@ -5923,7 +6366,7 @@ function _rtcLegacy(promise, ok, fail) {
 }
 
 function _rtcNotSupported(what) {
-    return _domError("NotSupportedError", "RTCPeerConnection." + what + " is not supported: Ljos.WebRtc has data channels only");
+    return _rtcMediaNotSupported("RTCPeerConnection." + what);
 }
 
 Object.defineProperties(RTCPeerConnection.prototype, {
@@ -5964,6 +6407,12 @@ Object.defineProperties(RTCPeerConnection.prototype, {
         value: function(a, b, c) {
             var legacy = typeof a === "function";
             var options = legacy ? c : a;
+            if (!this._rtc.closed) {
+                var refused = _rtcOfferToReceive(this._rtc, options);
+                if (refused) {
+                    return _rtcLegacy(Promise.reject(refused), legacy ? a : null, b);
+                }
+            }
             return _rtcLegacy(_rtcOp(this, "createOffer", options === undefined ? null : options, true), legacy ? a : null, b);
         }
     },
@@ -6082,6 +6531,10 @@ Object.defineProperties(RTCPeerConnection.prototype, {
             if (st.closed) {
                 return;
             }
+            // The transceivers stay listed, stopped; their received tracks end
+            // in a task, with `ended`, as Chromium's do.
+            st.final = _rtcList(this, "getTransceivers");
+            var received = st.final.map(function(t) { return t._receiver._track; });
             // No event follows (§4.4.1.6): the states are closed here.
             st.closed = true;
             st.signalingState = "closed";
@@ -6110,6 +6563,9 @@ Object.defineProperties(RTCPeerConnection.prototype, {
                     _rtcChannelClosed(ch);
                 }
             }, 0);
+            setTimeout(function() {
+                received.forEach(_rtcTrackEnded);
+            }, 0);
             try {
                 st.q.close();
             } catch (err) {
@@ -6121,11 +6577,93 @@ Object.defineProperties(RTCPeerConnection.prototype, {
         configurable: true, writable: true,
         value: function() { return Promise.reject(_rtcNotSupported("getStats")); }
     },
-    getSenders: { configurable: true, writable: true, value: function() { return []; } },
-    getReceivers: { configurable: true, writable: true, value: function() { return []; } },
-    getTransceivers: { configurable: true, writable: true, value: function() { return []; } },
-    addTrack: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("addTrack"); } },
-    addTransceiver: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("addTransceiver"); } },
+    getSenders: { configurable: true, writable: true, value: function() { return _rtcList(this, "getSenders"); } },
+    getReceivers: { configurable: true, writable: true, value: function() { return _rtcList(this, "getReceivers"); } },
+    getTransceivers: { configurable: true, writable: true, value: function() { return _rtcList(this, "getTransceivers"); } },
+    addTrack: {
+        configurable: true, writable: true,
+        value: function(track) {
+            var what = "Failed to execute 'addTrack' on 'RTCPeerConnection': ";
+            if (arguments.length < 1) {
+                throw new TypeError(what + "1 argument required, but only 0 present.");
+            }
+            if (!(track instanceof MediaStreamTrack)) {
+                throw new TypeError(what + "parameter 1 is not of type 'MediaStreamTrack'.");
+            }
+            var ids = [];
+            for (var i = 1; i < arguments.length; ++i) {
+                if (!(arguments[i] instanceof MediaStream)) {
+                    throw new TypeError(what + "parameter " + (i + 1) + " is not of type 'MediaStream'.");
+                }
+                ids.push(String(arguments[i].id));
+            }
+            var st = this._rtc;
+            if (st.closed) {
+                throw _rtcClosedError("addTrack");
+            }
+            if (_rtcList(this, "getSenders").some(function(s) { return s._track === track; })) {
+                throw _domError("InvalidAccessError", what + "A sender already exists for the track.");
+            }
+            var qs;
+            try {
+                qs = st.q.addTrack(_rtcSendTrack(track), ids);
+            } catch (err) {
+                throw _rtcError(err);
+            }
+            var sender = _rtcSenderOf(this, qs);
+            sender._track = track;
+            return sender;
+        }
+    },
+    addTransceiver: {
+        configurable: true, writable: true,
+        value: function(trackOrKind, init) {
+            var what = "Failed to execute 'addTransceiver' on 'RTCPeerConnection': ";
+            if (arguments.length < 1) {
+                throw new TypeError(what + "1 argument required, but only 0 present.");
+            }
+            // The init dictionary is read first, as its IDL binding does.
+            var i = init === undefined || init === null ? {} : init;
+            var direction = "sendrecv";
+            if (i.direction !== undefined) {
+                direction = String(i.direction);
+                if (_RTC_DIRECTIONS.indexOf(direction) < 0) {
+                    throw new TypeError(what + "Failed to read the 'direction' property from 'RTCRtpTransceiverInit': The provided value '"
+                        + direction + "' is not a valid enum value of type RTCRtpTransceiverDirection.");
+                }
+            }
+            var ids = [];
+            if (i.streams !== undefined) {
+                var given = Array.prototype.slice.call(i.streams);
+                for (var k = 0; k < given.length; ++k) {
+                    if (!(given[k] instanceof MediaStream)) {
+                        throw new TypeError(what + "Failed to read the 'streams' property from 'RTCRtpTransceiverInit': Failed to convert value to 'MediaStream'.");
+                    }
+                    ids.push(String(given[k].id));
+                }
+            }
+            var st = this._rtc;
+            if (st.closed) {
+                throw _rtcClosedError("addTransceiver");
+            }
+            var track = trackOrKind instanceof MediaStreamTrack ? trackOrKind : null;
+            var kind = track ? track.kind : String(trackOrKind);
+            if (!track && kind !== "audio" && kind !== "video") {
+                throw new TypeError(what + "The argument provided as parameter 1 is not a valid MediaStreamTrack kind ('audio' or 'video').");
+            }
+            var qt;
+            try {
+                qt = st.q.addTransceiver(track ? _rtcSendTrack(track) : kind, { direction: direction, streams: ids });
+            } catch (err) {
+                throw _rtcError(err);
+            }
+            var t = _rtcTransceiver(this, qt);
+            if (track) {
+                t._sender._track = track;
+            }
+            return t;
+        }
+    },
     removeTrack: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("removeTrack"); } }
 });
 Object.defineProperties(RTCPeerConnection.prototype, _rtcOnProperties(["icecandidate", "icecandidateerror", "datachannel", "negotiationneeded",
@@ -28594,6 +29132,10 @@ var window = {
     RTCIceCandidate: RTCIceCandidate,
     RTCPeerConnectionIceEvent: RTCPeerConnectionIceEvent,
     RTCDataChannelEvent: RTCDataChannelEvent,
+    RTCRtpSender: RTCRtpSender,
+    RTCRtpReceiver: RTCRtpReceiver,
+    RTCRtpTransceiver: RTCRtpTransceiver,
+    RTCTrackEvent: RTCTrackEvent,
     RTCSctpTransport: RTCSctpTransport,
     RTCError: RTCError,
     RTCErrorEvent: RTCErrorEvent,
