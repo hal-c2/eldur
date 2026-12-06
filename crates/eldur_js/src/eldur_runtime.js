@@ -12829,13 +12829,86 @@ function _progressValue(raw) {
 }
 
 // The reflected attributes are doubles, and WebIDL refuses a non-finite one.
-function _progressDouble(v, prop) {
+function _progressDouble(v, prop, iface) {
     var n = Number(v);
     if (!isFinite(n)) {
-        throw new TypeError("Failed to set the '" + prop
-            + "' property on 'HTMLProgressElement': The provided double value is non-finite.");
+        throw new TypeError("Failed to set the '" + prop + "' property on '"
+            + (iface || "HTMLProgressElement") + "': The provided double value is non-finite.");
     }
     return n;
+}
+
+// A `<meter>`'s state is its attributes (HTML §4.10.14); the `ProgressBar`
+// draws `value` between `from` and `to`.
+function _isMeter(raw) {
+    return typeof raw.value === "number" && _nodeTag(raw) === "meter";
+}
+
+var _METER_NUMBERS = /^(value|min|max|low|high|optimum)$/;
+
+// Each of the meter's numbers: its attribute parsed as a float, else its
+// default, clamped in the spec's order. A bar converted without its
+// attributes took `min`, `max` and `value` as its `from`, `to` and `value`,
+// which stand for them until the page writes or removes one.
+function _meterNumbers(raw) {
+    var written = _meta(raw).meterWritten || {};
+    var num = function(name, own) {
+        var attr = getAttribute(raw, name);
+        if (attr === null) {
+            return own !== undefined && !written[name] ? own : null;
+        }
+        return _htmlFloat(attr);
+    };
+    var clamp = function(n, lo, hi) { return Math.min(Math.max(n, lo), hi); };
+    var min = num("min", raw.from);
+    min = min === null ? 0 : min;
+    var max = num("max", raw.to);
+    max = Math.max(max === null ? 1 : max, min);
+    var value = num("value", raw.value);
+    var low = num("low");
+    low = clamp(low === null ? min : low, min, max);
+    var high = num("high");
+    var optimum = num("optimum");
+    return {
+        value: clamp(value === null ? 0 : value, min, max),
+        min: min,
+        max: max,
+        low: low,
+        high: clamp(high === null ? max : high, low, max),
+        optimum: clamp(optimum === null ? (min + max) / 2 : optimum, min, max)
+    };
+}
+
+// A meter reflects `name` as a double; another element as the string written.
+function _meterOr(raw, name, v) {
+    setAttribute(raw, name, _isMeter(raw) ? String(_progressDouble(v, name, "HTMLMeterElement")) : String(v));
+}
+
+function _meterOwn(raw, m, name) {
+    if (_isMeter(raw)) {
+        return _meterNumbers(raw)[name];
+    }
+    return (m.meterOwn || {})[name];
+}
+
+function _meterOwnSet(raw, m, name, v) {
+    if (_isMeter(raw)) {
+        _meterOr(raw, name, v);
+        return;
+    }
+    m.meterOwn = m.meterOwn || {};
+    m.meterOwn[name] = v;
+}
+
+function _meterSync(raw, name) {
+    var m = _meta(raw);
+    m.meterWritten = m.meterWritten || {};
+    m.meterWritten[name] = true;
+    var n = _meterNumbers(raw);
+    raw.from = n.min;
+    // A bar needs room to draw in; the meter's is then empty.
+    raw.to = n.max > n.min ? n.max : n.min + 1;
+    raw.value = n.value;
 }
 
 function _progressSync(raw, valueRemoved) {
@@ -12943,6 +13016,8 @@ function _attributeSet(raw, m, name, val, given) {
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
         m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, false);
+    } else if (_METER_NUMBERS.test(name) && _isMeter(raw)) {
+        _meterSync(raw, name);
     } else if (name === "value") {
         if (typeof raw.find === "function" && typeof raw.currentIndex === "number") {
             raw.currentIndex = raw.find(val);
@@ -13144,6 +13219,8 @@ function _attributeRemoved(raw, m, name) {
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
         m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, name === "value");
+    } else if (_METER_NUMBERS.test(name) && _isMeter(raw)) {
+        _meterSync(raw, name);
     } else if (name === "class") {
         _setClassNameAt(raw, "");
         m.classAttr = false;
@@ -19359,6 +19436,9 @@ function _wrapNew(rawItem, m) {
             if (_isProgress(rawItem)) {
                 return _progressValue(rawItem);
             }
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).value;
+            }
             var valueOf = _vSelectModel(rawItem);
             if (valueOf) {
                 var selAt = _vSelected(valueOf);
@@ -19421,6 +19501,10 @@ function _wrapNew(rawItem, m) {
             }
             if (_isProgress(rawItem)) {
                 setAttribute(rawItem, "value", String(Math.max(_progressDouble(v, "value"), 0)));
+                return;
+            }
+            if (_isMeter(rawItem)) {
+                setAttribute(rawItem, "value", String(_progressDouble(v, "value", "HTMLMeterElement")));
                 return;
             }
             var valueTo = _vSelectModel(rawItem);
@@ -19566,6 +19650,9 @@ function _wrapNew(rawItem, m) {
         get alt() { return getAttribute(rawItem, "alt") || ""; },
         set alt(v) { setAttribute(rawItem, "alt", String(v)); },
         get min() {
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).min;
+            }
             var attr = getAttribute(rawItem, "min");
             if (attr !== null) {
                 return attr;
@@ -19575,10 +19662,13 @@ function _wrapNew(rawItem, m) {
             }
             return "";
         },
-        set min(v) { setAttribute(rawItem, "min", String(v)); },
+        set min(v) { _meterOr(rawItem, "min", v); },
         get max() {
             if (_isProgress(rawItem)) {
                 return _progressMax(rawItem);
+            }
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).max;
             }
             var attr = getAttribute(rawItem, "max");
             if (attr !== null) {
@@ -19598,8 +19688,15 @@ function _wrapNew(rawItem, m) {
                 }
                 return;
             }
-            setAttribute(rawItem, "max", String(v));
+            _meterOr(rawItem, "max", v);
         },
+        // A meter's; any other element's is a script's own property.
+        get low() { return _meterOwn(rawItem, m, "low"); },
+        set low(v) { _meterOwnSet(rawItem, m, "low", v); },
+        get high() { return _meterOwn(rawItem, m, "high"); },
+        set high(v) { _meterOwnSet(rawItem, m, "high", v); },
+        get optimum() { return _meterOwn(rawItem, m, "optimum"); },
+        set optimum(v) { _meterOwnSet(rawItem, m, "optimum", v); },
         // -1 while indeterminate; otherwise how far along, from 0 to 1. Any
         // other element's is a script's own property.
         get position() {

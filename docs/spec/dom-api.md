@@ -102,7 +102,12 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
   - The attributes are the state; the `ProgressBar`'s `to`, `value` and `indeterminate` follow every write or removal of either attribute.
   - `max` is the attribute parsed by HTML's rules for floating-point numbers (leading whitespace skipped, trailing text ignored) when that is above 0, otherwise 1. `value` is its attribute parsed the same way, 0 when absent or invalid, clamped to `[0, max]`; the attribute keeps what was written (`value = 2000` with `max` 1000 reads 1000, `getAttribute("value")` is `"2000"`). `position` is -1 without a `value` attribute, otherwise `value / max`.
   - Setting `max` to 0 or less does nothing; setting `value` below 0 writes `"0"`; a non-finite number for either throws Chromium's `TypeError`.
-  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not. `<meter>` keeps the generic number mapping.
+  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not.
+- **`<meter>` `value` / `min` / `max` / `low` / `high` / `optimum`** (HTML §4.10.14):
+  - Each reads as a double: its attribute parsed as a float, else its default (`min` 0, `max` 1, `value` 0, `low` `min`, `high` `max`, `optimum` halfway), then clamped in the spec's order: `max` no less than `min`; `value`, `low` and `optimum` within `[min, max]`; `high` within `[low, max]`. `<meter min=10 max=5 value=20>` reads 10 for all six. So `m.value += 1` adds numbers.
+  - Setting one writes the number to its attribute unclamped (`value = 250` with `max` 100 reads 100, `getAttribute("value")` is `"250"`); a non-finite number throws Chromium's `TypeError`. The `ProgressBar`'s `from`, `to` and `value` follow every write or removal.
+  - A bar converted without its attributes takes `from`, `to` and `value` as its `min`, `max` and `value` until the page writes or removes that one.
+  - Not yet: the bar's colour keeps the `low`, `high` and `optimum` it was converted with.
 
 ### 3.3 Geometry & Layout Read Properties
 
