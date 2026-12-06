@@ -435,6 +435,63 @@ fn an_args_story_whose_render_ignores_its_args_shows_its_own_rendering() {
     );
 }
 
+/// A pair sample, as `--pairs` captures one: primary with a large size
+/// renders teal, which neither arg gives alone.
+#[test]
+fn a_pair_sample_binds_the_combination_it_rendered() {
+    let tmp = TempDir::new("pair");
+    let capture = edited_fixture(&tmp.path, |capture| {
+        let button = &mut capture["components"][0];
+        let samples = button["samples"].as_array_mut().expect("samples");
+        let mut pair = samples[1].clone();
+        pair["html"] = "samples/components-button--playground/8.html".into();
+        pair["args"]["primary"] = true.into();
+        pair["args"]["size"] = "large".into();
+        let fields = pair.as_object_mut().expect("sample");
+        fields.remove("varied");
+        fields.remove("value");
+        fields.insert("pair".into(), serde_json::json!(["primary", "size"]));
+        fields.insert("values".into(), serde_json::json!([true, "large"]));
+        samples.push(pair);
+    });
+    let dir = capture.join("samples/components-button--playground");
+    let html = read(&dir.join("2.html")).replace(
+        "class=\"btn btn-medium primary\"",
+        "class=\"btn btn-large primary\" style=\"background-color: teal\"",
+    );
+    assert!(html.contains("teal"), "{html}");
+    fs::write(dir.join("8.html"), html).expect("write the pair sample");
+    let out = tmp.path.join("out");
+    let run = run(&args(&capture, &out), &no_tools());
+
+    let button = read(&out.join("Button.qml"));
+    assert!(
+        button.contains(
+            "color: (root.primary && root.buttonSize === \"large\") ? \"#008080\" : \
+             (root.primary ? \"#663399\" : \"#ffffff\")"
+        ),
+        "{button}"
+    );
+    // The one-arg bindings stand where the pair agrees with them.
+    assert!(
+        button
+            .contains("font.pixelSize: ({ \"small\": 12, \"large\": 18 })[root.buttonSize] ?? 14"),
+        "{button}"
+    );
+    let messages: Vec<&str> = run
+        .outcome
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.contains("combination") || m.contains("combines")),
+        "{messages:#?}"
+    );
+}
+
 #[test]
 fn components_picks_by_name_title_or_last_segment() {
     for pick in ["Card", "Widgets/Card", "card"] {
