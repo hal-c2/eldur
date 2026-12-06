@@ -101,6 +101,9 @@ pub struct CaptureComponent {
     pub name: String,
     #[serde(default)]
     pub titles: Vec<String>,
+    /// The args story's id; empty when no story's args drive the component
+    /// (`"argsStory": null`), see [`CaptureComponent::args_story_id`].
+    #[serde(deserialize_with = "null_as_empty", serialize_with = "empty_as_null")]
     pub args_story: String,
     /// In the order the capture wrote them, which is the order Storybook
     /// lists them in; the merge lets a later arg decide over an earlier one
@@ -113,6 +116,28 @@ pub struct CaptureComponent {
     pub samples: Vec<Sample>,
     #[serde(default)]
     pub actions: Vec<Action>,
+}
+
+impl CaptureComponent {
+    /// The args story's id, or `None` when the component has none: its
+    /// stories are then only rendered as they are, and nothing is merged.
+    #[must_use]
+    pub fn args_story_id(&self) -> Option<&str> {
+        Some(self.args_story.as_str()).filter(|id| !id.is_empty())
+    }
+}
+
+fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[allow(clippy::ptr_arg)] // serde's serialize_with passes the field as it is.
+fn empty_as_null<S: Serializer>(id: &String, serializer: S) -> Result<S::Ok, S::Error> {
+    if id.is_empty() {
+        serializer.serialize_none()
+    } else {
+        serializer.serialize_str(id)
+    }
 }
 
 /// `argTypes`, a JSON object read in document order.
@@ -249,4 +274,57 @@ pub struct Action {
     pub arg: String,
     pub event: String,
     pub node: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn component(args_story: &str) -> String {
+        format!(
+            r#"{{"version": 1, "components": [{{"name": "Set", "argsStory": {args_story},
+               "stories": [{{"id": "set--default", "name": "Default", "kind": "render", "html": "a.html"}}]}}]}}"#
+        )
+    }
+
+    #[test]
+    fn a_component_without_an_args_story_reads_and_writes_back_as_null() {
+        let capture = Capture::from_json(&component("null")).expect("a null argsStory reads");
+        let set = &capture.components[0];
+        assert_eq!(set.args_story_id(), None);
+        assert_eq!(
+            serde_json::to_value(set).expect("serialises")["argsStory"],
+            Json::Null,
+            "written back as the capture wrote it"
+        );
+        let with = Capture::from_json(&component(r#""set--default""#)).expect("reads");
+        assert_eq!(with.components[0].args_story_id(), Some("set--default"));
+        assert_eq!(
+            serde_json::to_value(&with.components[0]).expect("serialises")["argsStory"],
+            "set--default"
+        );
+    }
+
+    #[test]
+    fn the_capture_of_the_fixture_preview_reads() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/storybook/captures/fixture-preview/capture.json"),
+        )
+        .expect("the checked-in capture");
+        let capture = Capture::from_json(&text).expect("reads");
+        let names: Vec<_> = capture
+            .components
+            .iter()
+            .map(|c| (c.name.as_str(), c.args_story_id()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Button", Some("components-button--playground")),
+                ("ButtonSet", None),
+                ("Card", Some("widgets-card--default")),
+            ]
+        );
+    }
 }
