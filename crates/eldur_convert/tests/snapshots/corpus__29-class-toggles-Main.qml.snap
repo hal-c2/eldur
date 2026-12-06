@@ -8,7 +8,6 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "eldur_fonts.js" as EldurFonts
-import "eldur_runtime.js" as Eldur
 import "page.js" as Page
 
 ApplicationWindow {
@@ -113,6 +112,7 @@ ApplicationWindow {
                         // <button id="compact">
                         Button {
                             id: compact
+                            property var eldurAttrs: ({ "type": "button" })
                             property string eldurTag: "button"
                             property string eldurWs: "\n  "
 
@@ -144,15 +144,12 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.maximumWidth: implicitWidth
                             Layout.fillHeight: true
-
-                            onClicked: {
-                                Page.__eldur_on_click_compact(Eldur.event("click", compact, null));
-                            }
                         }
 
                         // <button id="ok">
                         Button {
                             id: ok
+                            property var eldurAttrs: ({ "type": "button" })
                             property string eldurTag: "button"
                             property string eldurWs: "\n  "
 
@@ -185,15 +182,12 @@ ApplicationWindow {
                             Layout.maximumWidth: implicitWidth
                             Layout.fillHeight: true
                             Layout.leftMargin: 8
-
-                            onClicked: {
-                                Page.__eldur_on_click_ok(Eldur.event("click", ok, null));
-                            }
                         }
 
                         // <button id="warn">
                         Button {
                             id: warn
+                            property var eldurAttrs: ({ "type": "button" })
                             property string eldurTag: "button"
                             property string eldurWs: "\n  "
 
@@ -226,15 +220,12 @@ ApplicationWindow {
                             Layout.maximumWidth: implicitWidth
                             Layout.fillHeight: true
                             Layout.leftMargin: 8
-
-                            onClicked: {
-                                Page.__eldur_on_click_warn(Eldur.event("click", warn, null));
-                            }
                         }
 
                         // <button id="more">
                         Button {
                             id: more
+                            property var eldurAttrs: ({ "type": "button" })
                             property string eldurTag: "button"
                             property string eldurWs: "\n  "
 
@@ -267,10 +258,6 @@ ApplicationWindow {
                             Layout.maximumWidth: implicitWidth
                             Layout.fillHeight: true
                             Layout.leftMargin: 8
-
-                            onClicked: {
-                                Page.__eldur_on_click_more(Eldur.event("click", more, null));
-                            }
                         }
 
                         Item {
@@ -329,12 +316,6 @@ ApplicationWindow {
                                 anchors.topMargin: 8
                                 renderType: Text.NativeRendering
                             }
-
-                            TapHandler {
-                                onTapped: (eventPoint, button) => {
-                                    Page.__eldur_on_click_tab1(Eldur.event("click", tab1, eventPoint));
-                                }
-                            }
                         }
 
                         // <div id="tab2" class="tab">
@@ -376,12 +357,6 @@ ApplicationWindow {
                                 anchors.topMargin: 8
                                 renderType: Text.NativeRendering
                             }
-
-                            TapHandler {
-                                onTapped: (eventPoint, button) => {
-                                    Page.__eldur_on_click_tab2(Eldur.event("click", tab2, eventPoint));
-                                }
-                            }
                         }
 
                         // <div id="tab3" class="tab">
@@ -422,12 +397,6 @@ ApplicationWindow {
                                 anchors.rightMargin: 18
                                 anchors.topMargin: 8
                                 renderType: Text.NativeRendering
-                            }
-
-                            TapHandler {
-                                onTapped: (eventPoint, button) => {
-                                    Page.__eldur_on_click_tab3(Eldur.event("click", tab3, eventPoint));
-                                }
                             }
                         }
 
@@ -515,12 +484,6 @@ ApplicationWindow {
                                 HoverHandler {
                                     id: item1Hover
                                 }
-
-                                TapHandler {
-                                    onTapped: (eventPoint, button) => {
-                                        Page.__eldur_on_click_item1(Eldur.event("click", item1, eventPoint));
-                                    }
-                                }
                             }
 
                             // <div id="item2" class="item">
@@ -573,12 +536,6 @@ ApplicationWindow {
                                 HoverHandler {
                                     id: item2Hover
                                 }
-
-                                TapHandler {
-                                    onTapped: (eventPoint, button) => {
-                                        Page.__eldur_on_click_item2(Eldur.event("click", item2, eventPoint));
-                                    }
-                                }
                             }
 
                             // <div id="item3" class="item">
@@ -630,12 +587,6 @@ ApplicationWindow {
 
                                 HoverHandler {
                                     id: item3Hover
-                                }
-
-                                TapHandler {
-                                    onTapped: (eventPoint, button) => {
-                                        Page.__eldur_on_click_item3(Eldur.event("click", item3, eventPoint));
-                                    }
                                 }
                             }
                         }

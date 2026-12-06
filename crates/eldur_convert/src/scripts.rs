@@ -397,9 +397,17 @@ pub(crate) fn collect(
     if empties_elements {
         analysis.mark_all_queries_live();
     }
-    if can_hear_another_element(doc, &analysis, &matches, &keys) {
+    // Page code reaches the document only through the realm
+    // (`docs/spec/script-worker.md`): every query is the runtime's to answer,
+    // and every listener hears its events through the realm's dispatch. What
+    // the elements carry for the runtime (`runtime_dom`) still follows what the
+    // scripts do with them.
+    if !inputs.is_empty() {
+        analysis.send_all_queries_to_runtime();
         analysis.dispatch_by_path = true;
-        analysis.runtime_dom = true;
+        if can_hear_another_element(doc, &analysis, &matches, &keys) {
+            analysis.runtime_dom = true;
+        }
     }
     if analysis.walks_document {
         wanted.extend(
@@ -884,6 +892,9 @@ impl DomResolver for Resolver<'_> {
     }
 
     fn resolve(&self, query: &DomQuery) -> Vec<QmlTarget> {
+        if self.scripts.analysis.live_queries.contains(query) {
+            return Vec::new();
+        }
         let Some(nodes) = self.scripts.matches.get(query) else {
             return Vec::new();
         };

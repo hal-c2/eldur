@@ -239,10 +239,6 @@ ApplicationWindow {
                                     Layout.minimumWidth: 64
                                     Layout.fillHeight: true
                                     hoverEnabled: true
-
-                                    onClicked: {
-                                        Page.__eldur_on_click_dec(Eldur.event("click", dec, null));
-                                    }
                                 }
 
                                 // <button id="inc" class="btn btn-primary">
@@ -285,10 +281,6 @@ ApplicationWindow {
                                     Layout.fillHeight: true
                                     Layout.leftMargin: parent ? (parent.eldurLeads ? (parent.eldurLeads(this) ? 12 : 0) : 0) : 0
                                     hoverEnabled: true
-
-                                    onClicked: {
-                                        Page.__eldur_on_click_inc(Eldur.event("click", inc, null));
-                                    }
                                 }
 
                                 // <button id="reset" class="btn btn-reset">
@@ -331,10 +323,6 @@ ApplicationWindow {
                                     Layout.fillHeight: true
                                     Layout.leftMargin: parent ? (parent.eldurLeads ? (parent.eldurLeads(this) ? 12 : 0) : 0) : 0
                                     hoverEnabled: true
-
-                                    onClicked: {
-                                        Page.__eldur_on_click_reset(Eldur.event("click", reset, null));
-                                    }
                                 }
 
                                 Item {
@@ -370,7 +358,7 @@ ApplicationWindow {
 
                                 TapHandler {
                                     onTapped: (eventPoint, button) => {
-                                        if (mirrorInput.enabled) { mirrorInput.forceActiveFocus(); }
+                                        if (mirrorInput.enabled) Eldur.afterTap(eventPoint, function () { Eldur.labelled(mirrorInput); });
                                     }
                                 }
                             }
@@ -407,10 +395,6 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 8
                                 renderType: Text.NativeRendering
-
-                                onTextEdited: {
-                                    Page.__eldur_on_input_mirrorInput(Eldur.event("input", mirrorInput, null));
-                                }
                             }
 
                             // <p id="mirror-output" class="mirror">
@@ -514,10 +498,6 @@ ApplicationWindow {
                                     Layout.maximumWidth: 18
                                     Layout.preferredHeight: 18
                                     Layout.alignment: Qt.AlignVCenter
-
-                                    onToggled: {
-                                        Page.__eldur_on_change_detailsToggle(Eldur.event("change", detailsToggle, null));
-                                    }
                                 }
 
                                 // <span>
@@ -552,7 +532,7 @@ ApplicationWindow {
 
                                 TapHandler {
                                     onTapped: (eventPoint, button) => {
-                                        if (detailsToggle.enabled) { detailsToggle.click(); }
+                                        if (detailsToggle.enabled) Eldur.afterTap(eventPoint, function () { Eldur.labelled(detailsToggle); });
                                     }
                                 }
                             }

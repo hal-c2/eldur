@@ -210,7 +210,7 @@ ApplicationWindow {
                                         renderType: Text.NativeRendering
 
                                         onAccepted: {
-                                            Eldur.fire(form, "submit", null);
+                                            Eldur.fireSubmit(user);
                                         }
                                     }
                                 }
@@ -331,7 +331,7 @@ ApplicationWindow {
                                         renderType: Text.NativeRendering
 
                                         onAccepted: {
-                                            Eldur.fire(form, "submit", null);
+                                            Eldur.fireSubmit(mail);
                                         }
                                     }
                                 }
@@ -452,7 +452,7 @@ ApplicationWindow {
                                         renderType: Text.NativeRendering
 
                                         onAccepted: {
-                                            Eldur.fire(form, "submit", null);
+                                            Eldur.fireSubmit(pass);
                                         }
                                     }
                                 }
@@ -614,7 +614,7 @@ ApplicationWindow {
                                     width: Math.min(implicitWidth, Math.max(blockFlow4.width, Math.ceil((sendWords.font && (Math.max(...send.text.split(/\s+/).map(w => sendWords.advanceWidth(w))))) * 1) + leftPadding + rightPadding))
 
                                     onClicked: {
-                                        Eldur.fire(form, "submit", null);
+                                        Eldur.fireSubmit(send);
                                     }
 
                                     FontMetrics {
