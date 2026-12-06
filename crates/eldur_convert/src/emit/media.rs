@@ -162,7 +162,22 @@ impl Emitter<'_, '_> {
             let id = self.ids.claim(&format!("{base} poster"));
             let mut image = Object::new("Image").with_id(id.clone());
             image.set("source", Value::string(asset.source.clone()));
-            image.set("anchors.fill", Value::expr(output.clone()));
+            if style.object_fit == ObjectFit::ScaleDown {
+                // Fitted into a box no larger than its own size: contained
+                // when it is larger than the output, at its size when not
+                // (CSS Images 3 §5.5), which `fillMode` alone would enlarge.
+                image.set("anchors.centerIn", Value::expr(output.clone()));
+                image.set(
+                    "width",
+                    Value::expr(format!("Math.min({output}.width, implicitWidth)")),
+                );
+                image.set(
+                    "height",
+                    Value::expr(format!("Math.min({output}.height, implicitHeight)")),
+                );
+            } else {
+                image.set("anchors.fill", Value::expr(output.clone()));
+            }
             if let Some(mode) = poster_fill_mode(style) {
                 image.set("fillMode", Value::expr(mode));
             }

@@ -310,6 +310,97 @@ fn media_boxes_are_sized_as_in_chromium() {
     );
 }
 
+/// Chromium's painting of `media/poster.html` at 1280×800: the 40×20
+/// poster at its own size, centred, under `object-fit: scale-down`
+/// (130–169 × 65–84 of the 300×150 box), and filling the box under
+/// `contain`, its ratio the box's.
+const POSTER_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaPoster"
+    when: windowShown
+
+    function painted(page, name, inside, outside) {
+        const video = findChild(page, name)
+        verify(video, name)
+        const shot = grabImage(video)
+        for (const [x, y] of inside) {
+            verify(Qt.colorEqual(shot.pixel(x, y), "#cc6600"), `${name}: poster at ${x},${y}: ${shot.pixel(x, y)}`)
+        }
+        for (const [x, y] of outside) {
+            verify(Qt.colorEqual(shot.pixel(x, y), "#222222"), `${name}: background at ${x},${y}: ${shot.pixel(x, y)}`)
+        }
+    }
+
+    function test_posters() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        painted(page, "down", [[131, 66], [168, 83], [150, 75]],
+                [[128, 75], [171, 75], [150, 63], [150, 86], [10, 10]])
+        painted(page, "contained", [[2, 2], [297, 147], [150, 75]], [])
+    }
+}
+}
+"##;
+
+/// A poster is drawn as `object-fit` says: `scale-down` does not enlarge
+/// one that fits.
+#[test]
+fn a_poster_is_fitted_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("poster.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("poster.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-poster-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_poster.qml"), POSTER_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_poster.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}
+
 /// The page's own `<script>` elements are elements a script finds, as the
 /// samples' analytics snippet does to put its own before the first; one a
 /// script makes is not run, and says so as a file that failed to load.
