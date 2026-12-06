@@ -10674,3 +10674,45 @@ fn qml6_whether_a_rule_sees_a_bars_value_is_the_pages_own() {
         out.page_js
     );
 }
+
+/// HTML §4.12.1.1: a connected script a script made, that had nothing to run,
+/// is prepared when it is given a `src` (its file fails to load here, as
+/// every file a script asks for does). One already started, by its `src` or
+/// its text, ignores a later `src`, and one not in the document waits for it.
+/// As Chromium has it.
+#[test]
+fn qml6_a_script_given_a_src_in_the_document_is_prepared() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let body = r#"var errors = [];
+function make(name, text) {
+  var s = document.createElement("script");
+  if (text) { s.text = text; }
+  s.onerror = function () { errors.push(name); };
+  return s;
+}
+var a = make("a");
+document.body.appendChild(a);
+a.src = "missing-a.js";
+var b = make("b");
+b.src = "missing-b.js";
+document.body.appendChild(b);
+b.src = "missing-b2.js";
+var c = make("c", "void 0;");
+document.body.appendChild(c);
+log("c text " + c.text);
+c.src = "missing-c.js";
+var d = make("d");
+d.src = "missing-d.js";
+var e = make("e");
+document.body.appendChild(e);
+e.setAttribute("src", "missing-e.js");
+var g = make("g");
+document.body.appendChild(g);
+g.setAttribute("src", "missing-g.js");
+g.setAttribute("src", "missing-g2.js");
+setTimeout(function () { log("errors " + errors.sort().join(",")); }, 100);"#;
+    let (said, output, out) = file_api_trace(&FakeResolver::default(), body, "", &[]);
+    assert_eq!(said, ["c text void 0;", "errors a,b,e,g"], "{output}\npage.js:\n{}", out.page_js);
+}

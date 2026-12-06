@@ -12883,8 +12883,9 @@ function _setAttributeAt(item, attrName, attrValue) {
     var val = String(attrValue);
     var m = _meta(raw);
     var was = name === "id" ? _elementIdOf(raw, m) : "";
+    var given = !Object.prototype.hasOwnProperty.call(m.attrs, name);
     m.attrs[name] = val;
-    _attributeSet(raw, m, name, val);
+    _attributeSet(raw, m, name, val, given);
     // Marked once the element is as written: what the mark re-renders now
     // reads it. A bar's numbers no rule names restyle nothing.
     if (_gAttrUnseen(raw, name)) {
@@ -12895,7 +12896,8 @@ function _setAttributeAt(item, attrName, attrValue) {
     _gNameChanged(raw, ["a:" + name.toLowerCase()].concat(name === "id" ? ["i:" + was, "i:" + val] : []));
 }
 
-function _attributeSet(raw, m, name, val) {
+// `given`: the element had no such attribute before.
+function _attributeSet(raw, m, name, val, given) {
     if (name.indexOf("data-") === 0 && name.length > 5) {
         m.dataset[_kebabToCamel(name.slice(5))] = val;
     } else if (name === "id" && typeof raw.objectName === "string") {
@@ -12940,6 +12942,12 @@ function _attributeSet(raw, m, name, val) {
     } else if (name.length > 2 && name.slice(0, 2) === "on") {
         // The realm keeps the functions compiled from such text.
         _portPost({ kind: "attribute", item: raw, type: name.slice(2), source: String(val) });
+    } else if (name === "src" && m.createdTag === "script") {
+        // HTML §4.12.1.1: a connected script is prepared when it gets a
+        // `src` it had none of; one already started stays as it is.
+        if (given && !m.scriptStarted && _isConnected(raw)) {
+            _scriptPrepare(raw, m);
+        }
     } else if (name === "src" && _isMedia(raw)) {
         _mediaSetSource(raw, val);
     } else if (name === "src" && (_sourceItem(raw) || _nodeTag(raw) === "img")) {
@@ -14412,7 +14420,7 @@ function _scriptsInserted(nodes) {
 
 function _scriptPrepare(raw, m) {
     var src = getAttribute(raw, "src");
-    var text = typeof raw.text === "string" ? raw.text : "";
+    var text = String(getText(raw) || "");
     if (src === null && text === "") {
         return;
     }
@@ -19266,7 +19274,11 @@ function _wrapNew(rawItem, m) {
                 this.removeAttribute("selected");
             }
         },
-        get text() { return rawItem.eldurTag === "option" ? _vOptionText(rawItem) : undefined; },
+        // A script's `text` is its child text content (HTML §4.12.1).
+        get text() {
+            return rawItem.eldurTag === "option" ? _vOptionText(rawItem)
+                : m.createdTag === "script" ? String(getText(rawItem) || "") : undefined;
+        },
         set text(v) { setText(rawItem, v); },
         get label() {
             var labelAttr = rawItem.__eldurInline ? _vGetAttr(rawItem, "label") : null;
