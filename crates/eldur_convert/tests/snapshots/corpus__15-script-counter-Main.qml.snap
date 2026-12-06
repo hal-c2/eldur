@@ -457,6 +457,7 @@ ApplicationWindow {
                                 property string eldurWsEnd: "\n  "
 
                                 spacing: 0
+                                Accessible.ignored: true
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: Number.POSITIVE_INFINITY
                                 Layout.topMargin: 24

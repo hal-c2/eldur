@@ -6,8 +6,11 @@
 
 use eldur_css::{Display, StyleMap, Visibility, WhiteSpace};
 use eldur_dom::{Document, NodeData, NodeId, collapse_whitespace};
+use eldur_qml::{Member, Object, Value};
 
 use super::controls::labeled_control;
+use crate::boxes::{describe, node_line};
+use crate::diag::Diagnostics;
 
 /// Which content counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -436,4 +439,102 @@ pub(crate) fn hidden(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
                 .element(n)
                 .is_some_and(|e| e.attr("aria-hidden") == Some("true"))
     })
+}
+
+/// The ARIA roles an element can name itself with whose name comes from
+/// their content (WAI-ARIA 1.2 §5.2.8.6), and the Qt role each is.
+const FROM_CONTENT: &[(&str, &str)] = &[
+    ("button", "Button"),
+    ("cell", "Cell"),
+    ("checkbox", "CheckBox"),
+    ("columnheader", "ColumnHeader"),
+    ("gridcell", "Cell"),
+    ("heading", "Heading"),
+    ("link", "Link"),
+    ("menuitem", "MenuItem"),
+    ("menuitemcheckbox", "MenuItem"),
+    ("menuitemradio", "MenuItem"),
+    ("option", "ListItem"),
+    ("radio", "RadioButton"),
+    ("row", "Row"),
+    ("rowheader", "RowHeader"),
+    ("switch", "Switch"),
+    ("tab", "PageTab"),
+    ("tooltip", "ToolTip"),
+    ("treeitem", "TreeItem"),
+];
+
+/// Gives the object of `node`, an element that reacts to a tap or takes the
+/// focus, what an assistive technology meets, as Chromium has it: its ARIA
+/// name; else, with a `role` named from its content, that content; else,
+/// with such a role or a `tabindex`, its `title`. Chromium leaves any other
+/// element nameless, and generic: a Qt item is no node of the accessibility
+/// tree without an `Accessible` role either, so it is said outright, and the
+/// page's want of a name reported at its line. An object that already says
+/// what it is (a link, an image, a control) is left as it is.
+pub(crate) fn describe_interactive(
+    obj: &mut Object,
+    doc: &Document,
+    styles: &StyleMap,
+    node: NodeId,
+    diags: &mut Diagnostics,
+) {
+    if obj
+        .members
+        .iter()
+        .any(|m| matches!(m, Member::Property { name, .. } if name.starts_with("Accessible.")))
+    {
+        return;
+    }
+    let Some(element) = doc.element(node) else {
+        return;
+    };
+    if hidden(doc, styles, node) {
+        obj.set("Accessible.ignored", true);
+        return;
+    }
+    // The first role the page names that is known (WAI-ARIA 1.2 §7.1).
+    let role = element.attr("role").and_then(|roles| {
+        roles.split_ascii_whitespace().find_map(|r| {
+            FROM_CONTENT
+                .iter()
+                .find(|(aria, _)| r.eq_ignore_ascii_case(aria))
+                .map(|&(_, qt)| qt)
+        })
+    });
+    let focusable = element
+        .attr("tabindex")
+        .is_some_and(|t| t.trim().parse::<i32>().is_ok());
+    let name = aria_name(doc, styles, node)
+        .or_else(|| {
+            role.map(|_| content_text(doc, styles, node, None, Reading::Read))
+                .filter(|t| !t.is_empty())
+        })
+        .or_else(|| {
+            (role.is_some() || focusable)
+                .then(|| element.attr("title").map(collapse_whitespace))
+                .flatten()
+                .filter(|t| !t.is_empty())
+        });
+    if let Some(role) = role {
+        obj.set("Accessible.role", Value::expr(format!("Accessible.{role}")));
+    }
+    match name {
+        Some(name) => {
+            obj.set("Accessible.name", Value::string(name));
+        }
+        None => {
+            if role.is_none() {
+                obj.set("Accessible.ignored", true);
+            }
+            diags.warning(
+                "html",
+                node_line(doc, node),
+                format!(
+                    "{} reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content",
+                    describe(doc, node)
+                ),
+            );
+        }
+    }
 }

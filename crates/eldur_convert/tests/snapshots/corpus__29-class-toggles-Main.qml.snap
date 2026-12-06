@@ -301,6 +301,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
+                            Accessible.ignored: true
 
                             Text {
                                 id: tab1Text
@@ -347,6 +348,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
+                            Accessible.ignored: true
 
                             Text {
                                 id: tab2Text
@@ -393,6 +395,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
+                            Accessible.ignored: true
 
                             Text {
                                 id: tab3Text
@@ -472,6 +475,7 @@ ApplicationWindow {
                                 objectName: "item1"
                                 Layout.fillWidth: true
                                 opacity: item1.cls_done ? (item1Hover.hovered ? 0.8 : 0.5) : 1
+                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {
@@ -529,6 +533,7 @@ ApplicationWindow {
                                 objectName: "item2"
                                 Layout.fillWidth: true
                                 opacity: item2.cls_done ? (item2Hover.hovered ? 0.8 : 0.5) : 1
+                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {
@@ -586,6 +591,7 @@ ApplicationWindow {
                                 objectName: "item3"
                                 Layout.fillWidth: true
                                 opacity: item3.cls_done ? (item3Hover.hovered ? 0.8 : 0.5) : 1
+                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {

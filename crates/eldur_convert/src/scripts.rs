@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use eldur_css::StyleMap;
 use eldur_dom::{Document, NodeId};
 use eldur_js::{
     Analysis, DomQuery, DomResolver, ElementKey, ElementRef, JsOutput, QmlTarget, ScriptInput,
@@ -774,6 +775,7 @@ pub(crate) fn wire(
     js: &JsOutput,
     forms: &BTreeMap<NodeId, Form>,
     scripts: &Scripts,
+    (doc, styles): (&Document, &StyleMap),
     diags: &mut Diagnostics,
 ) -> Vec<String> {
     if scripts.analysis.dispatch_by_path {
@@ -837,6 +839,9 @@ pub(crate) fn wire(
                     body: vec![call("click", "eventPoint")],
                 });
                 obj.push_child(tap);
+                if let Some(node) = scripts.keys_to_node(binding.target.key) {
+                    crate::emit::describe_interactive(obj, doc, styles, node, diags);
+                }
             }
             ("keydown" | "keyup", _) => {
                 let name = if event == "keydown" {

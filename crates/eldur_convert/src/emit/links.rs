@@ -176,9 +176,19 @@ impl Emitter<'_, '_> {
         obj.members.retain(
             |m| !matches!(m, Member::Property { name, .. } if name == "Accessible.ignored"),
         );
+        // Else its `title` (step 2I), as Chromium names an icon link.
         let name = accessible::aria_name(self.doc, self.styles, link).unwrap_or_else(|| {
             accessible::content_text(self.doc, self.styles, link, None, accessible::Reading::Read)
         });
+        let name = if name.is_empty() {
+            self.doc
+                .element(link)
+                .and_then(|e| e.attr("title"))
+                .map(eldur_dom::collapse_whitespace)
+                .unwrap_or_default()
+        } else {
+            name
+        };
         obj.set("Accessible.role", Value::expr("Accessible.Link"));
         if !name.is_empty() {
             obj.set("Accessible.name", Value::string(name));
