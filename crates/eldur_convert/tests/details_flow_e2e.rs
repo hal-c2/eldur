@@ -1108,6 +1108,61 @@ SUPPORT
 }
 "##;
 
+// The summary's toggle is its activation behaviour (HTML §4.11.1), not a
+// listener: a listener under it that stops the click's propagation leaves it,
+// and only `preventDefault` keeps the details as it was. Chromium:
+// "Out span,kept true false".
+const ACTIVATION_PAGE: &str = r##"<!doctype html>
+<details id="d1"><summary>Stop sum <span id="s">Stop here</span></summary><p>Stop body</p></details>
+<details id="d2"><summary id="p">Kept sum</summary><p>Kept body</p></details>
+<p id="out">Out none</p>
+<button id="go">Go</button>
+<script>
+const out = document.getElementById('out');
+const d1 = document.getElementById('d1');
+const d2 = document.getElementById('d2');
+const log = [];
+document.getElementById('s').addEventListener('click', (ev) => { ev.stopPropagation(); log.push('span'); });
+d1.addEventListener('click', () => log.push('d1'));
+document.getElementById('p').addEventListener('click', (ev) => { ev.preventDefault(); log.push('kept'); });
+document.getElementById('go').addEventListener('click', () => {
+  document.getElementById('s').click();
+  document.getElementById('p').click();
+  out.textContent = 'Out ' + log.join(',') + ' ' + d1.open + ' ' + d2.open;
+});
+</script>
+"##;
+
+const ACTIVATION_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 800
+    height: 600
+
+TestCase {
+    name: "DetailsActivation"
+    when: windowShown
+SUPPORT
+
+    function test_activation_is_no_listener() {
+        const page = load(Qt.createComponent("Main.qml"))
+        const go = find(page, i => i.eldurTag === "button" && i.text === "Go")
+        mouseClick(go)
+        tryVerify(() => textOf(page, "Out span,kept true false") !== null, 2000,
+                  "Chromium: Out span,kept true false; got " + (textOf(page, "Out ") || {}).text)
+    }
+}
+}
+"##;
+
+#[test]
+fn a_summary_toggles_by_its_activation_behaviour_not_a_listener() {
+    run(ACTIVATION_PAGE, ACTIVATION_TEST, "eldur-details-activation");
+}
+
 #[test]
 fn a_details_a_script_spells_in_upper_case_is_a_disclosure() {
     run(UPPER_PAGE, UPPER_TEST, "eldur-details-upper");

@@ -9492,3 +9492,161 @@ Item {
     }
     assert!(!output.contains("Error"), "{output}");
 }
+
+// A host that is the port and the event calls (docs/spec/script-worker.md,
+// § Events): nodes are records with a parent, the host makes each event and
+// its path and asks the realm to dispatch it, and records what the realm tells
+// it of each node's listeners.
+const PORT_AND_EVENTS_HOST: &str = r#".pragma library
+var _receive = null;
+var heard = {};
+function portConnect(receive) { _receive = receive; }
+function portPage() { return 0; }
+function portLive(page) { return true; }
+function init(rootItem) {}
+function isEventHome(item) { return true; }
+function listenerHome(item, type) { return { raw: item, store: item.store }; }
+function listenerAdded(raw, type) {}
+function listenerConnect(raw, type) { return true; }
+function listenersHeard(store, key, counts) {
+    heard[store.name + " " + key] = counts.n + "/" + counts.quiet + "/" + counts.active;
+}
+function eventHeard(gen, target, paged) { return true; }
+function post(message) { return _receive(message); }
+function node(name, parent) { return { name: name, parent: parent, store: { name: name } }; }
+function dispatch(target, type, bubbles, native) {
+    var path = [];
+    for (var n = target; n; n = n.parent) {
+        path.push(n);
+    }
+    var ev = {
+        type: type, bubbles: bubbles, cancelable: true, defaultPrevented: false,
+        eventPhase: 0, currentTarget: null, target: target, _passive: false,
+        preventDefault: function() { if (this.cancelable && !this._passive) { this.defaultPrevented = true; } },
+        stopPropagation: function() { this._propagationStopped = true; },
+        stopImmediatePropagation: function() { this._propagationStopped = true; this._immediateStopped = true; }
+    };
+    return post({
+        kind: "event", event: ev, path: path,
+        stores: path.map(function(p) { return p.store; }),
+        paged: path.map(function() { return 0; }),
+        passiveByDefault: path.map(function() { return false; }),
+        gen: 1, native: native
+    });
+}
+"#;
+
+// Expected values recorded from headless Chromium (Playwright) running the
+// same listeners on three nested divs: a scripted `dispatchEvent` of a
+// cancelable click (microtasks wait for the script), the same again not
+// bubbling once the `once` listener and the `onclick` handler's place are
+// gone, and a native click (microtasks run after each listener). The handler
+// keeps its first place when replaced, gives it up when set to null, and
+// returning false cancels; a passive listener cannot cancel.
+#[test]
+fn qml6_realm_dispatches_events_the_host_makes() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm-events");
+    let scripts = [ScriptInput {
+        source: r#"
+var log = [];
+function start(n) {
+    n.root.addEventListener("click", function(e) { log.push("root-capture:" + e.eventPhase); }, true);
+    n.mid.addEventListener("click", function(e) { log.push("mid-bubble:" + e.eventPhase + ":" + (this === n.mid)); });
+    n.leaf.addEventListener("click", function() { log.push("leaf-once"); }, { once: true });
+    n.leaf.addEventListener("click", function(e) { log.push("leaf-quiet"); e.preventDefault(); }, { passive: true });
+    n.leaf.addEventListener("click", function(e) {
+        log.push("leaf-3:" + e.eventPhase);
+        Promise.resolve().then(function() { log.push("leaf-3-micro"); });
+    });
+    var gone = function() { log.push("removed"); };
+    n.leaf.addEventListener("click", gone);
+    n.leaf.removeEventListener("click", gone);
+    n.leaf.addEventListener("click", function() { log.push("leaf-capture-at-target"); }, true);
+    n.root.addEventListener("click", function(e) { log.push("root-bubble:" + e.defaultPrevented); });
+}
+function afterOn(n) {
+    n.mid.addEventListener("click", function() { log.push("mid-after-on"); });
+}
+function onFirst() { log.push("mid-on1"); }
+function onSecond() { log.push("mid-on2"); return false; }
+function note(what) { log.push(what); }
+function show(label, go) {
+    console.log("S " + label + "=" + log.join() + " go=" + go);
+    log = [];
+}
+"#
+        .to_string(),
+        name: "inline script #1".to_string(),
+        kind: ScriptKind::Classic,
+        line_offset: 1,
+        imports: Vec::new(),
+    }];
+    let analysis = analyze(&scripts);
+    let out = rewrite(&scripts, &analysis, &FakeResolver::default());
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    dir.write_file("eldur_runtime.js", PORT_AND_EVENTS_HOST);
+    dir.write_file("page.js", &out.page_js);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_realm.js" as Realm
+import "eldur_runtime.js" as Host
+
+Item {
+    id: root
+    Component.onCompleted: {
+        try {
+            if (Page.__eldur_init) {
+                Page.__eldur_init(root);
+            }
+            var top = Host.node("root", null);
+            var mid = Host.node("mid", top);
+            var n = { root: top, mid: mid, leaf: Host.node("leaf", mid) };
+            Page.start(n);
+            Realm.setOn(n.mid, "click", Page.onFirst);
+            Page.afterOn(n);
+            Realm.setOn(n.mid, "click", Page.onSecond);
+            var go = Host.dispatch(n.leaf, "click", true, false);
+            Page.note("after");
+            Host.post({ kind: "microtasks" });
+            Page.show("scripted", go);
+            Realm.setOn(n.mid, "click", null);
+            Realm.setOn(n.mid, "click", Page.onFirst);
+            var go2 = Host.dispatch(n.leaf, "click", false, false);
+            Page.show("again", go2);
+            Host.post({ kind: "microtasks" });
+            Host.dispatch(n.leaf, "click", true, true);
+            Page.show("native", "-");
+            console.log("S heard=" + Object.keys(Host.heard).sort().map(function(k) {
+                return k + " " + Host.heard[k];
+            }).join());
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    for line in [
+        "S scripted=root-capture:1,leaf-capture-at-target,leaf-once,leaf-quiet,leaf-3:2,\
+         mid-bubble:3:true,mid-on2,mid-after-on,root-bubble:true,after,leaf-3-micro go=false",
+        "S again=root-capture:1,leaf-capture-at-target,leaf-quiet,leaf-3:2 go=true",
+        "S native=leaf-3-micro,root-capture:1,leaf-capture-at-target,leaf-quiet,leaf-3:2,\
+         leaf-3-micro,mid-bubble:3:true,mid-after-on,mid-on1,root-bubble:false go=-",
+        // What the host is told: how many listen, how many of them said
+        // passive true and false. The `once` listener and the removed one
+        // are gone; the `onclick` handler is one listener, between `mid`'s two.
+        "S heard=leaf capture:click 1/0/0,leaf click 2/1/0,mid click 3/0/0,\
+         root capture:click 1/0/0,root click 1/0/0",
+    ] {
+        assert!(output.contains(line), "{line} missing:\n{output}");
+    }
+    assert!(!output.contains("Error"), "{output}");
+}

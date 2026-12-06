@@ -1,10 +1,10 @@
 # Page scripts in a worker (ljos)
 
 Status: stage 1 in progress. Built: the page realm module, the
-rewriter's realm mode, the port, and the realm's own promises, microtask,
-timer and animation-frame queues and helpers (§ Stage 1: what is built). Not built yet: the membrane,
-and the move into the realm of the rest of the algorithms that call page
-code (§ Host→page call sites lists each, with what it becomes and whether it
+rewriter's realm mode, the port, the realm's own promises, microtask, timer
+and animation-frame queues and helpers, and its listener lists and event
+dispatch (§ Stage 1: what is built). Not built yet: the membrane, and the
+move into the realm of the rest of the algorithms that call page code (§ Host→page call sites lists each, with what it becomes and whether it
 moved).
 
 ## Why
@@ -115,12 +115,14 @@ The realm and the host talk through one narrow interface, so that stage 2
 swaps only what carries it:
 
 - **Messages, host to realm.** `_portPost(message)` hands the realm a plain
-  object with a `kind`. The host never waits for, or uses, what the realm
-  does with it. In one thread the realm handles it before `_portPost`
-  returns; in a worker it will handle it when it comes. Built: `microtasks`
+  object with a `kind`. In one thread the realm handles it before
+  `_portPost` returns; in a worker it will handle it when it comes. Only an
+  `event` has an answer (§ Events below). Built: `microtasks`
   (a checkpoint: the realm drains its queue), `timer` (a turn of the event
   loop: the realm runs the first timer due), `frame` (with its
-  `timestamp`: the realm runs the frame callbacks queued before it) and
+  `timestamp`: the realm runs the frame callbacks queued before it),
+  `event` and `nodeEvent` (a dispatch, below), `forget` (a listener record
+  the host lets go of: the realm detaches its listeners' abort signals) and
   `reset` (a new page: the last page's jobs, timers and frame callbacks are
   dropped).
 - **Calls, realm to host.** Everything else page code does is a call on
@@ -185,10 +187,84 @@ runs page code, a frame's scripts (`_frameLoad`), is queued with the page's
 timers through the realm's `setTimeout` (handed at connect), so it keeps its
 place among them as before.
 
+### Events
+
+**Listener lists and dispatch are the realm's.** `addEventListener`
+(`Eldur.listen`, `listenBound`), `removeEventListener` (`unlisten`), the
+`on…` handlers (`setOn`, `setOnBound`, and the place a handler keeps among
+the listeners), the options (read once each, in the order `capture`, `once`,
+`passive`, `signal`), `once`, `passive` and `signal`, and the loop that calls
+the listeners with `this` the current target, are the realm's. The realm
+keys its lists by the host's record of the node, which
+`Host.listenerHome(item, type)` gives with the node (`document` and `window`
+have a record per page, as before); with the membrane that record becomes
+the node's handle. Until then the realm keeps a node's lists on that record
+(`realmEvents`), a name only the realm uses: Qt's `WeakMap` crashes in a
+lookup once a key has been collected (two e2e tests crashed in
+`QV4::Value::sameValueZero` with the lists in one), and a `Map` would keep
+every node that ever had a listener. The listeners of nodes that are never drawn (a document
+a script made, `_jDispatch`) are the realm's too, with their `handleEvent`.
+
+The host keeps what is not page code:
+
+- **Making the event.** Its type, target, `isTrusted`, `cancelable`, the
+  tap that becomes a click (`_beginTap`), and the path, fixed when the
+  dispatch starts (`_eventPath`): the host reads the tree. It posts an
+  `event` message with the event, the path's targets and records, which of
+  them hear only while their page is still the document (`document`,
+  `window`, a page root's `resize` and `scroll`: the realm asks
+  `Host.eventHeard` before each of their listeners, as a listener can make
+  another page), Chromium's passive default for each (a wheel or touch
+  listener on `window`, `document`, the root or `body`), and whether a
+  native event is being dispatched (then the realm runs its microtasks after
+  each listener, as before).
+- **Default actions.** The realm answers whether the event was not
+  cancelled. The host then runs the defaults the event carries
+  (`_afterDispatch`: a summary's toggle), and the caller that dispatched it
+  does its own (`fire` returns false to the QML handler that asked, which
+  then neither submits, follows the link nor takes the key).
+- **What listens.** The host needs to know which nodes listen for what: to
+  connect a node's signals (and again after a restyle gives it another
+  item), to keep a press from scrolling what a page listens on, and to know
+  whether a wheel waits for its listeners. The realm tells it after each
+  change, with `Host.listenersHeard(record, key, counts)` (how many listen,
+  and how many of them said `passive` true or false); the host keeps only
+  those counts. `Host.listenerAdded` and `Host.listenerConnect` connect a
+  node's signals as `listen` did.
+
+Decided: an event's answer is the one thing the host takes back from a
+message. Qt asks during its own signal handler whether a key is accepted or
+a press is taken, and `dispatchEvent` returns whether the event was
+cancelled, so in one thread the answer is `_portPost`'s return value. In a
+worker the host cannot wait for it: there the default actions move to when
+the answer comes, and a key is accepted or not by what the page said for the
+previous one. That is stage 2's to build.
+
+Decided: the host's own objects that page code calls (a node wrapper's
+`addEventListener` and `on…` property, an `EventTarget`, a never-drawn
+node, Main.qml's `Eldur.setOn` for a handler attribute) still reach the
+realm through what it hands at connect (`events`). They go with the
+membrane, when page code holds realm objects whose methods are the realm's.
+
+Decided: no host function is a listener. A `<details>` summary's toggle was
+one, on the summary, and a host function cannot go to a worker. It is now
+the summary's activation behaviour (HTML §4.11.1), as Chromium runs it: the
+host finds the click's activation target in the path before it posts the
+event (`_detailsActivate`) and queues the toggle in `_afterDispatch`. A
+listener under the summary that stops the click's propagation no longer
+stops the toggle (Chromium toggles; only `preventDefault` keeps it), and the
+summary is focused before the page's listeners run, not at its own place in
+the path. A summary hears its click as a listener's node does
+(`_hasListeners`), so its signal stays connected. Test:
+`a_summary_toggles_by_its_activation_behaviour_not_a_listener`
+(`details_flow_e2e`). A host without a realm (a test that loads only the
+runtime) then needs none: everything that reaches `events` is page code.
+
 A test checks that the realm needs nothing else: it runs page code against
 a host that is only the port (`qml6_realm_helpers_run_against_a_host_that_is_only_the_port`,
 and `qml6_realm_timers_and_frames_run_when_the_host_wakes_them` with the
-clock's calls added).
+clock's calls added, and `qml6_realm_dispatches_events_the_host_makes` with
+the event calls).
 
 ### No precomputed handles
 
@@ -256,11 +332,11 @@ still crosses from the realm to the host and is called there.
 | `asyncRun` | an async function's generator (`next`/`throw`) | **realm** (built) | realm helper |
 | `_timerRunOne` | `setTimeout`/`setInterval` callbacks | **realm** (built), woken by `timer` | realm timer queue. The host's Timer wakes it ("timer" event), or ljos's worker timers once they exist |
 | `_ensureRafAnim` (frame) | `requestAnimationFrame` callbacks | **realm** (built), woken by `frame` | realm queue. The host sends "frame" with the timestamp, after the frame's scroll events |
-| `_dispatchDynamic` → `_dispatchOnPage`, `fire`, `fireSubmit` | listeners for native events (input, focus, load, scroll, resize, and the rest) | host | the host sends the realm an "event" (type, target handle, native data). The realm builds the path and calls listeners. It answers with the default actions not prevented, which the host carries out |
-| `_addListener` dispatch (`fn.call(target, ev)`, `handleEvent`) | `addEventListener` listeners, script `dispatchEvent` | host | realm listener lists and dispatch, keyed by node handle |
-| `_setOnSlot` | `on*` properties and handler attributes | host | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
+| `_dispatchDynamic` → `_dispatchOnPage`, `fire`, `fireSubmit` | listeners for native events (input, focus, load, scroll, resize, and the rest) | **realm** (built): the host makes the event and its path and posts `event`; the realm answers whether it was cancelled | the host sends the realm an "event" (type, target handle, native data). The realm builds the path and calls listeners. It answers with the default actions not prevented, which the host carries out |
+| `_addListener` dispatch (`fn.call(target, ev)`, `handleEvent`) | `addEventListener` listeners, script `dispatchEvent` | **realm** (built), keyed by the host's record of the node | realm listener lists and dispatch, keyed by node handle |
+| `_setOnSlot` | `on*` properties and handler attributes | **realm** (built); Main.qml still hands the function (`Eldur.setOn(item, type, Page.fn)`) | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
 | `queueListener` / `fireListeners` / `setOnload` | `DOMContentLoaded` and `load` listeners, `window.onload` | **realm** (built) | realm helpers (they need no host) |
-| `_jInvoke` (eldur_dom.js) | listeners on nodes with no item (created, not yet drawn) | host | realm dispatch, as above |
+| `_jInvoke` (eldur_dom.js) | listeners on nodes with no item (created, not yet drawn) | **realm** (built): `nodeEvent` | realm dispatch, as above |
 | `_jFilterNode` (eldur_dom.js) | `NodeIterator`/`TreeWalker` filters (function or `acceptNode`) | host | realm traversal over host reads (`firstChild`, `nextSibling`, ...), so the filter runs in the realm |
 | `_moNotify` | `MutationObserver` callbacks | host | the host queues records. The realm's observer receives them as copies with node handles and calls back at its microtask checkpoint |
 | `_obsStep`, `_ioDeliver` | `ResizeObserver`, `IntersectionObserver` callbacks | host | the host measures each frame and sends entries; the realm calls back |
