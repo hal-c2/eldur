@@ -10716,3 +10716,51 @@ setTimeout(function () { log("errors " + errors.sort().join(",")); }, 100);"#;
     let (said, output, out) = file_api_trace(&FakeResolver::default(), body, "", &[]);
     assert_eq!(said, ["c text void 0;", "errors a,b,e,g"], "{output}\npage.js:\n{}", out.page_js);
 }
+
+/// A player that loaded before the page first asked of its element is ready:
+/// its `readyState` is what the player's status says, and the events of the
+/// load it had before anyone listened are not fired again. One still loading
+/// is not ready, and says so when it loads.
+#[test]
+fn qml6_a_media_element_loaded_before_it_is_read_is_ready() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var v = document.getElementById("v"), w = document.getElementById("w");
+var events = [];
+["loadedmetadata", "canplay"].forEach(function (t) {
+  v.addEventListener(t, function () { events.push("v " + t); });
+  w.addEventListener(t, function () { events.push("w " + t); });
+});
+log("first " + v.readyState + " " + w.readyState);
+w._item.eldurPlayer.mediaStatus = 2;
+log("loaded " + v.readyState + " " + w.readyState);
+setTimeout(function () { log("events " + events.join(",")); }, 50);"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property bool eldurAutoplay: false
+        MediaPlayer { id: vPlayer; source: "a.mp4"; mediaStatus: 2 }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property bool eldurAutoplay: false
+        MediaPlayer { id: wPlayer; source: "b.mp4"; mediaStatus: 1 }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        ["first 4 0", "loaded 4 4", "events w loadedmetadata,w canplay"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

@@ -4426,7 +4426,9 @@ function _mediaState(raw) {
         pending: [],
         error: null,
         sinkId: "",
-        metadata: false,
+        // A player that loaded before the page first asked is ready now; the
+        // events of that load went before anyone could listen to them.
+        metadata: player.mediaStatus >= _MP.LoadedMedia && player.mediaStatus <= _MP.EndOfMedia,
         lastTime: -1,
         defaultMuted: Boolean(player.audioOutput && player.audioOutput.muted)
     };
