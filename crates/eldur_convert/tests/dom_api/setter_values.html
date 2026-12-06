@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><title>What a setter is given</title></head>
+<body>
+<div id="a"></div><div id="b"></div><input id="i">
+<script>
+// A value set on a node is converted as the attribute's type says before
+// the setter runs: a page's object by its own toString or valueOf, called
+// once, here; a function by its text.
+class Tag { constructor(n) { this.n = n; } toString() { return 'tag:' + this.n; } }
+class Num { valueOf() { return 4; } toString() { return 'num'; } }
+var a = document.getElementById('a');
+var calls = 0;
+a.title = new Tag(1);
+a.textContent = new Tag(2);
+console.log('T title ' + a.title + ' text ' + a.textContent);
+a.tabIndex = new Num();
+console.log('T tabIndex ' + a.tabIndex);
+a.className = new Tag(3);
+console.log('T class ' + a.className);
+// The engine's own text of a function differs (V4 keeps no source), so
+// this asks only that the setter stored what String gives.
+var named = function named() { return 1; };
+a.textContent = named;
+console.log('T fn ' + (a.textContent === String(named)) + ' ' + typeof a.textContent);
+a.id = { toString: function () { calls++; return 'own'; } };
+console.log('T own ' + a.id + ' ' + calls);
+var b = document.getElementById('b');
+b.innerHTML = new Tag(5);
+console.log('T html ' + b.innerHTML);
+b.style.color = { toString() { return 'red'; } };
+console.log('T style ' + b.style.color);
+// A CSS property's name never starts with "_": a style has no such member
+// (ljos asks for `__ljos_with` to tell a QML value type).
+console.log('T style none ' + typeof b.style.__x + ' ' + ('__x' in b.style));
+var i = document.getElementById('i');
+i.value = new Num();
+console.log('T value ' + i.value);
+document.title = new Tag(6);
+console.log('T doctitle ' + document.title);
+a.hidden = new Tag(7);
+console.log('T hidden ' + a.hidden);
+var prop = 'title';
+a[prop] = new Tag(8);
+console.log('T computed ' + a.title);
+a.setAttribute('data-x', new Tag(9));
+console.log('T attr ' + a.getAttribute('data-x'));
+console.log('T done');
+</script>
+</body></html>

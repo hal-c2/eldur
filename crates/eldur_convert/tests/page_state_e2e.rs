@@ -1440,6 +1440,7 @@ const REJ_TEST: &str = r##"
 import QtQuick
 import QtTest
 import "eldur_runtime.js" as R
+import "eldur_realm.js" as Realm
 
 Item {
     id: host
@@ -1467,7 +1468,9 @@ TestCase {
         over.destroy()
         wait(50)
         console.log("RJ going")
-        R.window.rejectOver("over gone")
+        // What the page put on its window is the realm's (docs/spec/script-worker.md,
+        // The membrane).
+        Realm.window.rejectOver("over gone")
         wait(100)
         console.log("RJ gone")
     }

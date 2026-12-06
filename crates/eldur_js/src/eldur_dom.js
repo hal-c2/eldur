@@ -213,7 +213,7 @@ function _jLiveList(items) {
             items().slice().forEach(fn, self);
         }
     };
-    return new Proxy({}, {
+    return _portProxy({}, {
         get: function(_t, key) {
             if (key === "length") {
                 return items().length;
@@ -243,7 +243,7 @@ function _jLiveList(items) {
             }
             return undefined;
         }
-    });
+    }, "NodeList");
 }
 
 // An HTMLCollection of the elements `items()` lists, by index and by name.
@@ -273,7 +273,7 @@ function _jLiveCollection(items) {
             return null;
         }
     };
-    return new Proxy({}, {
+    return _portProxy({}, {
         get: function(_t, key) {
             if (key === "length") {
                 return items().length;
@@ -307,7 +307,7 @@ function _jLiveCollection(items) {
             }
             return undefined;
         }
-    });
+    }, "HTMLCollection");
 }
 
 _jDefine(_JNode.prototype, {
@@ -486,14 +486,6 @@ _JNode.prototype.lookupPrefix = function(ns) {
         }
     }
     return null;
-};
-
-_JNode.prototype.addEventListener = function(type, fn, options) {
-    _jListen(this, type, fn, options);
-};
-
-_JNode.prototype.removeEventListener = function(type, fn, options) {
-    _jUnlisten(this, type, fn, options);
 };
 
 _JNode.prototype.dispatchEvent = function(ev) {
@@ -1501,7 +1493,7 @@ function _jAttributeMap(el) {
             return el.removeAttributeNode(a);
         }
     };
-    el._attrMap = new Proxy({}, {
+    el._attrMap = _portProxy({}, {
         get: function(_t, key) {
             if (key === "length") {
                 return el._attrs.length;
@@ -1520,7 +1512,7 @@ function _jAttributeMap(el) {
             }
             return undefined;
         }
-    });
+    }, "NamedNodeMap");
     return el._attrMap;
 }
 
@@ -1617,7 +1609,7 @@ function _jStyleDecl(el) {
         }
         return prop.replace(/[A-Z]/g, function(c) { return "-" + c.toLowerCase(); });
     };
-    el._styleDecl = new Proxy({}, {
+    el._styleDecl = _portProxy({}, {
         get: function(_t, key) {
             if (Object.prototype.hasOwnProperty.call(methods, key)) {
                 return methods[key];
@@ -1642,7 +1634,7 @@ function _jStyleDecl(el) {
             }
             return true;
         }
-    });
+    }, "CSSStyleDeclaration");
     return el._styleDecl;
 }
 
@@ -2017,14 +2009,8 @@ _JDocument.prototype.adoptNode = function(node) {
     return node;
 };
 
-// The walkers are the realm's: their filters are page code.
-_JDocument.prototype.createNodeIterator = function(root, whatToShow, filter) {
-    return _realm.traversal.createNodeIterator(root, whatToShow, filter);
-};
-
-_JDocument.prototype.createTreeWalker = function(root, whatToShow, filter) {
-    return _realm.traversal.createTreeWalker(root, whatToShow, filter);
-};
+// The walkers (`createNodeIterator`, `createTreeWalker`) are the realm's
+// Document's: their filters are page code.
 
 _JDocument.prototype.createRange = function() {
     return _jNewRange(this);
@@ -2152,14 +2138,8 @@ function _jImplementation(doc) {
 // Events on nodes that are never drawn (DOM 2.9, "dispatch").
 // ---------------------------------------------------------------------------
 
-// The listeners are the realm's (docs/spec/script-worker.md, § Events).
-function _jListen(node, type, fn, options) {
-    _realm.events.nodeListen(node, type, fn, options);
-}
-
-function _jUnlisten(node, type, fn, options) {
-    _realm.events.nodeUnlisten(node, type, fn, options);
-}
+// The listeners are the realm's, kept by the node's shell
+// (docs/spec/script-worker.md, § Events).
 
 function _jParentForEvents(node, ev) {
     if (node._type === 9) {
@@ -2386,8 +2366,6 @@ document.createCDATASection = function() {
     throw _domError("NotSupportedError", "HTML documents have no CDATA sections");
 };
 
-document.createNodeIterator = _JDocument.prototype.createNodeIterator;
-document.createTreeWalker = _JDocument.prototype.createTreeWalker;
 document.createRange = _JDocument.prototype.createRange;
 document.createEvent = function(kind) {
     return createEvent(kind);
@@ -4378,8 +4356,8 @@ function _frameWindow(raw, doc) {
         get innerWidth() { return _frameSize(raw)[0]; },
         get innerHeight() { return _frameSize(raw)[1]; },
         getComputedStyle: function(el, pseudo) { return _jComputedStyle(el, pseudo, raw); },
-        addEventListener: function(type, fn, options) { _jListen(view, type, fn, options); },
-        removeEventListener: function(type, fn, options) { _jUnlisten(view, type, fn, options); },
+        // An event target whose listeners the realm keeps, as a node's.
+        __eldurNodeView: true,
         dispatchEvent: function(ev) { return _jDispatch(view, ev); }
     };
     view.window = view;
@@ -4469,13 +4447,10 @@ function _frameLoad(raw, spec) {
     }
     doc._view = _frameWindow(raw, doc);
     _meta(raw).frameDocument = doc;
-    (spec.scripts || []).forEach(function(run) {
-        try {
-            run.call(doc._view, doc._view, doc, doc._view);
-        } catch (e) {
-            console.warn("eldur: a script of a frame's document threw: " + e);
-        }
-    });
+    // Its scripts are the page's, which the realm keeps under this key.
+    if (typeof spec.scripts === "string") {
+        _portPost({ kind: "frameScripts", key: spec.scripts, view: doc._view, doc: doc });
+    }
     return doc;
 }
 
@@ -4622,20 +4597,14 @@ Object.defineProperty(_DRAWN_NODE_PROTO, "contentWindow", {
     configurable: true
 });
 
-// An element's on… handler (HTML's GlobalEventHandlers): what a script or
-// its attribute set, or null.
-Object.keys(_BUBBLES).concat(["load", "error", "abort", "focus", "blur", "scroll", "resize",
-    "mouseenter", "mouseleave", "pointerenter", "pointerleave", "toggle", "invalid"]).forEach(function(type) {
-    Object.defineProperty(_DRAWN_NODE_PROTO, "on" + type, {
-        get: function() {
-            return _realm.events.onHandler(_listenerMeta(_listenerHome(this, type)), type);
-        },
-        set: function(handler) {
-            setOn(this, type, handler);
-        },
-        configurable: true
-    });
-});
+// The types of an element's on… handlers (HTML's GlobalEventHandlers), which
+// the realm's Element has.
+// A media element's events are among them, as they are in HTML.
+var _ON_EVENT_TYPES = Object.keys(_BUBBLES).concat(["load", "error", "abort", "focus", "blur", "scroll", "resize",
+    "mouseenter", "mouseleave", "pointerenter", "pointerleave", "toggle", "invalid",
+    "loadstart", "durationchange", "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "play", "playing",
+    "pause", "ended", "timeupdate", "volumechange", "emptied", "seeking", "seeked", "waiting", "ratechange",
+    "stalled", "suspend", "progress"]).filter(function(type, i, all) { return all.indexOf(type) === i; });
 
 // ---------------------------------------------------------------------------
 // The cascade of a document of this file (CSS Cascade 4, for what scripts
@@ -5081,7 +5050,7 @@ function _jComputedStyle(el, pseudo, frame) {
         throw new TypeError("parameter 1 is not of type 'Element'");
     }
     var target = el;
-    return new Proxy({}, {
+    return _portProxy({}, {
         get: function(_, prop) {
             if (typeof prop !== "string") {
                 return undefined;
@@ -5097,5 +5066,5 @@ function _jComputedStyle(el, pseudo, frame) {
             }
             return _jComputedValue(target, _jCamelToCss(prop), frame);
         }
-    });
+    }, "CSSStyleDeclaration");
 }

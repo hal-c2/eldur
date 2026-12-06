@@ -3,92 +3,1196 @@
 
 // The page realm (docs/spec/script-worker.md): what page.js names as `Eldur`.
 
-// What page.js names is found by name: the converter keeps in the runtime
-// what page.js names (`Eldur.<name>`) and what the realm itself calls
-// (`Host.<name>`), and a name page.js does not use may be gone.
-function _host(name) {
-    return Host[name];
+// ---------------------------------------------------------------------------
+// The membrane (docs/spec/script-worker.md, The membrane). Page code holds the
+// realm's objects only. A host object the page reaches is a shell here: an
+// object with the realm's prototype for its interface, holding the host's
+// object as its handle (`_H`), and whatever the page sets on it. What the
+// shell and its prototypes do not have is the host's, found by name through
+// one Proxy at the end of every chain (`_FWD`). One shell per host object, so
+// `===` holds: the host keeps it on the object (`Host.PORT_SHELL`), the
+// map from handle to shell; the shell's `_H` is the map back.
+//
+// What crosses to the host is the host's again (a shell's handle), a copy
+// (data), or a handle of the realm's own (a function, an observer), which
+// the host can only hand back.
+// ---------------------------------------------------------------------------
+
+var _H = Symbol("eldur.handle");
+// A realm object's handle at the host, and back.
+var _REF = Symbol("eldur.ref");
+var _REF_OF = Symbol("eldur.refOf");
+// A static list's interface.
+var _LIST = Symbol("eldur.list");
+// A window's (a frame's view's) shell: its methods, one per name.
+var _VIEW = Symbol("eldur.view");
+// What `this` is in a function called bare.
+var _GLOBAL = (function() { return this; })();
+var _SHELL = Host.PORT_SHELL;
+var _HOME = Host.PORT_HOME;
+var _objectProto = Object.prototype;
+var _hasOwn = Object.prototype.hasOwnProperty;
+
+// Shells of host objects that take no new property.
+var _sealedShells = new Map();
+
+function _keep(v, s) {
+    var home = v[_HOME] || v;
+    try {
+        Object.defineProperty(home, _SHELL, { value: s, configurable: true, writable: true });
+    } catch (err) {
+        _sealedShells.set(v, s);
+    }
+    return s;
 }
 
-var AbortController = _host("AbortController");
-var alert = _host("alert");
-var atob = _host("atob");
-var blur = _host("blur");
-var btoa = _host("btoa");
-var classList = _host("classList");
-var confirm = _host("confirm");
-var connected = _host("connected");
-var CustomEvent = _host("CustomEvent");
-var dataset = _host("dataset");
-var declareWindowNames = _host("declareWindowNames");
-var dispatchEvent = _host("dispatchEvent");
-var document = _host("document");
-var DOMException = _host("DOMException");
-var event = _host("event");
-var Event = _host("Event");
-var EventTarget = _host("EventTarget");
-var fire = _host("fire");
-var fireSubmit = _host("fireSubmit");
-var focus = _host("focus");
-var FocusEvent = _host("FocusEvent");
-var FormData = _host("FormData");
-var frameDocument = _host("frameDocument");
-var getAttribute = _host("getAttribute");
-var getBoundingClientRect = _host("getBoundingClientRect");
-var getClassName = _host("getClassName");
-var getComputedStyle = _host("getComputedStyle");
-var getInnerHTML = _host("getInnerHTML");
-var getInnerText = _host("getInnerText");
-var getStyle = _host("getStyle");
-var getText = _host("getText");
-var getTitle = _host("getTitle");
-var hasAttribute = _host("hasAttribute");
-var hiddenAttribute = _host("hiddenAttribute");
-var history = _host("history");
-var inlineNode = _host("inlineNode");
-var InputEvent = _host("InputEvent");
-var KeyboardEvent = _host("KeyboardEvent");
-var localStorage = _host("localStorage");
-var location = _host("location");
-var matchMedia = _host("matchMedia");
-var MouseEvent = _host("MouseEvent");
-var navigateFrames = _host("navigateFrames");
-var navigator = _host("navigator");
-var Node = _host("Node");
-var NodeFilter = _host("NodeFilter");
-var Option = _host("Option");
-var performance = _host("performance");
-var PointerEvent = _host("PointerEvent");
-var prompt = _host("prompt");
-var Range = _host("Range");
-var removeAttribute = _host("removeAttribute");
-var scroll = _host("scroll");
-var scrollBy = _host("scrollBy");
-var scrollTo = _host("scrollTo");
-var sessionStorage = _host("sessionStorage");
-var setAttribute = _host("setAttribute");
-var setClassName = _host("setClassName");
-var setInnerHTML = _host("setInnerHTML");
-var setStyle = _host("setStyle");
-var setText = _host("setText");
-var setTitle = _host("setTitle");
-var staticCollection = _host("staticCollection");
-var staticNodeList = _host("staticNodeList");
-var SVGLength = _host("SVGLength");
-var toggleAttribute = _host("toggleAttribute");
-var unsupported = _host("unsupported");
-var URLSearchParams = _host("URLSearchParams");
-var WheelEvent = _host("WheelEvent");
-var window = _host("window");
-var wrap = _host("wrap");
+function _shell(v, proto) {
+    var s = Object.create(proto);
+    Object.defineProperty(s, _H, { value: v });
+    return _keep(v, s);
+}
+
+// A host value as the page holds it.
+function toRealm(v) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) {
+        return v;
+    }
+    var s = v[_SHELL];
+    if (s !== undefined && s[_H] === v) {
+        return s;
+    }
+    var o = v[_REF_OF];
+    if (o !== undefined) {
+        return o;
+    }
+    return _toRealmSlow(v, null);
+}
+
+function _toRealmSlow(v, memo) {
+    // Already the page's: a generated function Main.qml calls converts its
+    // event, which the realm may hand it as its own.
+    if (v[_H] !== undefined) {
+        return v;
+    }
+    if (_sealedShells.size > 0 && _sealedShells.has(v)) {
+        return _sealedShells.get(v);
+    }
+    // A host function needs no description: the realm's names for the
+    // host's (`_fwd`) are made as it loads, before a host that is only the
+    // port could describe anything.
+    if (typeof v === "function") {
+        return _callable(v);
+    }
+    var kind = Host.portDescribe(v);
+    switch (kind) {
+    case "function":
+        return _callable(v);
+    case "array":
+        return _copyList(v, memo, null);
+    case "list:NodeList":
+        return _copyList(v, memo, "NodeList");
+    case "list:HTMLCollection":
+        return _copyList(v, memo, "HTMLCollection");
+    case "item":
+        var w = Host.wrap(v);
+        return w === v ? v : toRealm(w);
+    case "error":
+        return v;
+    case "promise":
+        return _portPromise(v);
+    case "shell":
+        return _shell(v, _FWD);
+    case "view":
+        var vs = _shell(v, EventTarget.prototype);
+        Object.defineProperty(vs, _VIEW, { value: Object.create(null) });
+        return vs;
+    case "copy":
+        return _copyToRealm(v, memo);
+    }
+    if (kind.indexOf("node:") === 0) {
+        var iface = _IFACES[kind.slice(5)];
+        return _shell(v, iface ? iface.prototype : _FWD);
+    }
+    if (kind.indexOf("open:") === 0) {
+        return _openShell(v, _IFACES[kind.slice(5)]);
+    }
+    return v;
+}
+
+function _memoOf(memo) {
+    return memo || new Map();
+}
+
+// A host array, as the realm's; a static NodeList or HTMLCollection is one
+// still, with its `item` (and `namedItem`) and its interface.
+function _copyList(v, memo, iface) {
+    memo = _memoOf(memo);
+    if (memo.has(v)) {
+        return memo.get(v);
+    }
+    var out = new Array(v.length);
+    memo.set(v, out);
+    for (var i = 0; i < v.length; ++i) {
+        out[i] = _toRealmIn(v[i], memo);
+    }
+    if (iface) {
+        var hidden = function(name, value) {
+            Object.defineProperty(out, name, { value: value, writable: true, configurable: true });
+        };
+        hidden(_LIST, iface);
+        hidden("item", _listItem);
+        if (iface === "HTMLCollection") {
+            hidden("forEach", undefined);
+            hidden("namedItem", function(name) { return toRealm(v.namedItem(String(name))); });
+            // A form's elements by id and name (`form.elements.csrf`).
+            Object.getOwnPropertyNames(v).forEach(function(name) {
+                var d = Object.getOwnPropertyDescriptor(v, name);
+                if (!(name in out) && "value" in d && typeof d.value !== "function") {
+                    hidden(name, _toRealmIn(d.value, memo));
+                }
+            });
+        }
+    }
+    // A frozen array (an event's `streams`) is one still.
+    if (Object.isFrozen(v)) {
+        Object.freeze(out);
+    }
+    return out;
+}
+
+function _listItem(idx) {
+    var n = Number(idx);
+    return isNaN(n) || n < 0 || n >= this.length ? null : this[n] || null;
+}
+
+function _toRealmIn(v, memo) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) {
+        return v;
+    }
+    var s = v[_SHELL];
+    if (s !== undefined && s[_H] === v) {
+        return s;
+    }
+    var o = v[_REF_OF];
+    if (o !== undefined) {
+        return o;
+    }
+    return _toRealmSlow(v, memo);
+}
+
+// Data: copied, as a worker's message is.
+function _copyToRealm(v, memo) {
+    memo = _memoOf(memo);
+    if (memo.has(v)) {
+        return memo.get(v);
+    }
+    var out;
+    if (v instanceof Date) {
+        out = new Date(v.getTime());
+    } else if (v instanceof RegExp) {
+        out = new RegExp(v.source, v.flags);
+    } else if (ArrayBuffer.isView(v)) {
+        out = v.slice ? v.slice() : v;
+    } else if (v instanceof ArrayBuffer) {
+        out = v.slice(0);
+    } else if (v instanceof Map) {
+        out = new Map();
+        memo.set(v, out);
+        v.forEach(function(value, key) { out.set(_toRealmIn(key, memo), _toRealmIn(value, memo)); });
+        return out;
+    } else if (v instanceof Set) {
+        out = new Set();
+        memo.set(v, out);
+        v.forEach(function(value) { out.add(_toRealmIn(value, memo)); });
+        return out;
+    } else {
+        out = {};
+        memo.set(v, out);
+        var keys = Object.keys(v);
+        for (var i = 0; i < keys.length; ++i) {
+            out[keys[i]] = _toRealmIn(v[keys[i]], memo);
+        }
+        return out;
+    }
+    memo.set(v, out);
+    return out;
+}
+
+// A page value as the host is handed it.
+function toHost(v) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) {
+        return v;
+    }
+    var h = v[_H];
+    if (h !== undefined) {
+        return h;
+    }
+    return _toHostSlow(v, null);
+}
+
+function _toHostIn(v, memo) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) {
+        return v;
+    }
+    var h = v[_H];
+    if (h !== undefined) {
+        return h;
+    }
+    return _toHostSlow(v, memo);
+}
+
+function _toHostSlow(v, memo) {
+    var r = v[_REF];
+    if (r !== undefined && r[_REF_OF] === v) {
+        return r;
+    }
+    if (typeof v === "function") {
+        return _fnToHost(v);
+    }
+    if (v instanceof Error) {
+        return v;
+    }
+    memo = _memoOf(memo);
+    if (memo.has(v)) {
+        return memo.get(v);
+    }
+    var out;
+    if (Array.isArray(v)) {
+        out = new Array(v.length);
+        memo.set(v, out);
+        for (var i = 0; i < v.length; ++i) {
+            out[i] = _toHostIn(v[i], memo);
+        }
+        return out;
+    }
+    if (Host.portIsItem(v)) {
+        return v;
+    }
+    var proto = Object.getPrototypeOf(v);
+    if (proto === _objectProto || proto === null) {
+        out = {};
+        memo.set(v, out);
+        var keys = Object.keys(v);
+        for (var k = 0; k < keys.length; ++k) {
+            out[keys[k]] = _toHostIn(v[keys[k]], memo);
+        }
+        return out;
+    }
+    if (v instanceof Date || v instanceof RegExp || v instanceof Map || v instanceof Set || ArrayBuffer.isView(v)
+        || v instanceof ArrayBuffer) {
+        return v;
+    }
+    return _ref(v);
+}
+
+// What a realm object (an observer, a promise, a page's class instance) is
+// at the host: a token, which comes back as the object.
+// What the host holds of the realm's `v` that it hands back as it was: a
+// host object's own handle, else a token for the page's (a promise, its
+// reason).
+function _handleOf(v) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function")) {
+        return v;
+    }
+    var h = v[_H];
+    if (h !== undefined) {
+        return h;
+    }
+    var r = v[_REF];
+    if (r !== undefined && r[_REF_OF] === v) {
+        return r;
+    }
+    return _ref(v);
+}
+
+function _ref(v) {
+    var token = {};
+    Object.defineProperty(token, _REF_OF, { value: v });
+    try {
+        Object.defineProperty(v, _REF, { value: token, configurable: true });
+    } catch (err) {
+        // One that takes no property gets a token each time it crosses.
+    }
+    return token;
+}
+
+// A function never crosses (WorkerScript's rule, kept in one thread too):
+// the host calls no page function, and a page function handed to the host
+// is a DataCloneError, as `postMessage` gives (docs/spec/script-worker.md,
+// The membrane).
+function _fnToHost(fn) {
+    throw new DOMException("Failed to execute 'postMessage': " + _fnText(fn) + " could not be cloned.", "DataCloneError");
+}
+
+function _fnText(fn) {
+    var text = String(fn);
+    return text.length > 60 ? text.slice(0, 57) + "..." : text;
+}
+
+// An argument or a value set: one with its own conversion (`toString`,
+// `valueOf`, `Symbol.toPrimitive`) is converted here, where it is page code.
+function _argToHost(v) {
+    if (v === null || typeof v !== "object") {
+        return typeof v === "function" ? toHost(v) : v;
+    }
+    var h = v[_H];
+    if (h !== undefined) {
+        return h;
+    }
+    // A QML item (a page's `id`) is the host's own: V4 gives it an own
+    // `toString`, which is not the page's conversion.
+    if (Host.portIsItem(v)) {
+        return v;
+    }
+    if (typeof v[Symbol.toPrimitive] === "function" && v[Symbol.toPrimitive] !== Date.prototype[Symbol.toPrimitive]) {
+        return v[Symbol.toPrimitive]("default");
+    }
+    if (_hasOwn.call(v, "toString") && typeof v.toString === "function") {
+        return String(v);
+    }
+    if (_hasOwn.call(v, "valueOf") && typeof v.valueOf === "function") {
+        return v.valueOf();
+    }
+    return _toHostSlow(v, null);
+}
+
+function _argsToHost(args) {
+    var out = new Array(args.length);
+    for (var i = 0; i < args.length; ++i) {
+        out[i] = _argToHost(args[i]);
+    }
+    return out;
+}
+
+// What the host threw, for the page: an error as it is (one engine; a worker
+// copies it, the spec's transport list).
+function _thrown(err) {
+    return err instanceof Error ? err : toRealm(err);
+}
+
+// A window's operation called bare is that window's (WebIDL): a frame's
+// view's methods are its own, one per name, as a browser's frame's are.
+function _viewMethod(view, name, f) {
+    if (f !== _methods[name]) {
+        return f;
+    }
+    var cache = view[_VIEW];
+    var m = cache[name];
+    if (m === undefined) {
+        m = cache[name] = function() {
+            var self = this === null || this === undefined || this === _GLOBAL ? view : this;
+            return f.apply(self, arguments);
+        };
+    }
+    return m;
+}
+
+// The host's methods, one function per name: `a.getAttribute ===
+// b.getAttribute`, and one called on anything not the host's is an illegal
+// invocation, as in a browser.
+var _methods = Object.create(null);
+
+function _method(name) {
+    var m = _methods[name];
+    if (m) {
+        return m;
+    }
+    m = function() {
+        var h = this === null || this === undefined ? undefined : this[_H];
+        if (h === undefined && (this === null || this === undefined || this === _GLOBAL)
+            && typeof Host.window[name] === "function") {
+            // A window's operation called bare is the window's (WebIDL).
+            h = Host.window;
+        }
+        if (h === undefined) {
+            throw new TypeError("Illegal invocation");
+        }
+        var f = h[name];
+        if (typeof f !== "function") {
+            throw new TypeError(String(name) + " is not a function");
+        }
+        var r;
+        try {
+            r = f.apply(h, _argsToHost(arguments));
+        } catch (err) {
+            throw _thrown(err);
+        }
+        return toRealm(r);
+    };
+    _methods[name] = m;
+    return m;
+}
+
+// A host function the page calls bare or constructs (`Eldur.setText`,
+// `new Range()`): its constants, and `instanceof` as the host's.
+var _CALLABLE_SKIP = { prototype: true, length: true, name: true, arguments: true, caller: true };
+
+function _callable(f) {
+    var c = function() {
+        var r;
+        try {
+            if (new.target) {
+                r = Reflect.construct(f, _argsToHost(arguments));
+            } else {
+                var self = this === null || this === undefined ? undefined : this[_H];
+                r = f.apply(self, _argsToHost(arguments));
+            }
+        } catch (err) {
+            throw _thrown(err);
+        }
+        return toRealm(r);
+    };
+    Object.defineProperty(c, _H, { value: f });
+    Object.getOwnPropertyNames(f).forEach(function(name) {
+        if (_CALLABLE_SKIP[name] !== true) {
+            var d = Object.getOwnPropertyDescriptor(f, name);
+            if (d && !d.get && !d.set) {
+                Object.defineProperty(c, name, { value: toRealm(d.value), writable: true, configurable: true });
+            }
+        }
+    });
+    Object.defineProperty(c, Symbol.hasInstance, {
+        value: function(v) {
+            var h = v !== null && (typeof v === "object" || typeof v === "function") && v[_H] !== undefined ? v[_H] : v;
+            return h instanceof f;
+        }
+    });
+    return _keep(f, c);
+}
+
+// Which names are the host's, for `in` and for a method read off a
+// prototype (`Element.prototype.getAttribute`).
+var _names = null;
+
+function _hostNames() {
+    return _names || (_names = Host.portNames());
+}
+
+function _isUpper(name) {
+    var c = name.charCodeAt(0);
+    return c >= 65 && c <= 90;
+}
+
+// A host property's value as the page reads it.
+function _read(h, name, v) {
+    if (typeof v === "function") {
+        if (v === _objectProto[name]) {
+            return v;
+        }
+        var o = v[_REF_OF];
+        if (o !== undefined) {
+            return o;
+        }
+        return _isUpper(String(name)) ? toRealm(v) : _method(name);
+    }
+    if (v === null || typeof v !== "object") {
+        return v;
+    }
+    // No DOM name starts with "_": such a member is the host's own (a
+    // node's `_item`, a test's hook), handed as it is, as page.js in static
+    // mode names QML items itself.
+    if (String(name).charCodeAt(0) === 95) {
+        return v;
+    }
+    return toRealm(v);
+}
+
+// The end of every shell's chain: what the realm does not have is the
+// host's. A Proxy as the last prototype, not accessors per name: a read of
+// the realm's own is not slowed, the host's names need no list, and one
+// Proxy serves every interface (docs/spec/script-worker.md, The membrane, for
+// the measurements).
+var _FWD_TARGET = Object.create(Object.prototype);
+var _FWD_HANDLER = {
+    get: function(t, name, recv) {
+        if (name === _H || name === _SHELL || name === _REF || name === _REF_OF || name === _LIST) {
+            return undefined;
+        }
+        if (typeof name === "symbol") {
+            // A host object's class is its own (`[object Blob]`).
+            if (name === Symbol.toStringTag) {
+                var th = recv[_H];
+                if (th !== undefined && typeof th[name] === "string") {
+                    return th[name];
+                }
+            }
+            return Reflect.get(t, name, recv);
+        }
+        var h = recv[_H];
+        if (h === undefined) {
+            var own = Reflect.get(t, name, recv);
+            if (own !== undefined) {
+                return own;
+            }
+            return _hostNames()[name] === "m" ? _method(name) : undefined;
+        }
+        var v = h[name];
+        if (v === undefined && !(name in h)) {
+            return Reflect.get(t, name, recv);
+        }
+        if (typeof v === "function" && _hasOwn.call(recv, _VIEW)) {
+            return _viewMethod(recv, name, _read(h, name, v));
+        }
+        return _read(h, name, v);
+    },
+    set: function(t, name, value, recv) {
+        var h = recv[_H];
+        // A method put on a node is the node's, as on a browser's, where
+        // the interface's is on its prototype.
+        if (h !== undefined && typeof name === "string" && name in h && _hostNames()[name] !== "m") {
+            h[name] = _setterValue(h, name, value);
+            return true;
+        }
+        Object.defineProperty(recv, name, { value: value, writable: true, enumerable: true, configurable: true });
+        return true;
+    },
+    has: function(t, name) {
+        return name in t || (typeof name === "string" && _hostNames()[name] !== undefined);
+    }
+};
+
+// V4 answers a static read (`o.name`, not `o[k]`) of a name
+// Function.prototype has, on an object whose chain reaches a Proxy, from
+// Function.prototype, without asking the Proxy: an input's `name` is "", a
+// select's `length` 0, `params.toString` Function's. Accessors before the
+// Proxy ask it, for each name Function.prototype or Object.prototype has.
+var _V4_PROXY_SKIPS = (function() {
+    var names = Object.create(null);
+    [Function.prototype, Object.prototype].forEach(function(p) {
+        Object.getOwnPropertyNames(p).forEach(function(name) {
+            if (name !== "__proto__") {
+                names[name] = true;
+            }
+        });
+    });
+    return Object.keys(names);
+})();
+
+function _askProxy(obj, handler, target) {
+    _V4_PROXY_SKIPS.forEach(function(name) {
+        Object.defineProperty(obj, name, {
+            get: function() { return handler.get(target, name, this); },
+            set: function(v) { handler.set(target, name, v, this); },
+            configurable: true
+        });
+    });
+}
+
+var _FWD = Object.create(new Proxy(_FWD_TARGET, _FWD_HANDLER));
+_askProxy(_FWD, _FWD_HANDLER, _FWD_TARGET);
+
+// A host Proxy (a live list, a style, a dataset): every name is read from it
+// when read, the realm's prototype after.
+function _openShell(h, iface) {
+    var target = Object.create(iface ? iface.prototype : Object.prototype);
+    var p = new Proxy(target, {
+        get: function(t, name, recv) {
+            if (name === _H) {
+                return h;
+            }
+            if (typeof name === "symbol") {
+                return Reflect.get(t, name, recv);
+            }
+            var v = h[name];
+            if (v === undefined && !(name in t)) {
+                return undefined;
+            }
+            if (v === undefined || (typeof v === "function" && name in t)) {
+                return Reflect.get(t, name, recv);
+            }
+            return _read(h, name, v);
+        },
+        set: function(t, name, value) {
+            if (typeof name === "symbol") {
+                t[name] = value;
+            } else {
+                h[name] = _setterValue(h, name, value);
+            }
+            return true;
+        },
+        has: function(t, name) {
+            return typeof name === "symbol" ? name in t : name in h || name in t;
+        },
+        deleteProperty: function(t, name) {
+            return typeof name === "symbol" ? delete t[name] : delete h[name];
+        },
+        ownKeys: function() {
+            return Reflect.ownKeys(h).filter(function(k) { return typeof k === "string"; });
+        },
+        getOwnPropertyDescriptor: function(t, name) {
+            if (typeof name === "symbol") {
+                return Reflect.getOwnPropertyDescriptor(t, name);
+            }
+            var d = Reflect.getOwnPropertyDescriptor(h, name);
+            if (!d) {
+                return undefined;
+            }
+            return { value: _read(h, name, h[name]), writable: true, enumerable: d.enumerable, configurable: true };
+        }
+    });
+    return _keep(h, p);
+}
+
+// A promise the host settles: the realm's own, settled when the host says
+// (`settle`); one settled already is settled now.
+var _portPromises = {};
+
+function _portPromise(v) {
+    var made = {};
+    var p = new Promise(function(resolve, reject) {
+        made.resolve = resolve;
+        made.reject = reject;
+    });
+    if (v.quiet) {
+        p.catch(function() {});
+    }
+    if (v.state === "pending") {
+        _portPromises[v.id] = made;
+    } else if (v.state === "fulfilled") {
+        made.resolve(toRealm(v.value));
+    } else {
+        made.reject(toRealm(v.value));
+    }
+    Object.defineProperty(p, _H, { value: v });
+    return _keep(v, p);
+}
+
+function _settle(id, ok, value) {
+    var made = _portPromises[id];
+    if (!made) {
+        return;
+    }
+    delete _portPromises[id];
+    if (ok) {
+        made.resolve(value);
+    } else {
+        made.reject(value);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The interfaces: the page's prototypes for the host's objects, which the
+// page can add to, ending in `_FWD`.
+// ---------------------------------------------------------------------------
+
+var _IFACES = Object.create(null);
+
+function _illegal() {
+    throw new TypeError("Illegal constructor");
+}
+
+function _iface(name, parent, ctor) {
+    var f = ctor || function() { _illegal(); };
+    if (f.name !== name) {
+        Object.defineProperty(f, "name", { value: name, configurable: true });
+    }
+    f.prototype = Object.create(parent ? parent.prototype : _FWD);
+    Object.defineProperty(f.prototype, "constructor", { value: f, writable: true, configurable: true });
+    _IFACES[name] = f;
+    return f;
+}
+
+function _constants(target, from) {
+    // The host's constants may be own non-enumerable (a function's), and a
+    // function's `length` is a number that is not one.
+    Object.getOwnPropertyNames(from).forEach(function(name) {
+        if (name !== "length" && /^[A-Z][A-Z_]*$/.test(name) && typeof from[name] === "number") {
+            Object.defineProperty(target, name, { value: from[name], enumerable: true });
+        }
+    });
+    return target;
+}
+
+// `new EventTarget()`: the host's event target, which dispatches, with the
+// realm's prototype, which listens.
+var EventTarget = _iface("EventTarget", null, function EventTarget() {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'EventTarget': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var s = toRealm(Host.EventTarget());
+    Object.setPrototypeOf(s, new.target.prototype);
+    return s;
+});
+var Node = _iface("Node", EventTarget);
+// DOM §4.4's, the realm's own: a host that is only the port has none to copy.
+var _NODE_CONSTANTS = {
+    ELEMENT_NODE: 1, ATTRIBUTE_NODE: 2, TEXT_NODE: 3, CDATA_SECTION_NODE: 4, ENTITY_REFERENCE_NODE: 5,
+    ENTITY_NODE: 6, PROCESSING_INSTRUCTION_NODE: 7, COMMENT_NODE: 8, DOCUMENT_NODE: 9,
+    DOCUMENT_TYPE_NODE: 10, DOCUMENT_FRAGMENT_NODE: 11, NOTATION_NODE: 12,
+    DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
+    DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16,
+    DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32
+};
+_constants(Node, _NODE_CONSTANTS);
+_constants(Node.prototype, _NODE_CONSTANTS);
+var Element = _iface("Element", Node);
+var CharacterData = _iface("CharacterData", Node);
+var Text = _iface("Text", CharacterData);
+var CDATASection = _iface("CDATASection", Text);
+var Comment = _iface("Comment", CharacterData);
+var ProcessingInstruction = _iface("ProcessingInstruction", CharacterData);
+var Document = _iface("Document", Node);
+var DocumentFragment = _iface("DocumentFragment", Node);
+var DocumentType = _iface("DocumentType", Node);
+var Attr = _iface("Attr", Node);
+var Window = _iface("Window", EventTarget);
+var Event = _iface("Event", null, function Event(type, options) {
+    return _event(Host.Event, new.target, arguments, Event);
+});
+
+// HTMLElement is the custom elements' constructor (below); its prototype is
+// set here, before any node is made.
+_IFACES.HTMLElement = HTMLElement;
+HTMLElement.prototype = Object.create(Element.prototype);
+Object.defineProperty(HTMLElement.prototype, "constructor", { value: HTMLElement, writable: true, configurable: true });
+
+// The lists: a static list is the realm's array, with what it is (`_LIST`);
+// a live one is the host's, found through its shell.
+function _listIface(name) {
+    var f = _iface(name, null);
+    f.prototype = Object.create(Object.prototype);
+    Object.defineProperty(f.prototype, "constructor", { value: f, writable: true, configurable: true });
+    Object.defineProperty(f, Symbol.hasInstance, {
+        value: function(v) {
+            return Boolean(v) && typeof v === "object" && (v[_LIST] === name || f.prototype.isPrototypeOf(v));
+        }
+    });
+    var proto = f.prototype;
+    proto.item = _listItem;
+    proto[Symbol.iterator] = function() {
+        var list = this;
+        var i = 0;
+        return { next: function() { return i < list.length ? { value: list[i++], done: false } : { value: undefined, done: true }; } };
+    };
+    return f;
+}
+var NodeList = _listIface("NodeList");
+NodeList.prototype.forEach = function(fn, self) {
+    for (var i = 0; i < this.length; ++i) {
+        fn.call(self, this[i], i, this);
+    }
+};
+var HTMLCollection = _listIface("HTMLCollection");
+
+// The window's own names, before the host's: the host's window, then the
+// page's top-level declarations (`declareWindowNames`), then its named
+// elements (the host window's own lookup).
+var _windowDecls = Object.create(null);
+
+function declareWindowNames(accessors) {
+    _windowDecls = Object.create(null);
+    for (var name in accessors) {
+        _windowDecls[name] = accessors[name];
+    }
+}
+
+var _ET_OWN = { addEventListener: true, removeEventListener: true, dispatchEvent: true };
+
+var _WINDOW_TARGET = Object.create(EventTarget.prototype);
+var _WINDOW_HANDLER = {
+    get: function(t, name, recv) {
+        var h = typeof name === "string" && _ET_OWN[name] !== true ? recv[_H] : undefined;
+        if (h === undefined) {
+            return Reflect.get(t, name, recv);
+        }
+        if (name in _windowDecls && !Host.windowOwns(name)) {
+            return _windowDecls[name]();
+        }
+        var v = h[name];
+        if (v === undefined) {
+            return Reflect.get(t, name, recv);
+        }
+        return _read(h, name, v);
+    },
+    set: function(t, name, value, recv) {
+        var h = recv[_H];
+        if (h !== undefined && typeof name === "string") {
+            if (name in _windowDecls && !Host.windowOwns(name)) {
+                _windowDecls[name](value);
+                return true;
+            }
+            if (Host.windowOwns(name)) {
+                h[name] = _setterValue(h, name, value);
+                return true;
+            }
+        }
+        Object.defineProperty(recv, name, { value: value, writable: true, enumerable: true, configurable: true });
+        return true;
+    },
+    has: function(t, name) {
+        return name in t || (typeof name === "string" && (Host.windowOwns(name) || name in _windowDecls));
+    }
+};
+Window.prototype = Object.create(new Proxy(_WINDOW_TARGET, _WINDOW_HANDLER));
+_askProxy(Window.prototype, _WINDOW_HANDLER, _WINDOW_TARGET);
+Object.defineProperty(Window.prototype, "constructor", { value: Window, writable: true, configurable: true });
+// V4's `instanceof` walks each object's stored prototype, and a Proxy's is
+// not its target's: past the window's Proxy it never reaches
+// EventTarget.prototype. `isPrototypeOf` walks the Proxy's, as the spec
+// does, so EventTarget (and a page's subclass of it) asks it instead.
+Object.defineProperty(EventTarget, Symbol.hasInstance, {
+    value: function(v) {
+        return typeof this === "function" && Object.prototype.isPrototypeOf.call(this.prototype, v);
+    },
+    configurable: true
+});
+
+// An animation (`el.animate()`, `getAnimations()`): the host's, which plays;
+// its handlers and listeners are the page's functions, kept here. The host
+// says when it finishes or is cancelled (`animation`).
+var Animation = _iface("Animation", EventTarget);
+var _ANIMATION_ON = Symbol("eldur.animationHandlers");
+
+function _animationHandlers(a) {
+    var h = a[_ANIMATION_ON];
+    if (!h) {
+        h = { on: { finish: null, cancel: null, remove: null }, finish: [], cancel: [], remove: [] };
+        Object.defineProperty(a, _ANIMATION_ON, { value: h });
+    }
+    return h;
+}
+
+function _animationHeard(a) {
+    if (a[_H] !== undefined) {
+        Host.animationHeard(a[_H]);
+    }
+}
+
+["finish", "cancel", "remove"].forEach(function(type) {
+    Object.defineProperty(Animation.prototype, "on" + type, {
+        get: function() {
+            var h = this[_ANIMATION_ON];
+            return h ? h.on[type] : null;
+        },
+        set: function(f) {
+            _animationHandlers(this).on[type] = typeof f === "function" ? f : null;
+            _animationHeard(this);
+        },
+        enumerable: true,
+        configurable: true
+    });
+});
+
+Animation.prototype.addEventListener = function(type, listener) {
+    var list = _animationHandlers(this)[String(type)];
+    if (list && listener && list.indexOf(listener) < 0) {
+        list.push(listener);
+        _animationHeard(this);
+    }
+};
+
+Animation.prototype.removeEventListener = function(type, listener) {
+    var list = _animationHandlers(this)[String(type)];
+    var at = list ? list.indexOf(listener) : -1;
+    if (at >= 0) {
+        list.splice(at, 1);
+    }
+};
+
+function _animationFire(a, type) {
+    var h = a[_ANIMATION_ON];
+    if (!h) {
+        return;
+    }
+    var ev = { type: type, target: a, currentTime: a.currentTime };
+    var calls = (h.on[type] ? [h.on[type]] : []).concat(h[type] || []);
+    for (var i = 0; i < calls.length; ++i) {
+        try {
+            if (typeof calls[i] === "function") {
+                calls[i].call(a, ev);
+            } else if (calls[i] && typeof calls[i].handleEvent === "function") {
+                calls[i].handleEvent(ev);
+            }
+        } catch (err) {
+            reportError(err);
+        }
+    }
+}
+
+// `FormData` and `URLSearchParams`: the host's, whose pairs the realm walks,
+// so a `forEach` callback is called here and the iterators hand the page its
+// own arrays (docs/spec/script-worker.md, The membrane).
+function _pairsIface(name) {
+    var f = _iface(name, null, function() {
+        if (!new.target) {
+            throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+        }
+        var s;
+        try {
+            s = toRealm(Reflect.construct(Host[name], _argsToHost(arguments)));
+        } catch (err) {
+            throw _thrown(err);
+        }
+        if (new.target !== f) {
+            Object.setPrototypeOf(s, new.target.prototype);
+        }
+        return s;
+    });
+    var pairs = function(o) {
+        var h = o === null || o === undefined ? undefined : o[_H];
+        var list = h === undefined ? null : Host.pairsOf(h);
+        if (list === null) {
+            throw new TypeError("Illegal invocation");
+        }
+        return toRealm(list);
+    };
+    var walk = function(pick) {
+        return function() {
+            return pairs(this).map(pick)[Symbol.iterator]();
+        };
+    };
+    var methods = {
+        forEach: function(callback, thisArg) {
+            var list = pairs(this);
+            if (typeof callback !== "function") {
+                throw new TypeError("Failed to execute 'forEach' on '" + name + "': The callback provided as parameter 1 is not a function.");
+            }
+            for (var i = 0; i < list.length; ++i) {
+                callback.call(thisArg, list[i][1], list[i][0], this);
+            }
+        },
+        entries: walk(function(p) { return p; }),
+        keys: walk(function(p) { return p[0]; }),
+        values: walk(function(p) { return p[1]; })
+    };
+    Object.keys(methods).forEach(function(m) {
+        Object.defineProperty(f.prototype, m, { value: methods[m], writable: true, configurable: true });
+    });
+    Object.defineProperty(f.prototype, Symbol.iterator, { value: methods.entries, writable: true, configurable: true });
+    return f;
+}
+
+var FormData = _pairsIface("FormData");
+var URLSearchParams = _pairsIface("URLSearchParams");
+
+// The events the page constructs: the host's event, with the realm's
+// prototype; a CustomEvent's `detail` stays the page's object.
+function _event(make, target, args, iface) {
+    if (!target) {
+        throw new TypeError("Failed to construct '" + iface.name + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    if (args.length < 1) {
+        throw new TypeError("Failed to construct '" + iface.name + "': 1 argument required, but only 0 present.");
+    }
+    var options = args[1];
+    var s = toRealm(make(String(args[0]), _argToHost(options)));
+    Object.setPrototypeOf(s, target.prototype);
+    if (iface === CustomEvent) {
+        Object.defineProperty(s, "detail", {
+            value: options && options.detail !== undefined ? options.detail : null,
+            enumerable: true, configurable: true
+        });
+    }
+    return s;
+}
+
+function _eventIface(name, make) {
+    var f = _iface(name, Event, function() {
+        return _event(make, new.target, arguments, f);
+    });
+    return f;
+}
+var CustomEvent = _eventIface("CustomEvent", Host.CustomEvent);
+var KeyboardEvent = _eventIface("KeyboardEvent", Host.KeyboardEvent);
+var MouseEvent = _eventIface("MouseEvent", Host.MouseEvent);
+var PointerEvent = _iface("PointerEvent", MouseEvent, function() {
+    return _event(Host.PointerEvent, new.target, arguments, PointerEvent);
+});
+var WheelEvent = _iface("WheelEvent", MouseEvent, function() {
+    return _event(Host.WheelEvent, new.target, arguments, WheelEvent);
+});
+var FocusEvent = _eventIface("FocusEvent", Host.FocusEvent);
+var InputEvent = _eventIface("InputEvent", Host.InputEvent);
+
+// What page.js names is found by name: the converter keeps in the runtime
+// what page.js names (`Eldur.<name>`) and what the realm itself calls
+// (`Host.<name>`), and a name page.js does not use may be gone. Each is the
+// page's view of it.
+function _fwd(name) {
+    return toRealm(Host[name]);
+}
+
+// What the translator writes for `x.getAttribute(n)` (`Eldur.getAttribute(x,
+// n)`): the method `x` has, so one the page put on a prototype or on `x`
+// is the one called; the host's own straight to the host.
+function _viaMethod(name, strings) {
+    var host = _fwd(name);
+    return function(o) {
+        if (o !== null && typeof o === "object") {
+            var s = o[_H] === undefined && Host.portIsItem(o) ? toRealm(o) : o;
+            var f = s[name];
+            if (typeof f === "function" && f !== _methods[name]) {
+                return f.apply(s, Array.prototype.slice.call(arguments, 1));
+            }
+        }
+        if (strings === undefined) {
+            return host.apply(undefined, arguments);
+        }
+        var args = Array.prototype.slice.call(arguments);
+        for (var i = 1; i <= strings && i < args.length; ++i) {
+            args[i] = _asText(args[i]);
+        }
+        return host.apply(undefined, args);
+    };
+}
+
+// The page's object or function where the host takes text: its text, made
+// here, where its `toString` is page code (WebIDL's DOMString conversion).
+// A host object's shell crosses as its handle; the host converts that.
+function _asText(v) {
+    if (v === null || (typeof v !== "object" && typeof v !== "function") || v[_H] !== undefined) {
+        return v;
+    }
+    return String(v);
+}
+
+// The lowered setters (`el.textContent = v` is `Eldur.setText(el, v)`): the
+// value, last, is text.
+function _settingText(name) {
+    var host = _fwd(name);
+    return function() {
+        var args = Array.prototype.slice.call(arguments);
+        if (args.length > 0) {
+            args[args.length - 1] = _asText(args[args.length - 1]);
+        }
+        return host.apply(undefined, args);
+    };
+}
+
+// A value set on a host object (`el.title = v`, `el[name] = v`): converted
+// here as the attribute's type, which the host's current value tells, says
+// (WebIDL): text, a number, or true. Anything else crosses as it is.
+function _setterValue(h, name, value) {
+    if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+        return value;
+    }
+    var vh = value[_H];
+    if (vh !== undefined) {
+        return vh;
+    }
+    switch (typeof h[name]) {
+    case "string":
+        return String(value);
+    case "number":
+        return Number(value);
+    case "boolean":
+        return true;
+    }
+    return _argToHost(value);
+}
+
+var alert = _fwd("alert");
+var atob = _fwd("atob");
+var blur = _fwd("blur");
+var btoa = _fwd("btoa");
+var classList = _fwd("classList");
+var confirm = _fwd("confirm");
+var connected = _fwd("connected");
+var dataset = _fwd("dataset");
+var dispatchEvent = _viaMethod("dispatchEvent");
+var document = _fwd("document");
+var DOMException = _fwd("DOMException");
+var event = _fwd("event");
+var fire = _fwd("fire");
+var fireSubmit = _fwd("fireSubmit");
+var focus = _fwd("focus");
+// A frame document's scripts are the page's functions: they stay here, and
+// the host, which loads the document, names them by its URL (`frameScripts`).
+var _frameScripts = Object.create(null);
+
+function frameDocument(url, spec) {
+    var shown = {};
+    for (var k in spec) {
+        shown[k] = spec[k];
+    }
+    if (spec.scripts && spec.scripts.length) {
+        _frameScripts[url] = spec.scripts;
+        shown.scripts = String(url);
+    } else {
+        delete shown.scripts;
+    }
+    Host.frameDocument(url, toHost(shown));
+}
+
+function _runFrameScripts(key, view, doc) {
+    (_frameScripts[key] || []).forEach(function(run) {
+        try {
+            run.call(view, view, doc, view);
+        } catch (e) {
+            console.warn("eldur: a script of a frame's document threw: " + e);
+        }
+    });
+}
+var getAttribute = _viaMethod("getAttribute", 1);
+var getBoundingClientRect = _fwd("getBoundingClientRect");
+var getClassName = _fwd("getClassName");
+var getComputedStyle = _fwd("getComputedStyle");
+var getInnerHTML = _fwd("getInnerHTML");
+var getInnerText = _fwd("getInnerText");
+var getStyle = _fwd("getStyle");
+var getText = _fwd("getText");
+var getTitle = _fwd("getTitle");
+var hasAttribute = _viaMethod("hasAttribute", 1);
+var hiddenAttribute = _fwd("hiddenAttribute");
+var history = _fwd("history");
+var inlineNode = _fwd("inlineNode");
+var localStorage = _fwd("localStorage");
+var location = _fwd("location");
+var matchMedia = _fwd("matchMedia");
+var navigateFrames = _fwd("navigateFrames");
+var navigator = _fwd("navigator");
+var NodeFilter = _fwd("NodeFilter");
+var Option = _fwd("Option");
+var performance = _fwd("performance");
+var prompt = _fwd("prompt");
+var Range = _fwd("Range");
+var removeAttribute = _viaMethod("removeAttribute", 1);
+var scroll = _fwd("scroll");
+var scrollBy = _fwd("scrollBy");
+var scrollTo = _fwd("scrollTo");
+var sessionStorage = _fwd("sessionStorage");
+var setAttribute = _viaMethod("setAttribute", 2);
+var setClassName = _settingText("setClassName");
+var setInnerHTML = _settingText("setInnerHTML");
+var setStyle = _settingText("setStyle");
+var setText = _settingText("setText");
+var setTitle = _settingText("setTitle");
+var staticCollection = _fwd("staticCollection");
+var staticNodeList = _fwd("staticNodeList");
+var SVGLength = _fwd("SVGLength");
+var toggleAttribute = _viaMethod("toggleAttribute", 1);
+var unsupported = _fwd("unsupported");
+var window = _fwd("window");
+var _hostWrap = _fwd("wrap");
+
+// What the translator writes for a receiver it cannot tell (`Eldur.wrap(obj)
+// .matches(q)`): a node's shell, or a QML item's node, from the host; any
+// other value is the page's own and stays here, as the host gives back a
+// value that is no item.
+function wrap(v) {
+    if (!v) {
+        return null;
+    }
+    if (typeof v !== "object" || (v[_H] === undefined && !Host.portIsItem(v))) {
+        return v;
+    }
+    return _hostWrap(v);
+}
 
 // What tests read of the host through the page (`Eldur._itemsVisited`):
-// counters and probes, read where they are each time.
+// counters and probes, read where they are each time, as the host has them:
+// a test's probe takes the host's own objects.
 var _TEST_HOOKS = ["_elementsMatched", "_elementsStyled", "_gMarginTool", "_gReplaced",
     "_gSettleNext", "_gSettleSome", "_in", "_inFocusChanged", "_inInlineHolder", "_inLater",
     "_itemMeta", "_itemsClimbed", "_itemsMade", "_itemsSwept", "_itemsVisited", "_itemsWalked",
     "_kidsListed", "_linesDrawn", "_pageSettles", "_parentsWorkedOut", "_recordsLooked",
     "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked"];
+
+function _hook(f) {
+    return function() {
+        return f.apply(undefined, _argsToHost(arguments));
+    };
+}
 
 // Called as `Eldur.init(root)`, so `this` is the namespace page.js imports.
 function init(rootItem) {
@@ -97,12 +1201,16 @@ function init(rootItem) {
         _TEST_HOOKS.forEach(function(name) {
             Object.defineProperty(ns, name, {
                 configurable: true,
-                get: function() { return Host[name]; },
+                get: function() {
+                    var v = Host[name];
+                    return typeof v === "function" ? _hook(v) : v;
+                },
                 set: function(v) { Host[name] = v; }
             });
         });
     }
-    return Host.init(rootItem);
+    Host.init(rootItem);
+    _names = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -184,7 +1292,7 @@ function _rejNotify(p) {
     }
     // Dropped with its page when that has gone.
     _inPage(p._page, function() {
-        if (Host._rejFire("unhandledrejection", p, true)) {
+        if (Host._rejFire("unhandledrejection", _handleOf(p), _handleOf(p._value), true)) {
             Host._reportUncaught("Uncaught (in promise)", p._value);
         }
         // A listener may have handled it: then there is nothing to take back.
@@ -200,7 +1308,7 @@ function _rejHandled(p) {
     }
     p._rejTold = false;
     _rejQueueTask(function() {
-        _inPage(p._page, function() { Host._rejFire("rejectionhandled", p, false); });
+        _inPage(p._page, function() { Host._rejFire("rejectionhandled", _handleOf(p), _handleOf(p._value), false); });
     });
 }
 
@@ -754,11 +1862,62 @@ function queueMicrotask(callback) {
     _microEnqueue(callback);
 }
 
+// The structured clone the port does, in the page: cycles kept, a function
+// or a node is a DataCloneError (HTML, structured serialization).
 function structuredClone(value) {
-    if (value === undefined) {
-        return undefined;
+    return _cloneIn(value, new Map());
+}
+
+function _cloneIn(v, memo) {
+    if (typeof v === "function") {
+        throw new DOMException("Failed to execute 'structuredClone' on 'Window': " + _fnText(v) + " could not be cloned.", "DataCloneError");
     }
-    return JSON.parse(JSON.stringify(value));
+    if (v === null || typeof v !== "object") {
+        return v;
+    }
+    if (memo.has(v)) {
+        return memo.get(v);
+    }
+    if (v[_H] !== undefined) {
+        throw new DOMException("Failed to execute 'structuredClone' on 'Window': " + Object.prototype.toString.call(v) + " could not be cloned.", "DataCloneError");
+    }
+    var out;
+    if (v instanceof Date) {
+        out = new Date(v.getTime());
+    } else if (v instanceof RegExp) {
+        out = new RegExp(v.source, v.flags);
+    } else if (v instanceof Map) {
+        out = new Map();
+        memo.set(v, out);
+        v.forEach(function(val, key) { out.set(_cloneIn(key, memo), _cloneIn(val, memo)); });
+        return out;
+    } else if (v instanceof Set) {
+        out = new Set();
+        memo.set(v, out);
+        v.forEach(function(val) { out.add(_cloneIn(val, memo)); });
+        return out;
+    } else if (ArrayBuffer.isView(v)) {
+        out = v.slice ? v.slice() : new v.constructor(v);
+    } else if (v instanceof Error) {
+        out = new (v.constructor === Error || !(v.constructor && v.constructor.prototype instanceof Error) ? Error : v.constructor)(v.message);
+    } else if (Array.isArray(v)) {
+        out = new Array(v.length);
+        memo.set(v, out);
+        for (var i = 0; i < v.length; ++i) {
+            out[i] = _cloneIn(v[i], memo);
+        }
+        return out;
+    } else {
+        out = {};
+        memo.set(v, out);
+        var keys = Object.keys(v);
+        for (var k = 0; k < keys.length; ++k) {
+            out[keys[k]] = _cloneIn(v[keys[k]], memo);
+        }
+        return out;
+    }
+    memo.set(v, out);
+    return out;
 }
 
 function consoleTable(data) {
@@ -969,32 +2128,35 @@ function _frameRun(timestamp) {
 
 // ---------------------------------------------------------------------------
 // Event listeners and dispatch (DOM §2.6–2.10): the lists are the realm's,
-// keyed by the host's record of the node (`Host.listenerHome`). The host makes
-// the event and its path, and does what a dispatch not cancelled does; the
-// realm calls the listeners. The host is told how many listen for each type,
-// which it needs to connect a node's signals and to know whether a wheel waits.
+// kept on the shell of the host's home of the node (`Host.listenerHome`). The
+// host makes the event and its path, and does what a dispatch not cancelled
+// does (`Host.eventDone`); the realm calls the listeners. The host is told
+// how many listen for each type, which it needs to connect a node's signals
+// and to know whether a wheel waits.
 // ---------------------------------------------------------------------------
 
-// Kept on the host's record itself, under a name only the realm uses: not a
-// WeakMap, as Qt's crashes in a lookup once a key has been collected, nor a
-// Map, which would keep every node that ever had a listener. With the
-// membrane they are the node's realm object's (§ The membrane).
-function _evLists(store) {
-    return store.realmEvents || null;
+var _EV = Symbol("eldur.events");
+var _NODE_EV = Symbol("eldur.nodeEvents");
+
+// On the home's shell, which lives as long as the host's record of the node:
+// not a WeakMap, as Qt's crashes in a lookup once a key has been collected,
+// nor a Map, which would keep every node that ever had a listener.
+function _evLists(home) {
+    return home[_EV] || null;
 }
 
-function _evRecord(store) {
-    var rec = store.realmEvents;
+function _evRecord(home) {
+    var rec = home[_EV];
     if (!rec) {
         rec = { listeners: {}, once: {}, passive: {}, aborts: {}, onHandlers: {}, onSlots: {} };
-        store.realmEvents = rec;
+        Object.defineProperty(home, _EV, { value: rec });
     }
     return rec;
 }
 
-// What listens for `key` (a type, or "capture:" and a type) at `store`, for the
+// What listens for `key` (a type, or "capture:" and a type) at `home`, for the
 // host: how many, and how many said `passive` true or false.
-function _evReport(store, key, rec) {
+function _evReport(home, key, rec) {
     var list = rec.listeners[key] || [];
     var said = rec.passive[key];
     var counts = { n: list.length, quiet: 0, active: 0 };
@@ -1007,7 +2169,7 @@ function _evReport(store, key, rec) {
             }
         });
     }
-    Host.listenersHeard(store, key, counts);
+    Host.listenersHeard(home[_H], key, counts);
 }
 
 function _isCapture(options) {
@@ -1049,11 +2211,12 @@ function _listenerOptions(options) {
     return said;
 }
 
-// `home` is what `Host.listenerHome` gave: the node (or `document`, `window`)
-// and the host's record of it.
+// `home` is the shell of what `Host.listenerHome` gave: the node (or
+// `document`, `window`) and the host's record of it.
 function _addListener(home, eventType, handler, options) {
     var said = _listenerOptions(options);
-    if (!home.raw || typeof handler !== "function") {
+    var hostHome = home[_H];
+    if (!hostHome.raw || typeof handler !== "function") {
         return false;
     }
     var type = String(eventType);
@@ -1061,8 +2224,7 @@ function _addListener(home, eventType, handler, options) {
     if (said.signal && said.signal.aborted) {
         return false;
     }
-    var store = home.store;
-    var m = _evRecord(store);
+    var m = _evRecord(home);
     if (!m.listeners[key]) {
         m.listeners[key] = [];
     }
@@ -1086,16 +2248,16 @@ function _addListener(home, eventType, handler, options) {
             var reg = { signal: said.signal, onAbort: null };
             reg.onAbort = function() {
                 if (m.aborts[key] && m.aborts[key].get(handler) === reg) {
-                    _dropListener(store, key, handler);
+                    _dropListener(home, key, handler);
                 }
             };
             m.aborts[key] = m.aborts[key] || new Map();
             m.aborts[key].set(handler, reg);
             said.signal.addEventListener("abort", reg.onAbort);
         }
-        _evReport(store, key, m);
+        _evReport(home, key, m);
     }
-    Host.listenerAdded(home.raw, type);
+    Host.listenerAdded(hostHome, type);
     return true;
 }
 
@@ -1105,8 +2267,8 @@ function _detachAbort(reg) {
     }
 }
 
-function _dropListener(store, key, handler) {
-    var m = _evLists(store);
+function _dropListener(home, key, handler) {
+    var m = _evLists(home);
     if (!m) {
         return;
     }
@@ -1134,13 +2296,13 @@ function _dropListener(store, key, handler) {
             onceList.splice(onceIdx, 1);
         }
     }
-    _evReport(store, key, m);
+    _evReport(home, key, m);
 }
 
 // A record the host lets go (a gone page's `document` and `window`): a signal
 // the page keeps would keep its whole set alive.
-function _forgetListeners(store) {
-    var m = _evLists(store);
+function _forgetListeners(home) {
+    var m = _evLists(home);
     if (!m) {
         return;
     }
@@ -1150,14 +2312,56 @@ function _forgetListeners(store) {
     m.aborts = {};
 }
 
-function listen(item, eventType, handler, options) {
-    if (item && !Host.isEventHome(item) && typeof item.addEventListener === "function") {
-        return item.addEventListener(eventType, handler, options);
+// The home of `target`'s listeners for `type`, a shell; null for a node that
+// is never drawn, whose listeners are kept by the node (`_nodeListen`).
+function _homeOf(target, type) {
+    var home = Host.listenerHome(target[_H], String(type));
+    return home === null ? null : toRealm(home);
+}
+
+function _illegalThis(self) {
+    var h = self === null || self === undefined ? undefined : self[_H];
+    if (h === undefined) {
+        throw new TypeError("Illegal invocation");
     }
-    var home = Host.listenerHome(item, eventType);
-    // An event no signal delivers (a custom one, say) can still be dispatched.
-    if (_addListener(home, eventType, handler, options)) {
-        Host.listenerConnect(home.raw, String(eventType));
+    return h;
+}
+
+// EventTarget's methods (DOM §2.7), for every node, `document`, `window`
+// and `new EventTarget()`.
+EventTarget.prototype.addEventListener = function addEventListener(eventType, handler, options) {
+    _illegalThis(this);
+    var home = _homeOf(this, eventType);
+    if (home === null) {
+        _nodeListen(this, eventType, handler, options);
+    } else if (_addListener(home, eventType, handler, options)) {
+        // An event no signal delivers (a custom one, say) can still be dispatched.
+        Host.listenerConnect(home[_H], String(eventType));
+    }
+};
+
+EventTarget.prototype.removeEventListener = function removeEventListener(eventType, handler, options) {
+    _illegalThis(this);
+    var home = _homeOf(this, eventType);
+    if (home === null) {
+        _nodeUnlisten(this, eventType, handler, options);
+    } else if (typeof handler === "function") {
+        _dropListener(home, _isCapture(options) ? "capture:" + eventType : String(eventType), handler);
+    }
+};
+
+EventTarget.prototype.dispatchEvent = _method("dispatchEvent");
+
+// Page.js in static mode names a QML item where a node is meant
+// (`Eldur.listen(boxItem, …)`): the page's is its node's shell.
+function _itemNode(item) {
+    return item && item[_H] === undefined && Host.portIsItem(item) ? toRealm(item) : item;
+}
+
+function listen(item, eventType, handler, options) {
+    item = _itemNode(item);
+    if (item && typeof item.addEventListener === "function") {
+        return item.addEventListener(eventType, handler, options);
     }
     return undefined;
 }
@@ -1165,29 +2369,40 @@ function listen(item, eventType, handler, options) {
 // For events QML handlers already deliver (keys, a form's submit): the
 // generated handler calls `dispatchEvent`, there is nothing to connect.
 function listenBound(item, eventType, handler, options) {
-    _addListener(Host.listenerHome(item, eventType), eventType, handler, options);
+    item = _itemNode(item);
+    var home = item ? _homeOf(item, eventType) : null;
+    if (home !== null) {
+        _addListener(home, eventType, handler, options);
+    }
 }
 
 function unlisten(item, eventType, handler, options) {
-    if (item && !Host.isEventHome(item) && typeof item.removeEventListener === "function") {
-        return item.removeEventListener(eventType, handler);
+    item = _itemNode(item);
+    if (item && typeof item.removeEventListener === "function") {
+        return item.removeEventListener(eventType, handler, options);
     }
-    if (!item || typeof handler !== "function") {
-        return undefined;
-    }
-    var home = Host.listenerHome(item, eventType);
-    _dropListener(home.store, _isCapture(options) ? "capture:" + eventType : String(eventType), handler);
     return undefined;
 }
 
+// A node never drawn keeps what its `on…` was set to, and calls nothing.
+var _ON_KEPT = Symbol("eldur.onKept");
+
 function setOn(item, eventType, handler) {
+    item = _itemNode(item);
     if (!item) {
         return handler;
     }
-    var home = Host.listenerHome(item, eventType);
     var type = String(eventType);
+    var home = _homeOf(item, type);
+    if (home === null) {
+        if (!item[_ON_KEPT]) {
+            Object.defineProperty(item, _ON_KEPT, { value: {} });
+        }
+        item[_ON_KEPT][type] = handler;
+        return handler;
+    }
     _setOnSlot(home, type, handler);
-    if (typeof handler === "function" && !Host.listenerConnect(home.raw, type)) {
+    if (typeof handler === "function" && !Host.listenerConnect(home[_H], type)) {
         console.warn("eldur: dynamic on" + type + " handler cannot bind to a QML signal");
     }
     return handler;
@@ -1195,8 +2410,209 @@ function setOn(item, eventType, handler) {
 
 // An attribute's handler, for an event QML handlers deliver.
 function setOnBound(item, eventType, handler) {
-    _setOnSlot(Host.listenerHome(item, eventType), String(eventType), handler);
+    item = _itemNode(item);
+    var home = _homeOf(item, eventType);
+    if (home !== null) {
+        _setOnSlot(home, String(eventType), handler);
+    }
 }
+
+// An element's, a document's and a window's `on…` (HTML's
+// GlobalEventHandlers): what a script or its attribute set, or null. The
+// realm's, so a name a script computes (`window["on" + t] = f`) is heard as
+// one it writes out, which the translator makes `Eldur.setOn`.
+// The types are the host's table (a worker's host sends it when it connects;
+// docs/spec/script-worker.md, Stage 2); a host that is only the port has none.
+(Host._ON_EVENT_TYPES || []).forEach(function(type) {
+    [Element.prototype, Document.prototype, Window.prototype].forEach(function(proto) { _onAccessor(proto, type); });
+});
+
+function _onAccessor(proto, type) {
+    Object.defineProperty(proto, "on" + type, {
+        get: function() {
+            _illegalThis(this);
+            var home = _homeOf(this, type);
+            if (home === null) {
+                var kept = this[_ON_KEPT];
+                return kept && kept[type] !== undefined ? kept[type] : null;
+            }
+            return _onHandler(home, type);
+        },
+        set: function(handler) {
+            _illegalThis(this);
+            setOn(this, type, handler);
+        },
+        configurable: true
+    });
+}
+
+// An interface whose objects are the host's (a file reader, a stream, a
+// connection, a media element): constructed by the host, with `on<type>`
+// handlers of the realm's for each of `onTypes`. The host's constructor is
+// found by name, as `_fwd` finds one: a page that names none has none.
+var _HOST_IFACE_SKIP = { constructor: true, addEventListener: true, removeEventListener: true, dispatchEvent: true };
+
+function _hostAttr(key, d) {
+    var attr = { enumerable: true, configurable: true };
+    attr.get = function() {
+        var h = this[_H];
+        if (h === undefined) {
+            _illegal();
+        }
+        return _read(h, key, h[key]);
+    };
+    if (d.set) {
+        attr.set = function(value) {
+            var h = this[_H];
+            if (h === undefined) {
+                _illegal();
+            }
+            h[key] = _setterValue(h, key, value);
+        };
+    }
+    return attr;
+}
+
+function _hostIface(name, parent, onTypes) {
+    var hf = Host[name];
+    var f = _iface(name, parent, function() {
+        if (typeof hf !== "function") {
+            _illegal();
+        }
+        var args = _argsToHost(arguments);
+        var r;
+        try {
+            r = new.target ? Reflect.construct(hf, args) : hf.apply(undefined, args);
+        } catch (err) {
+            throw _thrown(err);
+        }
+        var s = toRealm(r);
+        if (new.target && s !== null && typeof s === "object" && Object.getPrototypeOf(s) !== new.target.prototype) {
+            Object.setPrototypeOf(s, new.target.prototype);
+        }
+        return s;
+    });
+    (onTypes || []).forEach(function(type) { _onAccessor(f.prototype, type); });
+    if (typeof hf === "function") {
+        Object.defineProperty(f, _H, { value: hf });
+        Object.defineProperty(f, "length", { value: hf.length, configurable: true });
+        _keep(hf, f);
+        // Its operations, on its prototype as WebIDL puts them, so the page
+        // finds them there (`typeof RTCRtpSender.prototype.replaceTrack`).
+        if (hf.prototype) {
+            Object.getOwnPropertyNames(hf.prototype).forEach(function(key) {
+                var d = Object.getOwnPropertyDescriptor(hf.prototype, key);
+                if (_HOST_IFACE_SKIP[key] === true || key.charAt(0) === "_" || !d
+                    || Object.prototype.hasOwnProperty.call(f.prototype, key)) {
+                    return;
+                }
+                if (typeof d.value === "function") {
+                    Object.defineProperty(f.prototype, key, {
+                        value: _method(key), writable: true, enumerable: true, configurable: true
+                    });
+                } else if ((d.get || d.set) && !/^[A-Z][A-Z_]*$/.test(key)) {
+                    // Its attributes too (`"srcObject" in video`), each the
+                    // host's: the shell's, not the Proxy's, so `in` finds it.
+                    Object.defineProperty(f.prototype, key, _hostAttr(key, d));
+                }
+            });
+        }
+        Object.getOwnPropertyNames(hf).forEach(function(key) {
+            if (_CALLABLE_SKIP[key] !== true && !Object.prototype.hasOwnProperty.call(f, key)) {
+                var d = Object.getOwnPropertyDescriptor(hf, key);
+                if (d && !d.get && !d.set) {
+                    Object.defineProperty(f, key, { value: toRealm(d.value), writable: true, configurable: true });
+                }
+            }
+        });
+        if (hf.prototype) {
+            _constants(f.prototype, hf.prototype);
+        }
+    }
+    return f;
+}
+
+var _TARGET_ON_TYPES = Host._TARGET_ON_TYPES || {};
+var FileReader = _hostIface("FileReader", EventTarget, _TARGET_ON_TYPES.FileReader);
+var MediaStreamTrack = _hostIface("MediaStreamTrack", EventTarget, _TARGET_ON_TYPES.MediaStreamTrack);
+var MediaStream = _hostIface("MediaStream", EventTarget, _TARGET_ON_TYPES.MediaStream);
+var MediaDevices = _hostIface("MediaDevices", EventTarget, _TARGET_ON_TYPES.MediaDevices);
+var RTCSctpTransport = _hostIface("RTCSctpTransport", EventTarget, _TARGET_ON_TYPES.RTCSctpTransport);
+var RTCDataChannel = _hostIface("RTCDataChannel", EventTarget, _TARGET_ON_TYPES.RTCDataChannel);
+var RTCPeerConnection = _hostIface("RTCPeerConnection", EventTarget, _TARGET_ON_TYPES.RTCPeerConnection);
+var HTMLMediaElement = _hostIface("HTMLMediaElement", HTMLElement, []);
+var HTMLVideoElement = _hostIface("HTMLVideoElement", HTMLMediaElement, []);
+var HTMLAudioElement = _hostIface("HTMLAudioElement", HTMLMediaElement, []);
+
+// The window's events the host fires with no signal (a promise's rejection).
+(Host._WINDOW_ON_EVENT_TYPES || []).forEach(function(type) { _onAccessor(Window.prototype, type); });
+
+// The legacy callback forms of a connection's operations (WebRTC §4.4.4):
+// the callbacks are the page's, so the realm's, and the host's promise
+// settles them; the operation then resolves to undefined.
+function _rtcLegacy(name, args, ok, fail) {
+    var promise = _method(name).apply(this, args);
+    if (typeof ok !== "function") {
+        return promise;
+    }
+    return promise.then(function(v) { ok(v); }, function(err) {
+        if (typeof fail === "function") {
+            fail(err);
+        }
+    });
+}
+Object.defineProperties(RTCPeerConnection.prototype, {
+    createOffer: {
+        writable: true, configurable: true, enumerable: true,
+        value: function createOffer(a, b, c) {
+            var legacy = typeof a === "function";
+            return _rtcLegacy.call(this, "createOffer", legacy ? [c] : Array.prototype.slice.call(arguments, 0, 1), legacy ? a : null, b);
+        }
+    },
+    createAnswer: {
+        writable: true, configurable: true, enumerable: true,
+        value: function createAnswer(a, b) {
+            var legacy = typeof a === "function";
+            return _rtcLegacy.call(this, "createAnswer", legacy ? [] : Array.prototype.slice.call(arguments, 0, 1), legacy ? a : null, b);
+        }
+    },
+    setLocalDescription: {
+        writable: true, configurable: true, enumerable: true,
+        value: function setLocalDescription(desc, ok, fail) {
+            return _rtcLegacy.call(this, "setLocalDescription", Array.prototype.slice.call(arguments, 0, 1), ok, fail);
+        }
+    },
+    setRemoteDescription: {
+        writable: true, configurable: true, enumerable: true,
+        value: function setRemoteDescription(desc, ok, fail) {
+            return _rtcLegacy.call(this, "setRemoteDescription", Array.prototype.slice.call(arguments, 0, 1), ok, fail);
+        }
+    },
+    addIceCandidate: {
+        writable: true, configurable: true, enumerable: true,
+        value: function addIceCandidate(cand, ok, fail) {
+            return _rtcLegacy.call(this, "addIceCandidate", Array.prototype.slice.call(arguments, 0, 1), ok, fail);
+        }
+    }
+});
+
+// The host's others the page names: interfaces of the realm's whose objects
+// are the host's (`__eldurIface`), and an error, which crosses as it is.
+var Blob = _hostIface("Blob", null, []);
+var File = _hostIface("File", Blob, []);
+var ProgressEvent = _hostIface("ProgressEvent", Event, []);
+var PromiseRejectionEvent = _hostIface("PromiseRejectionEvent", Event, []);
+var MediaDeviceInfo = _hostIface("MediaDeviceInfo", null, []);
+var RTCSessionDescription = _hostIface("RTCSessionDescription", null, []);
+var RTCIceCandidate = _hostIface("RTCIceCandidate", null, []);
+var RTCPeerConnectionIceEvent = _hostIface("RTCPeerConnectionIceEvent", Event, []);
+var RTCDataChannelEvent = _hostIface("RTCDataChannelEvent", Event, []);
+var RTCRtpSender = _hostIface("RTCRtpSender", null, []);
+var RTCRtpReceiver = _hostIface("RTCRtpReceiver", null, []);
+var RTCRtpTransceiver = _hostIface("RTCRtpTransceiver", null, []);
+var RTCTrackEvent = _hostIface("RTCTrackEvent", Event, []);
+var RTCErrorEvent = _hostIface("RTCErrorEvent", Event, []);
+var RTCError = _fwd("RTCError");
 
 // The handler attributes' functions of each page being made, by the number
 // `handlerTable` gave its page.js. Page.js hands its table as it loads, and
@@ -1226,9 +2642,9 @@ function _handlerAttributes(number, attributes) {
         if (typeof fn !== "function") {
             console.error("eldur: page.js names no handler " + a.name);
         } else if (a.bound) {
-            setOnBound(a.item, a.type, fn);
+            setOnBound(toRealm(a.item), a.type, fn);
         } else {
-            setOn(a.item, a.type, fn);
+            setOn(toRealm(a.item), a.type, fn);
         }
     }
 }
@@ -1252,7 +2668,7 @@ function _attributeHandler(item, type, source) {
 // Among the listeners where it was first set; a new function keeps the place.
 // Setting null gives the place up (measured in Chromium).
 function _setOnSlot(home, type, handler) {
-    var m = _evRecord(home.store);
+    var m = _evRecord(home);
     var isFn = typeof handler === "function";
     m.onHandlers[type] = isFn ? handler : null;
     if (isFn && !m.onSlots[type]) {
@@ -1263,50 +2679,51 @@ function _setOnSlot(home, type, handler) {
         };
         _addListener(home, type, m.onSlots[type], undefined);
     } else if (!isFn && m.onSlots[type]) {
-        _dropListener(home.store, type, m.onSlots[type]);
+        _dropListener(home, type, m.onSlots[type]);
         m.onSlots[type] = null;
     }
 }
 
 // What an element's `on…` property reads.
-function _onHandler(store, type) {
-    var m = _evLists(store);
+function _onHandler(home, type) {
+    var m = _evLists(home);
     var handler = m ? m.onHandlers[type] : null;
     return typeof handler === "function" ? handler : null;
 }
 
 // A browser's one event, which the host made: `path` is its targets from the
-// target up, fixed when it started, `stores` the host's records of them. A
+// target up, fixed when it started, `homes` the homes of their listeners. A
 // target the host marked in `paged` hears only while the host says so (its
 // page may have stopped being the document). Capture listeners from the root
-// down, then the rest from the target up. Answers whether the event is still
-// to have its default action.
+// down, then the rest from the target up. The host is told when it is done,
+// for its default action. The event's own state is the host's (`ev`); the
+// listeners are handed the page's (`domEv`).
 function _dispatch(message) {
-    var domEv = message.event;
+    var ev = message.event;
+    var domEv = toRealm(ev);
     var path = message.path;
-    var type = String(domEv.type);
+    var type = String(ev.type);
     var down;
     var up;
-    for (down = path.length - 1; down > 0 && !domEv._propagationStopped; --down) {
-        _runListeners(message, down, "capture:" + type, 1);
+    for (down = path.length - 1; down > 0 && !ev._propagationStopped; --down) {
+        _runListeners(message, ev, domEv, down, "capture:" + type, 1);
     }
-    if (!domEv._propagationStopped) {
-        _runListeners(message, 0, "capture:" + type, 2);
+    if (!ev._propagationStopped) {
+        _runListeners(message, ev, domEv, 0, "capture:" + type, 2);
     }
-    if (!domEv._propagationStopped) {
-        _runListeners(message, 0, type, 2);
+    if (!ev._propagationStopped) {
+        _runListeners(message, ev, domEv, 0, type, 2);
     }
-    for (up = 1; up < path.length && domEv.bubbles && !domEv._propagationStopped; ++up) {
-        _runListeners(message, up, type, 3);
+    for (up = 1; up < path.length && ev.bubbles && !ev._propagationStopped; ++up) {
+        _runListeners(message, ev, domEv, up, type, 3);
     }
-    domEv.currentTarget = null;
-    domEv.eventPhase = 0;
-    domEv._path = [];
-    return !domEv.defaultPrevented;
+    ev.currentTarget = null;
+    ev.eventPhase = 0;
+    ev._path = [];
+    Host.eventDone(ev);
 }
 
-function _runListeners(message, at, key, phase) {
-    var domEv = message.event;
+function _runListeners(message, ev, domEv, at, key, phase) {
     var target = message.path[at];
     var paged = message.paged[at];
     var heard = function() {
@@ -1315,14 +2732,15 @@ function _runListeners(message, at, key, phase) {
     if (paged && !heard()) {
         return;
     }
-    var store = message.stores[at];
-    var m = _evLists(store);
+    var home = toRealm(message.homes[at]);
+    var m = _evLists(home);
     var list = m ? m.listeners[key] : null;
     if (!list || list.length === 0) {
         return;
     }
-    domEv.currentTarget = target;
-    domEv.eventPhase = phase;
+    ev.currentTarget = target;
+    ev.eventPhase = phase;
+    var self = toRealm(target);
     var onceList = m.once[key];
     var copy = list.slice();
     for (var i = 0; i < copy.length; ++i) {
@@ -1339,26 +2757,25 @@ function _runListeners(message, at, key, phase) {
         var passive = said && said.has(fn) ? said.get(fn) : message.passiveByDefault[at];
         // A once listener that ran is removed as any other, its signal's record too.
         if (onceList && onceList.indexOf(fn) !== -1) {
-            _dropListener(store, key, fn);
+            _dropListener(home, key, fn);
         }
-        domEv._passive = passive;
-        fn.call(target, domEv);
+        ev._passive = passive;
+        fn.call(self, domEv);
         // With no script under it, a listener's end is where promises run.
         if (message.native) {
             _microDrain();
         }
-        domEv._passive = false;
-        if (domEv._immediateStopped) {
+        ev._passive = false;
+        if (ev._immediateStopped) {
             break;
         }
     }
 }
 
 // Events at nodes that are never drawn (a document a script made): their
-// listeners are kept by the node, each with its capture flag.
-// On the node, as `_evRecord` keeps them on the record.
+// listeners are kept by the node's shell, each with its capture flag.
 function _nodeLists(node) {
-    return node._realmListeners || null;
+    return node[_NODE_EV] || null;
 }
 
 function _nodeListen(node, type, fn, options) {
@@ -1367,7 +2784,11 @@ function _nodeListen(node, type, fn, options) {
     }
     var capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
     var once = Boolean(options && typeof options === "object" && options.once);
-    var list = node._realmListeners || (node._realmListeners = []);
+    var list = node[_NODE_EV];
+    if (!list) {
+        list = [];
+        Object.defineProperty(node, _NODE_EV, { value: list });
+    }
     for (var i = 0; i < list.length; ++i) {
         if (list[i].type === String(type) && list[i].fn === fn && list[i].capture === capture) {
             return;
@@ -1392,30 +2813,31 @@ function _nodeUnlisten(node, type, fn, options) {
 // The host has set the target and the path (DOM §2.9 "dispatch").
 function _nodeDispatch(message) {
     var ev = message.event;
+    var domEv = toRealm(ev);
     var path = message.path;
     var target = path[0];
     for (var i = path.length - 1; i >= 1 && !ev._propagationStopped; --i) {
         ev.eventPhase = 1;
-        _nodeInvoke(path[i], ev, true);
+        _nodeInvoke(path[i], ev, domEv, true);
     }
     if (!ev._propagationStopped) {
         ev.eventPhase = 2;
-        _nodeInvoke(target, ev, null);
+        _nodeInvoke(target, ev, domEv, null);
     }
     if (ev.bubbles) {
         for (var j = 1; j < path.length && !ev._propagationStopped; ++j) {
             ev.eventPhase = 3;
-            _nodeInvoke(path[j], ev, false);
+            _nodeInvoke(path[j], ev, domEv, false);
         }
     }
-    return !ev.defaultPrevented;
 }
 
 // The listeners of `node` for the phase: capture ones (`capture` true),
 // bubble ones (false), or all at the target (null).
-function _nodeInvoke(node, ev, capture) {
+function _nodeInvoke(node, ev, domEv, capture) {
     ev.currentTarget = node;
-    var list = _nodeLists(node);
+    var self = toRealm(node);
+    var list = _nodeLists(self);
     if (!list) {
         return;
     }
@@ -1426,13 +2848,13 @@ function _nodeInvoke(node, ev, capture) {
             continue;
         }
         if (l.once) {
-            _nodeUnlisten(node, l.type, l.fn, l.capture);
+            _nodeUnlisten(self, l.type, l.fn, l.capture);
         }
         try {
             if (typeof l.fn === "function") {
-                l.fn.call(node, ev);
+                l.fn.call(self, domEv);
             } else {
-                l.fn.handleEvent(ev);
+                l.fn.handleEvent(domEv);
             }
         } catch (e) {
             console.warn("eldur: uncaught exception in a listener: " + (e && e.message ? e.message : e));
@@ -1469,7 +2891,7 @@ function MutationObserver(callback) {
 }
 
 MutationObserver.prototype.observe = function(target, options) {
-    Host.mutationTarget(target);
+    Host.mutationTarget(toHost(target));
     var o = options || {};
     var opts = {
         childList: Boolean(o.childList),
@@ -1493,11 +2915,11 @@ MutationObserver.prototype.observe = function(target, options) {
     if (opts.characterDataOldValue && !opts.characterData) {
         throw new TypeError(fail + "The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
     }
-    Host.mutationObserve(this, target, opts);
+    Host.mutationObserve(toHost(this), toHost(target), opts);
 };
 
 MutationObserver.prototype.disconnect = function() {
-    Host.mutationDisconnect(this);
+    Host.mutationDisconnect(toHost(this));
     this._records = [];
 };
 
@@ -1507,11 +2929,16 @@ MutationObserver.prototype.takeRecords = function() {
     return out;
 };
 
-// `mutations`: records the host made, each with its observer.
+// `mutations`: records the host made, each with its observer and its
+// number, by which the host takes it back (`mutationsTaken`).
+var _moById = {};
+
 function _moRecords(queued) {
     for (var k = 0; k < queued.length; ++k) {
-        var obs = queued[k][0];
-        obs._records.push(queued[k][1]);
+        var obs = toRealm(queued[k][0]);
+        var record = toRealm(queued[k][1]);
+        _moById[queued[k][2]] = record;
+        obs._records.push(record);
         if (_mo.pending.indexOf(obs) < 0) {
             _mo.pending.push(obs);
         }
@@ -1535,15 +2962,19 @@ function _moRecords(queued) {
 // `mutationsTaken`: an operation that threw moved nothing.
 function _moTakeBack(queued) {
     queued.forEach(function(q) {
-        var at = q[0]._records.indexOf(q[1]);
+        var obs = toRealm(q[0]);
+        var record = _moById[q[2]];
+        delete _moById[q[2]];
+        var at = record ? obs._records.indexOf(record) : -1;
         if (at >= 0) {
-            q[0]._records.splice(at, 1);
+            obs._records.splice(at, 1);
         }
     });
 }
 
 function _moNotify() {
     _mo.queued = false;
+    _moById = {};
     var list = _mo.pending.sort(function(a, b) { return a._id - b._id; });
     _mo.pending = [];
     // A callback whose own change is always a new record is a loop a browser
@@ -1599,16 +3030,16 @@ function ResizeObserver(callback) {
     var self = this instanceof ResizeObserver ? this : Object.create(ResizeObserver.prototype);
     self._cb = callback;
     self._page = Host.portPage();
-    self._m = Host.resizeObserverMake(self);
+    self._m = Host.resizeObserverMake(toHost(self));
     return self;
 }
 
 ResizeObserver.prototype.observe = function(target, options) {
-    this._m.observe(target, options);
+    this._m.observe(toHost(target), toHost(options));
 };
 
 ResizeObserver.prototype.unobserve = function(target) {
-    this._m.unobserve(target);
+    this._m.unobserve(toHost(target));
 };
 
 ResizeObserver.prototype.disconnect = function() {
@@ -1622,19 +3053,19 @@ function IntersectionObserver(callback, options) {
     var self = this instanceof IntersectionObserver ? this : Object.create(IntersectionObserver.prototype);
     self._cb = callback;
     self._page = Host.portPage();
-    var m = self._m = Host.intersectionObserverMake(self, options);
-    Object.defineProperty(self, "root", { value: m.root, enumerable: true });
+    var m = self._m = Host.intersectionObserverMake(toHost(self), toHost(options));
+    Object.defineProperty(self, "root", { value: toRealm(m.root), enumerable: true });
     Object.defineProperty(self, "rootMargin", { value: m.rootMargin, enumerable: true });
     Object.defineProperty(self, "thresholds", { value: Object.freeze(m.thresholds.slice()), enumerable: true });
     return self;
 }
 
 IntersectionObserver.prototype.observe = function(target) {
-    this._m.observe(target);
+    this._m.observe(toHost(target));
 };
 
 IntersectionObserver.prototype.unobserve = function(target) {
-    this._m.unobserve(target);
+    this._m.unobserve(toHost(target));
 };
 
 IntersectionObserver.prototype.disconnect = function() {
@@ -1642,11 +3073,13 @@ IntersectionObserver.prototype.disconnect = function() {
 };
 
 IntersectionObserver.prototype.takeRecords = function() {
-    return this._m.takeRecords();
+    return toRealm(this._m.takeRecords());
 };
 
 // `observed`: what a resize or intersection observer's machine found.
 function _observed(observer, entries) {
+    observer = toRealm(observer);
+    entries = toRealm(entries);
     try {
         _inPage(observer._page, observer._cb, observer, [entries, observer]);
     } catch (err) {
@@ -1676,7 +3109,7 @@ function fetch(input, initOpts) {
     return new Promise(function(resolve, reject) {
         var id = _fetchNext++;
         _fetches[id] = { resolve: resolve, reject: reject, url: url, page: Host.portPage() };
-        Host.fetchStart(id, method, url, headers, body);
+        Host.fetchStart(id, method, url, headers, toHost(body));
     });
 }
 
@@ -1729,7 +3162,7 @@ function _fetchResponse(message) {
             },
             blob: function() {
                 var type = header("content-type");
-                return Promise.resolve(Host._blobMake(bytes, type === null ? "" : type));
+                return Promise.resolve(toRealm(Host._blobMake(bytes, type === null ? "" : type)));
             },
             arrayBuffer: function() {
                 return Promise.resolve(new Uint8Array(bytes).buffer);
@@ -1824,8 +3257,8 @@ function _TravIterator(root, whatToShow, filter) {
     // as the listener lists are on their records (§ Events): it lives as long
     // as the iterators can be reached through it.
     var doc = root.nodeType === 9 ? root : root.ownerDocument;
-    if (doc && Host.traversalWatch(doc)) {
-        (doc._realmIterators || (doc._realmIterators = [])).push(this);
+    if (doc && Host.traversalWatch(toHost(doc))) {
+        _travIterators(doc).push(this);
     }
 }
 
@@ -2094,8 +3527,20 @@ _TravWalker.prototype.nextNode = function() {
 };
 
 // DOM's "NodeIterator pre-removing steps" for every iterator of `doc`.
+// On the document's shell, as the listener lists are on their homes'.
+var _ITERATORS = Symbol("eldur.iterators");
+
+function _travIterators(doc) {
+    var list = doc[_ITERATORS];
+    if (!list) {
+        list = [];
+        Object.defineProperty(doc, _ITERATORS, { value: list });
+    }
+    return list;
+}
+
 function _travRemoving(doc, node) {
-    var list = doc._realmIterators;
+    var list = doc[_ITERATORS];
     for (var i = 0; list && i < list.length; ++i) {
         _travPreRemove(list[i], node);
     }
@@ -2108,6 +3553,14 @@ function createNodeIterator(root, whatToShow, filter) {
 function createTreeWalker(root, whatToShow, filter) {
     return new _TravWalker(root, whatToShow, filter);
 }
+
+Document.prototype.createNodeIterator = function createNodeIterator(root, whatToShow, filter) {
+    return new _TravIterator(root, whatToShow, filter);
+};
+
+Document.prototype.createTreeWalker = function createTreeWalker(root, whatToShow, filter) {
+    return new _TravWalker(root, whatToShow, filter);
+};
 
 // ---------------------------------------------------------------------------
 // Custom elements (HTML §4.13): the registry's constructors, their runs and
@@ -2162,33 +3615,22 @@ function HTMLElement() {
         if (name === null) {
             throw new TypeError("Illegal constructor");
         }
-        w = Host.ceMake(name);
+        w = toRealm(Host.ceMake(name));
     }
+    // The element's shell: the class's members come before HTMLElement's and
+    // the host's, as in a browser.
     Object.setPrototypeOf(w, target.prototype);
-    // The class's members win over the element's, as they would over
-    // HTMLElement.prototype's in a browser: the element holds its DOM
-    // properties itself, so the ones the class declares go.
-    for (var proto = target.prototype; proto && proto !== HTMLElement.prototype; proto = Object.getPrototypeOf(proto)) {
-        var names = Object.getOwnPropertyNames(proto);
-        for (var i = 0; i < names.length; ++i) {
-            if (names[i] !== "constructor" && Object.prototype.hasOwnProperty.call(w, names[i])) {
-                delete w[names[i]];
-            }
-        }
-    }
     return w;
 }
 
-// Every element is an HTMLElement to `instanceof`, not only custom ones.
-Object.defineProperty(HTMLElement, Symbol.hasInstance, {
-    value: function(obj) {
-        return !!(obj && typeof obj === "object" && obj.__eldurWrapper && obj.nodeType === 1);
-    }
-});
-
 // The host's `upgrade`: runs the constructor of `name` for `element`, and
-// answers whether it made that element. One that throws is reported.
+// tells the host whether it made that element (`ceUpgraded`). One that
+// throws is reported.
 function _ceUpgrade(element, name) {
+    Host.ceUpgraded(toHost(element), _ceConstruct(element, name));
+}
+
+function _ceConstruct(element, name) {
     var ctor = _ce.ctors[name];
     _ce.upgrading = element;
     try {
@@ -2270,7 +3712,7 @@ var customElements = {
         return _ce.waiting[name].promise;
     },
     upgrade: function(root) {
-        Host.ceUpgradeTree(root);
+        Host.ceUpgradeTree(toHost(root));
     }
 };
 
@@ -2296,10 +3738,9 @@ function _inPage(page, fn, self, args) {
 }
 
 // A message from the host: in one thread this runs before `post` returns, in
-// a worker it runs when it comes. Only an event (whether its default action
-// is still to be done) and an upgrade (whether the constructor made the
-// element) have an answer, which in a worker comes back as a message of its
-// own.
+// a worker when it comes. Nothing is answered: what the realm has to say back
+// it says by calling the host (`eventDone`, `ceUpgraded`), which in a worker
+// is a message of its own. Each kind converts only what it hands the page.
 function _receive(message) {
     switch (message.kind) {
     case "microtasks":
@@ -2312,10 +3753,21 @@ function _receive(message) {
     case "frame":
         _frameRun(message.timestamp);
         break;
+    case "task":
+        _hostTask(message.id, message.ms);
+        break;
+    case "job":
+        _microEnqueue(function() { Host.portTask(message.id); });
+        break;
+    case "settle":
+        _settle(message.id, message.ok, toRealm(message.value));
+        break;
     case "event":
-        return _dispatch(message);
+        _dispatch(message);
+        break;
     case "nodeEvent":
-        return _nodeDispatch(message);
+        _nodeDispatch(message);
+        break;
     case "mutations":
         _moRecords(message.queued);
         break;
@@ -2329,21 +3781,28 @@ function _receive(message) {
         _fetchResponse(message);
         break;
     case "upgrade":
-        return _ceUpgrade(message.element, message.name);
+        _ceUpgrade(toRealm(message.element), message.name);
+        break;
     case "reaction":
-        _ceReaction(message.element, message.method, message.args);
+        _ceReaction(toRealm(message.element), message.method, toRealm(message.args));
         break;
     case "handlerAttributes":
         _handlerAttributes(message.table, message.attributes);
         break;
     case "attribute":
-        _attributeHandler(message.item, message.type, message.source);
+        _attributeHandler(toRealm(message.item), message.type, message.source);
         break;
     case "removing":
-        _travRemoving(message.doc, message.node);
+        _travRemoving(toRealm(message.doc), toRealm(message.node));
         break;
     case "forget":
-        _forgetListeners(message.store);
+        _forgetListeners(toRealm(message.home));
+        break;
+    case "animation":
+        _animationFire(toRealm(message.animation), message.type);
+        break;
+    case "frameScripts":
+        _runFrameScripts(message.key, toRealm(message.view), toRealm(message.doc));
         break;
     case "reset":
         // A job, timer or frame callback the last page queued would run in
@@ -2354,56 +3813,111 @@ function _receive(message) {
         _timers = [];
         _rafQueue = [];
         _mo = _moFresh();
+        _moById = {};
         _fetches = {};
         _ce = _ceFresh();
         break;
     default:
         console.error("eldur: the realm has no message " + message.kind);
     }
-    return undefined;
 }
 
-// The host still runs some page code itself (custom element reactions,
-// animations, a frame's scripts; docs/spec/script-worker.md, Host→page call
-// sites): until
-// those move here it makes the page's promises, queues its jobs and its tasks
-// with what the realm hands it.
-Host.portConnect(_receive, {
-    Promise: Promise,
-    setTimeout: setTimeout,
-    enqueue: _microEnqueue,
-    // What the host's own objects (a node wrapper's `addEventListener` and
-    // `on…`, an `EventTarget`, a never-drawn node) still call.
-    events: {
-        listen: listen,
-        listenBound: listenBound,
-        unlisten: unlisten,
-        setOn: setOn,
-        setOnBound: setOnBound,
-        addListener: _addListener,
-        onHandler: _onHandler,
-        nodeListen: _nodeListen,
-        nodeUnlisten: _nodeUnlisten
-    },
-    traversal: {
-        createNodeIterator: createNodeIterator,
-        createTreeWalker: createTreeWalker
-    },
-    window: {
-        HTMLElement: HTMLElement,
+// A task of the host's (`task`): queued with the page's timers, so it runs
+// in their order, as a browser's task does.
+function _hostTask(id, ms) {
+    setTimeout(function() {
+        Host.portTask(id);
+    }, ms || 0);
+}
+
+Host.portConnect(_receive);
+
+// ---------------------------------------------------------------------------
+// AbortController (DOM §3.1): its signal calls the page's functions.
+// ---------------------------------------------------------------------------
+
+function AbortController() {
+    if (!new.target) {
+        throw new TypeError("Failed to construct 'AbortController': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var heard = [];
+    this.signal = {
+        aborted: false,
+        reason: undefined,
+        addEventListener: function(type, run) {
+            if (type === "abort") {
+                heard.push(run);
+            }
+        },
+        removeEventListener: function(type, run) {
+            heard = heard.filter(function(h) { return h !== run; });
+        }
+    };
+    var signal = this.signal;
+    this.abort = function(reason) {
+        if (signal.aborted) {
+            return;
+        }
+        signal.aborted = true;
+        signal.reason = reason === undefined ? "AbortError" : reason;
+        var runs = heard;
+        heard = [];
+        runs.forEach(function(run) { run({ type: "abort", target: signal }); });
+    };
+}
+
+// ---------------------------------------------------------------------------
+// The window's own: what the realm has, before the host's names.
+// ---------------------------------------------------------------------------
+
+(function() {
+    var own = {
+        AbortController: AbortController,
+        Attr: _IFACES.Attr,
+        CDATASection: _IFACES.CDATASection,
+        CharacterData: CharacterData,
+        Comment: _IFACES.Comment,
+        CustomEvent: CustomEvent,
         customElements: customElements,
+        Document: Document,
+        DocumentFragment: _IFACES.DocumentFragment,
+        DocumentType: _IFACES.DocumentType,
+        DOMException: DOMException,
+        Element: Element,
+        Event: Event,
+        EventTarget: EventTarget,
         fetch: fetch,
-        MutationObserver: MutationObserver,
-        ResizeObserver: ResizeObserver,
+        FocusEvent: FocusEvent,
+        HTMLCollection: HTMLCollection,
+        HTMLElement: HTMLElement,
+        InputEvent: InputEvent,
         IntersectionObserver: IntersectionObserver,
+        KeyboardEvent: KeyboardEvent,
+        MouseEvent: MouseEvent,
+        MutationObserver: MutationObserver,
+        Node: Node,
+        NodeList: NodeList,
+        PointerEvent: PointerEvent,
+        ProcessingInstruction: _IFACES.ProcessingInstruction,
         Promise: Promise,
         queueMicrotask: queueMicrotask,
+        ResizeObserver: ResizeObserver,
         structuredClone: structuredClone,
         setTimeout: setTimeout,
         clearTimeout: clearTimeout,
         setInterval: setInterval,
         clearInterval: clearInterval,
         requestAnimationFrame: requestAnimationFrame,
-        cancelAnimationFrame: cancelAnimationFrame
+        cancelAnimationFrame: cancelAnimationFrame,
+        Text: _IFACES.Text,
+        WheelEvent: WheelEvent,
+        Window: Window
+    };
+    // A host that is only the port has no window.
+    if (window === undefined) {
+        return;
     }
-});
+    Object.keys(own).forEach(function(name) {
+        Object.defineProperty(window, name, { value: own[name], writable: true, configurable: true });
+    });
+})();

@@ -114,12 +114,12 @@ script sets one), and the Tab/Backtab focus reason, which a button's
 ### The port
 
 The realm and the host talk through one narrow interface, so that stage 2
-swaps only what carries it:
+swaps what carries it, with the four changes § Stage 2 lists:
 
 - **Messages, host to realm.** `_portPost(message)` hands the realm a plain
   object with a `kind`. In one thread the realm handles it before
-  `_portPost` returns; in a worker it will handle it when it comes. Only an
-  `event` and an `upgrade` have an answer (below). Built: `microtasks`
+  `_portPost` returns; in a worker it will handle it when it comes.
+  `_portPost` returns nothing. Built: `microtasks`
   (a checkpoint: the realm drains its queue), `timer` (a turn of the event
   loop: the realm runs the first timer due), `frame` (with its
   `timestamp`: the realm runs the frame callbacks queued before it),
@@ -134,11 +134,20 @@ swaps only what carries it:
   custom element's lifecycle callback), `handlerAttributes` (Main.qml's
   handler attributes: the number of the table page.js handed and each
   function's name), `attribute` (an `on…` attribute a script set: its
-  text) and `reset` (a new page: the last
+  text), `task` (a task of the host's own, a frame's load, queued with the
+  page's timers: the realm runs it in its turn with `Host.portTask(id)`),
+  `settle` (a promise of the host's that page code holds is settled, below),
+  `animation` (an animation finished or was cancelled: the realm calls its
+  `onfinish`/`oncancel` and listeners), `frameScripts` (a frame's document
+  is ready: the realm runs its scripts against it) and `reset` (a new page: the last
   page's jobs, timers, frame callbacks, observer records, requests and
   custom element definitions are dropped).
-- **Answers.** An `event` and an `upgrade` have an answer, `_portPost`'s
-  return value in one thread (§ Events).
+- **Answers.** What the realm says back about an `event` (whether it was
+  cancelled) or an `upgrade` (whether the constructor made the element) it
+  says by calling the host, `Host.eventDone` and `Host.ceUpgraded`, as a
+  worker's realm will post it. No caller reads `_portPost`'s return value.
+  In one thread the call comes before `_portPost` returns; what a caller
+  that needs it at once does in a worker is stage 2's (§ Stage 2).
 - **Calls, realm to host.** Everything else page code does is a call on
   `Host` that returns its answer: the forwarded names now, requests in a
   worker later.
@@ -151,8 +160,8 @@ swaps only what carries it:
   host's `_asPage`, so a covered page's job runs in its own document and a
   gone page's job not at all.
 - **Connecting.** The realm module, at load, calls
-  `Host.portConnect(receive, intrinsics)`: its message handler, and what
-  the host's own page code still needs of it (below).
+  `Host.portConnect(receive)`: its message handler, the one thing of the
+  realm's the host holds.
 
 **Microtasks and promises are the realm's.** `Promise` (with `finally`,
 `allSettled`, `any`), the microtask queue, `queueMicrotask` and the async
@@ -162,16 +171,17 @@ interleave in queue order; checked against Chromium). The host keeps its
 checkpoints, the places a browser performs one (after each listener, timer,
 frame callback), and each is now a `microtasks` message (`_microCheckpoint`).
 
-Decided: the host still makes the promises of the host objects page code
-holds (the clipboard's, an animation's `ready`/`finished`) with the
-realm's `Promise`, handed at connect. A second `Promise` in the host would
-make `instanceof Promise` false across the two and run its jobs out of
-order with the page's. They go with the membrane, when those objects are
-realm shells. MutationObserver delivery, fetch and `whenDefined` no longer
-need it: they moved (§ Observers, fetch and custom elements), and with
-them the queue and cause calls the realm handed (`enqueue`, `cause`,
-`setCause`). `window.Promise`, `window.queueMicrotask` and `window.structuredClone`
-are set from the same hand-over, so `window.Promise === Promise`.
+Decided: a promise of a host object page code holds (the clipboard's, an
+animation's `ready` and `finished`) is the host's own record
+(`_PortPromise`: a number, a state, a value), never a `Promise`. When it
+first crosses (kind `promise`) the realm makes its own `Promise` for it,
+and settles it when the host posts `settle`, or at once if the record is
+settled already. So `instanceof Promise` holds and its jobs keep the page's
+order, and the host needs nothing of the realm's. MutationObserver
+delivery, fetch and `whenDefined` moved before (§ Observers, fetch and
+custom elements). `window.Promise`, `window.queueMicrotask` and
+`window.structuredClone` are the realm window's own names, so
+`window.Promise === Promise`.
 
 **The host-free helpers are the realm's.** `sort`, `objectRest`,
 `structuredClone`, `consoleTable`, `queueListener`/`fireListeners`,
@@ -246,18 +256,20 @@ The host keeps what is not page code:
   those counts. `Host.listenerAdded` and `Host.listenerConnect` connect a
   node's signals as `listen` did.
 
-Decided: an event's answer is the one thing the host takes back from a
+Decided: an event's answer is the one thing the host takes back after a
 message. Qt asks during its own signal handler whether a key is accepted or
 a press is taken, and `dispatchEvent` returns whether the event was
-cancelled, so in one thread the answer is `_portPost`'s return value. In a
-worker the host cannot wait for it: there the default actions move to when
-the answer comes, and a key is accepted or not by what the page said for the
-previous one. That is stage 2's to build.
+cancelled. The realm answers by calling `Host.eventDone(event)`, which marks
+the host's event and runs its defaults; `_dispatchOnPage` reads the event's
+`defaultPrevented` after `_portPost`. In one thread that is safe: the realm
+has answered by then, as a message is handled before `_portPost` returns.
+In a worker it is not, and the host cannot wait (ljos's rule, § What ljos
+needs to add): what stage 2 does instead is in § Stage 2.
 
-Decided: the host's own objects that page code calls (a node wrapper's
-`addEventListener` and `on…` property, an `EventTarget`, a never-drawn
-node) still reach the realm through what it hands at connect (`events`). They go with the
-membrane, when page code holds realm objects whose methods are the realm's.
+Built: what page code calls to listen (a node's, the document's and the
+window's `addEventListener`, `removeEventListener` and `on…`, `new
+EventTarget()`, a node never drawn) is the realm's, on the prototypes of its
+shells (§ The membrane). The host hands nothing at connect.
 
 Decided: no host function is a listener. A `<details>` summary's toggle was
 one, on the summary, and a host function cannot go to a worker. It is now
@@ -396,52 +408,182 @@ for every element, by query or by walking from one it holds.
 The converter's analysis is still used, but only to decide what each element
 carries for the runtime, never to answer a lookup.
 
-## The membrane (designed, not built)
+## The membrane (built)
 
 Page code holds realm objects, never host objects. Values cross the port by
-WorkerScript's message rules, also in one thread, so that stage 2 only swaps
-the transport:
+WorkerScript's message rules, in one thread too, so that a page that relies
+on sharing fails in qml6 as it will in a worker:
 
 - **Primitives** pass as they are.
-- **Plain objects and arrays** are copied: a deep copy with a memo for
-  cycles. They are copied in one thread too, so that a page that relies on
-  sharing fails in qml6 the same way it will fail in ljos.
-- **Host objects** (nodes, `document`, `window`, collections,
-  `CSSStyleDeclaration`, `Range`, `Selection`, events, observers' records)
-  become handles. The same handle always gives the same realm object, through
-  a map in each direction, so `===` holds. The host registers in a set the
-  proxies it gives out that look like plain objects (a `style`, a
-  `dataset`, a collection), so the membrane hands them on as handles and
-  does not copy them.
-- **Functions never cross.** A function that would cross throws
-  `DataCloneError`. This rule cannot be enforced until every row below runs
-  page code in the realm.
+- **Plain objects and arrays** are copied: a deep copy with a memo, so a
+  cycle is a cycle in the copy (`_toHostSlow`, `_copyToRealm`). The host
+  says which of its values are data (`portDescribe` kind `copy`).
+- **Host objects** (nodes, `document`, `window`, a frame's view, events,
+  collections, a `style`, a `dataset`, `Range`, `Selection`, an animation,
+  `FormData`, `URLSearchParams`) cross as handles and are shells in the
+  realm. A realm object the host must hand back as it is (an observer, a
+  page's class instance given to `wrap`) crosses as a token (`_ref`), which
+  comes back as the object.
+- **Functions never cross.** A page function that would cross throws
+  `DataCloneError` (`_fnToHost`), as `postMessage` does. Test: `data_clone`
+  (`dom_api_e2e`): `history.pushState({ f() {} })` throws it before the
+  history changes; a cycle in a state survives; the realm's
+  `structuredClone` is the same copy and throws it for a function or a node.
 
-Where functions still cross, in one thread: page code calls the host's own
-objects (a node wrapper's `addEventListener` and `on…` properties, an
-`EventTarget`, an animation's `onfinish`/`oncancel`, `FormData` and
-`URLSearchParams` `forEach`) with its functions, and those reach the realm
-through what it hands at connect (`events`) or run in the host. Each goes
-when page code holds realm shells, whose methods are the realm's. Main.qml
-hands none: its handler attributes cross by name (§ Handler attributes by
-name).
+**Shells.** A host object the page reaches is a shell: an object whose
+prototype is the realm's interface for it (`Element.prototype`, ...), with
+the host object as its handle (`_H`). The host tells the realm what each
+value is (`Host.portDescribe`: `node:<interface>`, `view`, `list:…`,
+`open:<interface>`, `promise`, `copy`, ...). One shell per host object, so
+`===` holds: the shell is kept on the host object under `Host.PORT_SHELL`
+(the map from handle to shell; a host Proxy names, by `PORT_HOME`, the
+object it keeps it on), and the shell's `_H` is the map back. A host object
+that takes no new property is kept in a realm `Map` instead.
 
-A realm object is a shell that forwards to its host object by handle. A
-property the page sets on it (an expando) stays on the shell. A get looks
-first at the shell's own properties, then at the realm prototype chain, and
-only then forwards. So a page that changes `Node.prototype` (Acid3 does)
-sees its own method win over the host's. The realm's intrinsics (`Object`,
-`Array`, `Promise`, `Error`) are the realm's own. The helpers that call page
-functions (`sort`, `objectRest`, `asyncRun`, `structuredClone`,
-`consoleTable`, `queueListener`/`fireListeners`, `setOnload`,
-`importModule`/`importEager`, `queueMicrotask`) moved into the realm whole,
-since they need no host (§ The port).
+A get on a shell finds, in order:
+
+1. the shell's own properties: what the page set on it (an expando);
+2. the realm's interface prototypes, which the page can change (Acid3
+   puts its own methods on `Node.prototype`; its method wins over the
+   host's);
+3. the host's, through one Proxy at the end of every chain (`_FWD`): a
+   value as it is, a host object as its shell, a host method as the
+   realm's one function of that name (`_method`: `a.getAttribute ===
+   b.getAttribute`; called on anything that is not a shell it throws
+   "Illegal invocation"; called bare, a window's operation is the
+   window's, as WebIDL has it, and a frame's view has its own, `_viewMethod`).
+
+A set of a name the host has (not a method) sets the host's, converted
+below; any other is an expando on the shell. A live collection, a `style`,
+a `dataset` and an element's attribute map are host Proxies already: their
+shells are realm Proxies that read every name from the host when it is
+read (`_openShell`). A static `NodeList` or `HTMLCollection` is copied into
+a realm array with its interface, `item`, `namedItem` and named entries
+(`form.elements.name`).
+
+The interfaces are the realm's: `EventTarget`, `Node`, `Element`, the
+character data, `Document`, `DocumentFragment`, `DocumentType`, `Attr`,
+`Window`, `NodeList`, `HTMLCollection`, the event constructors, `Animation`,
+`FormData` and `URLSearchParams`, with the host's constants. The translator
+names them as `Eldur.<name>`, so `x instanceof Element` and a page's
+`Element.prototype.foo = ...` are the realm's.
+
+**What runs in the realm.** Every host call of a page function in the table
+below now runs in the realm:
+
+- `addEventListener`, `removeEventListener` and the `on…` properties of a
+  node, the document and the window, on `EventTarget.prototype` and the
+  `on…` accessors of `Element`, `Document` and `Window`, keyed by the host's
+  record of the node (§ Events). A name a script computes
+  (`window["on" + t] = f`) is heard as one it writes out (test:
+  `on_computed`).
+- An animation's `onfinish`, `oncancel` and listeners: the realm keeps them
+  on its `Animation`; the host posts `animation` when it finishes or is
+  cancelled, after `Host.animationHeard` told it the realm is listening
+  (test: `animation_handlers`). Its `ready` and `finished` are port
+  promises (§ The port).
+- `FormData` and `URLSearchParams`: the realm's interfaces over the host's
+  objects; `forEach` and the iterators walk a copy of the pairs
+  (`Host.pairsOf`), so the callback runs here (test: `form_data`). The
+  engines' own `Map` and `Set` are used; no stand-in is left in the host.
+- A frame's scripts: the host builds the frame's document and posts
+  `frameScripts`; the realm runs them against its view (`Host.frameDocument`).
+- A page object's conversion. A value set on a host object is converted in
+  the realm as the attribute's type says (WebIDL), which the host's current
+  value tells (`_setterValue`): text by `String`, a number by `Number`, a
+  boolean true. The translator's text setters (`Eldur.setText`,
+  `setInnerHTML`, `setClassName`, `setStyle`, `setTitle`) and the attribute
+  methods (`getAttribute`, `setAttribute`, `hasAttribute`,
+  `removeAttribute`, `toggleAttribute`) take text, converted here
+  (`_asText`). Any other argument with its own `toString`, `valueOf` or
+  `Symbol.toPrimitive` is converted here (`_argToHost`). Test:
+  `setter_values`.
+
+What stays a known gap: an instance of a page's class, handed to a host
+method other than those, crosses as a token, and the host's `String` of it
+is `[object Object]`, not its prototype's `toString`. Kept, because a token
+keeps identity where the host hands the object back; the host methods
+that take text from such objects can join the list above as pages need
+them.
+
+**Decided: one Proxy at the end of each chain, not accessors per name.**
+Measured, 300 000 reads of a host property through a shell (ms):
+
+| | V4 (qml6) | QuickJS (ljos) |
+|---|---|---|
+| the host object directly | 9 | 19 |
+| a shell, Proxy as its last prototype | 55 | 47 |
+| a shell, an accessor per name | 26 | 36 |
+
+The accessors are faster per read by 0.1 µs in V4 and 0.04 µs in QuickJS:
+nothing against the host's own work behind each forwarded read, and nothing
+against a worker's round trip (40 µs). The Proxy wins on the rest: a read of
+the realm's own (its prototypes, an expando) never reaches it and is not
+slowed; the host's names need no list, which the host's per-element names
+(an element's own properties, a form's named controls, a window's named
+elements) and the converter's shaking of the runtime would make wrong; and
+one Proxy serves every interface. Acid3's time to score, which shows the
+whole cost, is still to be measured with the membrane in place.
+
+**Decided: two V4 faults are worked around.**
+
+- V4's `instanceof` walks each object's stored prototype, and a Proxy's
+  is not its target's: past the window's Proxy it never reaches
+  `EventTarget.prototype`. `EventTarget[Symbol.hasInstance]` asks
+  `isPrototypeOf`, which walks it, for `EventTarget` and every subclass.
+- V4 answers a static read (`o.name`, not `o[k]`) of a name
+  `Function.prototype` has, on an object whose chain reaches a Proxy, from
+  `Function.prototype` without asking the Proxy: an input's `name` read
+  "", a select's `length` 0. `_FWD` and `Window.prototype` have an accessor
+  for each name of `Function.prototype` and `Object.prototype` that asks
+  the Proxy (`_askProxy`). QuickJS has neither fault; the work-arounds are
+  correct there too.
+
+**ljos asks `a.b` whether it is a QML value type.** ljos compiles
+`a.b.c = v` to a write through `__ljos_vt(a, "b")`, which takes `a.b` for a
+value type (a `point`, a `font`) when its `__ljos_with` is not `undefined`.
+A shell answers what its host object answers, and the host's style answered
+every name with `getStyle`, `""` for `__ljos_with`: `el.style.color = v`
+threw "not a function" in ljos alone. No CSS property's name starts with
+`_`, and a browser's style has no such member, so the style now answers
+`undefined` for one (test: `setter_values`, `T style none`). Every other
+host object a shell opens (a dataset, a live list, an attribute map) already
+answered `undefined` for a name it does not have.
+
+**Static mode crosses at page.js's own functions.** The rewriter without
+`dispatch_by_path` (the tests of `eldur_js`; the converter never writes it
+for a page with scripts) names QML items in page.js, and Main.qml calls
+page.js's binding functions with the host's event. So, in one thread only:
+
+- each binding function starts `event = Eldur.toRealm(event);`, and
+  `toRealm` hands a shell back as it is;
+- the realm's `listen`, `unlisten`, `listenBound`, `setOn` and `setOnBound`
+  take a QML item as its node's shell, as `_viaMethod` does;
+- the realm's `wrap` is its own: a shell or a QML item goes to the host's,
+  and any other value is the page's and stays as it is (a page object with
+  methods, `Eldur.wrap(obj).matches(q)`, would otherwise cross and throw
+  `DataCloneError`);
+- a host member whose name starts with `_` (a node's `_item`, a test's
+  hook) is read as it is: no DOM name starts with `_`.
+
+None of this exists in a worker, where page.js names no item.
+
+The realm's `Node` constants (`ELEMENT_NODE`, `DOCUMENT_POSITION_…`) are its
+own, and its `on…` accessors are made from the host's table of event types
+(`_ON_EVENT_TYPES`): a host that is only the port has none.
+
+The realm's intrinsics (`Object`, `Array`, `Promise`, `Error`) are its own.
+The helpers that call page functions (`sort`, `objectRest`, `asyncRun`,
+`structuredClone`, `consoleTable`, `queueListener`/`fireListeners`,
+`setOnload`, `importModule`/`importEager`, `queueMicrotask`) are the
+realm's, as they need no host (§ The port).
 
 ## Host→page call sites
 
-Every place the runtime calls page code, as of stage 1. "Becomes" is the
-design; "Now" says where it runs today. Until a row is moved, its function
-still crosses from the realm to the host and is called there.
+Every place the runtime called page code, and where it runs at the end of
+stage 1. Every row is in the realm: no page function crosses to the host,
+and one that would throws `DataCloneError` (§ The membrane). "Becomes" was
+the design.
 
 | Call site (runtime function) | What it calls | Now | Becomes |
 |---|---|---|---|
@@ -460,18 +602,90 @@ still crosses from the realm to the host and is called there.
 | `_obsStep`, `_ioDeliver` | `ResizeObserver`, `IntersectionObserver` callbacks | **realm** (built): the host measures and posts `observed` | the host measures each frame and sends entries; the realm calls back |
 | `_ceCall` / `_ceInvoke` | custom element reactions (`connectedCallback`, `disconnectedCallback`, `attributeChangedCallback`, constructors) | **realm** (built): the host keeps the queues and posts `upgrade` and `reaction` as each operation returns | the host sends a reaction queue with each answer that caused it; the realm runs it before returning to page code |
 | `fetch` (`done`, network failure) | promise resolution with the response | **realm** (built): the host posts `response` | the host sends a "response"; the realm settles its promise |
-| `_aFire` | animation and transition events, `onfinish` | events: **realm** (dispatch); an animation's `onfinish`/`oncancel`: host, as the animation is a host object holding the page's function until the membrane | an "event" to the realm |
+| `_aFire` | animation and transition events, `onfinish` | **realm** (built): events by dispatch; an animation's `onfinish`/`oncancel` and listeners on the realm's `Animation`, which the host's `animation` message fires | an "event" to the realm |
 | `_inFlushLaterCovered` | listeners queued while another page covered this one | **realm** (built with dispatch): the queued tasks are the host's, and make events whose listeners run in the realm | realm task queue |
-| `_frameLoad` (eldur_dom.js) | a frame's scripts | host | a realm per frame document |
+| `_frameLoad` (eldur_dom.js) | a frame's scripts | **realm** (built): the scripts are page.js's functions, kept in the realm by the frame's URL; the host posts `frameScripts` with the frame's document and view, and they run in the one realm against that view | a realm per frame document. Decided: one realm serves every frame for now, as it serves every page; a frame's own globals are stage 3's, with the worker per document |
 | `sort` | `Array.prototype.sort` comparators | **realm** (built) | realm helper |
 | `objectRest` | getters of the source object | **realm** (built) | realm helper |
-| `structuredClone` | `toJSON` | **realm** (built) | realm helper |
+| `structuredClone` | getters of the value | **realm** (built): a structured copy with a memo, `DataCloneError` for a function or a node | realm helper |
 | `consoleTable` | getters of the data | **realm** (built) | realm helper |
 | `importModule`, `importEager`, `dynamicImport` | module bodies | **realm** (built) | realm helper |
-| `FormData.forEach`, `URLSearchParams.forEach`, the `Map`/`Set` stand-in `forEach` | callbacks | host | realm: the values are copied, so the iteration runs in the realm |
+| `FormData.forEach`, `URLSearchParams.forEach`, the `Map`/`Set` stand-in `forEach` | callbacks | **realm** (built): the realm's `FormData` and `URLSearchParams` walk a copy of the pairs (`Host.pairsOf`); `Map` and `Set` are the engines' own | realm: the values are copied, so the iteration runs in the realm |
 | `reportError` | an error's `toString` / `stack` getter | **realm** (built); the report itself is the host's `_ceReport` until dispatch moves | realm |
 | `matchMedia` `addListener` | (none: a no-op) | — | realm listener, fed "change" by the host |
-| Arguments the host turns into strings (`String(v)` in setters) | a page object's `toString`/`valueOf` | host | the realm converts before the value crosses (primitives only cross) |
+| Arguments the host turns into strings (`String(v)` in setters) | a page object's `toString`/`valueOf` | **realm** (built): a set by the attribute's type, the text setters and attribute methods by `String`, other arguments by their own conversion (§ The membrane) | the realm converts before the value crosses (primitives only cross) |
+
+## Stage 2: what is left
+
+Stage 2 is not only a change of transport. In one thread the realm handles
+a message before `_portPost` returns, and four places rely on that: a host
+call that has to know at once what the page's code did. ljos's worker
+cannot give that, as its owner never calls into the worker and never waits
+for it (§ What ljos needs to add). Each needs a change in behaviour:
+
+1. **An event's answer, where Qt needs it at once.** `_dispatchOnPage`
+   reads the event's `defaultPrevented` after posting `event`, for a QML
+   handler that must say then whether a key is accepted or a press taken,
+   and `fire` returns it to the handler that submits a form or follows a
+   link. In a worker the answer comes later, as `Host.eventDone`: the
+   defaults it carries (a submit, a link, a summary's toggle) move to
+   `eventDone`, which already runs `_afterDispatch`, and a key or a press
+   is accepted by what the realm last said about it (`listenersHeard`
+   counts which nodes have a listener that is not passive), not by this
+   event's answer.
+2. **A script's `dispatchEvent`.** The page calls the host's
+   `dispatchEvent`, which posts `event` (or `nodeEvent`) and returns whether
+   it was cancelled: a call from the host into the realm inside a request
+   of the realm's. In a worker the realm dispatches it itself: it asks the
+   host for the path and its records (one request), runs the listeners,
+   and tells the host `eventDone` for the defaults.
+3. **Custom element reactions during an operation.** The host posts
+   `upgrade` and `reaction` while it carries out the operation that caused
+   them (`createElement` of a defined name, an append that upgrades) and
+   reads `ceUpgraded` before it returns. In a worker the host returns the
+   element's reaction queue with the operation's answer and the realm runs
+   it before page code goes on, as the [CEReactions] steps say; the
+   constructor of `createElement` runs in the realm, which has the
+   registry, once the host has made the element.
+4. **Main.qml's start.** Main.qml calls `Page.__eldur_init(root)`, and
+   page.js imports the realm: in a worker, Main.qml starts the worker with
+   page.js and posts `init` with the page's number; `Eldur.init` takes the
+   number, never the root item.
+
+What the worker transport must do, besides carrying messages and requests:
+
+- **Handles as numbers.** The host gives each host object it sends a
+  number and keeps the table from number to object; the realm keeps its
+  shells in a `Map` from number to shell (now kept on the host object,
+  `PORT_SHELL`, and in `_sealedShells`), and a shell's `_H` is the number.
+  A realm token (`_ref`) is a number in the realm's table the same way. The
+  host's table is dropped with its page (`reset`); a shell the page lets go
+  of is not yet released earlier.
+- **Messages sent while answering.** A message the host posts while it
+  answers a request (`attribute`, `removing`, `mutationsTaken`, a reaction)
+  travels with the answer, and the realm handles it before the call
+  returns to page code: the point where one thread handles it now.
+- **Errors as copies.** What the host throws crosses as its name, message
+  and, for a `DOMException`, its code, and the realm throws its own
+  (`_thrown` hands it on as it is now).
+- **The host's live objects.** A read of a live list, a `style` or a
+  `dataset` (`_openShell`) and a set by attribute type (`_setterValue`
+  reads the host's current value for its type) are a request each; the
+  host should hand the attribute types once, per interface, so a set is
+  one request.
+- **The host's functions the page calls** (`_callable`: `Range`,
+  `Eldur.setText`, forwarded by name) and the host functions the realm
+  calls (`Host.portDescribe`, `portIsItem`, `pairsOf`, `windowOwns`,
+  `listenerAdded`, `listenersHeard`, `animationHeard`, `eventHeard`, …)
+  become requests by name.
+- **The table of `on…` event types**, which the realm reads from the host
+  as it loads (`Host._ON_EVENT_TYPES`), is sent when the worker connects,
+  before page.js runs.
+- **Values the realm passes as they are in one thread** (`Date`, `RegExp`,
+  `Map`, `Set`, typed arrays, host items) are copied by the message rules.
+
+Stage 1's own rules carry over unchanged: what is data is copied, and no
+function crosses, so a page's behaviour across the port does not change.
 
 ## What ljos needs to add
 
@@ -494,9 +708,9 @@ it, scripts run in one thread, as they do now.
 
 ## Stages
 
-1. **Split behind the in-thread transport.** No change in behaviour; every
-   corpus page and e2e test passes in qml6 and ljos. Event dispatch, filters
-   and the queues move into the realm.
+1. **Split behind the in-thread transport** (built). No change in
+   behaviour; every corpus page and e2e test passes in qml6 and ljos. Event
+   dispatch, filters, the queues and the membrane are the realm's.
 2. **The worker transport,** used when ljos provides item 1. The e2e tests
    and Acid1–3 run with page scripts in the worker in ljos.
 3. **Speed.** The realm keeps a mirror of the tree and its attributes, so a

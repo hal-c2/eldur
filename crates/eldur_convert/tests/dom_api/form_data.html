@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><title>FormData and URLSearchParams</title></head>
+<body>
+<form id="f">
+  <input name="user" value="ann">
+  <input name="tag" value="a b">
+  <input name="tag" value="c&amp;d">
+  <input type="checkbox" name="ok" checked>
+</form>
+<script>
+// Their forEach, entries, keys, values and iterator call and hand the page's
+// own functions and arrays; a callback sees the value, the name and the
+// object, with the thisArg as `this`.
+var f = document.getElementById('f');
+var d = new FormData(f);
+console.log('T kinds ' + (d instanceof FormData) + ' ' + d.get('user') + ' ' + d.getAll('tag').join('|') + ' ' + d.has('ok'));
+var seen = [];
+var self = { tag: 'me' };
+d.forEach(function (value, name, obj) { seen.push(name + '=' + value + ' ' + (obj === d) + ' ' + (this === self)); }, self);
+console.log('T forEach ' + seen.join(','));
+var it = [];
+for (var pair of d) it.push(pair[0] + ':' + pair[1] + ':' + Array.isArray(pair));
+console.log('T of ' + it.join(','));
+console.log('T keys ' + Array.from(d.keys()).join(',') + ' values ' + Array.from(d.values()).join(','));
+var e = d.entries();
+var first = e.next();
+console.log('T next ' + first.done + ' ' + first.value.join('=') + ' ' + (typeof e[Symbol.iterator]));
+d.append('extra', 'x');
+var u = new URLSearchParams(d);
+console.log('T params ' + (u instanceof URLSearchParams) + ' ' + u.toString() + ' ' + String(u) + ' ' + ('' + u === u.toString()));
+var useen = [];
+u.forEach(function (value, name, obj) { useen.push(name + '=' + value + ' ' + (obj === u)); });
+console.log('T uforEach ' + useen.join(','));
+var q = new URLSearchParams('b=2&a=1&b=3');
+q.sort();
+console.log('T sorted ' + q.toString() + ' ' + Array.from(q).map(function (p) { return p.join('='); }).join(',') + ' ' + Array.from(q.keys()).join(''));
+var r = new URLSearchParams({ x: '1', y: 'two words' });
+console.log('T record ' + r.toString() + ' ' + r.get('y'));
+try { FormData(); console.log('T call none'); } catch (err) { console.log('T call ' + err.name); }
+console.log('T done');
+</script>
+</body></html>

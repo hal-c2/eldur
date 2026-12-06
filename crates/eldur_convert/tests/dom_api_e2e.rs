@@ -158,6 +158,11 @@ fn traversal_filters() {
 }
 
 #[test]
+fn membrane() {
+    check("membrane");
+}
+
+#[test]
 fn runtime_lookups() {
     check("runtime_lookups");
 }
@@ -420,4 +425,29 @@ fn score_writes() {
             "T done",
         ],
     );
+}
+
+#[test]
+fn animation_handlers() {
+    check("animation_handlers");
+}
+
+#[test]
+fn form_data() {
+    check("form_data");
+}
+
+#[test]
+fn setter_values() {
+    check("setter_values");
+}
+
+#[test]
+fn data_clone() {
+    check("data_clone");
+}
+
+#[test]
+fn on_computed() {
+    check("on_computed");
 }

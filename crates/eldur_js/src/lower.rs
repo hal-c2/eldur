@@ -129,6 +129,18 @@ pub(crate) struct TdzBinding {
 }
 
 impl SharedRewriteState {
+    /// The first line of a function Main.qml calls with its event (a
+    /// binding, without `dispatch_by_path`): the event is the host's, and the
+    /// page holds the realm's (docs/spec/script-worker.md, The membrane). With
+    /// `dispatch_by_path` the realm calls it from the handler table, with its own.
+    pub(crate) fn host_event_entry(&self) -> &'static str {
+        if self.dispatch_by_path {
+            ""
+        } else {
+            "    event = Eldur.toRealm(event);\n"
+        }
+    }
+
     /// The page's `load` listener array, or its `DOMContentLoaded` one.
     pub(crate) fn lifecycle_queue(&mut self, load: bool) -> String {
         let named = if load {
@@ -247,7 +259,8 @@ impl SharedRewriteState {
         let fn_name = self.alloc_fn_name(&format!("__eldur_on_{safe_ev}_{}_prop", target.qml_id));
         self.generated_decls.push(format!("var {slot_var} = null;"));
         self.generated_decls.push(format!(
-            "function {fn_name}(event) {{\n    if ({slot_var}) {{\n        {slot_var}.call(Eldur.wrap({}), event);\n    }}\n}}",
+            "function {fn_name}(event) {{\n{}    if ({slot_var}) {{\n        {slot_var}.call(Eldur.wrap({}), event);\n    }}\n}}",
+            self.host_event_entry(),
             target.qml_id
         ));
         self.bindings.push(EventBinding {
@@ -268,7 +281,8 @@ impl SharedRewriteState {
         let safe_ev = sanitize_ident(event);
         let fn_name = self.alloc_fn_name(&format!("__eldur_on_{safe_ev}_{}_{uid}", target.qml_id));
         self.generated_decls.push(format!(
-            "function {fn_name}(event) {{\n    Eldur.dispatchEvent({}, event);\n}}",
+            "function {fn_name}(event) {{\n{}    Eldur.dispatchEvent({}, event);\n}}",
+            self.host_event_entry(),
             target.qml_id
         ));
         self.bindings.push(EventBinding {
@@ -1473,6 +1487,20 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             // The engine's URL with the object URL methods; the runtime
             // cannot name its own `URL` without hiding the engine's.
             "URL" => Some("Eldur.window.URL"),
+            "Element" => Some("Eldur.Element"),
+            "CharacterData" => Some("Eldur.CharacterData"),
+            "Text" => Some("Eldur.Text"),
+            "CDATASection" => Some("Eldur.CDATASection"),
+            "Comment" => Some("Eldur.Comment"),
+            "ProcessingInstruction" => Some("Eldur.ProcessingInstruction"),
+            "Document" => Some("Eldur.Document"),
+            "DocumentFragment" => Some("Eldur.DocumentFragment"),
+            "DocumentType" => Some("Eldur.DocumentType"),
+            "Attr" => Some("Eldur.Attr"),
+            "NodeList" => Some("Eldur.NodeList"),
+            "HTMLCollection" => Some("Eldur.HTMLCollection"),
+            "Window" => Some("Eldur.Window"),
+            "Animation" => Some("Eldur.Animation"),
             "customElements" => Some("Eldur.customElements"),
             "getComputedStyle" => Some("Eldur.getComputedStyle"),
             "scrollTo" => Some("Eldur.scrollTo"),

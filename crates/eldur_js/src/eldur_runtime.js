@@ -48,12 +48,13 @@ var _micro = { native: false };
 var _pageGen = 0;
 
 // Fires a promise rejection event, `unhandledrejection` or
-// `rejectionhandled`, for the realm's promise `p` at the window of the page
-// running now (the realm enters it): whether nothing prevented it. A
-// listener's exception is reported as any callback's is, and the rejection is
-// still told of.
-function _rejFire(type, p, cancelable) {
-    var ev = PromiseRejectionEvent(type, { promise: p, reason: p._value, cancelable: cancelable });
+// `rejectionhandled`, for the realm's promise at the window of the page
+// running now (the realm enters it): whether nothing prevented it. The
+// promise and its reason are the realm's handles, which the event hands back
+// (docs/spec/script-worker.md, The membrane). A listener's exception is
+// reported as any callback's is, and the rejection is still told of.
+function _rejFire(type, promise, reason, cancelable) {
+    var ev = PromiseRejectionEvent(type, { promise: promise, reason: reason, cancelable: cancelable });
     ev.isTrusted = true;
     // No script is under a task: what each listener queues runs after it,
     // before the report.
@@ -781,8 +782,9 @@ function _detailsWire(summary) {
         return;
     }
     m.detailsWired = true;
-    listenerAdded(summary, "click");
-    listenerConnect(summary, "click");
+    var home = _eventHome(summary, _listenerMeta(summary));
+    listenerAdded(home, "click");
+    listenerConnect(home, "click");
 }
 
 // The click's activation target, if a summary: the target, or an ancestor
@@ -1135,7 +1137,7 @@ function _liveCollection(elements, truncate) {
             return null;
         }
     };
-    return new Proxy({}, {
+    return _portProxy({}, {
         set: function(_target, key, value) {
             if (key === "length" && truncate) {
                 truncate(Number(value));
@@ -1183,7 +1185,7 @@ function _liveCollection(elements, truncate) {
             }
             return undefined;
         }
-    });
+    }, "HTMLCollection");
 }
 
 // What compile-time resolution found, in the shape the method returns. The
@@ -1497,28 +1499,239 @@ function _pageLeave(entered) {
 // never waits for an answer.
 // ---------------------------------------------------------------------------
 
-// What the realm handed at load: `receive`, its message handler, and the
-// intrinsics the host's own page code still needs (`Promise`, `setTimeout`,
-// `enqueue(job, page)`),
-// what a host object's methods forward to (`events`, `traversal`), and
-// `window`, the window's names for the realm's own. Null on a host with no
-// page script.
-var _realm = null;
+// What the realm handed at load: `receive`, its message handler. Null on a
+// host with no page script. The host hands the realm values and calls it only
+// through `_portPost`; what the page holds of the host's are the realm's
+// shells (docs/spec/script-worker.md, The membrane).
 var _portReceive = null;
 
-function portConnect(receive, intrinsics) {
+function portConnect(receive) {
     _portReceive = receive;
-    _realm = intrinsics;
-    // The window's names for the realm's own are the realm's.
-    for (var name in intrinsics.window) {
-        window[name] = intrinsics.window[name];
+}
+
+// In one thread the realm handles the message before this returns. The host
+// uses no answer: what the realm has to say back it says by calling the host
+// (`eventDone`, `ceUpgraded`), as a worker's realm would post it.
+function _portPost(message) {
+    if (_portReceive) {
+        _portReceive(message);
     }
 }
 
-// In one thread the realm handles the message before this returns; the host
-// uses nothing it does.
-function _portPost(message) {
-    return _portReceive ? _portReceive(message) : undefined;
+// The membrane's host side. A host object the page reaches is told to the
+// realm by kind (`portDescribe`), and the realm keeps its shell of it on the
+// object under `PORT_SHELL`, which is one map from handle to shell. A host
+// Proxy answers `PORT_HOME`, the object it keeps the shell on (a Proxy's own
+// handler would take the symbol for a name), and `PORT_IFACE`, the
+// interface its shell has.
+var PORT_SHELL = Symbol("eldur.shell");
+var PORT_HOME = Symbol("eldur.home");
+var PORT_IFACE = Symbol("eldur.iface");
+
+function _portProxy(target, handler, iface) {
+    var get = handler.get;
+    handler.get = function(t, key, receiver) {
+        if (typeof key === "symbol") {
+            if (key === PORT_SHELL) {
+                return target[PORT_SHELL];
+            }
+            if (key === PORT_HOME) {
+                return target;
+            }
+            if (key === PORT_IFACE) {
+                return iface;
+            }
+        }
+        return get ? get.call(this, t, key, receiver) : t[key];
+    };
+    return new Proxy(target, handler);
+}
+
+var _PORT_NODE_IFACES = { 1: "HTMLElement", 2: "Attr", 3: "Text", 4: "CDATASection", 7: "ProcessingInstruction",
+    8: "Comment", 9: "Document", 10: "DocumentType", 11: "DocumentFragment" };
+
+function _portNodeIface(type, node) {
+    if (type === 1 && _isJNode(node) && node._ns !== _HTML_NS) {
+        return "Element";
+    }
+    // A node waiting to be drawn is text or an inline element, and reading
+    // its item would draw it.
+    if (type === 1 && node.__eldurWrapper && !_isLazy(node) && _isMedia(node._item)) {
+        return node._item.eldurTag === "audio" ? "HTMLAudioElement" : "HTMLVideoElement";
+    }
+    return _PORT_NODE_IFACES[type] || "Node";
+}
+
+// What `v` is to the realm: a function; an array, or a static node list or
+// collection; "open:<interface>", a host Proxy, whose names are found when
+// read; "node:<interface>", a node, the document, the window, an event or an
+// event target; "view", a frame's document's view (its window); "item", a QML item, which crosses as its node; "error";
+// "promise", one the host settles; "shell", any other object with behaviour;
+// "copy", data.
+function portDescribe(v) {
+    if (typeof v === "function") {
+        return "function";
+    }
+    if (Array.isArray(v)) {
+        if (Object.prototype.hasOwnProperty.call(v, "namedItem")) {
+            return "list:HTMLCollection";
+        }
+        return Object.prototype.hasOwnProperty.call(v, "item") ? "list:NodeList" : "array";
+    }
+    var iface = v[PORT_IFACE];
+    if (iface !== undefined) {
+        return "open:" + iface;
+    }
+    if (v === window) {
+        return "node:Window";
+    }
+    if (v === document) {
+        return "node:Document";
+    }
+    if (v.__eldurWrapper) {
+        return "node:" + _portNodeIface(v.nodeType, v);
+    }
+    if (_isJNode(v)) {
+        return "node:" + _portNodeIface(v._type, v);
+    }
+    if (_isQObject(v)) {
+        return "item";
+    }
+    if (v instanceof Error) {
+        return "error";
+    }
+    if (v instanceof _PortPromise) {
+        return "promise";
+    }
+    if (v.__eldurNodeView) {
+        return "view";
+    }
+    if (v.__eldurEventTarget) {
+        return "node:" + (v.__eldurIface || "EventTarget");
+    }
+    // One of the host's interfaces the realm has (a blob, a connection's
+    // sender, an event of its own).
+    if (typeof v.__eldurIface === "string") {
+        return "node:" + v.__eldurIface;
+    }
+    if (v instanceof EldurAnimation) {
+        return "node:Animation";
+    }
+    if (v instanceof FormData) {
+        return "node:FormData";
+    }
+    if (v instanceof URLSearchParams) {
+        return "node:URLSearchParams";
+    }
+    if (typeof v.preventDefault === "function" && typeof v.stopPropagation === "function") {
+        return "node:Event";
+    }
+    if (v instanceof Date || v instanceof RegExp || v instanceof Map || v instanceof Set || ArrayBuffer.isView(v)
+        || v instanceof ArrayBuffer) {
+        return "copy";
+    }
+    var proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) {
+        return "shell";
+    }
+    var names = Object.getOwnPropertyNames(v);
+    for (var i = 0; i < names.length; ++i) {
+        var d = Object.getOwnPropertyDescriptor(v, names[i]);
+        if (d.get || d.set || typeof d.value === "function") {
+            return "shell";
+        }
+    }
+    return "copy";
+}
+
+// What a node, the document or an event has, for the realm's prototypes:
+// each name, "m" for a method. A node's are known once a page is up.
+var _portNamesMade = null;
+
+function portNames() {
+    if (_portNamesMade) {
+        return _portNamesMade;
+    }
+    var names = Object.create(null);
+    var add = function(obj) {
+        for (var o = obj; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+            Object.getOwnPropertyNames(o).forEach(function(name) {
+                if (names[name] === undefined) {
+                    var d = Object.getOwnPropertyDescriptor(o, name);
+                    names[name] = d && typeof d.value === "function" ? "m" : true;
+                }
+            });
+        }
+    };
+    add(_DRAWN_NODE_PROTO);
+    add(_JNode.prototype);
+    add(document);
+    add(event("x", null, null));
+    if (_root) {
+        add(wrap(_root));
+        _portNamesMade = names;
+    }
+    return names;
+}
+
+// A QML object: the realm passes it as it is.
+function portIsItem(v) {
+    return _isQObject(v);
+}
+
+// Whether a name is the window's own, before the page's declarations.
+function windowOwns(name) {
+    return name in window;
+}
+
+// A promise the host settles (a clipboard's, an animation's): the realm makes
+// its own for it and settles it when told (`settle`).
+var _portPromiseCount = 0;
+
+function _PortPromise() {
+    this.id = ++_portPromiseCount;
+    this.state = "pending";
+    this.value = undefined;
+}
+
+_PortPromise.prototype.settle = function(ok, value) {
+    if (this.state !== "pending") {
+        return;
+    }
+    this.state = ok ? "fulfilled" : "rejected";
+    this.value = value;
+    _portPost({ kind: "settle", id: this.id, ok: ok, value: value });
+};
+
+function _portSettled(ok, value) {
+    var p = new _PortPromise();
+    p.settle(ok, value);
+    return p;
+}
+
+// A promise of the host's for the page, made as a `Promise` is: `executor`
+// is handed its `resolve` and `reject`, and what it throws rejects it.
+function _hostPromise(executor) {
+    var p = new _PortPromise();
+    try {
+        executor(function(value) { p.settle(true, value); }, function(reason) { p.settle(false, reason); });
+    } catch (err) {
+        p.settle(false, err);
+    }
+    return p;
+}
+
+// A task of the host's own the realm queues with the page's timers
+// (`_queueHostTask`), run when it comes up.
+var _portTasks = {};
+var _portTaskCount = 0;
+
+function portTask(id) {
+    var fn = _portTasks[id];
+    delete _portTasks[id];
+    if (fn) {
+        fn();
+    }
 }
 
 // The host's microtask checkpoint: the realm runs the page's jobs.
@@ -1674,11 +1887,35 @@ function _timerRunOne() {
     _portPost({ kind: "timer" });
 }
 
-// A task of the host's own that runs page code (a frame's scripts), queued
-// with the page's timers, as a browser queues both on the event loop.
-function _queueHostTask(fn) {
-    if (_realm) {
-        _realm.setTimeout(fn, 0);
+// A task of the host's own that runs page code (a frame's scripts, a media
+// element's or a connection's events), queued with the page's timers, as a
+// browser queues both on the event loop; `ms` later, as a timer's.
+function _queueHostTask(fn, ms) {
+    var wait = Math.max(0, Number(ms) || 0);
+    if (_portReceive) {
+        var id = ++_portTaskCount;
+        _portTasks[id] = fn;
+        _portPost({ kind: "task", id: id, ms: wait });
+    } else if (wait === 0) {
+        Qt.callLater(fn);
+    } else {
+        var timer = Qt.createQmlObject("import QtQml; Timer {}", _helperParent(), "eldur_host_task");
+        timer.interval = wait;
+        timer.triggered.connect(function() {
+            timer.destroy();
+            fn();
+        });
+        timer.start();
+    }
+}
+
+// A job of the host's own among the page's microtasks (a promise the host
+// settles after what the page's jobs do, as a browser's media element does).
+function _queueHostJob(fn) {
+    if (_portReceive) {
+        var id = ++_portTaskCount;
+        _portTasks[id] = fn;
+        _portPost({ kind: "job", id: id });
     } else {
         Qt.callLater(fn);
     }
@@ -2508,10 +2745,10 @@ var navigator = {
     clipboard: {
         writeText: function(text) {
             _clipboardText = String(text === undefined ? "" : text);
-            return _realm.Promise.resolve();
+            return _portSettled(true, undefined);
         },
         readText: function() {
-            return _realm.Promise.resolve(_clipboardText);
+            return _portSettled(true, _clipboardText);
         }
     }
 };
@@ -2640,76 +2877,39 @@ function _domError(name, message) {
     return new DOMException(message, name);
 }
 
-// A small event target of a plain object (a stream, a track, the devices):
-// its listeners and its `on<type>` handler, in the order they were set.
-function _mtListen(obj, type, fn, opts) {
-    if (typeof fn !== "function" && !(fn && typeof fn.handleEvent === "function")) {
-        return;
-    }
-    var all = obj._listeners[type] || (obj._listeners[type] = []);
-    for (var i = 0; i < all.length; ++i) {
-        if (all[i].fn === fn) {
-            return;
-        }
-    }
-    all.push({ fn: fn, once: Boolean(opts && typeof opts === "object" && opts.once) });
-}
+// The host's own event targets (a stream, a track, the devices, a reader, a
+// connection): their listeners and `on<type>` handlers are the realm's, kept
+// as a node's, and an event goes to the realm as a node's does
+// (docs/spec/script-worker.md, The membrane). The realm's prototype of each
+// has a handler for each type its row here names.
+var _TARGET_ON_TYPES = {
+    FileReader: ["loadstart", "progress", "load", "loadend", "error", "abort"],
+    MediaStreamTrack: ["ended", "mute", "unmute"],
+    MediaStream: ["addtrack", "removetrack"],
+    MediaDevices: ["devicechange"],
+    RTCSctpTransport: ["statechange"],
+    RTCDataChannel: ["open", "message", "bufferedamountlow", "error", "closing", "close"],
+    RTCPeerConnection: ["icecandidate", "icecandidateerror", "datachannel", "negotiationneeded",
+        "signalingstatechange", "icegatheringstatechange", "iceconnectionstatechange", "connectionstatechange", "track"]
+};
 
-function _mtUnlisten(obj, type, fn) {
-    var all = obj._listeners[type] || [];
-    obj._listeners[type] = all.filter(function(l) { return l.fn !== fn; });
-}
+// The window's events with no QML signal: the runtime fires them
+// (`_rejFire`), and the realm's Window has their handlers.
+var _WINDOW_ON_EVENT_TYPES = ["unhandledrejection", "rejectionhandled"];
 
-function _mtDispatch(obj, ev) {
-    ev.target = obj;
-    ev.currentTarget = obj;
-    ev.eventPhase = 2;
-    var handler = obj["on" + ev.type];
-    var all = (obj._listeners[ev.type] || []).slice();
-    // A target whose handlers are listed already runs each in its place.
-    if (typeof handler === "function" && !obj._handlersListed) {
-        all.unshift({ fn: handler, handler: true });
-    }
-    for (var i = 0; i < all.length; ++i) {
-        var l = all[i];
-        if (l.once) {
-            _mtUnlisten(obj, ev.type, l.fn);
-        }
-        try {
-            if (typeof l.fn === "function") {
-                l.fn.call(obj, ev);
-            } else {
-                l.fn.handleEvent(ev);
-            }
-        } catch (err) {
-            reportError(err);
-        }
-        if (ev._immediateStopped) {
-            break;
-        }
-    }
-    ev.currentTarget = null;
-    ev.eventPhase = 0;
-    return !ev.defaultPrevented;
-}
-
+// An event target of the host's: the realm's interface it is is its
+// `__eldurIface` (`portDescribe`), a statement beside each, which goes with
+// it when a page does not name it.
 var _mtMethods = {
-    addEventListener: {
-        writable: true, configurable: true,
-        value: function(type, fn, opts) { _mtListen(this, String(type), fn, opts); }
-    },
-    removeEventListener: {
-        writable: true, configurable: true,
-        value: function(type, fn) { _mtUnlisten(this, String(type), fn); }
-    },
+    __eldurEventTarget: { value: true },
     dispatchEvent: {
         writable: true, configurable: true,
-        value: function(ev) { return _mtDispatch(this, ev); }
+        value: function(ev) { return dispatchEvent(this, ev); }
     }
 };
 
-function _mtInit(obj) {
-    Object.defineProperty(obj, "_listeners", { value: {}, writable: true });
+function _mtDispatch(obj, ev) {
+    return dispatchEvent(obj, ev);
 }
 
 // ---------------------------------------------------------------------------
@@ -3032,8 +3232,8 @@ function _blobOf(obj, method) {
 // bytes are read on another thread in a browser).
 function _blobRead(blob, method, fn) {
     var bytes = _blobOf(blob, method).bytes;
-    return new _realm.Promise(function(resolve) {
-        _realm.setTimeout(function() { resolve(fn(bytes)); }, 0);
+    return _hostPromise(function(resolve) {
+        _queueHostTask(function() { resolve(fn(bytes)); }, 0);
     });
 }
 
@@ -3074,6 +3274,7 @@ Object.defineProperties(Blob.prototype, {
     }
 });
 Object.defineProperty(Blob.prototype, Symbol.toStringTag, { configurable: true, value: "Blob" });
+Object.defineProperty(Blob.prototype, "__eldurIface", { value: "Blob" });
 
 // WebIDL's [Clamp] long long: to the nearest integer, a half to the even one.
 function _clampLongLong(v) {
@@ -3111,6 +3312,7 @@ File.prototype = Object.create(Blob.prototype, {
     webkitRelativePath: { configurable: true, enumerable: true, get: function() { return ""; } }
 });
 Object.defineProperty(File.prototype, Symbol.toStringTag, { configurable: true, value: "File" });
+Object.defineProperty(File.prototype, "__eldurIface", { value: "File" });
 
 // A Blob as a File named `name` (XHR §4.3's "create an entry"): a File kept
 // as it is when no name is given.
@@ -3141,6 +3343,7 @@ Object.defineProperties(FileList.prototype, {
     }
 });
 Object.defineProperty(FileList.prototype, Symbol.toStringTag, { configurable: true, value: "FileList" });
+Object.defineProperty(FileList.prototype, "__eldurIface", { value: "FileList" });
 Object.defineProperty(FileList.prototype, Symbol.iterator, {
     configurable: true, writable: true,
     value: function() { return this._files.slice()[Symbol.iterator](); }
@@ -3278,7 +3481,7 @@ function _fileModified(raw, url, folder, done) {
     model.statusChanged.connect(look);
     model.countChanged.connect(look);
     look();
-    _realm.setTimeout(finish, 1000);
+    _queueHostTask(finish, 1000);
 }
 
 function _fileRead(raw, url, done) {
@@ -3398,54 +3601,16 @@ function ProgressEvent(type, init) {
     }
     return Object.setPrototypeOf(e, ProgressEvent.prototype);
 }
-
-// An event target whose `on<type>` handlers run in their place among its
-// listeners: where the handler was first set (HTML §8.1.8.1).
-function _mtHandlerProperties(types) {
-    var props = { _handlersListed: { value: true } };
-    types.forEach(function(type) {
-        props["on" + type] = {
-            configurable: true,
-            enumerable: true,
-            get: function() {
-                return this._on[type] || null;
-            },
-            set: function(fn) {
-                var h = typeof fn === "function" || fn !== null && typeof fn === "object" ? fn : null;
-                var self = this;
-                if (h && !this._on[type]) {
-                    var all = this._listeners[type] || (this._listeners[type] = []);
-                    var slot = function(ev) {
-                        var current = self._on[type];
-                        if (typeof current === "function") {
-                            current.call(self, ev);
-                        }
-                    };
-                    all.push({ fn: slot });
-                    this._slots[type] = slot;
-                } else if (!h && this._on[type]) {
-                    _mtUnlisten(this, type, this._slots[type]);
-                }
-                this._on[type] = h;
-            }
-        };
-    });
-    return props;
-}
-
-var _FR_EVENTS = ["loadstart", "progress", "load", "loadend", "error", "abort"];
+Object.defineProperty(ProgressEvent.prototype, "__eldurIface", { value: "ProgressEvent" });
 
 function FileReader() {
     if (!new.target) {
         throw new TypeError("Failed to construct 'FileReader': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     }
-    _mtInit(this);
-    Object.defineProperty(this, "_on", { value: {} });
-    Object.defineProperty(this, "_slots", { value: {} });
     Object.defineProperty(this, "_fr", { value: { readyState: 0, result: null, error: null, read: 0 } });
 }
 Object.defineProperties(FileReader.prototype, _mtMethods);
-Object.defineProperties(FileReader.prototype, _mtHandlerProperties(_FR_EVENTS));
+Object.defineProperty(FileReader.prototype, "__eldurIface", { value: "FileReader" });
 Object.defineProperty(FileReader.prototype, Symbol.toStringTag, { configurable: true, value: "FileReader" });
 [["EMPTY", 0], ["LOADING", 1], ["DONE", 2]].forEach(function(c) {
     Object.defineProperty(FileReader, c[0], { enumerable: true, value: c[1] });
@@ -3477,7 +3642,7 @@ function _frRead(fr, blob, method, result) {
     st.result = null;
     st.error = null;
     var step = function(fn) {
-        _realm.setTimeout(function() {
+        _queueHostTask(function() {
             if (st.read === read) {
                 fn();
             }
@@ -3687,7 +3852,7 @@ function _mdDevices() {
         }
         if (_mdQml) {
             var changed = function() {
-                _realm.enqueue(function() {
+                _queueHostJob(function() {
                     _mtDispatch(_mediaDevices(), Event("devicechange"));
                 });
             };
@@ -3717,6 +3882,7 @@ function _mdList(kind) {
 function MediaDeviceInfo() {
     throw new TypeError("Illegal constructor");
 }
+Object.defineProperty(MediaDeviceInfo.prototype, "__eldurIface", { value: "MediaDeviceInfo" });
 MediaDeviceInfo.prototype.toJSON = function() {
     return { deviceId: this.deviceId, kind: this.kind, label: this.label, groupId: this.groupId };
 };
@@ -3776,6 +3942,7 @@ function MediaStreamTrack() {
     throw new TypeError("Illegal constructor");
 }
 Object.defineProperties(MediaStreamTrack.prototype, _mtMethods);
+Object.defineProperty(MediaStreamTrack.prototype, "__eldurIface", { value: "MediaStreamTrack" });
 Object.defineProperties(MediaStreamTrack.prototype, {
     enabled: {
         configurable: true,
@@ -3824,7 +3991,7 @@ MediaStreamTrack.prototype.getConstraints = function() {
 };
 MediaStreamTrack.prototype.applyConstraints = function(constraints) {
     this._constraints = constraints;
-    return _realm.Promise.resolve();
+    return _portSettled(true, undefined);
 };
 MediaStreamTrack.prototype.clone = function() {
     var copy = _track(this.kind, this._device, this._qml, this._constraints);
@@ -3835,7 +4002,6 @@ MediaStreamTrack.prototype.clone = function() {
 
 function _track(kind, device, qml, constraints) {
     var t = Object.create(MediaStreamTrack.prototype);
-    _mtInit(t);
     Object.defineProperty(t, "_qml", { value: qml, writable: true });
     Object.defineProperty(t, "_device", { value: device });
     Object.defineProperty(t, "_enabled", { value: true, writable: true });
@@ -3846,9 +4012,6 @@ function _track(kind, device, qml, constraints) {
     t.label = String(device.description || "");
     t.readyState = "live";
     t.contentHint = "";
-    t.onended = null;
-    t.onmute = null;
-    t.onunmute = null;
     if (qml && typeof qml.errorOccurred === "function") {
         // A device that fails (unplugged, taken) ends the track.
         qml.errorOccurred.connect(function() {
@@ -3891,11 +4054,8 @@ function MediaStream(tracks) {
     if (!new.target) {
         throw new TypeError("Failed to construct 'MediaStream': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     }
-    _mtInit(this);
     Object.defineProperty(this, "_tracks", { value: [], writable: true });
     this.id = _mediaId();
-    this.onaddtrack = null;
-    this.onremovetrack = null;
     var list = tracks instanceof MediaStream ? tracks.getTracks() : tracks || [];
     for (var i = 0; i < list.length; ++i) {
         if (this._tracks.indexOf(list[i]) < 0) {
@@ -3904,6 +4064,7 @@ function MediaStream(tracks) {
     }
 }
 Object.defineProperties(MediaStream.prototype, _mtMethods);
+Object.defineProperty(MediaStream.prototype, "__eldurIface", { value: "MediaStream" });
 Object.defineProperty(MediaStream.prototype, "active", {
     configurable: true,
     get: function() {
@@ -3966,7 +4127,7 @@ function _openMicrophone(device) {
 }
 
 function _getUserMedia(constraints) {
-    return new _realm.Promise(function(resolve, reject) {
+    return _hostPromise(function(resolve, reject) {
         var c = constraints === undefined ? {} : constraints;
         if (c === null || typeof c !== "object") {
             reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': The provided value is not of type 'MediaStreamConstraints'."));
@@ -4019,8 +4180,9 @@ function MediaDevices() {
     throw new TypeError("Illegal constructor");
 }
 Object.defineProperties(MediaDevices.prototype, _mtMethods);
+Object.defineProperty(MediaDevices.prototype, "__eldurIface", { value: "MediaDevices" });
 MediaDevices.prototype.enumerateDevices = function() {
-    return new _realm.Promise(function(resolve) {
+    return _hostPromise(function(resolve) {
         var infos = [];
         ["audioinput", "videoinput", "audiooutput"].forEach(function(kind) {
             _mdList(kind).forEach(function(d) { infos.push(_mdInfo(kind, d)); });
@@ -4036,7 +4198,7 @@ MediaDevices.prototype.getSupportedConstraints = function() {
 };
 MediaDevices.prototype.getDisplayMedia = function() {
     console.warn("eldur: unsupported browser API: navigator.mediaDevices.getDisplayMedia");
-    return _realm.Promise.reject(_domError("NotSupportedError", "getDisplayMedia is not supported"));
+    return _portSettled(false, _domError("NotSupportedError", "getDisplayMedia is not supported"));
 };
 
 var _mediaDevicesMade = null;
@@ -4044,8 +4206,6 @@ var _mediaDevicesMade = null;
 function _mediaDevices() {
     if (!_mediaDevicesMade) {
         _mediaDevicesMade = Object.create(MediaDevices.prototype);
-        _mtInit(_mediaDevicesMade);
-        _mediaDevicesMade.ondevicechange = null;
     }
     return _mediaDevicesMade;
 }
@@ -4080,7 +4240,7 @@ function _isMedia(raw) {
 // An event of the element, as a media element task: after the script that
 // caused it.
 function _mediaFire(raw, type) {
-    _realm.setTimeout(function() {
+    _queueHostTask(function() {
         _dispatchDynamic(raw, type, null);
     }, 0);
 }
@@ -4090,7 +4250,7 @@ function _mediaFire(raw, type) {
 function _mediaPlaying(raw, st) {
     var pending = st.pending;
     st.pending = [];
-    _realm.setTimeout(function() {
+    _queueHostTask(function() {
         _dispatchDynamic(raw, "playing", null);
         pending.forEach(function(p) {
             p.resolve(undefined);
@@ -4355,7 +4515,7 @@ var _MEDIA_MEMBERS = {
         var raw = this._item;
         var st = _mediaState(raw);
         var player = raw.eldurPlayer;
-        return new _realm.Promise(function(resolve, reject) {
+        return _hostPromise(function(resolve, reject) {
             if (st.error) {
                 reject(_domError("NotSupportedError", "The element has no supported sources."));
                 return;
@@ -4385,14 +4545,14 @@ var _MEDIA_MEMBERS = {
                     st.pending.push({ resolve: resolve, reject: reject });
                     _mediaPlaying(raw, st);
                 } else if (_streamReady(raw, st)) {
-                    _realm.enqueue(function() { resolve(undefined); });
+                    _queueHostJob(function() { resolve(undefined); });
                 } else {
                     st.pending.push({ resolve: resolve, reject: reject });
                 }
                 return;
             }
             if (player.playbackState === _MP.PlayingState) {
-                _realm.enqueue(function() { resolve(undefined); });
+                _queueHostJob(function() { resolve(undefined); });
                 return;
             }
             st.pending.push({ resolve: resolve, reject: reject });
@@ -4425,7 +4585,9 @@ var _MEDIA_MEMBERS = {
                 // HTML's autoplay plays with no promise (§4.8.11.5): this one
                 // is no page's, and a pause or a load interrupting it is no
                 // unhandled rejection.
-                this.play()["catch"](function() {});
+                // A promise the realm never sees: `quiet`, so a rejection is
+                // no page's if it ever does.
+                this.play().quiet = true;
             }
         }
         _mediaFire(raw, "emptied");
@@ -4438,7 +4600,7 @@ var _MEDIA_MEMBERS = {
         var raw = this._item;
         var st = _mediaState(raw);
         var id = String(sinkId === undefined ? "" : sinkId);
-        return new _realm.Promise(function(resolve, reject) {
+        return _hostPromise(function(resolve, reject) {
             var device = null;
             var outputs = _mdList("audiooutput");
             for (var i = 0; i < outputs.length; ++i) {
@@ -4670,8 +4832,8 @@ function _mediaClasses() {
         return;
     }
     _mediaClassesMade = true;
-    // HTMLElement is the realm's (eldur_realm.js), on the window it hands.
-    Object.setPrototypeOf(HTMLMediaElement.prototype, window.HTMLElement.prototype);
+    // The page's prototypes are the realm's (eldur_realm.js), whose shell of
+    // a media element has its interface (`portDescribe`).
     Object.setPrototypeOf(HTMLVideoElement.prototype, HTMLMediaElement.prototype);
     Object.setPrototypeOf(HTMLAudioElement.prototype, HTMLMediaElement.prototype);
     var isMedia = function(tag) {
@@ -4685,8 +4847,8 @@ function _mediaClasses() {
     Object.defineProperty(HTMLAudioElement, Symbol.hasInstance, { value: isMedia("audio") });
 }
 
-// The members go on the wrapper itself, as an element's others do, with
-// `on<type>` for each media event: a handler among its listeners.
+// The members go on the wrapper itself, as an element's others do. Its
+// `on<type>` handlers are the realm's, an element's (`_ON_EVENT_TYPES`).
 function _mediaMixin(wrapper) {
     _mediaClasses();
     var raw = wrapper._item;
@@ -4699,19 +4861,6 @@ function _mediaMixin(wrapper) {
             Object.defineProperty(wrapper, names[i], d);
         }
     }
-    Object.keys(_MEDIA_EVENTS).forEach(function(type) {
-        Object.defineProperty(wrapper, "on" + type, {
-            configurable: true,
-            enumerable: true,
-            get: function() {
-                return _listenerMeta(raw).onHandlers[type] || null;
-            },
-            set: function(handler) {
-                _mediaState(raw);
-                _setOnSlot(raw, type, handler);
-            }
-        });
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -4759,19 +4908,6 @@ function _rtcError(err) {
     return m[1] === "TypeError" ? new TypeError(m[2]) : _domError(m[1], m[2]);
 }
 
-// The `on<type>` properties of `types`, as descriptors: each handler runs
-// in its place among the listeners, as Chromium runs a connection's and a
-// channel's.
-function _rtcOnProperties(types) {
-    return _mtHandlerProperties(types);
-}
-
-function _rtcTarget(obj) {
-    _mtInit(obj);
-    Object.defineProperty(obj, "_on", { value: {} });
-    Object.defineProperty(obj, "_slots", { value: {} });
-}
-
 function _rtcNullable(v) {
     return v === undefined || v === null ? null : v;
 }
@@ -4816,6 +4952,7 @@ function RTCSessionDescription(init) {
     }
     Object.defineProperty(this, "_desc", { value: { type: type, sdp: i.sdp === undefined || i.sdp === null ? "" : String(i.sdp) } });
 }
+Object.defineProperty(RTCSessionDescription.prototype, "__eldurIface", { value: "RTCSessionDescription" });
 Object.defineProperties(RTCSessionDescription.prototype, {
     type: { configurable: true, enumerable: true, get: function() { return this._desc.type; } },
     sdp: { configurable: true, enumerable: true, get: function() { return this._desc.sdp; } },
@@ -4891,6 +5028,7 @@ function RTCIceCandidate(init) {
     }
     Object.defineProperty(this, "_cand", { value: c });
 }
+Object.defineProperty(RTCIceCandidate.prototype, "__eldurIface", { value: "RTCIceCandidate" });
 function _rtcCandidateProperties() {
     var props = {
         candidate: { configurable: true, enumerable: true, get: function() { return this._cand.candidate; } },
@@ -4921,6 +5059,7 @@ function RTCPeerConnectionIceEvent(type, init) {
     e.url = init && init.url !== undefined ? init.url : null;
     return e;
 }
+Object.defineProperty(RTCPeerConnectionIceEvent.prototype, "__eldurIface", { value: "RTCPeerConnectionIceEvent" });
 
 function RTCDataChannelEvent(type, init) {
     if (!init || !init.channel) {
@@ -4930,6 +5069,7 @@ function RTCDataChannelEvent(type, init) {
     e.channel = init.channel;
     return e;
 }
+Object.defineProperty(RTCDataChannelEvent.prototype, "__eldurIface", { value: "RTCDataChannelEvent" });
 
 // HTML §8.1.7.3.1: the event of a rejection a page did not handle, at the
 // window.
@@ -4942,14 +5082,17 @@ function PromiseRejectionEvent(type, init) {
         throw new TypeError("Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.");
     }
     var e = Event(type, init);
-    // The IDL's `Promise<any>` takes a value as `Promise.resolve` does.
-    e.promise = _realm.Promise.resolve(init.promise);
+    // The realm's promise, as the host holds it: a handle it hands back. The
+    // realm's constructor took a value as `Promise.resolve` does (the IDL's
+    // `Promise<any>`).
+    e.promise = init.promise;
     e.reason = init.reason;
     if (Object.getPrototypeOf(PromiseRejectionEvent.prototype) !== Event.prototype) {
         Object.setPrototypeOf(PromiseRejectionEvent.prototype, Event.prototype);
     }
     return Object.setPrototypeOf(e, PromiseRejectionEvent.prototype);
 }
+Object.defineProperty(PromiseRejectionEvent.prototype, "__eldurIface", { value: "PromiseRejectionEvent" });
 
 function RTCErrorEvent(type, init) {
     if (!init || !init.error) {
@@ -4959,6 +5102,7 @@ function RTCErrorEvent(type, init) {
     e.error = init.error;
     return e;
 }
+Object.defineProperty(RTCErrorEvent.prototype, "__eldurIface", { value: "RTCErrorEvent" });
 
 // An OperationError `DOMException` with what failed (W3C WebRTC §4.8.1).
 function RTCError(init, message) {
@@ -4986,6 +5130,7 @@ function RTCSctpTransport() {
     throw new TypeError("Illegal constructor");
 }
 Object.defineProperties(RTCSctpTransport.prototype, _mtMethods);
+Object.defineProperty(RTCSctpTransport.prototype, "__eldurIface", { value: "RTCSctpTransport" });
 Object.defineProperties(RTCSctpTransport.prototype, {
     state: { configurable: true, enumerable: true, get: function() { return this._sctp.state; } },
     // RFC 8841 §6: 64K when the remote description gives no max-message-size.
@@ -4993,11 +5138,9 @@ Object.defineProperties(RTCSctpTransport.prototype, {
     maxChannels: { configurable: true, enumerable: true, get: function() { return null; } },
     transport: { configurable: true, enumerable: true, get: function() { return null; } }
 });
-Object.defineProperties(RTCSctpTransport.prototype, _rtcOnProperties(["statechange"]));
 
 function _rtcSctp(state) {
     var t = Object.create(RTCSctpTransport.prototype);
-    _rtcTarget(t);
     Object.defineProperty(t, "_sctp", { value: { state: state } });
     return t;
 }
@@ -5008,6 +5151,7 @@ function RTCDataChannel() {
     throw new TypeError("Illegal constructor");
 }
 Object.defineProperties(RTCDataChannel.prototype, _mtMethods);
+Object.defineProperty(RTCDataChannel.prototype, "__eldurIface", { value: "RTCDataChannel" });
 Object.defineProperties(RTCDataChannel.prototype, {
     label: { configurable: true, enumerable: true, get: function() { return String(this._dc.q.label); } },
     ordered: { configurable: true, enumerable: true, get: function() { return Boolean(this._dc.q.ordered); } },
@@ -5089,7 +5233,7 @@ Object.defineProperties(RTCDataChannel.prototype, {
             d.pending += size;
             if (!d.pendingQueued) {
                 d.pendingQueued = true;
-                _realm.setTimeout(function() {
+                _queueHostTask(function() {
                     d.pending = 0;
                     d.pendingQueued = false;
                 }, 0);
@@ -5112,7 +5256,6 @@ Object.defineProperties(RTCDataChannel.prototype, {
         }
     }
 });
-Object.defineProperties(RTCDataChannel.prototype, _rtcOnProperties(["open", "message", "bufferedamountlow", "error", "closing", "close"]));
 
 function _rtcBuffered(d) {
     return (Number(d.q.bufferedAmount) || 0) + d.pending;
@@ -5128,7 +5271,6 @@ function _rtcChannelClosed(ch) {
 // `announced`: the far side made the channel, and a datachannel event gave it.
 function _rtcChannel(pc, qc, announced) {
     var ch = Object.create(RTCDataChannel.prototype);
-    _rtcTarget(ch);
     var st = pc._rtc;
     var d = {
         q: qc, pc: st, announced: Boolean(announced), readyState: String(qc.readyState || "connecting"),
@@ -5137,7 +5279,7 @@ function _rtcChannel(pc, qc, announced) {
     Object.defineProperty(ch, "_dc", { value: d });
     st.channels.push(ch);
     var task = function(fn) {
-        _realm.setTimeout(function() {
+        _queueHostTask(function() {
             if (!st.closed) {
                 fn();
             }
@@ -5253,14 +5395,17 @@ var _RTC_DIRECTIONS = ["sendrecv", "sendonly", "recvonly", "inactive", "stopped"
 function RTCRtpSender() {
     throw new TypeError("Failed to construct 'RTCRtpSender': Illegal constructor");
 }
+Object.defineProperty(RTCRtpSender.prototype, "__eldurIface", { value: "RTCRtpSender" });
 
 function RTCRtpReceiver() {
     throw new TypeError("Failed to construct 'RTCRtpReceiver': Illegal constructor");
 }
+Object.defineProperty(RTCRtpReceiver.prototype, "__eldurIface", { value: "RTCRtpReceiver" });
 
 function RTCRtpTransceiver() {
     throw new TypeError("Failed to construct 'RTCRtpTransceiver': Illegal constructor");
 }
+Object.defineProperty(RTCRtpTransceiver.prototype, "__eldurIface", { value: "RTCRtpTransceiver" });
 
 function _rtcMediaNotSupported(what) {
     return _domError("NotSupportedError", what + " is not supported by Ljos.WebRtc yet");
@@ -5293,7 +5438,7 @@ Object.defineProperties(RTCRtpSender.prototype, {
     dtmf: { configurable: true, enumerable: true, get: function() { return null; } },
     replaceTrack: {
         configurable: true, writable: true,
-        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.replaceTrack")); }
+        value: function() { return _portSettled(false, _rtcMediaNotSupported("RTCRtpSender.replaceTrack")); }
     },
     setStreams: {
         configurable: true, writable: true,
@@ -5305,11 +5450,11 @@ Object.defineProperties(RTCRtpSender.prototype, {
     },
     setParameters: {
         configurable: true, writable: true,
-        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.setParameters")); }
+        value: function() { return _portSettled(false, _rtcMediaNotSupported("RTCRtpSender.setParameters")); }
     },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.getStats")); }
+        value: function() { return _portSettled(false, _rtcMediaNotSupported("RTCRtpSender.getStats")); }
     }
 });
 RTCRtpSender.getCapabilities = function(kind) {
@@ -5324,7 +5469,7 @@ Object.defineProperties(RTCRtpReceiver.prototype, {
     getSynchronizationSources: { configurable: true, writable: true, value: function() { return []; } },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpReceiver.getStats")); }
+        value: function() { return _portSettled(false, _rtcMediaNotSupported("RTCRtpReceiver.getStats")); }
     }
 });
 RTCRtpReceiver.getCapabilities = function(kind) {
@@ -5409,7 +5554,6 @@ Object.defineProperties(RTCRtpTransceiver.prototype, {
 // `MediaTrack`, muted until media comes, as W3C's is (§5.3).
 function _rtcRemoteTrack(pc, q) {
     var t = Object.create(MediaStreamTrack.prototype);
-    _mtInit(t);
     Object.defineProperty(t, "_qml", { value: null, writable: true });
     Object.defineProperty(t, "_device", { value: { id: "", description: "" } });
     Object.defineProperty(t, "_enabled", { value: true, writable: true });
@@ -5423,9 +5567,6 @@ function _rtcRemoteTrack(pc, q) {
     t.label = "remote " + t.kind;
     t.readyState = String(q.readyState) === "ended" ? "ended" : "live";
     t.contentHint = "";
-    t.onended = null;
-    t.onmute = null;
-    t.onunmute = null;
     q.mutedChanged.connect(function() {
         var muted = Boolean(q.muted);
         pc._rtc.task(function() {
@@ -5624,6 +5765,7 @@ function RTCTrackEvent(type, init) {
     _rtcTrackEventProto();
     return Object.setPrototypeOf(e, RTCTrackEvent.prototype);
 }
+Object.defineProperty(RTCTrackEvent.prototype, "__eldurIface", { value: "RTCTrackEvent" });
 
 function _rtcTrackEventProto() {
     if (Object.getPrototypeOf(RTCTrackEvent.prototype) !== Event.prototype) {
@@ -5641,7 +5783,6 @@ function RTCPeerConnection(config) {
         throw _domError("NotSupportedError", "this runtime has no Ljos.WebRtc module");
     }
     _rtcConfigure(q, c);
-    _rtcTarget(this);
     var self = this;
     var st = {
         q: q, config: c, pending: {}, closed: false, channels: [], sctp: null,
@@ -5650,7 +5791,7 @@ function RTCPeerConnection(config) {
     };
     Object.defineProperty(this, "_rtc", { value: st });
     var task = function(fn) {
-        _realm.setTimeout(function() {
+        _queueHostTask(function() {
             if (!st.closed) {
                 fn();
             }
@@ -5763,6 +5904,7 @@ function RTCPeerConnection(config) {
     });
 }
 Object.defineProperties(RTCPeerConnection.prototype, _mtMethods);
+Object.defineProperty(RTCPeerConnection.prototype, "__eldurIface", { value: "RTCPeerConnection" });
 
 function _rtcClosedError(method) {
     return _domError("InvalidStateError", "Failed to execute '" + method + "' on 'RTCPeerConnection': The RTCPeerConnection's signalingState is 'closed'.");
@@ -5772,7 +5914,7 @@ function _rtcClosedError(method) {
 // the description Ljós gives.
 function _rtcOp(pc, method, arg, answer) {
     var st = pc._rtc;
-    return new _realm.Promise(function(resolve, reject) {
+    return _hostPromise(function(resolve, reject) {
         if (st.closed) {
             reject(_rtcClosedError(method));
             return;
@@ -5786,14 +5928,6 @@ function _rtcOp(pc, method, arg, answer) {
         }
         st.pending[id] = { resolve: resolve, reject: reject, answer: answer };
     });
-}
-
-// The legacy callback forms (§4.4.4) settle the callbacks and resolve to undefined.
-function _rtcLegacy(promise, ok, fail) {
-    if (typeof ok !== "function") {
-        return promise;
-    }
-    return promise.then(function(v) { ok(v); }, function(err) { if (typeof fail === "function") { fail(err); } });
 }
 
 function _rtcNotSupported(what) {
@@ -5835,51 +5969,50 @@ Object.defineProperties(RTCPeerConnection.prototype, {
     },
     createOffer: {
         configurable: true, writable: true,
-        value: function(a, b, c) {
-            var legacy = typeof a === "function";
-            var options = legacy ? c : a;
+        // The legacy callback forms (§4.4.4) are the realm's: no function
+        // crosses (docs/spec/script-worker.md, The membrane).
+        value: function(options) {
             if (!this._rtc.closed) {
                 var refused = _rtcOfferToReceive(this._rtc, options);
                 if (refused) {
-                    return _rtcLegacy(_realm.Promise.reject(refused), legacy ? a : null, b);
+                    return _portSettled(false, refused);
                 }
             }
-            return _rtcLegacy(_rtcOp(this, "createOffer", options === undefined ? null : options, true), legacy ? a : null, b);
+            return _rtcOp(this, "createOffer", options === undefined ? null : options, true);
         }
     },
     createAnswer: {
         configurable: true, writable: true,
-        value: function(a, b) {
-            var legacy = typeof a === "function";
-            return _rtcLegacy(_rtcOp(this, "createAnswer", legacy || a === undefined ? null : a, true), legacy ? a : null, b);
+        value: function(options) {
+            return _rtcOp(this, "createAnswer", options === undefined ? null : options, true);
         }
     },
     setLocalDescription: {
         configurable: true, writable: true,
-        value: function(desc, ok, fail) {
+        value: function(desc) {
             var d = desc === undefined || desc === null || desc.type === undefined || desc.type === null ? null : _rtcDescInit(desc);
-            return _rtcLegacy(_rtcOp(this, "setLocalDescription", d, false), ok, fail);
+            return _rtcOp(this, "setLocalDescription", d, false);
         }
     },
     setRemoteDescription: {
         configurable: true, writable: true,
-        value: function(desc, ok, fail) {
+        value: function(desc) {
             if (!desc || desc.type === undefined || desc.type === null) {
-                return _rtcLegacy(_realm.Promise.reject(new TypeError("Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined.")), ok, fail);
+                return _portSettled(false, new TypeError("Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined."));
             }
-            return _rtcLegacy(_rtcOp(this, "setRemoteDescription", _rtcDescInit(desc), false), ok, fail);
+            return _rtcOp(this, "setRemoteDescription", _rtcDescInit(desc), false);
         }
     },
     addIceCandidate: {
         configurable: true, writable: true,
-        value: function(cand, ok, fail) {
+        value: function(cand) {
             var init = null;
             if (cand !== undefined && cand !== null) {
                 var line = cand.candidate === undefined || cand.candidate === null ? "" : String(cand.candidate);
                 var mid = _rtcNullable(cand.sdpMid);
                 var index = _rtcNullable(cand.sdpMLineIndex);
                 if (line !== "" && mid === null && index === null) {
-                    return _rtcLegacy(_realm.Promise.reject(new TypeError("Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Candidate missing values for both sdpMid and sdpMLineIndex")), ok, fail);
+                    return _portSettled(false, new TypeError("Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Candidate missing values for both sdpMid and sdpMLineIndex"));
                 }
                 init = {
                     candidate: line, sdpMid: mid === null ? null : String(mid),
@@ -5887,7 +6020,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
                     usernameFragment: cand.usernameFragment === undefined || cand.usernameFragment === null ? null : String(cand.usernameFragment)
                 };
             }
-            return _rtcLegacy(_rtcOp(this, "addIceCandidate", init, false), ok, fail);
+            return _rtcOp(this, "addIceCandidate", init, false);
         }
     },
     createDataChannel: {
@@ -5980,7 +6113,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
             // disconnected. Chromium closes the channel made last first, and
             // fires `closing` only on an open one this side made.
             var channels = st.channels.slice();
-            _realm.setTimeout(function() {
+            _queueHostTask(function() {
                 for (var i = channels.length - 1; i >= 0; --i) {
                     var ch = channels[i];
                     var d = ch._dc;
@@ -5994,7 +6127,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
                     _rtcChannelClosed(ch);
                 }
             }, 0);
-            _realm.setTimeout(function() {
+            _queueHostTask(function() {
                 received.forEach(_rtcTrackEnded);
             }, 0);
             try {
@@ -6006,7 +6139,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
     },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return _realm.Promise.reject(_rtcNotSupported("getStats")); }
+        value: function() { return _portSettled(false, _rtcNotSupported("getStats")); }
     },
     getSenders: { configurable: true, writable: true, value: function() { return _rtcList(this, "getSenders"); } },
     getReceivers: { configurable: true, writable: true, value: function() { return _rtcList(this, "getReceivers"); } },
@@ -6097,8 +6230,6 @@ Object.defineProperties(RTCPeerConnection.prototype, {
     },
     removeTrack: { configurable: true, writable: true, value: function() { throw _rtcNotSupported("removeTrack"); } }
 });
-Object.defineProperties(RTCPeerConnection.prototype, _rtcOnProperties(["icecandidate", "icecandidateerror", "datachannel", "negotiationneeded",
-    "signalingstatechange", "icegatheringstatechange", "iceconnectionstatechange", "connectionstatechange", "track"]));
 
 // ---------------------------------------------------------------------------
 // 7. DOM element helpers, dynamic queries, and Element wrapper
@@ -7168,7 +7299,7 @@ function dataset(item) {
     // hear of.
     if (!m.datasetView) {
         var attr = function(key) { return "data-" + _camelToKebab(String(key)); };
-        m.datasetView = new Proxy(m.dataset, {
+        m.datasetView = _portProxy(m.dataset, {
             set: function(target, key, value) {
                 _moAttr(m.raw || item, attr(key), "set", function() {
                     target[key] = String(value);
@@ -7185,7 +7316,7 @@ function dataset(item) {
                 });
                 return true;
             }
-        });
+        }, "DOMStringMap");
     }
     return m.datasetView;
 }
@@ -12452,14 +12583,14 @@ function getComputedStyle(item) {
             return computeProp(prop);
         }
     };
-    return new Proxy(base, {
+    return _portProxy(base, {
         get: function(target, prop) {
             if (prop in target) {
                 return target[prop];
             }
             return _cssPropertyName(prop) ? computeProp(prop) : undefined;
         }
-    });
+    }, "CSSStyleDeclaration");
 }
 
 // HTML's rules for parsing floating-point number values: whitespace before
@@ -13857,15 +13988,10 @@ function WheelEvent(type, opts) {
     return _uiEvent(type, opts);
 }
 
+// `new EventTarget()`: its listeners are the realm's, as a node's are.
 function EventTarget() {
     var selfTarget = {
         __eldurEventTarget: true,
-        addEventListener: function(type, fn, opts) {
-            _realm.events.addListener({ raw: selfTarget, store: _listenerMeta(selfTarget) }, type, fn, opts);
-        },
-        removeEventListener: function(type, fn) {
-            unlisten(selfTarget, type, fn);
-        },
         dispatchEvent: function(ev) {
             return dispatchEvent(selfTarget, ev);
         }
@@ -13991,6 +14117,10 @@ function _ceInvoke(raw, method, args) {
     _portPost({ kind: "reaction", element: wrap(raw), method: method, args: args });
 }
 
+// Elements whose constructor the realm runs, by wrapper, until it says how
+// that went (`ceUpgraded`).
+var _ceUpgrading = new Map();
+
 function _ceUpgrade(raw, def) {
     var m = _meta(raw);
     if (m.ceState) {
@@ -13998,8 +14128,27 @@ function _ceUpgrade(raw, def) {
     }
     m.ceState = "upgrading";
     // The realm runs the constructor and reports what it threw.
-    if (!_portPost({ kind: "upgrade", element: wrap(raw), name: def.name })) {
-        m.ceState = "failed";
+    var w = wrap(raw);
+    _ceUpgrading.set(w, { raw: raw, def: def });
+    _portPost({ kind: "upgrade", element: w, name: def.name });
+    if (!_portReceive) {
+        ceUpgraded(w, false);
+    }
+}
+
+// The realm's answer to `upgrade`: whether the constructor made the element.
+// In one thread it comes before `upgrade` is posted, as a reaction of the
+// operation that upgraded (docs/spec/script-worker.md, The membrane).
+function ceUpgraded(element, ok) {
+    var pending = _ceUpgrading.get(element);
+    if (!pending) {
+        return;
+    }
+    _ceUpgrading.delete(element);
+    var raw = pending.raw;
+    var def = pending.def;
+    if (!ok) {
+        _meta(raw).ceState = "failed";
         return;
     }
     _ceBecome(raw, def);
@@ -14089,7 +14238,7 @@ function _scriptPrepare(raw, m) {
             + (src !== null ? " (" + _resolveUrl(src) + "): it fails to load" : ""));
     }
     if (src !== null) {
-        _realm.setTimeout(function() { _dispatchDynamic(raw, "error", null); }, 0);
+        _queueHostTask(function() { _dispatchDynamic(raw, "error", null); }, 0);
     }
 }
 
@@ -14324,6 +14473,9 @@ function _moHits(raw, type, name) {
     return hits;
 }
 
+// Each record's number, by which the realm takes it back.
+var _moRecordCount = 0;
+
 // Returns what it queued, so an operation that then fails can take it back.
 function _moDeliver(hits, raw, type, name, oldValue, added, removed, prev, next) {
     var queued = [];
@@ -14344,7 +14496,7 @@ function _moDeliver(hits, raw, type, name, oldValue, added, removed, prev, next)
             attributeNamespace: null,
             oldValue: hits[k].old && oldValue !== undefined ? oldValue : null
         };
-        queued.push([obs, record]);
+        queued.push([obs, record, ++_moRecordCount]);
     }
     _portPost({ kind: "mutations", queued: queued });
     return queued;
@@ -15059,15 +15211,15 @@ function _dispatchOnPage(raw, type, qtEv) {
     // A listener can make another page, which is the document then: the
     // event's remaining document and window listeners are not that page's.
     var gen = _docGen;
+    domEv._gen = gen;
     var native = _micro.native;
     _micro.native = false;
-    var go;
     try {
-        go = _portPost({
+        _portPost({
             kind: "event",
             event: domEv,
             path: targets,
-            stores: path.map(_listenerMeta),
+            homes: path.map(function(node) { return _eventHome(node, _listenerMeta(node)); }),
             paged: path.map(function(node) { return _eventPaged(node, type); }),
             passiveByDefault: path.map(function(node) { return _passiveByDefault(node, type); }),
             gen: gen,
@@ -15076,18 +15228,29 @@ function _dispatchOnPage(raw, type, qtEv) {
     } finally {
         _micro.native = native;
     }
-    if (go !== false && domEv._afterDispatch && !domEv.defaultPrevented) {
+    if (!_portReceive) {
+        eventDone(domEv);
+    }
+    // In one thread the realm has dispatched by now. A worker's answer comes
+    // later: what the caller does with this one (a QML handler's `accepted`)
+    // is stage 2's (docs/spec/script-worker.md, Stage 2).
+    return !domEv.defaultPrevented;
+}
+
+// The realm's end of a dispatch: the defaults of an event no listener
+// cancelled. A listener that made another page the document leaves them to
+// the page it was dispatched in.
+function eventDone(domEv) {
+    if (domEv._afterDispatch && !domEv.defaultPrevented) {
         var after = domEv._afterDispatch;
+        var gen = domEv._gen;
         domEv._afterDispatch = null;
-        // A listener that made another page the document leaves this
-        // event's defaults to the page it was dispatched in.
         after.forEach(function(run) {
             if (_docGen === gen) {
                 run();
             }
         });
     }
-    return !domEv.defaultPrevented;
 }
 
 function _eventTarget(raw) {
@@ -15488,15 +15651,6 @@ function _connectSignalOnce(raw, type) {
     return false;
 }
 
-// A node wrapper's `addEventListener`: the lists are the realm's.
-function listen(item, eventType, handler, options) {
-    return _realm.events.listen(item, eventType, handler, options);
-}
-
-function listenBound(item, eventType, handler, options) {
-    _realm.events.listenBound(item, eventType, handler, options);
-}
-
 // `document` and `window` are on the path of a bubbling event, each with its
 // own listeners. What is fired only at the root (`resize`, `hashchange`, ...)
 // is listened for there.
@@ -15527,8 +15681,8 @@ function _freshListeners() {
 // A signal the page keeps would keep a gone page's whole set alive: the realm
 // lets go of the record's listeners' signals.
 function _detachAborts(store) {
-    if (store) {
-        _portPost({ kind: "forget", store: store });
+    if (store && store._eventHome) {
+        _portPost({ kind: "forget", home: store._eventHome });
     }
 }
 
@@ -15540,30 +15694,58 @@ function _listenerMeta(raw) {
     return raw === window ? _windowListeners : _meta(raw);
 }
 
-// The realm's listener lists are keyed by the host's record of the node, and
-// the realm tells the host how many listen for each type
+// The realm's listener lists are kept on its shell of the node's home: the
+// node (or `document`, `window`) and the host's record of it, one per record,
+// and the realm tells the host how many listen for each type
 // (docs/spec/script-worker.md, § Events).
-function isEventHome(item) {
-    return _isDomTarget(item);
+function _EventHome(raw, store) {
+    this.raw = raw;
+    this.store = store;
 }
 
+function _eventHome(raw, store) {
+    var home = store._eventHome;
+    if (!home) {
+        home = new _EventHome(raw, store);
+        Object.defineProperty(store, "_eventHome", { value: home, writable: true, configurable: true });
+    }
+    // The record follows its node onto another item.
+    home.raw = raw;
+    return home;
+}
+
+// Null for a node that is never drawn and the view of its document, whose
+// listeners the realm keeps on the node (`nodeEvent`).
 function listenerHome(item, eventType) {
+    if (_isJNode(item) || (item && item.__eldurNodeView === true)) {
+        return null;
+    }
     var raw = _listenerHome(item, eventType);
-    return { raw: raw, store: _listenerMeta(raw) };
+    return _eventHome(raw, _listenerMeta(raw));
 }
 
-function listenerAdded(raw, type) {
-    _inInstallFor(raw, type);
+function listenerAdded(home, type) {
+    _inInstallFor(home.raw, type);
     _wantForControls(type);
 }
 
-function listenerConnect(raw, type) {
+// Whether the host delivers `type` to `home`: an event target of its own
+// and the window's rejection events have no signal, the host fires them.
+function listenerConnect(home, type) {
+    var raw = home.raw;
+    if (raw && raw.__eldurEventTarget) {
+        return true;
+    }
+    if (raw === window && _WINDOW_ON_EVENT_TYPES.indexOf(type) !== -1) {
+        return true;
+    }
     return _connectSignalOnce(raw === document || raw === window ? _root : raw, type);
 }
 
 // `counts`: how many listen for `key`, and how many of those said `passive`
 // true (`quiet`) or false (`active`).
-function listenersHeard(store, key, counts) {
+function listenersHeard(home, key, counts) {
+    var store = home.store;
     if (!store.heard) {
         store.heard = {};
     }
@@ -15632,14 +15814,6 @@ function _startsEvents(item) {
 // QML handler; the handler asks this first, so one action fires once.
 function connected(item, eventType) {
     return Boolean(_meta(item).connected[String(eventType)]);
-}
-
-function unlisten(item, eventType, handler, options) {
-    return _realm.events.unlisten(item, eventType, handler, options);
-}
-
-function setOn(item, eventType, handler) {
-    return _realm.events.setOn(item, eventType, handler);
 }
 
 function fireSubmit(item) {
@@ -18536,10 +18710,16 @@ function _wrapNew(rawItem, m) {
     };
 
     // `float` is the property `cssFloat` names (CSSOM §6.7.1).
-    var styleProxy = new Proxy(styleMethods, {
+    var styleProxy = _portProxy(styleMethods, {
         get: function(target, prop) {
             if (prop in target) {
                 return target[prop];
+            }
+            // No CSS property's name starts with "_": such a name is no
+            // member, as in a browser (ljos reads `__ljos_with` of
+            // `a.b` to tell a QML value type in `a.b.c = v`).
+            if (typeof prop !== "string" || prop.charAt(0) === "_") {
+                return undefined;
             }
             return _cssPropertyName(prop) ? getStyle(rawItem, prop === "cssFloat" ? "float" : prop) : undefined;
         },
@@ -18549,7 +18729,7 @@ function _wrapNew(rawItem, m) {
             }
             return true;
         }
-    });
+    }, "CSSStyleDeclaration");
 
     var wrapper = {
         __eldurWrapper: true,
@@ -19501,8 +19681,6 @@ function _wrapNew(rawItem, m) {
         removeAttribute: function(k) { removeAttribute(rawItem, k); },
         hasAttribute: function(k) { return hasAttribute(rawItem, k); },
         toggleAttribute: function(k, force) { return toggleAttribute(rawItem, k, force); },
-        addEventListener: function(t, fn, opts) { listen(rawItem, t, fn, opts); },
-        removeEventListener: function(t, fn, opts) { unlisten(rawItem, t, fn, opts); },
         dispatchEvent: function(ev) { return dispatchEvent(rawItem, ev); },
         focus: function() { focus(rawItem); },
         blur: function() { blur(rawItem); },
@@ -22276,14 +22454,14 @@ function _vComputedStyle(v) {
         default: return _vComputedOther(v, _camelToKebab(String(prop)));
         }
     }
-    return new Proxy({ getPropertyValue: read }, {
+    return _portProxy({ getPropertyValue: read }, {
         get: function(target, prop) {
             if (prop in target) {
                 return target[prop];
             }
             return _cssPropertyName(prop) ? read(prop) : undefined;
         }
-    });
+    }, "CSSStyleDeclaration");
 }
 
 // What the inline painting has no use for still has a value to read.
@@ -28494,6 +28672,16 @@ FormData.prototype = {
 };
 FormData.prototype[Symbol.iterator] = FormData.prototype.entries;
 
+// A form data's or search params' name-value pairs, copied, for the realm,
+// whose `forEach` and iterators walk them (docs/spec/script-worker.md,
+// The membrane): null for anything else.
+function pairsOf(v) {
+    if (!(v instanceof FormData) && !(v instanceof URLSearchParams)) {
+        return null;
+    }
+    return v._entries.map(function(e) { return [e[0], e[1]]; });
+}
+
 function Option(text, value, defaultSelected, selected) {
     var attrs = [];
     if (value !== undefined) {
@@ -30149,12 +30337,6 @@ var document = {
         }
         return wrap(created);
     },
-    addEventListener: function(type, fn, opts) {
-        listen(document, type, fn, opts);
-    },
-    removeEventListener: function(type, fn, opts) {
-        unlisten(document, type, fn, opts);
-    },
     dispatchEvent: function(ev) {
         return dispatchEvent(document, ev);
     },
@@ -30252,58 +30434,19 @@ var window = {
     open: function(url) {
         Qt.openUrlExternally(String(url));
     },
-    addEventListener: function(type, fn, opts) {
-        listen(window, type, fn, opts);
-    },
-    removeEventListener: function(type, fn, opts) {
-        unlisten(window, type, fn, opts);
-    },
     dispatchEvent: function(ev) {
         return dispatchEvent(window, ev);
     }
 };
-// No QML signal brings these: the runtime fires them (`_rejFire`), so the
-// handlers are the window's own, each page's in its listeners. A page's
-// `window.onX = f` is a plain assignment that reaches these.
-["unhandledrejection", "rejectionhandled"].forEach(function(type) {
-    Object.defineProperty(window, "on" + type, {
-        enumerable: true,
-        get: function() { return _listenerMeta(window).onHandlers[type] || null; },
-        set: function(handler) { _setOnSlot(window, type, handler); }
-    });
-});
 // HTML's named access: the window answers to the id of an element, after its own
-// properties, and a name nothing has is undefined.
-// A classic script's top-level var and function declarations are window
-// properties; page.js's top level is a QML library's, so it hands the window an
-// accessor for each (declareWindowNames). The window's own properties come first.
-var _windowDeclarations = Object.create(null);
-function declareWindowNames(accessors) {
-    _windowDeclarations = Object.create(null);
-    for (var name in accessors) {
-        _windowDeclarations[name] = accessors[name];
-    }
-}
+// properties, and a name nothing has is undefined. The page's top-level
+// declarations come between, in the realm's window (`declareWindowNames`).
 window = new Proxy(window, {
     get: function(target, name) {
         if (name in target || typeof name !== "string") {
             return target[name];
         }
-        if (name in _windowDeclarations) {
-            return _windowDeclarations[name]();
-        }
         return document.getElementById(name) || undefined;
-    },
-    set: function(target, name, value) {
-        if (!(name in target) && typeof name === "string" && name in _windowDeclarations) {
-            _windowDeclarations[name](value);
-            return true;
-        }
-        target[name] = value;
-        return true;
-    },
-    has: function(target, name) {
-        return name in target || (typeof name === "string" && name in _windowDeclarations);
     }
 });
 
@@ -34155,9 +34298,9 @@ function EldurAnimation(raw, kind, frames, timing) {
     this._iteration = 0;
     this._told = false;
     this.id = "";
-    this.onfinish = null;
-    this.oncancel = null;
-    this.onremove = null;
+    // Its handlers and listeners are the realm's (`Animation`): the
+    // animation only knows whether one is there (`animationHeard`).
+    this._heard = false;
     var self = this;
     this.effect = {
         target: wrap(raw),
@@ -34242,7 +34385,7 @@ Object.defineProperties(EldurAnimation.prototype, {
     pending: { get: function() { return false; } },
     replaceState: { get: function() { return "active"; } },
     finished: { get: function() { return _aPromise(this, "_finished"); } },
-    ready: { get: function() { return _realm.Promise.resolve(this); } },
+    ready: { get: function() { return _portSettled(true, this); } },
     animationName: { get: function() { return this._kind === "css" ? this._name : undefined; } },
     transitionProperty: { get: function() { return this._kind === "transition" ? this._prop : undefined; } }
 });
@@ -34294,8 +34437,8 @@ EldurAnimation.prototype.cancel = function() {
         if (was !== "idle" && was !== "after") {
             _aQueue(this, this._kind === "css" ? "animationcancel" : "transitioncancel", at.activeTime);
         }
-    } else if (this.oncancel) {
-        _aEvents.push({ call: this.oncancel, on: this });
+    } else if (this._heard) {
+        _aEvents.push({ heard: true, on: this, type: "cancel" });
     }
     if (this._finished) {
         this._finished.reject(new Error("AbortError"));
@@ -34317,24 +34460,22 @@ EldurAnimation.prototype.reverse = function() {
 
 EldurAnimation.prototype.commitStyles = function() {};
 EldurAnimation.prototype.persist = function() {};
-EldurAnimation.prototype.addEventListener = function(type, fn) {
-    if (type === "finish") {
-        this.onfinish = fn;
-    } else if (type === "cancel") {
-        this.oncancel = fn;
+
+// The page listens to an animation (the realm's `onfinish`, `oncancel` or
+// `addEventListener`): from now on it is told when it finishes or is cancelled.
+function animationHeard(animation) {
+    if (animation instanceof EldurAnimation) {
+        animation._heard = true;
     }
-};
-EldurAnimation.prototype.removeEventListener = function() {};
+}
 
 function _aPromise(animation, slot) {
     if (!animation[slot]) {
-        var holder = {};
-        holder.promise = new _realm.Promise(function(resolve, reject) {
-            holder.resolve = resolve;
-            holder.reject = reject;
-        });
-        // An abandoned rejection isn't the page's to hear about.
-        holder.promise.catch(function() {});
+        // An abandoned rejection isn't the page's to hear about (`quiet`).
+        var holder = { promise: new _PortPromise() };
+        holder.promise.quiet = true;
+        holder.resolve = function(v) { holder.promise.settle(true, v); };
+        holder.reject = function(err) { holder.promise.settle(false, err); };
         animation[slot] = holder;
     }
     return animation[slot].promise;
@@ -34415,8 +34556,8 @@ function _aQueue(a, type, ms) {
 }
 
 function _aFire(item) {
-    if (item.call) {
-        item.call.call(item.on, { type: item.type || "cancel", target: item.on, currentTime: item.on.currentTime });
+    if (item.heard) {
+        _portPost({ kind: "animation", animation: item.on, type: item.type });
         return;
     }
     var a = item.animation;
@@ -34632,8 +34773,8 @@ function _aSample() {
         if (a.playState === "finished") {
             if (!a._told) {
                 a._told = true;
-                if (a.onfinish) {
-                    _aEvents.push({ call: a.onfinish, on: a, type: "finish" });
+                if (a._heard) {
+                    _aEvents.push({ heard: true, on: a, type: "finish" });
                 }
                 if (a._finished) {
                     a._finished.resolve(a);

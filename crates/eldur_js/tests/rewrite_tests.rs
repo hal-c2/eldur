@@ -532,16 +532,19 @@ function handleGo(e) {
 var __eldur_once_0 = false;
 
 function __eldur_on_click_goBtn(event) {
+    event = Eldur.toRealm(event);
     handleGo.call(Eldur.wrap(goBtn), event);
 }
 
 function __eldur_on_mouseenter_goBtn(event) {
+    event = Eldur.toRealm(event);
     (function(e) {
         goBtn.text = e.type;
     })(event);
 }
 
 function __eldur_on_click_onceBtn(event) {
+    event = Eldur.toRealm(event);
     if (__eldur_once_0) {
         return;
     }
@@ -552,6 +555,7 @@ function __eldur_on_click_onceBtn(event) {
 }
 
 function __eldur_on_click_linkItem(event) {
+    event = Eldur.toRealm(event);
     if (!ready) { event.preventDefault(); return; }
     navigate(Eldur.wrap(linkItem), event);
     event.preventDefault();
@@ -586,6 +590,7 @@ function disableClick() {
 
 var __eldur_prop_click_btn = null;
 function __eldur_on_click_btn_prop(event) {
+    event = Eldur.toRealm(event);
     if (__eldur_prop_click_btn) {
         __eldur_prop_click_btn.call(Eldur.wrap(btn), event);
     }
@@ -972,6 +977,7 @@ function setup(cb) {
 }
 
 function __eldur_on_click_boxItem_0(event) {
+    event = Eldur.toRealm(event);
     Eldur.dispatchEvent(boxItem, event);
 }
 "###);
@@ -1017,6 +1023,7 @@ function bindAndExercise(cb) {
 }
 
 function __eldur_on_click_boxItem_0(event) {
+    event = Eldur.toRealm(event);
     Eldur.dispatchEvent(boxItem, event);
 }
 
@@ -2092,7 +2099,7 @@ function trigger() {
         out.page_js.contains("Eldur.setOn(btn, \"click\", f1);")
             && out.page_js.contains("Eldur.listen(btn, \"click\", f2);")
             && out.page_js.contains(
-                "function __eldur_on_click_btn_0(event) {\n    Eldur.dispatchEvent(btn, event);\n}"
+                "function __eldur_on_click_btn_0(event) {\n    event = Eldur.toRealm(event);\n    Eldur.dispatchEvent(btn, event);\n}"
             ),
         "expected unified dynamic Eldur.setOn + Eldur.listen + Eldur.dispatchEvent path for btn:\n{}",
         out.page_js

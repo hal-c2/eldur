@@ -9498,22 +9498,40 @@ Item {
 // its path and asks the realm to dispatch it, and records what the realm tells
 // it of each node's listeners.
 const PORT_AND_EVENTS_HOST: &str = r#".pragma library
+var PORT_SHELL = Symbol("shell");
+var PORT_HOME = Symbol("home");
+var PORT_IFACE = Symbol("iface");
 var _receive = null;
 var heard = {};
 function portConnect(receive) { _receive = receive; }
 function portPage() { return 0; }
 function portLive(page) { return true; }
+function portIsItem(v) { return false; }
+function portNames() { return {}; }
+function portDescribe(v) {
+    if (typeof v === "function") { return "function"; }
+    if (Array.isArray(v)) { return "array"; }
+    if (v.isHome) { return "shell"; }
+    if (v.isNode) { return "node:HTMLElement"; }
+    if (typeof v.preventDefault === "function") { return "node:Event"; }
+    return "copy";
+}
 function init(rootItem) {}
 function isEventHome(item) { return true; }
-function listenerHome(item, type) { return { raw: item, store: item.store }; }
-function listenerAdded(raw, type) {}
-function listenerConnect(raw, type) { return true; }
-function listenersHeard(store, key, counts) {
-    heard[store.name + " " + key] = counts.n + "/" + counts.quiet + "/" + counts.active;
+function listenerHome(item, type) { return item.home; }
+function listenerAdded(home, type) {}
+function listenerConnect(home, type) { return true; }
+function listenersHeard(home, key, counts) {
+    heard[home.name + " " + key] = counts.n + "/" + counts.quiet + "/" + counts.active;
 }
 function eventHeard(gen, target, paged) { return true; }
-function post(message) { return _receive(message); }
-function node(name, parent) { return { name: name, parent: parent, store: { name: name } }; }
+function eventDone(ev) {}
+function post(message) { _receive(message); }
+function node(name, parent) {
+    var n = { isNode: true, name: name, parent: parent };
+    n.home = { isHome: true, raw: n, name: name };
+    return n;
+}
 function dispatch(target, type, bubbles, native) {
     var path = [];
     for (var n = target; n; n = n.parent) {
@@ -9526,13 +9544,14 @@ function dispatch(target, type, bubbles, native) {
         stopPropagation: function() { this._propagationStopped = true; },
         stopImmediatePropagation: function() { this._propagationStopped = true; this._immediateStopped = true; }
     };
-    return post({
+    post({
         kind: "event", event: ev, path: path,
-        stores: path.map(function(p) { return p.store; }),
+        homes: path.map(function(p) { return p.home; }),
         paged: path.map(function() { return 0; }),
         passiveByDefault: path.map(function() { return false; }),
         gen: 1, native: native
     });
+    return !ev.defaultPrevented;
 }
 "#;
 
@@ -9605,21 +9624,23 @@ Item {
             }
             var top = Host.node("root", null);
             var mid = Host.node("mid", top);
-            var n = { root: top, mid: mid, leaf: Host.node("leaf", mid) };
+            var leaf = Host.node("leaf", mid);
+            // The page holds the realm's shells of the host's nodes.
+            var n = { root: Realm.toRealm(top), mid: Realm.toRealm(mid), leaf: Realm.toRealm(leaf) };
             Page.start(n);
             Realm.setOn(n.mid, "click", Page.onFirst);
             Page.afterOn(n);
             Realm.setOn(n.mid, "click", Page.onSecond);
-            var go = Host.dispatch(n.leaf, "click", true, false);
+            var go = Host.dispatch(leaf, "click", true, false);
             Page.note("after");
             Host.post({ kind: "microtasks" });
             Page.show("scripted", go);
             Realm.setOn(n.mid, "click", null);
             Realm.setOn(n.mid, "click", Page.onFirst);
-            var go2 = Host.dispatch(n.leaf, "click", false, false);
+            var go2 = Host.dispatch(leaf, "click", false, false);
             Page.show("again", go2);
             Host.post({ kind: "microtasks" });
-            Host.dispatch(n.leaf, "click", true, true);
+            Host.dispatch(leaf, "click", true, true);
             Page.show("native", "-");
             console.log("S heard=" + Object.keys(Host.heard).sort().map(function(k) {
                 return k + " " + Host.heard[k];
@@ -9732,16 +9753,33 @@ Item {
 // asks for, and asks the realm to run a constructor (`upgrade`, answered
 // with whether it made the element) and a reaction (`reaction`).
 const PORT_AND_ELEMENTS_HOST: &str = r#".pragma library
+var PORT_SHELL = Symbol("shell");
+var PORT_HOME = Symbol("home");
+var PORT_IFACE = Symbol("iface");
 var _receive = null;
 var said = [];
+var _upgraded = {};
 function portConnect(receive) { _receive = receive; }
 function portPage() { return 0; }
+function portIsItem(v) { return false; }
+function portNames() { return {}; }
+function portDescribe(v) {
+    if (typeof v === "function") { return "function"; }
+    if (Array.isArray(v)) { return "array"; }
+    if (v.__eldurWrapper) { return "node:HTMLElement"; }
+    return "copy";
+}
 function init(rootItem) {}
-function post(message) { return _receive(message); }
+function post(message) { _receive(message); }
 function _ceReport(err) { said.push("report " + err.message); }
 function element(name) { return { __eldurWrapper: true, nodeType: 1, tagName: name.toUpperCase(), title: "own" }; }
 function ceDefine(name, observed) { said.push("define " + name + " " + observed.join("/")); }
 function ceMake(name) { said.push("make " + name); return element(name); }
+function ceUpgraded(element, ok) { element.upgraded = ok; }
+function upgrade(element, name) {
+    post({ kind: "upgrade", element: element, name: name });
+    return element.upgraded;
+}
 "#;
 
 // The registry, the constructors and the reactions are the realm's: the
@@ -9797,6 +9835,7 @@ function show() { console.log("S log=" + log.join()); }
         "Main.qml",
         r#"import QtQuick
 import "page.js" as Page
+import "eldur_realm.js" as Realm
 import "eldur_runtime.js" as Host
 
 Item {
@@ -9809,14 +9848,16 @@ Item {
             Page.start();
             Host.post({ kind: "microtasks" });
             var el = Host.element("x-foo");
-            var ok = Host.post({ kind: "upgrade", element: el, name: "x-foo" });
-            console.log("S upgraded=" + ok + ":" + Page.isFoo(el) + ":" + el.title + ":" + el.made);
+            var ok = Host.upgrade(el, "x-foo");
+            // The element as the page holds it: the realm's shell.
+            var shell = Realm.toRealm(el);
+            console.log("S upgraded=" + ok + ":" + Page.isFoo(shell) + ":" + shell.title + ":" + shell.made);
             Host.post({ kind: "reaction", element: el, method: "attributeChangedCallback", args: ["data-a", null, "1"] });
             Host.post({ kind: "reaction", element: el, method: "connectedCallback", args: [] });
             Host.post({ kind: "reaction", element: el, method: "disconnectedCallback", args: [] });
             Host.post({ kind: "reaction", element: el, method: "adoptedCallback", args: [] });
             var bad = Host.element("x-bad");
-            console.log("S failed=" + Host.post({ kind: "upgrade", element: bad, name: "x-bad" }));
+            console.log("S failed=" + Host.upgrade(bad, "x-bad"));
             Page.show();
             console.log("S host=" + Host.said.join());
             console.log("ELDUR_DONE");

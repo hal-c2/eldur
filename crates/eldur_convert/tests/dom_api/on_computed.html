@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><title>on… set by a computed name</title></head>
+<body>
+<div id="a"></div>
+<script>
+// `document` and `window` take a handler by any name a script computes, as
+// an element does, and read it back.
+var hits = [];
+var t = 'click';
+document['on' + t] = function (e) { hits.push('doc ' + (this === document) + ' ' + e.type); };
+window['on' + t] = function (e) { hits.push('win ' + (this === window)); };
+var a = document.getElementById('a');
+a['on' + t] = function () { hits.push('el'); };
+console.log('T read ' + typeof document['on' + t] + ' ' + typeof window['on' + t] + ' ' + typeof a['on' + t]);
+a.dispatchEvent(new MouseEvent('click', { bubbles: false }));
+document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+console.log('T heard ' + hits.join(','));
+document['on' + t] = null;
+window['on' + t] = 'not a function';
+hits = [];
+a.dispatchEvent(new MouseEvent('click', { bubbles: false }));
+document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+console.log('T cleared ' + hits.join(',') + ' ' + document['on' + t] + ' ' + window['on' + t]);
+console.log('T done');
+</script>
+</body></html>
