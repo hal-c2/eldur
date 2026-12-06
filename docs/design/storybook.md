@@ -1,6 +1,6 @@
 # Design: Storybook components to Ljós
 
-Status: Proposed · Branch: `storybook-components-to-ljos`
+Status: Slices 1–4 built (see §11) · Branch: `storybook-components-to-ljos`
 
 A design system written for the web (React, Vue, Svelte, Angular, web
 components) usually has a Storybook: every component, rendered alone, in the
@@ -361,7 +361,10 @@ As built (slice 2):
 
 The renderings of one component are aligned against the base rendering,
 object by object, from the root down. Two objects match when their
-`type_name` matches and their provenance elements have the same tag. An
+`type_name` matches and the elements they came from have the same tag.
+The tag and first class are read from the source comments the converter
+writes on each object, not from provenance: a sample's provenance paths
+shift when an element appears or disappears above them. An
 object's children are aligned by the longest common subsequence of
 (type, tag, first class) keys. That handles a child that appears in one
 rendering (an icon with `loading`, an error message with `invalid`)
@@ -417,8 +420,9 @@ fire is declared and reported as not connected.
   an invisible one takes no space, as with `display: none`.
 - An object whose type differs between renderings (an `<a>` when `href` is
   set, a `<button>` otherwise) cannot be aligned. The merge emits one
-  inline `component` per shape and a `Loader` choosing between them, and
-  reports it.
+  `Component { id: … }` object per shape and a `Loader` choosing between
+  them, and reports it. Each shape is merged only from the renderings that
+  have that shape.
 - `children` given as elements (a React node) cannot be explored with a
   probe string. Where a story sets it to markup, the subtree at that place
   becomes a `default property alias content: <slot>.data`, with a note
@@ -507,8 +511,11 @@ Additions only:
 - `eldur_convert`: the `data-eldur-node` attribute is read for provenance and
   not emitted.
 - New crate `eldur_storybook`: `Capture` (serde, the §2 format),
-  `merge(&Capture, &Options, &mut dyn Resources) -> Merged`, and `Merged`'s
-  files and diagnostics.
+  `ComponentSpec::from_capture`, `Rendering`, and
+  `merge(&ComponentSpec, &Rendering, &[Rendering]) -> Merged`. The merge
+  works on converted documents; the CLI does the converting. `Merged`
+  carries the document, diagnostics, capture requests, and the properties
+  and signals each arg became.
 - `eldur_cli`: the `storybook` subcommand.
 
 Adding a variant to `RootKind` breaks an exhaustive `match` in another
@@ -535,3 +542,70 @@ The slices touch disjoint files, so they can be built in parallel once
    Web component libraries (Lit, Shoelace, Material Web) need it, and
    React, Vue and Svelte libraries do not.
 7. **Later** (§7): nested components, themes, and states.
+
+## 11. As built (slices 1–4)
+
+Where the implementation departs from, or settles, the text above.
+
+**Capture** (`tools/storybook/`, documented in its README):
+
+- Linked style sheets are written once to the capture directory and shared
+  by every snapshot (`--inline-sheets` opts out). Inlined sheets came to
+  51 MB for Primer's Button alone. Cross-origin sheets are fetched and
+  stored like same-origin ones.
+- The args story is one that uses its args, preferring the export or name
+  `Playground`, then `Default`, then `Primary` or `Basic`, then the one with
+  the most args. The most-args rule alone picked Carbon's
+  `IconButtonWithBadge`.
+- A story counts as rendered when Storybook's `storyRendered` has fired and
+  `currentRender.isPending()` is false. The event fires before `afterEach`.
+- Carbon registers its own action handlers, so actions are recorded by key
+  and parameters as the page reports them.
+- `--pairs <json>` renders the args story with two args changed, for the
+  capture requests of §3. Those samples carry both arg names. The merge
+  does not use them yet.
+- The sample cap counts samples, not stories. `--components` ignores case.
+
+**CLI** (`eldur storybook`, `crates/eldur_cli/src/storybook_cmd/`):
+
+- A component whose `argsStory` is null gets no merged file. Its stories
+  are static pages, with a note.
+- `stories/` has its own copy of the support files, since the stories are
+  loaded from there.
+- `Stories.qml` is a `Window` that imports `"stories"` and instantiates
+  each story directly rather than through a `Loader`. An args story is an
+  instance of the merged component only when its args are all properties
+  of that component and its own conversion equals the merged rendering
+  with the same args. Otherwise it shows its own rendering: Carbon's
+  `IconButton` sets an arg not in `argTypes`, and Carbon's `Skeleton`
+  renders `ButtonSkeleton`.
+- Headers say the file was generated and may be edited. The guard writes a
+  `.eldur.qml` or `.eldur.ljos` file beside a changed or unrecorded file,
+  and `--force` overwrites it.
+- A reserved or taken name gets a numeric suffix, and an empty name
+  becomes `Unnamed`.
+
+**Trials (Button only):**
+
+- **Carbon:** 9 of 11 stories match the browser within about 3 px.
+  - Radius comes out with square corners: the CSS rounds them with
+    `--cds-button-radius: max`.
+  - Skeleton renders 0×0: it is an empty element sized only by CSS.
+- **Primer:** Default, Danger, Disabled, Expanded, Inactive and Block
+  match.
+  - Playground, the one instance of the merged Button, is empty: the
+    shape `Loader` has no size.
+  - It loads with 9 warnings. Ids are referenced across `Component`
+    boundaries, and the Loading stories have grid cell collisions.
+
+**Open problems found:**
+
+- **Merge:** a shape `Loader` must size itself to its item, and ids must
+  not be referenced across `Component` boundaries.
+- **Converter:**
+  - an `<img src="../x">` in a story is written to `assets/assets/…`;
+  - an empty element sized only by CSS gets no size;
+  - Carbon's output keeps an unused `QtQuick.Shapes` import.
+- **ljos:** `ljos migrate` lowers `Stories.qml` but keeps the stories and
+  `EldurBackgroundLayer` as `.qml`. `ljos check` reports that the
+  `TapHandler`s have no `Accessible.name`.
