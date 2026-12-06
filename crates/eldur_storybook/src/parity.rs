@@ -198,11 +198,7 @@ pub fn qml6() -> Option<PathBuf> {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
     };
-    on_path("qml6").or_else(|| {
-        qt_bins()
-            .map(|b| b.join("qml"))
-            .filter(|p| p.is_file())
-    })
+    on_path("qml6").or_else(|| qt_bins().map(|b| b.join("qml")).filter(|p| p.is_file()))
 }
 
 fn qt_bins() -> Option<PathBuf> {

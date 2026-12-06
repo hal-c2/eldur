@@ -725,16 +725,19 @@ fn a_rendering_with_the_args_of_an_earlier_one_is_merged_once() {
     // rendering made, and both slots then show it.
     let s = spec("Button", &[("count", number()), ("wrap", boolean())], &[]);
     let make = |args: serde_json::Value, children: &str| {
-        rendering(
-            args,
-            &qml(&format!("Row {{\n    id: root\n{children}}}\n")),
-        )
+        rendering(args, &qml(&format!("Row {{\n    id: root\n{children}}}\n")))
     };
     let label = "\n    // <span class=\"label\">\n    Text {\n        text: \"Button\"\n    }\n";
     let counter = "\n    // <span class=\"counter\">\n    Rectangle {\n        width: 20\n    }\n";
     let base = make(json!({"count": 0, "wrap": false}), label);
-    let count = make(json!({"count": 1, "wrap": false}), &format!("{label}{counter}"));
-    let wrapped = make(json!({"count": 1, "wrap": true}), &format!("{counter}{label}"));
+    let count = make(
+        json!({"count": 1, "wrap": false}),
+        &format!("{label}{counter}"),
+    );
+    let wrapped = make(
+        json!({"count": 1, "wrap": true}),
+        &format!("{counter}{label}"),
+    );
     let once = merge(&s, &base, &[count.clone(), wrapped.clone()]);
     let twice = merge(&s, &base, &[count.clone(), wrapped, count]);
     assert_eq!(twice.document.to_qml(), once.document.to_qml());
@@ -753,7 +756,10 @@ fn an_enum_the_args_story_leaves_unset_is_null_not_its_first_option() {
     let s = spec("Button", &[("renderIcon", options(&["Add", "None"]))], &[]);
     let label = "\n    // <span class=\"label\">\n    Text {\n        text: \"Button\"\n    }\n";
     let icon = "\n    // <svg class=\"icon\">\n    Rectangle {\n        width: 16\n    }\n";
-    let base = rendering(json!({}), &qml(&format!("Row {{\n    id: root\n{label}}}\n")));
+    let base = rendering(
+        json!({}),
+        &qml(&format!("Row {{\n    id: root\n{label}}}\n")),
+    );
     let add = varied(
         rendering(
             json!({"renderIcon": "Add"}),
@@ -770,7 +776,10 @@ fn an_enum_the_args_story_leaves_unset_is_null_not_its_first_option() {
     );
     assert!(text.contains("2 renderings merged"), "{text}");
     assert!(text.contains("property var renderIcon: null"), "{text}");
-    assert!(text.contains("visible: root.renderIcon === \"Add\""), "{text}");
+    assert!(
+        text.contains("visible: root.renderIcon === \"Add\""),
+        "{text}"
+    );
 }
 
 #[test]
