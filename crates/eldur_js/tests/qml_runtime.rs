@@ -10590,3 +10590,44 @@ navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
         out.page_js
     );
 }
+
+/// An `<img>` with no `src` is converted to an empty box, which has nothing
+/// to draw a source with: its first `src` gives it an `Image` filling it,
+/// as `object-fit`'s initial `fill` does. A box nothing sized, as the
+/// converter writes an unsized, sourceless `<img>` (0×0), takes the
+/// image's natural size, as Chromium gives an unsized `<img>` (a 3×2 PNG
+/// from an object URL lays out at 3×2); one CSS sized keeps its size.
+#[test]
+fn qml6_an_image_without_a_source_shows_the_one_it_is_given() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("preview", 1, "preview", TargetKind::Image)
+        .with_id("sized", 2, "sized", TargetKind::Image);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+document.getElementById("preview").src = url;
+document.getElementById("sized").setAttribute("src", url);
+log("src " + (document.getElementById("preview").src === url) + " " + (document.getElementById("sized").getAttribute("src") === url));"#,
+        r#"Item { id: preview; objectName: "preview"; property string eldurTag: "img"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sized; objectName: "sized"; property string eldurTag: "img"; implicitWidth: 100; implicitHeight: 80 }
+    function shown(box) {
+        var im = box.children[0];
+        return box.children.length + " " + (im ? im.status + " " + im.sourceSize.width + "x" + im.sourceSize.height + " " + im.width + "x" + im.height : "-")
+            + " " + box.width + "x" + box.height;
+    }
+    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + shown(preview) + " | " + shown(sized)) }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["src true true", "shown 1 1 3x2 3x2 3x2 | 1 1 3x2 100x80 100x80"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

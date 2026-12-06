@@ -12937,13 +12937,27 @@ function _attributeSet(raw, m, name, val) {
         _portPost({ kind: "attribute", item: raw, type: name.slice(2), source: String(val) });
     } else if (name === "src" && _isMedia(raw)) {
         _mediaSetSource(raw, val);
-    } else if (name === "src" && _sourceItem(raw)) {
-        var shown = _sourceItem(raw);
+    } else if (name === "src" && (_sourceItem(raw) || _nodeTag(raw) === "img")) {
+        var shown = _sourceItem(raw) || _imageDrawn(raw);
         shown.source = _imageSource(val);
         m.lastSyncedSource = String(shown.source);
     } else if (name === "placeholder" && typeof raw.placeholderText === "string") {
         raw.placeholderText = val;
     }
+}
+
+// An `<img>` the page gave no `src` is converted to a box with nothing to draw
+// a source with: its first one gets an `Image` filling it, as `object-fit`'s
+// initial `fill` does. A box nothing sized (0×0, as an unsized `<img>` with
+// no source is written) takes the image's natural size, as an unsized
+// `<img>` does; the CSS size of one that has it stays.
+function _imageDrawn(raw) {
+    var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent }", raw, "eldur_img");
+    if (raw.implicitWidth === 0 && raw.implicitHeight === 0) {
+        raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth; });
+        raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight; });
+    }
+    return shown;
 }
 
 // What shows an element's `src`: the item itself, or the `Image` a page's
