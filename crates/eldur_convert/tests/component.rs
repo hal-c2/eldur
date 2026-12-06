@@ -374,3 +374,14 @@ fn an_empty_inline_flex_root_with_an_overlay_keeps_its_css_size() {
     let qml = snapshot("skeleton", &out);
     assert_eq!(number(&qml, "implicitWidth"), Some(150.0), "{qml}");
 }
+
+/// A maximum is no size: a control root with `max-inline-size` and no
+/// width is as wide as its label and padding (Chromium: 114.7×48, which
+/// `component_e2e` checks), not capped down from nothing.
+#[test]
+fn a_maximum_alone_leaves_a_control_its_own_size() {
+    let out = case("capped-button");
+    let qml = out.document.to_qml();
+    assert_ne!(number(&qml, "implicitWidth"), Some(0.0), "{qml}");
+    assert_eq!(number(&qml, "implicitHeight"), Some(48.0), "{qml}");
+}
