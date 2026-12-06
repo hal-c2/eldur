@@ -300,10 +300,15 @@ pub(super) fn build(source: &Source<'_>, filter: &[String]) -> anyhow::Result<Bu
                     .chain(&sample_renderings)
                     .map(|r| (r.args.clone(), unheaded(&r.document)))
                     .collect();
+            let defaults: BTreeMap<String, Json> = spec
+                .arg_types
+                .iter()
+                .filter_map(|(arg, ty)| Some((arg.clone(), ty.default.clone()?)))
+                .collect();
             for (args, document) in &renderings {
                 built.samples.push(SampleCheck {
                     component: name.clone(),
-                    args: args_label(&base_rendering.args, args),
+                    args: args_label(&base_rendering.args, &defaults, args),
                     instance: parity::instance(
                         name,
                         &merged.properties,
@@ -519,11 +524,17 @@ struct MergedInfo {
 
 /// The args of a rendering where they differ from the args story's, as
 /// `name=value`, for a report. An arg it leaves out is the args story's,
-/// as the merged component's default is.
-fn args_label(base: &BTreeMap<String, Json>, args: &BTreeMap<String, Json>) -> String {
+/// as the merged component's default is; one the story leaves out is its
+/// arg type's default in `defaults`, which Storybook gives it and the
+/// samples write out.
+fn args_label(
+    base: &BTreeMap<String, Json>,
+    defaults: &BTreeMap<String, Json>,
+    args: &BTreeMap<String, Json>,
+) -> String {
     let changed: Vec<String> = args
         .iter()
-        .filter(|(k, v)| base.get(*k) != Some(*v))
+        .filter(|(k, v)| base.get(*k).or_else(|| defaults.get(*k)) != Some(*v))
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
     if changed.is_empty() {
@@ -782,11 +793,36 @@ mod tests {
             ("block".to_owned(), Json::Bool(false)),
         ]
         .into();
-        assert_eq!(args_label(&base, &base), "the args story's args");
+        let none = BTreeMap::new();
+        assert_eq!(args_label(&base, &none, &base), "the args story's args");
         let mut args = base.clone();
         args.insert("size".to_owned(), Json::from("small"));
         args.remove("block");
         args.insert("count".to_owned(), Json::from(2));
-        assert_eq!(args_label(&base, &args), "count=2 size=\"small\"");
+        assert_eq!(args_label(&base, &none, &args), "count=2 size=\"small\"");
+
+        // Carbon's Default sets no args; its samples write out the arg
+        // types' defaults beside the one they vary.
+        let defaults: BTreeMap<String, Json> = [
+            ("kind".to_owned(), Json::from("primary")),
+            ("size".to_owned(), Json::from("medium")),
+        ]
+        .into();
+        let args: BTreeMap<String, Json> = [
+            ("kind".to_owned(), Json::from("primary")),
+            ("size".to_owned(), Json::from("small")),
+            ("renderIcon".to_owned(), Json::from("Add")),
+        ]
+        .into();
+        assert_eq!(
+            args_label(&none, &defaults, &args),
+            "renderIcon=\"Add\" size=\"small\""
+        );
+        // The story's own value wins over the default.
+        let small: BTreeMap<String, Json> = [("size".to_owned(), Json::from("small"))].into();
+        assert_eq!(
+            args_label(&base, &small, &args),
+            "kind=\"primary\" renderIcon=\"Add\" size=\"small\""
+        );
     }
 }
