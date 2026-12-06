@@ -4102,15 +4102,18 @@ MediaStreamTrack.prototype.applyConstraints = function(constraints) {
     return _portSettled(true, undefined);
 };
 MediaStreamTrack.prototype.clone = function() {
-    var copy = _track(this.kind, this._device, this._qml, this._constraints);
+    var copy = _track(this.kind, this._device, this._qml, this._constraints, this._source);
     copy._enabled = this._enabled;
     copy.readyState = this.readyState;
     return copy;
 };
 
-function _track(kind, device, qml, constraints) {
+// `source` is the device's tracks, a clone's with its original's.
+function _track(kind, device, qml, constraints, source) {
     var t = Object.create(MediaStreamTrack.prototype);
     Object.defineProperty(t, "_qml", { value: qml, writable: true });
+    Object.defineProperty(t, "_source", { value: source || { tracks: [] } });
+    t._source.tracks.push(t);
     Object.defineProperty(t, "_device", { value: device });
     Object.defineProperty(t, "_enabled", { value: true, writable: true });
     Object.defineProperty(t, "_constraints", { value: constraints, writable: true });
@@ -4134,7 +4137,8 @@ function _track(kind, device, qml, constraints) {
 }
 
 // What a track's device does now: a camera runs while some live track of it
-// is enabled; a microphone is muted while none is.
+// is enabled, a clone's as much as its original's; a microphone is muted
+// while none is.
 function _trackFeeds(track) {
     // What a connection sends of it (WebRTC): Ljós's track, which ends with
     // it, and sends a camera only while enabled.
@@ -4150,7 +4154,7 @@ function _trackFeeds(track) {
     if (!q) {
         return;
     }
-    var on = track.readyState === "live" && track._enabled;
+    var on = track._source.tracks.some(function(t) { return t.readyState === "live" && t._enabled; });
     if (track.kind === "video") {
         q.active = on;
     } else if (typeof q.muted === "boolean") {
@@ -4208,9 +4212,15 @@ MediaStream.prototype.clone = function() {
     return new MediaStream(this._tracks.map(function(t) { return t.clone(); }));
 };
 
+// What holds a page's capture device: the page itself, so that a page gone
+// without stopping its tracks leaves no camera or microphone running.
+function _deviceParent() {
+    return _live(_root) ? _root : _helperParent();
+}
+
 // A camera of the devices', started as `getUserMedia` starts it.
 function _openCamera(device) {
-    var camera = Qt.createQmlObject("import QtMultimedia; Camera {}", _helperParent(), "eldur_camera");
+    var camera = Qt.createQmlObject("import QtMultimedia; Camera {}", _deviceParent(), "eldur_camera");
     camera.cameraDevice = device;
     camera.active = true;
     if (!camera.active || camera.error) {
@@ -4225,7 +4235,7 @@ function _openCamera(device) {
 function _openMicrophone(device) {
     var input;
     try {
-        input = Qt.createQmlObject("import QtMultimedia; AudioInput {}", _helperParent(), "eldur_microphone");
+        input = Qt.createQmlObject("import QtMultimedia; AudioInput {}", _deviceParent(), "eldur_microphone");
     } catch (err) {
         console.warn("eldur: this runtime has no QtMultimedia AudioInput: a microphone cannot be opened");
         return { error: _domError("NotReadableError", "Could not start audio source") };

@@ -8960,6 +8960,121 @@ QtObject {
     ),
 ];
 
+/// A camera and a microphone run while some live, enabled track of them does:
+/// a clone shares its original's device, which stopping or disabling one of
+/// them leaves on for the other (Media Capture §4.3.1: a source stops when
+/// every track of it has ended).
+#[test]
+fn qml6_a_cloned_track_keeps_its_device_running() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default(),
+        "",
+        r#"navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], c = t.clone(), cam = t._qml;
+  var a = s.getAudioTracks()[0], ac = a.clone(), mic = a._qml;
+  t.stop();
+  a.stop();
+  log("original stopped " + cam.active + " " + c.readyState + " " + mic.muted);
+  c.enabled = false;
+  ac.enabled = false;
+  log("clone disabled " + cam.active + " " + mic.muted);
+  c.enabled = true;
+  ac.enabled = true;
+  log("clone enabled " + cam.active + " " + mic.muted);
+  var d = c.clone();
+  c.stop();
+  log("clone stopped " + cam.active);
+  d.stop();
+  ac.stop();
+  log("all stopped " + cam.active + " " + mic.muted);
+  var e = t.clone();
+  e.enabled = true;
+  log("clone of ended " + e.readyState + " " + cam.active);
+});"#,
+        "",
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "original stopped true live false",
+            "clone disabled false true",
+            "clone enabled true false",
+            "clone stopped true",
+            "all stopped false true",
+            "clone of ended ended false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A page's camera and microphone are its own: they run on while it is
+/// covered by another page of the engine, and go with it when it goes,
+/// though it never stopped their tracks.
+#[test]
+fn qml6_a_pages_capture_devices_go_with_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var cam, mic;
+function open() {
+  navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+    cam = s.getVideoTracks()[0];
+    mic = s.getAudioTracks()[0];
+    log("opened " + cam._qml.active);
+  });
+}
+function state(when) {
+  log(when + " " + [cam, mic].map(function (t) { return typeof t._qml.objectName === "string"; }).join(" ")
+    + " " + (typeof cam._qml.active === "boolean" ? cam._qml.active : "-"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.open();
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+                Page.state("covered");
+                root.a.destroy();
+                break;
+            case 1: Page.state("gone"); Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(
+        &FakeResolver::default(),
+        script,
+        &format!("import QtMultimedia\n{main}"),
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        ["opened true", "covered true true true", "gone false false -"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// WebRTC's peerconnection/pc1 sample, as its `call()` does it: the camera
 /// and microphone added to one connection, offered to a second, answered.
 /// The second hears both tracks in one stream, then the call is hung up.
