@@ -1,0 +1,92 @@
+<!doctype html>
+<html><head><title>Mirror nodes</title></head>
+<body>
+<div id="host"><p id="first">one</p><p id="last">two</p></div>
+<script>
+// Nodes a script makes and moves before the host has them: what the page
+// reads of them, their identity once the host has them too, and the errors
+// DOM gives, whether a node is still the realm's or already the host's.
+var host = document.getElementById('host');
+var a = document.createElement('A');
+var t = document.createTextNode('hello');
+var c = document.createComment('note');
+console.log('T made ' + a.nodeType + ' ' + a.nodeName + ' ' + a.tagName + ' ' + a.localName +
+  ' ' + t.nodeType + ' ' + t.nodeName + ' ' + t.data + ' ' + t.length + ' ' + c.nodeName + ' ' + c.data);
+console.log('T kinds ' + (a instanceof HTMLElement) + ' ' + (t instanceof Text) + ' ' + (c instanceof Comment) + ' ' +
+  (a.ownerDocument === document) + ' ' + a.isConnected + ' ' + a.hasChildNodes() + ' ' + a.parentNode + ' ' + a.firstChild);
+
+a.appendChild(t);
+var b = document.createElement('b');
+a.insertBefore(b, t);
+console.log('T family ' + (t.parentNode === a) + ' ' + (a.firstChild === b) + ' ' + (a.lastChild === t) + ' ' +
+  (b.nextSibling === t) + ' ' + (t.previousSibling === b) + ' ' + (t.parentElement === a) + ' ' + a.hasChildNodes() + ' ' +
+  a.textContent + ' ' + b.previousSibling + ' ' + t.nextSibling);
+
+a.setAttribute('ID', 'x1');
+a.setAttribute('class', 'k');
+a.className = a.className + ' j';
+console.log('T attributes ' + a.id + ' ' + a.getAttribute('id') + ' ' + a.getAttribute('CLASS') + ' ' + a.hasAttribute('id') +
+  ' ' + a.getAttribute('title') + ' ' + document.getElementById('x1'));
+a.removeAttribute('id');
+console.log('T removed ' + a.hasAttribute('id') + ' ' + JSON.stringify(a.id));
+
+t.data = 'hi';
+b.textContent = 'bold';
+console.log('T text ' + a.textContent + ' ' + t.nodeValue + ' ' + a.nodeValue + ' ' + b.firstChild.data + ' ' + (b.firstChild === b.lastChild));
+t.data = null;
+console.log('T null ' + JSON.stringify(t.data) + ' ' + t.length);
+t.data = 'hi';
+
+// Into the page: the same objects come back from the host's reads.
+host.insertBefore(a, document.getElementById('last'));
+console.log('T placed ' + (host.childNodes[1] === a) + ' ' + (document.getElementById('first').nextSibling === a) +
+  ' ' + (a.nextSibling === document.getElementById('last')) + ' ' + (a.previousSibling === document.getElementById('first')) +
+  ' ' + a.isConnected + ' ' + (a.parentNode === host) + ' ' + host.textContent + ' ' + (document.querySelector('.k') === a));
+a.id = 'x2';
+console.log('T found ' + (document.getElementById('x2') === a) + ' ' + (host.children[1] === a) + ' ' + host.children.length);
+
+// Made, put in and taken out again: never in the page.
+var gone = document.createElement('span');
+gone.appendChild(document.createTextNode('gone'));
+host.appendChild(gone);
+console.log('T in ' + (host.lastChild === gone) + ' ' + host.childNodes.length + ' ' + (gone.parentNode === host));
+host.removeChild(gone);
+console.log('T out ' + gone.parentNode + ' ' + host.childNodes.length + ' ' + (host.lastChild === document.getElementById('last')) +
+  ' ' + gone.isConnected + ' ' + gone.textContent);
+gone.remove();
+console.log('T again ' + gone.parentNode);
+
+// A node moved from one parent to another leaves the first.
+var p1 = document.createElement('div');
+var p2 = document.createElement('div');
+var kid = document.createElement('i');
+p1.appendChild(kid);
+p2.appendChild(kid);
+console.log('T moved ' + p1.firstChild + ' ' + (p2.firstChild === kid) + ' ' + (kid.parentNode === p2));
+// The reference is the node itself: it goes before its own next sibling.
+var k2 = document.createElement('em');
+p2.appendChild(k2);
+p2.insertBefore(kid, kid);
+console.log('T self ' + (p2.firstChild === kid) + ' ' + (kid.nextSibling === k2));
+
+function err(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+console.log('T errors ' + err(function () { kid.appendChild(p2); }) + ' ' + err(function () { p2.appendChild(p2); }) +
+  ' ' + err(function () { p1.removeChild(kid); }) + ' ' + err(function () { p1.insertBefore(k2, kid); }) +
+  ' ' + err(function () { document.createElement('1a'); }) + ' ' + err(function () { t.appendChild(k2); }) +
+  ' ' + err(function () { host.removeChild(gone); }));
+console.log('T after ' + (kid.parentNode === p2) + ' ' + (k2.parentNode === p2) + ' ' + p1.hasChildNodes());
+
+// Expandos stay on the node, before and after the host has it.
+var e = document.createElement('div');
+e.note = 'kept';
+host.appendChild(e);
+console.log('T expando ' + host.lastChild.note + ' ' + (host.lastChild === e) + ' ' + Object.keys(e).join(','));
+
+// Lowered calls (`el.textContent`, `el.setAttribute`) on a node the host
+// does not have yet.
+var f = document.createElement('div');
+f.textContent = 'lowered';
+f.setAttribute('class', f.textContent);
+console.log('T lowered ' + f.getAttribute('class') + ' ' + f.firstChild.data);
+console.log('T done');
+</script></body></html>

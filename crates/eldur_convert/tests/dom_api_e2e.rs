@@ -163,6 +163,11 @@ fn membrane() {
 }
 
 #[test]
+fn mirror_nodes() {
+    check("mirror_nodes");
+}
+
+#[test]
 fn runtime_lookups() {
     check("runtime_lookups");
 }

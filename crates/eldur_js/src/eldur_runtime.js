@@ -1685,6 +1685,80 @@ function portNames() {
     return names;
 }
 
+// The realm's mirror of the tree (docs/spec/script-worker.md, Stage 2): the
+// nodes it made and placed since the last flush, made and placed here with
+// the document's own operations, so each is what the page would have made.
+// Each op is { parent, before, node }: `node` a description ({ n, t, name,
+// attrs, data, kids }), put before `before` in `parent` (last when `before`
+// is null), or left out of the tree when `parent` is null. The realm names
+// as `before` a child of `parent` as the ops before this one leave it.
+// The nodes made, in the order the descriptions name them, parents first.
+function portApply(ops) {
+    var made = [];
+    for (var i = 0; i < ops.length; ++i) {
+        var op = ops[i];
+        var node = _portBuild(op.node, made);
+        if (!op.parent) {
+            continue;
+        }
+        if (op.before) {
+            op.parent.insertBefore(node, op.before);
+        } else {
+            op.parent.appendChild(node);
+        }
+    }
+    return made;
+}
+
+// `text` is what `textContent` gave an element, which has no Text node yet.
+function _portBuild(d, made) {
+    var node = d.t === 1 ? document.createElement(d.name)
+        : d.t === 3 ? document.createTextNode(d.data) : document.createComment(d.data);
+    made.push(node);
+    var attrs = d.attrs || [];
+    for (var a = 0; a < attrs.length; ++a) {
+        node.setAttribute(attrs[a][0], attrs[a][1]);
+    }
+    if (d.text !== null && d.text !== undefined) {
+        setText(node, d.text);
+    }
+    var kids = d.kids || [];
+    for (var k = 0; k < kids.length; ++k) {
+        node.appendChild(_portBuild(kids[k], made));
+    }
+    return node;
+}
+
+// A node's children, for the realm to place its own among.
+function portKids(node) {
+    var list = node.childNodes;
+    var out = [];
+    for (var i = 0; i < list.length; ++i) {
+        out.push(list[i]);
+    }
+    return out;
+}
+
+// Whether the realm can place nodes it made in `node` itself, telling the
+// host at the next flush: a drawn element of the page on top whose children
+// are nodes in order and nothing else (`_PEND_HOSTS`), where an insertion
+// runs no script, loads nothing and changes nothing but the drawing.
+function portMirrorable(node) {
+    if (!node || !node.__eldurWrapper || node.__lz) {
+        return false;
+    }
+    var raw = node._item;
+    if (!raw || raw.__eldurInline) {
+        return false;
+    }
+    // As `_pendCan` works it out, once an item.
+    var m = node.__eldurMeta || _meta(raw);
+    if (m.pendHost === undefined) {
+        m.pendHost = _PEND_HOSTS.test(_nodeTag(raw)) && !_isTextNode(raw) && !m.isFragment;
+    }
+    return m.pendHost && _pageOf(raw) === _root;
+}
+
 // A QML object: the realm passes it as it is.
 function portIsItem(v) {
     return _isQObject(v);
@@ -19599,14 +19673,7 @@ function _wrapNew(rawItem, m) {
             return Math.max(_computeScrollDimension("y"), rawItem.eldurTag === "html" || rawItem === _root ? _root.height : 0);
         },
         get isConnected() {
-            var at = rawItem;
-            while (at) {
-                if (at === _root) {
-                    return true;
-                }
-                at = _domUp(at);
-            }
-            return false;
+            return _isConnected(rawItem);
         },
         get parentNode() {
             return _parentNodeOf(rawItem, m);
@@ -19802,8 +19869,15 @@ function _wrapNew(rawItem, m) {
                 _pendDrop(child.__lz.pend);
                 return child;
             }
+            if (child === null || child === undefined || typeof child !== "object" || child.nodeType === undefined) {
+                throw new TypeError("parameter 1 is not of type 'Node'");
+            }
             var rawChild = _unwrap(child);
-            if (rawChild && (rawChild.__eldurInline || rawChild.parent !== undefined)) {
+            // DOM's "pre-remove": a node elsewhere stays where it is.
+            if (!rawChild || _unwrap(child.parentNode) !== rawItem) {
+                throw _domError("NotFoundError", "The node to be removed is not a child of this node.");
+            }
+            if (rawChild.__eldurInline || rawChild.parent !== undefined) {
                 _detachNode(rawChild);
             }
             return child;

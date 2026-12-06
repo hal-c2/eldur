@@ -254,6 +254,27 @@
     "T converted made string made",
     "T done"
   ],
+  "mirror_nodes": [
+    "T made 1 A A a 3 #text hello 5 #comment note",
+    "T kinds true true true true false false null null",
+    "T family true true true true true true true hello null null",
+    "T attributes x1 x1 k j true null null",
+    "T removed false \"\"",
+    "T text boldhi hi null bold true",
+    "T null \"\" 0",
+    "T placed true true true true true true oneboldhitwo true",
+    "T found true true 3",
+    "T in true 4 true",
+    "T out null 3 true false gone",
+    "T again null",
+    "T moved null true true",
+    "T self true true",
+    "T errors HierarchyRequestError HierarchyRequestError NotFoundError NotFoundError InvalidCharacterError HierarchyRequestError NotFoundError",
+    "T after true true false",
+    "T expando kept true note",
+    "T lowered lowered lowered",
+    "T done"
+  ],
   "node_iterator_removal": [
     "T next BODY [BODY] BODY false",
     "T next A [A] A false",

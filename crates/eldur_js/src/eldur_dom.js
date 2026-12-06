@@ -2435,6 +2435,9 @@ function _drawnPreInsert(parentRaw, node) {
     if (node.nodeType === 10) {
         throw _domError("HierarchyRequestError", "a doctype can only be a document's child");
     }
+    if (_isDomText(parentRaw)) {
+        throw _domError("HierarchyRequestError", "This node type does not support this method.");
+    }
     var raw = _unwrap(node);
     for (var at = parentRaw; at; at = _logicalParent(at)) {
         if (at === raw) {
