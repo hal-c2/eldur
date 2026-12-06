@@ -315,7 +315,12 @@ pub(crate) fn assigns_member(after: &[char]) -> bool {
         return true;
     }
     let op_end = rest
-        .find(|c: char| !matches!(c, '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?'))
+        .find(|c: char| {
+            !matches!(
+                c,
+                '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | '<' | '>' | '?'
+            )
+        })
         .unwrap_or(rest.len());
     rest[op_end..].starts_with('=') && !rest[op_end..].starts_with("==") && {
         // `<=`, `>=` compare; `<<=`, `>>=` assign.
