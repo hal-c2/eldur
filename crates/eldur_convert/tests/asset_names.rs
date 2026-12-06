@@ -113,10 +113,7 @@ fn a_file_inside_the_page_directory_keeps_its_folders() {
     let out = convert(
         "<!doctype html><html><body><img src=\"img/./x.svg\" width=8 height=8>\
          <img src=\"../other/x.svg\" width=8 height=8></body></html>",
-        &[
-            ("/cap/stories/img/x.svg", DOT),
-            ("/cap/other/x.svg", RING),
-        ],
+        &[("/cap/stories/img/x.svg", DOT), ("/cap/other/x.svg", RING)],
     );
     let qml = out.main_qml().expect("Main.qml");
     assert_eq!(assets(&out), ["assets/img/x.svg", "assets/x.svg"], "{qml}");

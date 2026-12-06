@@ -362,9 +362,7 @@ fn an_empty_root_takes_its_size_from_its_css() {
 /// An empty root's `implicitWidth` and `implicitHeight`, which nothing in it
 /// can change. `component_e2e` checks the size Qt gives a root with content.
 fn qml_size(qml: &str) -> (f64, f64) {
-    let num = |p: &str| {
-        number(qml, p).unwrap_or_else(|| panic!("{p} is not a number:\n{qml}"))
-    };
+    let num = |p: &str| number(qml, p).unwrap_or_else(|| panic!("{p} is not a number:\n{qml}"));
     (num("implicitWidth"), num("implicitHeight"))
 }
 
