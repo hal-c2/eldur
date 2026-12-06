@@ -971,8 +971,11 @@ the URL names nothing and its bytes are let go. Where it can be used:
 (QtQuick.Dialogs): `multiple` makes it `OpenFiles`, and `accept`'s extensions
 are its name filters, with every file offered besides. A MIME type in `accept`
 (`image/*`) cannot be a filter, so the converter says so and the dialog offers
-every file for it. A press, or a script's `click()` that no listener prevents,
-opens the dialog. The files chosen are read whole, through Qt's
+every file for it. A press, or a script's `click()`, that no listener prevents
+opens the dialog: on a page with scripts the runtime dispatches the click
+first and opens the dialog only when no listener cancelled it, the input's or
+one further up; on a page without scripts nothing can cancel it, and the
+press opens the dialog itself. The files chosen are read whole, through Qt's
 `XMLHttpRequest`, into `File`s whose `type` comes from their extension and
 `lastModified` from a `FolderListModel`, to the millisecond. Then, as in
 Chromium, `files` is a `FileList` of them, `value` is `C:\fakepath\` and the
@@ -988,8 +991,8 @@ under the input's name, or one empty `File` (no name, type
 `QML_XHR_ALLOW_FILE_READ=1` is set: without it the page is told once how to
 allow it, and `mise run dev` sets it. The input's `eldurChoose(urls)`, which
 the dialog's `onAccepted` calls, is the hook a headless test chooses files
-with. Not yet: the `cancel` event, a press a listener prevents (the dialog
-opens anyway), types from shared-mime-info, and reading a file in parts.
+with. Not yet: the `cancel` event, types from shared-mime-info, and
+reading a file in parts.
 
 **FormData.** `append` and `set` keep a Blob as a `File`, named `"blob"`, the
 File's own name or the name given; other values are strings. A `FormData`

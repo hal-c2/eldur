@@ -225,6 +225,8 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The files inline `<svg>` elements are written to, by path: one for
     /// each colour `currentColor` takes.
     pub svgs: BTreeMap<String, Vec<u8>>,
+    /// The page has scripts, whose listeners may cancel what a control does.
+    pub scripted: bool,
     /// Scripts reach elements at run time, so every element object says
     /// what it is (`eldurTag`, `eldurClasses`).
     pub runtime_dom: bool,
@@ -399,6 +401,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             media: BTreeMap::new(),
             svgs: BTreeMap::new(),
             runtime_dom: false,
+            scripted: false,
             open_elements: false,
             hides_items: false,
             writes_z_index: false,

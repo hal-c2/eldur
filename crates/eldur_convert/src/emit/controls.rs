@@ -1569,12 +1569,28 @@ impl Emitter<'_, '_> {
             body: vec![format!("{id}.eldurChoose({chooser}.selectedFiles);")],
         });
         obj.push_child(dialog);
-        crate::scripts::add_handler(
-            &mut obj,
-            "onClicked",
-            &[],
-            vec![format!("{chooser}.open();")],
-        );
+        if self.scripted {
+            // A listener may cancel the click, which then opens nothing: the
+            // runtime dispatches it, and opens the dialog only if it was not.
+            obj.members.push(Member::Function {
+                name: "eldurOpen".to_owned(),
+                params: Vec::new(),
+                body: vec![format!("{chooser}.open();")],
+            });
+            crate::scripts::add_handler(
+                &mut obj,
+                "Component.onCompleted",
+                &[],
+                vec![format!("Eldur.opensOnClick({id});")],
+            );
+        } else {
+            crate::scripts::add_handler(
+                &mut obj,
+                "onClicked",
+                &[],
+                vec![format!("{chooser}.open();")],
+            );
+        }
         // A page's script reads the files themselves: the runtime reads them
         // and then shows their names. Without one, the names are all there is.
         let choose = if self.wanted.contains(&node) {
@@ -1592,12 +1608,6 @@ impl Emitter<'_, '_> {
                 value: Some(object_value(maker)),
                 readonly: false,
                 required: false,
-            });
-            // What a script's `click()` opens.
-            obj.members.push(Member::Function {
-                name: "eldurOpen".to_owned(),
-                params: Vec::new(),
-                body: vec![format!("{chooser}.open();")],
             });
             format!("Eldur.chooseFiles({id}, urls);")
         } else {

@@ -303,6 +303,111 @@ const CLICKED_TESTS: &str = r##"
     }
 "##;
 
+/// Inputs a user clicks: one whose listener cancels the click, one whose
+/// listener does not, and one a document listener cancels for.
+const PRESSED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:8px;font:16px Arial}
+</style></head><body>
+<p><input type="file" id="f"></p>
+<p><input type="file" id="g"></p>
+<p><input type="file" id="h"></p>
+<script>
+var log = [];
+document.getElementById("f").addEventListener("click", function(e) {
+  log.push("f");
+  e.preventDefault();
+});
+document.getElementById("g").addEventListener("click", function(e) {
+  log.push("g");
+});
+document.addEventListener("click", function(e) {
+  if (e.target.id === "h") {
+    log.push("h");
+    e.preventDefault();
+  }
+});
+function heard() { return log.join(","); }
+</script></body></html>"##;
+
+/// A mouse click on the input, as a user's: its dialog opens unless a
+/// listener cancelled the click.
+const CHOOSER: &str = r##"
+    // The input's dialog: no item, so not among its children.
+    function chooserOf(name) {
+        const input = named(name)
+        for (let i = 0; i < input.resources.length; ++i) {
+            if (input.resources[i].fileMode !== undefined)
+                return input.resources[i]
+        }
+        verify(false, "no dialog")
+    }
+
+    function press(name) {
+        const input = named(name)
+        mouseClick(input, 10, input.height / 2)
+    }
+
+    // The input layer dispatches a press's click once it has seen it end.
+    function heardAs(log) {
+        tryVerify(function() { return page.heardForTest() === log }, 2000,
+                  "heard " + page.heardForTest())
+    }
+"##;
+
+const PRESSED_TESTS: &str = r##"
+    function test_a_cancelled_click_opens_no_dialog() {
+        press("f")
+        // Chromium: the listener hears it, and no chooser opens.
+        heardAs("f")
+        wait(100)
+        verify(!chooserOf("f").visible)
+    }
+
+    function test_a_heard_click_opens_the_dialog() {
+        press("g")
+        // Chromium: the listener hears it, and the chooser opens.
+        heardAs("g")
+        tryVerify(function() { return chooserOf("g").visible })
+        chooserOf("g").reject()
+        tryVerify(function() { return !chooserOf("g").visible })
+    }
+"##;
+
+const DOCUMENT_TESTS: &str = r##"
+    function test_a_click_cancelled_further_up_opens_no_dialog() {
+        press("h")
+        // Chromium: the document's listener hears it, and no chooser opens.
+        heardAs("h")
+        wait(100)
+        verify(!chooserOf("h").visible)
+    }
+"##;
+
+/// The same listeners on inputs a script holds in variables, which the
+/// converter wires to their objects rather than looking up at run time.
+const WIRED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:8px;font:16px Arial}
+</style></head><body>
+<p><input type="file" id="f"></p>
+<p><input type="file" id="g"></p>
+<script>
+var f = document.getElementById("f");
+var g = document.getElementById("g");
+var log = [];
+f.addEventListener("click", function(e) { log.push("f"); e.preventDefault(); });
+g.addEventListener("click", function(e) { log.push("g"); });
+function heard() { return log.join(","); }
+</script></body></html>"##;
+
+const STATIC_PRESSED_TESTS: &str = r##"
+    function test_a_click_opens_the_dialog_without_scripts() {
+        press("f")
+        tryVerify(function() { return chooserOf("f").visible })
+        chooserOf("f").reject()
+        tryVerify(function() { return !chooserOf("f").visible })
+    }
+"##;
+
 /// A form's reset button forgets the files chosen, and says nothing.
 const RESET: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
 body{margin:8px;font:16px Arial}
@@ -469,5 +574,30 @@ fn a_reset_forgets_the_files() {
     }
     let text = run("reset", RESET, &["state"], RESET_TESTS, true);
     assert!(!text.contains("eldur:"), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+}
+
+#[test]
+fn a_users_click_opens_the_dialog_unless_cancelled() {
+    if support::no_qt() {
+        return;
+    }
+    let tests = format!("{CHOOSER}{PRESSED_TESTS}{DOCUMENT_TESTS}");
+    let text = run("pressed", PRESSED, &["heard"], &tests, true);
+    assert!(!text.contains("eldur:"), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+    let tests = format!("{CHOOSER}{PRESSED_TESTS}");
+    let text = run("wired", WIRED, &["heard"], &tests, true);
+    assert!(!text.contains("eldur:"), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+}
+
+#[test]
+fn a_users_click_opens_the_dialog_on_a_page_without_scripts() {
+    if support::no_qt() {
+        return;
+    }
+    let tests = format!("{CHOOSER}{STATIC_PRESSED_TESTS}");
+    let text = run("static-pressed", STATIC, &[], &tests, false);
     assert!(!text.contains("Warning:"), "{text}");
 }

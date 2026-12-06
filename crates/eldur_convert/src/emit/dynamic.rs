@@ -269,6 +269,7 @@ fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
     emitter.background_images = cx.background_images.clone();
     emitter.media = cx.media.clone();
     emitter.runtime_dom = cx.runtime_dom;
+    emitter.scripted = cx.scripts.is_some();
     if let Some(scripts) = cx.scripts {
         emitter.open_elements = scripts.analysis.open_elements;
         emitter.hides_items = scripts.analysis.touches_inline_style;
@@ -1762,6 +1763,7 @@ impl Dynamic<'_, '_> {
         emitter.background_images = cx.background_images.clone();
         emitter.media = cx.media.clone();
         emitter.runtime_dom = cx.runtime_dom;
+        emitter.scripted = cx.scripts.is_some();
         if let Some(scripts) = cx.scripts {
             emitter.open_elements = scripts.analysis.open_elements;
             emitter.hides_items = scripts.analysis.touches_inline_style;

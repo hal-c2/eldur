@@ -1114,22 +1114,26 @@ pub(crate) fn wire(
                 };
                 add_handler(obj, "onActiveFocusChanged", &[], vec![body]);
             }
-            // A file input's come from the runtime, once it has read the
-            // files. A slot that hands the event on is no listener: the
-            // script added the listeners with `Eldur.listen` itself, and the
-            // slot would hand the event to itself again.
-            ("input" | "change", _)
+            // A file input's come from the runtime: its `input` and
+            // `change` once it has read the files, its `click` before it
+            // opens the dialog, which a listener may cancel. A slot that
+            // hands the event on is no listener: the script added the
+            // listeners with `Eldur.listen` itself, and the slot would hand
+            // the event to itself again.
+            ("input" | "change" | "click", _)
                 if binding.target.kind == TargetKind::File
                     && js.redispatching_slots.contains(&binding.function) => {}
-            ("input" | "change", _) if binding.target.kind == TargetKind::File => add_handler(
-                obj,
-                "Component.onCompleted",
-                &[],
-                vec![format!(
-                    "Eldur.listen({id}, {event:?}, Page.{});",
-                    binding.function
-                )],
-            ),
+            ("input" | "change" | "click", _) if binding.target.kind == TargetKind::File => {
+                add_handler(
+                    obj,
+                    "Component.onCompleted",
+                    &[],
+                    vec![format!(
+                        "Eldur.listen({id}, {event:?}, Page.{});",
+                        binding.function
+                    )],
+                )
+            }
             // These wait for the next frame, which only the runtime keeps.
             (
                 "scroll" | "transitionrun" | "transitionstart" | "transitionend"

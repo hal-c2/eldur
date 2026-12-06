@@ -16013,6 +16013,12 @@ function _startsEvents(item) {
             || typeof item.valueModified === "function");
 }
 
+// A file input on a page with scripts opens its dialog from here, once its
+// click has been dispatched (`_clickedControlWith`): a listener may cancel it.
+function opensOnClick(item) {
+    _connectSignalOnce(_unwrap(item), "click");
+}
+
 // A listener on a known element can get both a connection and the generated
 // QML handler; the handler asks this first, so one action fires once.
 function connected(item, eventType) {
@@ -26324,6 +26330,10 @@ function _clickedControlWith(raw, ev, own) {
         if (!own()) {
             return;
         }
+    }
+    // A file input's click opens its dialog, unless a listener said no.
+    if (!ev.defaultPrevented && _isFileInput(raw) && raw.enabled && typeof raw.eldurOpen === "function") {
+        raw.eldurOpen();
     }
     if (_in && !ev.defaultPrevented) {
         _inActivate(raw);

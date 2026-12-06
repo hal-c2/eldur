@@ -548,8 +548,8 @@ ApplicationWindow {
                                             Eldur.chooseFiles(fileInput, urls);
                                         }
 
-                                        onClicked: {
-                                            fileInputChooser.open();
+                                        Component.onCompleted: {
+                                            Eldur.opensOnClick(fileInput);
                                         }
 
                                         FontMetrics {
