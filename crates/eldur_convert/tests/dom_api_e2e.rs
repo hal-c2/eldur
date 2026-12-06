@@ -175,6 +175,14 @@ fn mirror_held() {
     check("mirror_held");
 }
 
+/// Reads of the page's nodes that the realm keeps see each way the host's
+/// nodes change: the page's writes, a listener the host calls mid-operation,
+/// text the host replaces or parses, and the next task.
+#[test]
+fn seen_reads() {
+    check("seen_reads");
+}
+
 #[test]
 fn runtime_lookups() {
     check("runtime_lookups");
@@ -310,7 +318,7 @@ fn insert_remove_loop() {
             "T a pass climbs at most 2 items",
             "T a pass works out less than one parent",
             "T a pass looks up less than one record",
-            "T a pass crosses to the host at most 7 times",
+            "T a pass crosses to the host less than once",
             "T result H1 0 #text P",
             "T done",
         ],

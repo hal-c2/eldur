@@ -16,9 +16,10 @@
 // it works out the parents it reads (`Eldur._parentsWorkedOut`) once a turn.
 // The page's nodes it hands back name their items' records, which it looks up
 // in no table (`Eldur._recordsLooked`). The link, made, put in, read and taken
-// out within the turn, is the page realm's alone: the host is asked only for
-// the page's own nodes it reads (the body twice, two ids, a parent, a sibling
-// and its parent: `Eldur._crossings`), and never told of the link. A node
+// out within the turn, is the page realm's alone: the host is never told of
+// it, and is asked for the page's own nodes it reads (the body, two ids, a
+// parent, a sibling and its parent) once, as nothing the host has changes
+// between passes (`Eldur._crossings`). A node
 // iterator the page left behind, as Acid3's earlier tests do, is told of each
 // removal, and asks the host nothing of a link only the realm has.
 function L(s) { console.log('T ' + s); }
@@ -50,8 +51,8 @@ var parents = (Eldur._parentsWorkedOut - parents) / 2000;
 L(parents < 1 ? 'a pass works out less than one parent' : 'a pass works out ' + parents + ' parents');
 records = (Eldur._recordsLooked - records) / 2000;
 L(records < 1 ? 'a pass looks up less than one record' : 'a pass looks up ' + records + ' records');
-var crossed = Math.floor((Eldur._crossings - crossings) / 2000);
-L(crossed <= 7 ? 'a pass crosses to the host at most 7 times' : 'a pass crosses to the host ' + crossed + ' times');
+var crossed = (Eldur._crossings - crossings) / 2000;
+L(crossed < 1 ? 'a pass crosses to the host less than once' : 'a pass crosses to the host ' + crossed + ' times');
 L('result ' + document.querySelector('.buckets').previousSibling.nodeName + ' ' + document.getElementsByTagName('a').length + ' ' +
   left.referenceNode.nodeName + ' ' + left.nextNode().nodeName);
 L('done');

@@ -49,6 +49,52 @@ var _sealedShells = new Map();
 // put in its nodes and not yet told it (`_mirrorFlush`): the host answers,
 // and does, as if each of the page's calls had gone to it.
 var _crossings = 0;
+// What the host answered to the reads that change nothing (`_quietGetter`,
+// `getElementById`), by name and handle, kept while the host can have changed
+// nothing since: the realm keeps the parts of the host's tree it reads, and
+// reads them again only once the host may have moved them. That is after any
+// other call to the host (`_cross`) or one that runs the host's own work
+// (`_hostRuns`), when the host calls the realm and when that returns
+// (`_receive`), and at the end of the turn, as the host's own memory of its
+// parents and children (`_parentSeenFresh`). Acid3's test 26 reads the same
+// six nodes of the page thousands of times in one turn. A worker's realm
+// keeps them the same way, by the numbers it names the host's nodes by.
+var _hostMoved = 0;
+var _seenAt = -1;
+var _seen = null;
+var _seenLater = false;
+
+function _seenOf(key) {
+    if (_seenAt !== _hostMoved) {
+        _seenAt = _hostMoved;
+        _seen = Object.create(null);
+        if (!_seenLater) {
+            _seenLater = true;
+            Qt.callLater(_seenForget);
+        }
+    }
+    var known = _seen[key];
+    if (known === undefined) {
+        known = _seen[key] = new Map();
+    }
+    return known;
+}
+
+function _seenForget() {
+    _seenLater = false;
+    ++_hostMoved;
+}
+
+// A call to the host that runs its own work, which may move its nodes.
+function _hostRuns(f, self, args) {
+    ++_hostMoved;
+    try {
+        return f.apply(self, args);
+    } finally {
+        ++_hostMoved;
+    }
+}
+
 // The parents the realm holds nodes in, null when none (see `_mirrorHold`).
 var _dirty = null;
 // While a MutationObserver observes, each write goes to the host when made:
@@ -57,6 +103,7 @@ var _moObserving = false;
 
 function _cross() {
     ++_crossings;
+    ++_hostMoved;
     if (_dirty !== null) {
         _mirrorFlush();
     }
@@ -1367,8 +1414,14 @@ function _quietGetter(name) {
         if (h === undefined) {
             return loud.call(this);
         }
-        ++_crossings;
-        return _hostGet(h, name);
+        var known = _seenOf(name);
+        var v = known.get(h);
+        if (v === undefined && !known.has(h)) {
+            ++_crossings;
+            v = _hostGet(h, name);
+            known.set(h, v);
+        }
+        return v;
     };
 }
 
@@ -1547,6 +1600,7 @@ function _mirrorHandle(m) {
 }
 
 function _mirrorApply(page, ops) {
+    ++_hostMoved;
     return Host.portPage() === page ? Host.portApply(ops) : _inPage(page, Host.portApply, Host, [ops]);
 }
 
@@ -2139,8 +2193,22 @@ _mirrorMethod("hasAttribute", function(raw) {
 _mirrorMethod("getElementById", function(raw) {
     var quiet = _quietMethod("getElementById", raw);
     return function getElementById(id) {
-        return _dirty !== null && typeof id === "string" && !_mirrorHeldId(id)
-            ? quiet.apply(this, arguments) : raw.apply(this, arguments);
+        var h = this === null || this === undefined ? undefined : this[_H];
+        if (h === undefined || typeof id !== "string" || (_dirty !== null && _mirrorHeldId(id))) {
+            return raw.apply(this, arguments);
+        }
+        var known = _seenOf("getElementById");
+        var ids = known.get(h);
+        if (ids === undefined) {
+            ids = new Map();
+            known.set(h, ids);
+        }
+        var v = ids.get(id);
+        if (v === undefined) {
+            v = quiet.call(this, id);
+            ids.set(id, v);
+        }
+        return v;
     };
 });
 
@@ -2500,7 +2568,7 @@ function frameDocument(url, spec) {
     } else {
         delete shown.scripts;
     }
-    Host.frameDocument(url, toHost(shown));
+    _hostRuns(Host.frameDocument, Host, [url, toHost(shown)]);
 }
 
 function _runFrameScripts(key, view, doc) {
@@ -2610,7 +2678,7 @@ function init(rootItem) {
             });
         });
     }
-    Host.init(rootItem);
+    _hostRuns(Host.init, Host, [rootItem]);
     _names = null;
     // A drawn node's names are the host's once the page is up.
     _installOperations();
@@ -3442,7 +3510,7 @@ function _timerRunOne() {
     } finally {
         _microDrain();
         if (_timers.length > 0 && _timers[0].due <= Date.now()) {
-            Host.timerTurn();
+            _hostRuns(Host.timerTurn, Host, []);
         } else {
             _wakeForTimers();
         }
@@ -4125,7 +4193,7 @@ function _dispatch(message) {
     ev.currentTarget = null;
     ev.eventPhase = 0;
     ev._path = [];
-    Host.eventDone(ev);
+    _hostRuns(Host.eventDone, Host, [ev]);
 }
 
 function _runListeners(message, ev, domEv, at, key, phase) {
@@ -5030,7 +5098,7 @@ function HTMLElement() {
         if (name === null) {
             throw new TypeError("Illegal constructor");
         }
-        w = toRealm(Host.ceMake(name));
+        w = toRealm(_hostRuns(Host.ceMake, Host, [name]));
     }
     // The element's shell: the class's members come before HTMLElement's and
     // the host's, as in a browser.
@@ -5042,7 +5110,8 @@ function HTMLElement() {
 // tells the host whether it made that element (`ceUpgraded`). One that
 // throws is reported.
 function _ceUpgrade(element, name) {
-    Host.ceUpgraded(toHost(element), _ceConstruct(element, name));
+    var made = _ceConstruct(element, name);
+    _hostRuns(Host.ceUpgraded, Host, [toHost(element), made]);
 }
 
 function _ceConstruct(element, name) {
@@ -5127,7 +5196,7 @@ var customElements = {
         return _ce.waiting[name].promise;
     },
     upgrade: function(root) {
-        Host.ceUpgradeTree(toHost(root));
+        _hostRuns(Host.ceUpgradeTree, Host, [toHost(root)]);
     }
 };
 
@@ -5142,12 +5211,14 @@ function _inPage(page, fn, self, args) {
     if (!page) {
         return fn.apply(self, args);
     }
+    ++_hostMoved;
     if (!Host.portEnter(page)) {
         return undefined;
     }
     try {
         return fn.apply(self, args);
     } finally {
+        ++_hostMoved;
         Host.portLeave();
     }
 }
@@ -5157,10 +5228,16 @@ function _inPage(page, fn, self, args) {
 // it says by calling the host (`eventDone`, `ceUpgraded`), which in a worker
 // is a message of its own. Each kind converts only what it hands the page.
 function _receive(message) {
-    // The host is about to run the page or answer it: it has what the page did.
+    // The host is about to run the page or answer it: it has what the page did,
+    // and may have moved its nodes since the realm last read them.
+    ++_hostMoved;
     _mirrorFlush();
-    _receiveKind(message);
-    _mirrorFlush();
+    try {
+        _receiveKind(message);
+    } finally {
+        _mirrorFlush();
+        ++_hostMoved;
+    }
 }
 
 function _receiveKind(message) {
@@ -5248,7 +5325,7 @@ function _receiveKind(message) {
 // in their order, as a browser's task does.
 function _hostTask(id, ms) {
     setTimeout(function() {
-        Host.portTask(id);
+        _hostRuns(Host.portTask, Host, [id]);
     }, ms || 0);
 }
 
