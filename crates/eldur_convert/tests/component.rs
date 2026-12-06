@@ -279,3 +279,21 @@ fn a_static_position_is_read_against_the_component_not_a_page() {
     assert!(qml.contains("root.staticY("), "{qml}");
     assert!(!qml.contains("flickable"), "{qml}");
 }
+
+/// A button's `auto` width is fit-content whatever its display (HTML
+/// Rendering, "The button element"): Primer's Button is `display: flex` and
+/// Chromium draws it 71px wide, not as wide as the line. A set width holds.
+#[test]
+fn a_block_level_button_root_fits_its_content() {
+    for display in ["block", "flex", "inline-flex"] {
+        let out = inline_case(&format!(
+            "<button data-eldur-root style=\"display:{display}\">Default</button>"
+        ));
+        let qml = out.document.to_qml();
+        assert_eq!(number(&qml, "implicitWidth"), None, "{display}: {qml}");
+    }
+    let out =
+        inline_case("<button data-eldur-root style=\"display:block;width:200px\">Go</button>");
+    let qml = out.document.to_qml();
+    assert!(!qml.contains("implicitWidth: 1248"), "{qml}");
+}

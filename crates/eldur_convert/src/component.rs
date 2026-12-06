@@ -44,7 +44,10 @@ pub(crate) fn root(
     // content all the same.
     let in_flow = style.float == Float::None
         && !matches!(style.position, Position::Absolute | Position::Fixed);
-    let block_level = in_flow && crate::boxes::is_block_level(style.display);
+    // A button's `auto` width is fit-content whatever its display (HTML
+    // Rendering, "The button element"), so it does not fill the line.
+    let button_fits = element.local_name() == "button" && matches!(style.width, Size::Auto);
+    let block_level = in_flow && !button_fits && crate::boxes::is_block_level(style.display);
     let width = (block_level || fullscreen).then(|| {
         let at = available_width(doc, styles, node, viewport, diags);
         if block_level {
