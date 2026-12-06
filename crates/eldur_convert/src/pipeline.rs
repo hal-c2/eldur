@@ -7,7 +7,8 @@ use eldur_qml::{Import, Member, Value};
 
 use crate::diag::Diagnostics;
 use crate::{
-    Diagnostic, Input, Options, Output, OutputFile, Resources, Severity, metadata, scripts,
+    ComponentOutput, Diagnostic, Input, Options, Output, OutputFile, Resources, RootKind, Severity,
+    metadata, scripts,
 };
 
 /// `link`ed style sheets and `@import`s come through the caller's
@@ -27,6 +28,48 @@ impl StylesheetLoader for Loader<'_> {
 }
 
 pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Resources) -> Output {
+    let run = run(input, options, resources);
+    let mut files = run.files;
+    files.insert(
+        0,
+        OutputFile {
+            path: PathBuf::from("Main.qml"),
+            contents: run.main.into_bytes(),
+        },
+    );
+    Output {
+        files,
+        diagnostics: run.diagnostics,
+    }
+}
+
+/// [`crate::convert_component`]: `options.root` is `Component`.
+pub(crate) fn convert_component(
+    input: &Input,
+    options: &Options,
+    resources: &mut dyn Resources,
+) -> ComponentOutput {
+    let run = run(input, options, resources);
+    ComponentOutput {
+        document: run.qml,
+        provenance: run.provenance,
+        files: run.files,
+        diagnostics: run.diagnostics,
+    }
+}
+
+/// What a conversion makes: `Main.qml` as a document and as text, and
+/// the files beside it.
+struct Run {
+    qml: eldur_qml::Document,
+    main: String,
+    files: Vec<OutputFile>,
+    diagnostics: Vec<Diagnostic>,
+    /// With `RootKind::Component`, see [`ComponentOutput::provenance`].
+    provenance: Vec<(Vec<usize>, String)>,
+}
+
+fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
     let mut diags = Diagnostics::new(&input.url);
 
     // 1–2: DOM and computed styles.
@@ -55,8 +98,21 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
         diags.push(css_diagnostic(d));
     }
 
-    // 3: what scripts touch.
-    let mut scripts = scripts::collect(&doc, &input.url, resources, &mut diags);
+    let component = options.root == RootKind::Component;
+    let component_root = if component {
+        crate::component::root(&doc, &styles, &options.viewport, &mut diags)
+    } else {
+        None
+    };
+
+    // 3: what scripts touch. A component is what the page showed: its
+    // scripts are not converted.
+    let mut scripts = if component {
+        report_component_scripts(&doc, &mut diags);
+        scripts::Scripts::default()
+    } else {
+        scripts::collect(&doc, &input.url, resources, &mut diags)
+    };
     for d in &scripts.analysis.diagnostics {
         diags.push(js_diagnostic(d));
     }
@@ -170,9 +226,19 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
         runtime_dom,
         scripts: (!scripts.is_empty()).then_some(&scripts),
         probe: None,
+        component: component_root,
     };
-    let emission = crate::emit::dynamic::emit(&inputs, &mut diags);
+    let emission = if component && component_root.is_none() {
+        crate::emit::dynamic::Emission::empty_component()
+    } else {
+        crate::emit::dynamic::emit(&inputs, &mut diags)
+    };
     let mut root = emission.root;
+    let provenance = if component {
+        crate::component::provenance(&mut root)
+    } else {
+        Vec::new()
+    };
     let targets = emission.targets;
     let inline_covered = emission.inline_covered;
     let forms = emission.forms;
@@ -414,6 +480,12 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
                 .as_ref()
                 .is_none_or(|alias| body.contains(&format!("{alias}.")))
     });
+    // A page's window is a Controls type and its body a layout; a
+    // component may need neither module.
+    if component {
+        qml.imports
+            .retain(|i| crate::component::module_used(&i.uri, &body));
+    }
     let main = qml.to_qml();
     // The runtime first: what is left of it decides which components it makes.
     let runtime = if let Some(at) = files
@@ -507,16 +579,43 @@ pub(crate) fn convert(input: &Input, options: &Options, resources: &mut dyn Reso
         path: PathBuf::from("eldur_fonts.js"),
         contents: fonts.into_bytes(),
     });
-    files.insert(
-        0,
-        OutputFile {
-            path: PathBuf::from("Main.qml"),
-            contents: main.into_bytes(),
-        },
-    );
-    Output {
+    Run {
+        qml,
+        main,
         files,
         diagnostics: diags.into_vec(),
+        provenance,
+    }
+}
+
+/// A note that the page's scripts and handler attributes are left out of
+/// a component.
+fn report_component_scripts(doc: &Document, diags: &mut Diagnostics) {
+    let mut scripts = 0;
+    let mut handlers = 0;
+    for node in doc.descendants(doc.root()) {
+        let Some(element) = doc.element(node) else {
+            continue;
+        };
+        if element.is_html() && element.local_name() == "script" {
+            scripts += 1;
+        }
+        handlers += element
+            .attrs
+            .iter()
+            .filter(|a| a.name.local.len() > 2 && a.name.local.starts_with("on"))
+            .count();
+    }
+    if scripts + handlers > 0 {
+        diags.warning(
+            "js",
+            None,
+            format!(
+                "a component is converted without its scripts: {scripts} <script> and \
+                 {handlers} event handler attribute{} left out",
+                if handlers == 1 { "" } else { "s" }
+            ),
+        );
     }
 }
 

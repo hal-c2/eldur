@@ -1,0 +1,6 @@
+---
+source: crates/eldur_convert/tests/component.rs
+assertion_line: 57
+expression: "diagnostics.join(\"\\n\")"
+---
+warning[convert]: fallback-children.html:12: no element is marked data-eldur-root; the first element of #storybook-root, <span class="tag">, is the component (2 elements after it left out)

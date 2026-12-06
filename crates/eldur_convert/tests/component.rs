@@ -1,0 +1,231 @@
+//! `RootKind::Component` (`docs/design/storybook.md` §4.1): one element of a
+//! page as the root of a QML file, styled by the whole page but with nothing
+//! around it. Each case in `tests/component/` is snapshotted with its
+//! provenance and diagnostics; the sizes the snapshots hold are Chromium's
+//! (`tools/visual/geometry.mjs`, 1280×800), noted on each test.
+
+use std::fs;
+use std::path::Path;
+
+use eldur_convert::{ComponentOutput, Input, NoResources, Options, RootKind, Severity};
+
+fn case(name: &str) -> ComponentOutput {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/component")
+        .join(format!("{name}.html"));
+    let html = fs::read_to_string(&path).expect("the case is readable");
+    eldur_convert::convert_component(
+        &Input {
+            html,
+            url: format!("{name}.html"),
+        },
+        &Options::default(),
+        &mut NoResources,
+    )
+}
+
+/// The snapshots, and what holds for every component: no window around it,
+/// `id: root` on its root object, and nothing of the `data-eldur-*`
+/// attributes or the provenance comments in the QML.
+fn snapshot(name: &str, out: &ComponentOutput) -> String {
+    let qml = out.document.to_qml();
+    for scaffolding in [
+        "ApplicationWindow",
+        "Flickable",
+        "ScrollBar",
+        "EldurScrollInput",
+        "initialContainingBlock",
+    ] {
+        assert!(!qml.contains(scaffolding), "{name}: {scaffolding}\n{qml}");
+    }
+    assert!(!qml.contains("data-eldur"), "{name}\n{qml}");
+    assert!(!qml.contains("provenance"), "{name}\n{qml}");
+    assert!(!qml.contains('\u{1}'), "{name}\n{qml}");
+    assert_eq!(
+        out.document.root.id.as_deref(),
+        Some("root"),
+        "{name}\n{qml}"
+    );
+    assert!(
+        out.files.iter().all(|f| !f.path.ends_with("Main.qml")),
+        "{name}: the component's own QML is the document, not a file"
+    );
+    insta::assert_snapshot!(format!("{name}-qml"), qml);
+    let provenance: Vec<String> = out
+        .provenance
+        .iter()
+        .map(|(path, node)| format!("{path:?} {node}"))
+        .collect();
+    insta::assert_snapshot!(format!("{name}-provenance"), provenance.join("\n"));
+    let diagnostics: Vec<String> = out.diagnostics.iter().map(ToString::to_string).collect();
+    insta::assert_snapshot!(format!("{name}-diagnostics"), diagnostics.join("\n"));
+    qml
+}
+
+fn number(qml: &str, property: &str) -> Option<f64> {
+    let prefix = format!("    {property}: ");
+    qml.lines()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .and_then(|v| v.parse().ok())
+}
+
+/// Chromium: the button is 156.078×41 inside three decorator divs. Inline
+/// level, so it fits its content: no width of its own. Its colour and font
+/// are the decorators', inherited.
+#[test]
+fn an_inline_level_root_fits_its_content_and_inherits_from_its_ancestors() {
+    let out = case("button");
+    let qml = snapshot("button", &out);
+    assert!(qml.contains("\nButton {\n    id: root\n"), "{qml}");
+    assert_eq!(number(&qml, "implicitWidth"), None, "{qml}");
+    assert_eq!(number(&qml, "implicitHeight"), Some(41.0), "{qml}");
+    assert!(qml.contains("palette.buttonText: \"#343a40\""), "{qml}");
+    assert!(qml.contains("font.pixelSize: 18"), "{qml}");
+    // `--brand` is the theme div's, and `:hover` follows the root itself.
+    assert!(
+        qml.contains("color: root.hovered ? \"#ffffff\" : \"#7048e8\""),
+        "{qml}"
+    );
+    for decorator in ["theme", "decorator", "inner", "storybook"] {
+        assert!(!qml.contains(decorator), "{decorator}\n{qml}");
+    }
+    assert_eq!(out.provenance, [(vec![], "n1".to_owned())]);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+}
+
+/// Chromium: the card is 1248 wide (the body's 1280 less its 16px padding
+/// each side); its margins place it in the page and are not the
+/// component's.
+#[test]
+fn a_block_level_root_is_as_wide_as_it_was_in_the_page() {
+    let out = case("card");
+    let qml = snapshot("card", &out);
+    assert_eq!(number(&qml, "implicitWidth"), Some(1248.0), "{qml}");
+    assert!(!qml.contains("\n    width:"), "{qml}");
+    assert!(
+        !qml.contains("\n    x:") && !qml.contains("\n    y:"),
+        "{qml}"
+    );
+}
+
+/// Each marked element's outermost object, by its path of child indices.
+#[test]
+fn provenance_paths_follow_the_nested_tree() {
+    let out = case("card");
+    let nodes: Vec<&str> = out.provenance.iter().map(|(_, n)| n.as_str()).collect();
+    // `<strong>` (n4) is a run of the paragraph's text, not an object.
+    assert_eq!(nodes, ["n1", "n2", "n3", "n5", "n6", "n7"]);
+    let root = &out.document.root;
+    for (path, node) in &out.provenance {
+        let mut obj = root;
+        for &i in path {
+            obj = obj
+                .children()
+                .nth(i)
+                .unwrap_or_else(|| panic!("{node}: {path:?} leaves the tree"));
+        }
+        let actions = out.provenance.iter().find(|(_, n)| n == "n5").expect("n5");
+        if node == "n6" || node == "n7" {
+            assert_eq!(path[..path.len() - 1], actions.0[..], "{node} in .actions");
+            assert_eq!(obj.type_name, "Button", "{node}");
+        }
+    }
+    let paths: Vec<usize> = out.provenance.iter().map(|(p, _)| p.len()).collect();
+    assert_eq!(paths[0], 0, "the root's path is empty");
+    assert!(
+        paths[4] > paths[3],
+        "the buttons are inside .actions: {paths:?}"
+    );
+}
+
+/// Chromium: the tags are 56.92, 48.92 and 72.91 wide; the first is the
+/// component, fitting its content.
+#[test]
+fn without_a_marked_root_the_first_storybook_child_is_the_component() {
+    let out = case("fallback-children");
+    let qml = snapshot("fallback-children", &out);
+    assert_eq!(number(&qml, "implicitWidth"), None, "{qml}");
+    let warnings: Vec<String> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("#storybook-root"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("2 elements after it left out"),
+        "{warnings:?}"
+    );
+    assert_eq!(out.provenance, [(vec![], "n1".to_owned())]);
+}
+
+/// Chromium: the notice is 1264 wide (1280 less the body's 8px margins).
+/// The script and the hidden div are not candidates, and the scripts are
+/// left out with a warning.
+#[test]
+fn without_a_storybook_root_the_first_body_child_is_the_component() {
+    let out = case("fallback-body");
+    let qml = snapshot("fallback-body", &out);
+    assert_eq!(number(&qml, "implicitWidth"), Some(1264.0), "{qml}");
+    let text: Vec<String> = out.diagnostics.iter().map(ToString::to_string).collect();
+    assert!(text.iter().any(|d| d.contains("<body>")), "{text:?}");
+    assert!(
+        text.iter().any(|d| d.contains("without its scripts")),
+        "{text:?}"
+    );
+    assert!(!qml.contains("onClicked"), "{qml}");
+}
+
+#[test]
+fn an_empty_storybook_root_is_an_error_and_an_empty_component() {
+    let out = case("missing");
+    let qml = snapshot("missing", &out);
+    assert!(qml.contains("\nItem {\n    id: root\n}\n"), "{qml}");
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.message.contains("#storybook-root")),
+        "{:?}",
+        out.diagnostics
+    );
+    assert!(out.provenance.is_empty());
+}
+
+/// `data-eldur-root="fullscreen"` (Storybook's `layout: 'fullscreen'`)
+/// fills the width it is given even for an inline-level root: Chromium's
+/// 160.08 is its inline width, 1280 the page's.
+#[test]
+fn a_fullscreen_root_fills_the_conversion_width() {
+    let out = case("fullscreen");
+    let qml = snapshot("fullscreen", &out);
+    assert_eq!(number(&qml, "implicitWidth"), Some(1280.0), "{qml}");
+}
+
+/// `convert` with `RootKind::Component` writes the component as `Main.qml`
+/// with the files it uses.
+#[test]
+fn convert_writes_a_component_as_main_qml() {
+    let html =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/component/card.html"))
+            .expect("the case is readable");
+    let input = Input {
+        html,
+        url: "card.html".to_owned(),
+    };
+    let options = Options {
+        root: RootKind::Component,
+        ..Options::default()
+    };
+    let output = eldur_convert::convert(&input, &options, &mut NoResources);
+    let component = eldur_convert::convert_component(&input, &Options::default(), &mut NoResources);
+    assert_eq!(
+        output.main_qml(),
+        Some(component.document.to_qml().as_str())
+    );
+    let mut files: Vec<_> = output.files.iter().map(|f| f.path.clone()).collect();
+    files.retain(|p| !p.ends_with("Main.qml"));
+    let others: Vec<_> = component.files.iter().map(|f| f.path.clone()).collect();
+    assert_eq!(files, others);
+    assert_eq!(output.diagnostics, component.diagnostics);
+}

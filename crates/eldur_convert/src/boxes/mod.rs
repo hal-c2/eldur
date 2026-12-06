@@ -295,6 +295,56 @@ pub(crate) fn build_with<'a>(
     Some(builder.block_box(root, style, kind_of(style.display)))
 }
 
+/// [`build_with`] for a component (`RootKind::Component`): the box tree of
+/// `root` alone, its ancestors left out. The whole document was styled, so
+/// what the ancestors pass down is already in `root`'s computed style.
+/// Whatever `root`'s display, its box is a block container: the component
+/// is a box of its own wherever it is used. `None` when `root` generates no
+/// box.
+pub(crate) fn build_component<'a>(
+    doc: &'a Document,
+    styles: &'a StyleMap,
+    root: NodeId,
+    keep: Option<&'a HashSet<NodeId>>,
+    own: Option<&'a HashSet<NodeId>>,
+    uncounted: Option<&'a HashSet<NodeId>>,
+    diags: &mut Diagnostics,
+) -> Option<LayoutBox<'a>> {
+    let style = styles.style(root)?;
+    let mut builder = Builder {
+        doc,
+        styles,
+        keep,
+        own,
+        uncounted,
+        diags,
+        counters: counters::Counters::new(),
+        quote_depth: 0,
+    };
+    let kind = match builder.level(root, style) {
+        Level::None | Level::LineBreak => return None,
+        Level::Block(kind) | Level::Atomic(kind) => kind,
+        Level::Inline | Level::Contents => {
+            builder.diags.info(
+                "convert",
+                node_line(doc, root),
+                format!(
+                    "the component root {} is {}; laid out as a block that fits its content",
+                    describe(doc, root),
+                    if style.display == Display::Contents {
+                        "display: contents"
+                    } else {
+                        "an inline box"
+                    }
+                ),
+            );
+            BoxKind::Block
+        }
+    };
+    builder.counters.apply(style);
+    Some(builder.block_box(root, style, kind))
+}
+
 /// What an element generates, from the point of view of its parent.
 enum Level {
     None,

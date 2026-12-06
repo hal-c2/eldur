@@ -7,6 +7,9 @@ keeps its ids off these names. Run with the QML import directory of the Qt
 the converter targets:
 
     python3 tools/qt-members/generate.py /usr/lib/qt6/qml > crates/eldur_convert/src/emit/qt_members.rs
+
+It also lists what the modules a component imports only when it uses them
+export (`MODULE_EXPORTS`).
 """
 import re
 import sys
@@ -37,6 +40,11 @@ TYPES = {
                           "ButtonGroup", "ScrollBar", "Popup", "Label"],
     "QtMultimedia": ["MediaPlayer", "VideoOutput", "AudioOutput"],
 }
+
+# Modules a page always imports and a component (`RootKind::Component`)
+# imports only when its QML names one of their exports: every name each
+# exports, its qmldir's QML types as well as its .qmltypes' C++ ones.
+IMPORTED_WHEN_USED = ["QtQuick.Layouts", "QtQuick.Controls.Basic"]
 
 
 def components(text):
@@ -135,6 +143,25 @@ def main():
     print("pub(crate) const QT_TYPES: &[&str] = &[")
     for t in types:
         print(f'    "{t}",')
+    print("];")
+    print()
+    print("/// For each module a component imports only when it uses it, every name")
+    print("/// the module exports, sorted.")
+    print("pub(crate) const MODULE_EXPORTS: &[(&str, &[&str])] = &[")
+    for module in IMPORTED_WHEN_USED:
+        own = {t for (m, t) in exported if m == module}
+        qmldir = root.joinpath(*module.split(".")) / "qmldir"
+        for line in qmldir.read_text().splitlines():
+            fields = line.split()
+            if len(fields) == 3 and fields[2].endswith(".qml"):
+                own.add(fields[0])
+        own = sorted(t for t in own if re.fullmatch(r"[A-Z][A-Za-z0-9]*", t))
+        if not own:
+            sys.exit(f"{module} exports nothing under {root}")
+        print(f'    (\n        "{module}",\n        &[')
+        for t in own:
+            print(f'            "{t}",')
+        print("        ],\n    ),")
     print("];")
 
 

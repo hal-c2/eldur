@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Button / Primary</title>
+<style>
+  :root { --brand: #3b5bdb; --radius: 6px; }
+  body { margin: 0; font-family: sans-serif; }
+  .sb-main-padded { padding: 16px; }
+  .theme-violet { --brand: #7048e8; color: #343a40; font-size: 18px; }
+  .decorator { padding: 24px; }
+  .decorator .inner { border: 1px dashed #ced4da; }
+  .btn {
+    background: var(--brand);
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    border: 2px solid var(--brand);
+    border-radius: var(--radius);
+    padding: 8px 16px;
+  }
+  .btn:hover { background: #ffffff; }
+  [data-eldur-node] { outline-offset: 0; }
+</style>
+</head>
+<body class="sb-show-main sb-main-padded">
+<div id="storybook-root">
+  <div class="theme-violet">
+    <div class="decorator">
+      <div class="inner">
+        <button class="btn" type="button" data-eldur-root data-eldur-node="n1">Save changes</button>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

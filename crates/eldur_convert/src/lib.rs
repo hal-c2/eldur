@@ -27,8 +27,8 @@ pub struct Options {
     /// Viewport media queries and `vw`/`vh` are evaluated against; also the
     /// window's initial size.
     pub viewport: Viewport,
-    /// Root of `Main.qml`: an `ApplicationWindow` (runnable with `qml6`) or
-    /// an `Item` (to embed).
+    /// Root of `Main.qml`: an `ApplicationWindow` (runnable with `qml6`), an
+    /// `Item` (to embed), or one element as a component ([`RootKind::Component`]).
     pub root: RootKind,
     /// Emit `// <div class="card">` comments above converted elements.
     pub source_comments: bool,
@@ -68,6 +68,14 @@ pub enum RootKind {
     #[default]
     Window,
     Item,
+    /// One element of the page as a reusable component: the element marked
+    /// `data-eldur-root` (else the first element of `#storybook-root`, or
+    /// of `<body>` on a page without one) is the root object, `id: root`,
+    /// with no window, scrolling surface or canvas around it. The rest of the page is styled
+    /// but not emitted, so what the root inherits from it is resolved into
+    /// the component. See [`convert_component`] and
+    /// `docs/design/storybook.md` §4.1.
+    Component,
 }
 
 /// Where the page's sub-resources come from. The CLI implements it over
@@ -166,9 +174,10 @@ pub struct OutputFile {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Output {
-    /// Always `Main.qml`; plus `page.js` and `eldur_runtime.js` when the page
-    /// has scripts, and copies of local images/fonts it uses under
-    /// `assets/` (referenced relatively from the QML).
+    /// Always `Main.qml` (the component, with [`RootKind::Component`]);
+    /// plus `page.js` and `eldur_runtime.js` when the page has scripts,
+    /// and copies of local images/fonts it uses under `assets/`
+    /// (referenced relatively from the QML).
     pub files: Vec<OutputFile>,
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -191,6 +200,51 @@ pub fn convert(input: &Input, options: &Options, resources: &mut dyn Resources) 
     pipeline::convert(input, options, resources)
 }
 
+/// What [`convert_component`] makes of a page: one element of it as a QML
+/// component.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ComponentOutput {
+    /// The component: its root object is the root element's own, `id: root`.
+    pub document: eldur_qml::Document,
+    /// For each emitted QML object made from an element carrying
+    /// `data-eldur-node`, its path of child indices from the root (index
+    /// among the object's `Member::Child` entries, in order) and the
+    /// attribute's value. In document order of the objects.
+    pub provenance: Vec<(Vec<usize>, String)>,
+    /// Everything except the component's own QML: runtime js, `Eldur*.qml`
+    /// helpers, assets.
+    pub files: Vec<OutputFile>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Converts one element of a page into a QML component
+/// ([`RootKind::Component`], whatever `options.root` says). Never fails: a
+/// page without a root element gives an empty `Item` and an error
+/// diagnostic.
+///
+/// The component is the box of the element marked `data-eldur-root`; when
+/// no element is, the first element child of `#storybook-root`, or of
+/// `<body>` on a page without one, with a warning.
+/// `data-eldur-root="fullscreen"`, or a `<body>` with Storybook's
+/// `sb-main-fullscreen` class, makes it fill the width it is given, as a
+/// block-level root does: its `implicitWidth` is the width it had at
+/// `options.viewport`. Any other root fits its content. Scripts
+/// are not converted: a component is what the page showed.
+/// `data-eldur-root` and `data-eldur-node` match attribute selectors as
+/// any attribute does, and are never written to the QML.
+#[must_use]
+pub fn convert_component(
+    input: &Input,
+    options: &Options,
+    resources: &mut dyn Resources,
+) -> ComponentOutput {
+    let options = Options {
+        root: RootKind::Component,
+        ..options.clone()
+    };
+    pipeline::convert_component(input, &options, resources)
+}
+
 /// Converts an HTML string with no sub-resources (tests, quick use).
 #[must_use]
 pub fn convert_str(html: &str, options: &Options) -> Output {
@@ -205,6 +259,7 @@ pub fn convert_str(html: &str, options: &Options) -> Output {
 }
 
 mod boxes;
+mod component;
 mod diag;
 mod emit;
 mod filter;

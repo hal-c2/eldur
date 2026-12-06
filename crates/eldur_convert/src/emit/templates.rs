@@ -569,6 +569,33 @@ fn ids_in_order(obj: &Object, out: &mut Vec<String>) {
     }
 }
 
+/// `obj` with the ids in `names` renamed, and every reference to them,
+/// in bindings and in function and handler bodies.
+pub(super) fn rename(obj: &mut Object, names: &HashMap<String, String>) {
+    rename_ids(obj, names);
+    each_expr(obj, &mut |e| *e = rename_in_expr(e, names));
+    rename_in_bodies(obj, names);
+}
+
+fn rename_in_bodies(obj: &mut Object, names: &HashMap<String, String>) {
+    for m in &mut obj.members {
+        match m {
+            Member::Function { body, .. } | Member::Handler { body, .. } => {
+                for line in body {
+                    *line = rename_in_expr(line, names);
+                }
+            }
+            Member::Child(c) => rename_in_bodies(c, names),
+            Member::Property {
+                value: Value::Object(o),
+                ..
+            } => rename_in_bodies(o, names),
+            Member::Behavior { animation, .. } => rename_in_bodies(animation, names),
+            _ => {}
+        }
+    }
+}
+
 fn rename_ids(obj: &mut Object, names: &HashMap<String, String>) {
     if let Some(id) = &obj.id
         && let Some(to) = names.get(id)
@@ -874,6 +901,8 @@ pub(crate) fn add(
             runtime_dom: cx.runtime_dom,
             scripts: cx.scripts,
             probe: Some(&probe),
+            // A component has no scripts, so no templates.
+            component: None,
         },
         &mut scratch,
     );
