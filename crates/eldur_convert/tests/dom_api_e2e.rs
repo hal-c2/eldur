@@ -311,7 +311,7 @@ fn insert_remove_loop() {
             "T a pass works out less than one parent",
             "T a pass looks up less than one record",
             "T a pass crosses to the host at most 7 times",
-            "T result H1 0",
+            "T result H1 0 #text P",
             "T done",
         ],
     );
