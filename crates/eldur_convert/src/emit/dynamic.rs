@@ -2723,7 +2723,7 @@ pub(super) fn takes_focus_by_tabindex(
 /// other root is an item that says nothing to an assistive technology
 /// unless it has an `Accessible` member: then it already says what it is.
 fn blurs_on_tap(root: &mut Object) {
-    if root.type_name.ends_with("Window") {
+    if root.type_name == "ApplicationWindow" {
         let mut tap = Object::new("TapHandler");
         tap.set("onTapped", Value::expr("parent.parent.forceActiveFocus()"));
         let mut fill = Object::new("Item");
