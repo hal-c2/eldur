@@ -180,3 +180,34 @@ fn a_wrong_instance_is_reported() {
         report.outcomes
     );
 }
+
+#[test]
+fn what_is_compared_is_not_hovered() {
+    // The offscreen cursor rests at the window's (0, 0); a side made there
+    // would take its hover colour and the other not.
+    let Some(qml) = qml6() else { return };
+    let dir = out_dir("hover");
+    let hovering = || {
+        Object::new("Rectangle")
+            .prop("width", 40.0)
+            .prop("height", 20.0)
+            .prop(
+                "color",
+                eldur_qml::Value::expr("area.containsMouse ? \"#ff0000\" : \"#0000ff\""),
+            )
+            .child(
+                Object::new("MouseArea")
+                    .with_id("area")
+                    .prop("anchors.fill", eldur_qml::Value::expr("parent"))
+                    .prop("hoverEnabled", true),
+            )
+    };
+    let cases = vec![Case {
+        label: "hover".to_owned(),
+        merged: hovering(),
+        reference: hovering(),
+    }];
+    let report = parity::run(&qml, &dir, &cases, &[Import::module("QtQuick")], 600.0)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.outcomes[0].matches(), "{:#?}", report.outcomes);
+}

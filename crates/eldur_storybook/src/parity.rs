@@ -184,6 +184,52 @@ fn property_value(ty: &str, value: &Json) -> Option<Value> {
     }
 }
 
+/// Qt 6's `qml` runtime, to run [`run`] with: `QML` when set, else `qml6`
+/// on `PATH`, else `qml` in Qt 6's binaries (`qtpaths6`/`qmake6`, or where
+/// distributions put them). A plain `qml` on `PATH` may be Qt 5's, so it
+/// is not taken.
+#[must_use]
+pub fn qml6() -> Option<PathBuf> {
+    if let Some(set) = std::env::var_os("QML").filter(|s| !s.is_empty()) {
+        return Some(PathBuf::from(set));
+    }
+    let on_path = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+    };
+    on_path("qml6").or_else(|| {
+        qt_bins()
+            .map(|b| b.join("qml"))
+            .filter(|p| p.is_file())
+    })
+}
+
+fn qt_bins() -> Option<PathBuf> {
+    for (tool, args) in [
+        ("qtpaths6", ["--query", "QT_INSTALL_BINS"]),
+        ("qmake6", ["-query", "QT_INSTALL_BINS"]),
+    ] {
+        if let Ok(out) = Command::new(tool).args(args).output()
+            && out.status.success()
+        {
+            let dir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+            if dir.is_dir() {
+                return Some(dir);
+            }
+        }
+    }
+    [
+        "/usr/lib/qt6/bin",
+        "/usr/lib64/qt6/bin",
+        "/usr/libexec/qt6",
+        "/opt/homebrew/opt/qt/bin",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|d| d.join("qml").is_file())
+}
+
 /// The harness: a `Window` that makes each side of each case, in a
 /// `Column` `width` wide, waits for them to be laid out, prints one
 /// `ELDUR-PARITY` line per side and quits. Each side is made on its own
@@ -228,8 +274,11 @@ Window {
     ]
     property var made: []
 
+    // Below the window: the offscreen cursor stays at the window's (0, 0),
+    // and whatever is made there last would be hovered.
     Item {
         id: stage
+        y: win.height
         width: win.width
     }
 
@@ -686,5 +735,31 @@ qml: ELDUR-PARITY-DONE
                 "sets theme, which is not a property of Button",
             ]
         );
+    }
+
+    #[test]
+    fn an_arg_is_given_as_its_property_type_takes_it() {
+        assert_eq!(
+            property_value("bool", &Json::Bool(true)),
+            Some(Value::Bool(true))
+        );
+        assert_eq!(
+            property_value("string", &Json::from("Hi")),
+            Some(Value::string("Hi"))
+        );
+        assert_eq!(
+            property_value("real", &Json::from(2.5)),
+            Some(Value::Number(2.5))
+        );
+        assert_eq!(
+            property_value("var", &serde_json::json!({"a": 1})),
+            Some(Value::expr("({\"a\":1})"))
+        );
+        assert_eq!(
+            property_value("var", &serde_json::json!([1, "x"])),
+            Some(Value::expr("[1,\"x\"]"))
+        );
+        assert_eq!(property_value("real", &Json::from("2")), None);
+        assert_eq!(property_value("bool", &Json::Null), None);
     }
 }
