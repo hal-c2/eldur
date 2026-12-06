@@ -9650,3 +9650,126 @@ Item {
     }
     assert!(!output.contains("Error"), "{output}");
 }
+
+// A host that is only the port and what custom elements ask of it
+// (docs/spec/script-worker.md, Host→page call sites): it is told each
+// definition's name and observed attributes, makes the element `new X()`
+// asks for, and asks the realm to run a constructor (`upgrade`, answered
+// with whether it made the element) and a reaction (`reaction`).
+const PORT_AND_ELEMENTS_HOST: &str = r#".pragma library
+var _receive = null;
+var said = [];
+function portConnect(receive) { _receive = receive; }
+function portPage() { return 0; }
+function init(rootItem) {}
+function post(message) { return _receive(message); }
+function _ceReport(err) { said.push("report " + err.message); }
+function element(name) { return { __eldurWrapper: true, nodeType: 1, tagName: name.toUpperCase(), title: "own" }; }
+function ceDefine(name, observed) { said.push("define " + name + " " + observed.join("/")); }
+function ceMake(name) { said.push("make " + name); return element(name); }
+"#;
+
+// The registry, the constructors and the reactions are the realm's: the
+// host holds no page function. The page's own lines are Chromium's for the
+// same calls (`custom_elements/registry.html`, recorded by its gen.mjs).
+#[test]
+fn qml6_realm_runs_custom_element_constructors_and_reactions() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm-elements");
+    let scripts = [ScriptInput {
+        source: r#"
+var log = [];
+class XFoo extends HTMLElement {
+    static get observedAttributes() { return ["Data-A", 5]; }
+    constructor() { super(); this.made = true; log.push("ctor " + this.tagName); }
+    connectedCallback() { log.push("connected " + this.made); }
+    attributeChangedCallback(n, o, v) { log.push("attr " + n + " " + o + " " + v); }
+    disconnectedCallback() { throw new Error("gone"); }
+    get title() { return "class"; }
+}
+class XBad extends HTMLElement { constructor() { super(); throw new Error("bad"); } }
+function start() {
+    customElements.define("x-foo", XFoo);
+    customElements.define("x-bad", XBad);
+    console.log("S get=" + (customElements.get("x-foo") === XFoo) + " name=" + customElements.getName(XFoo) + " none=" + customElements.get("x-none"));
+    try { customElements.define("x-foo", class extends HTMLElement {}); } catch (e) { console.log("S again=" + e.name); }
+    try { customElements.define("x-foo2", XFoo); } catch (e) { console.log("S ctorAgain=" + e.name); }
+    try { customElements.define("nodash", class extends HTMLElement {}); } catch (e) { console.log("S bad=" + e.name); }
+    try { customElements.define("x-fn", 5); } catch (e) { console.log("S notFn=" + e.name); }
+    try { HTMLElement(); } catch (e) { console.log("S call=" + e.name); }
+    try { new (class extends HTMLElement {})(); } catch (e) { console.log("S undefined=" + e.name); }
+    var made = new XFoo();
+    console.log("S made=" + (made instanceof XFoo) + ":" + (made instanceof HTMLElement) + ":" + made.title + ":" + made.made + ":" + made.tagName);
+    customElements.whenDefined("x-foo").then(function(c) { log.push("defined " + (c === XFoo)); });
+}
+function isFoo(el) { return el instanceof XFoo; }
+function show() { console.log("S log=" + log.join()); }
+"#
+        .to_string(),
+        name: "inline script #1".to_string(),
+        kind: ScriptKind::Classic,
+        line_offset: 1,
+        imports: Vec::new(),
+    }];
+    let analysis = analyze(&scripts);
+    let out = rewrite(&scripts, &analysis, &FakeResolver::default());
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    dir.write_file("eldur_runtime.js", PORT_AND_ELEMENTS_HOST);
+    dir.write_file("page.js", &out.page_js);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_runtime.js" as Host
+
+Item {
+    id: root
+    Component.onCompleted: {
+        try {
+            if (Page.__eldur_init) {
+                Page.__eldur_init(root);
+            }
+            Page.start();
+            Host.post({ kind: "microtasks" });
+            var el = Host.element("x-foo");
+            var ok = Host.post({ kind: "upgrade", element: el, name: "x-foo" });
+            console.log("S upgraded=" + ok + ":" + Page.isFoo(el) + ":" + el.title + ":" + el.made);
+            Host.post({ kind: "reaction", element: el, method: "attributeChangedCallback", args: ["data-a", null, "1"] });
+            Host.post({ kind: "reaction", element: el, method: "connectedCallback", args: [] });
+            Host.post({ kind: "reaction", element: el, method: "disconnectedCallback", args: [] });
+            Host.post({ kind: "reaction", element: el, method: "adoptedCallback", args: [] });
+            var bad = Host.element("x-bad");
+            console.log("S failed=" + Host.post({ kind: "upgrade", element: bad, name: "x-bad" }));
+            Page.show();
+            console.log("S host=" + Host.said.join());
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    for line in [
+        "S get=true name=x-foo none=undefined",
+        "S again=NotSupportedError",
+        "S ctorAgain=NotSupportedError",
+        "S bad=SyntaxError",
+        "S notFn=TypeError",
+        "S call=TypeError",
+        "S undefined=TypeError",
+        "S made=true:true:class:true:X-FOO",
+        // The class's getter wins over the element's own property.
+        "S upgraded=true:true:class:true",
+        "S failed=false",
+        "S log=ctor X-FOO,defined true,ctor X-FOO,attr data-a null 1,connected true",
+        // A callback that throws is reported, and the page goes on.
+        "S host=define x-foo data-a/5,define x-bad ,make x-foo,report gone,report bad",
+    ] {
+        assert!(output.contains(line), "{line} missing:\n{output}");
+    }
+}

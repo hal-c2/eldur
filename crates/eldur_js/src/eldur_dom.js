@@ -724,8 +724,8 @@ function _jRemove(node) {
         if (range._sc === parent && range._so > index) { range._so -= 1; }
         if (range._ec === parent && range._eo > index) { range._eo -= 1; }
     });
-    if (doc && doc._iterators) {
-        doc._iterators.forEach(function(it) { _jIteratorPreRemove(it, node); });
+    if (doc && doc._iterating) {
+        _portPost({ kind: "removing", doc: doc, node: node });
     }
     _jSpliceKids(parent, index, 1);
     node._parent = null;
@@ -1784,7 +1784,6 @@ function _jMakeDocument(html, contentType) {
     doc._contentType = contentType || (html ? "text/html" : "application/xml");
     doc._url = "about:blank";
     doc._ranges = [];
-    doc._iterators = [];
     doc._version = 0;
     return doc;
 }
@@ -2018,12 +2017,13 @@ _JDocument.prototype.adoptNode = function(node) {
     return node;
 };
 
+// The walkers are the realm's: their filters are page code.
 _JDocument.prototype.createNodeIterator = function(root, whatToShow, filter) {
-    return new _JNodeIterator(root, whatToShow, filter);
+    return _realm.traversal.createNodeIterator(root, whatToShow, filter);
 };
 
 _JDocument.prototype.createTreeWalker = function(root, whatToShow, filter) {
-    return new _JTreeWalker(root, whatToShow, filter);
+    return _realm.traversal.createTreeWalker(root, whatToShow, filter);
 };
 
 _JDocument.prototype.createRange = function() {
@@ -2315,7 +2315,6 @@ _withConstants(document, _NODE_CONSTANTS);
 })();
 document._html = true;
 document._ranges = [];
-document._iterators = [];
 document.hasChildNodes = function() { return true; };
 
 // What a script puts beside the root element. The drawn root stays: a drawn
@@ -2428,316 +2427,15 @@ window.Node = Node;
 window.NodeFilter = NodeFilter;
 
 // ---------------------------------------------------------------------------
-// Traversal (DOM 6): NodeIterator and TreeWalker, over any node's DOM
-// properties.
+// Traversal (DOM 6): NodeIterator and TreeWalker are the realm's, as their
+// filters are page code (docs/spec/script-worker.md, Host→page call sites).
+// The host tells it before it removes a node of a document one watches.
 // ---------------------------------------------------------------------------
 
-function _jTraversalRoot(root) {
-    if (!root || typeof root !== "object" || root.nodeType === undefined) {
-        throw new TypeError("parameter 1 is not of type 'Node'");
-    }
-    return root;
+function traversalWatch(doc) {
+    doc._iterating = true;
+    return true;
 }
-
-// DOM's "filter": FILTER_ACCEPT, _REJECT or _SKIP for `node`.
-function _jFilterNode(walker, node) {
-    if (walker._active) {
-        throw _domError("InvalidStateError", "the filter is already running");
-    }
-    var bit = 1 << (node.nodeType - 1);
-    if ((walker.whatToShow & bit) === 0) {
-        return 3;
-    }
-    var filter = walker.filter;
-    if (filter === null || filter === undefined) {
-        return 1;
-    }
-    walker._active = true;
-    var result;
-    try {
-        result = typeof filter === "function" ? filter.call(null, node) : filter.acceptNode(node);
-    } finally {
-        walker._active = false;
-    }
-    return Number(result);
-}
-
-function _JNodeIterator(root, whatToShow, filter) {
-    this.root = _jTraversalRoot(root);
-    this.referenceNode = this.root;
-    this.pointerBeforeReferenceNode = true;
-    this.whatToShow = whatToShow === undefined ? 0xFFFFFFFF : (Number(whatToShow) >>> 0);
-    this.filter = filter === undefined ? null : filter;
-    this._active = false;
-    var doc = root.nodeType === 9 ? root : root.ownerDocument;
-    if (doc && doc._iterators) {
-        doc._iterators.push(this);
-    }
-}
-
-// The node being filtered is a pointer like the reference, which a filter
-// that removes it moves as well (as Blink and WebKit have it; DOM's
-// traverse keeps it in a local, which a removal would strand outside the
-// tree).
-_JNodeIterator.prototype._traverse = function(forward) {
-    var c = this._candidate = { node: this.referenceNode, before: this.pointerBeforeReferenceNode };
-    try {
-        for (;;) {
-            if (forward) {
-                if (!c.before) {
-                    var next = _gFollowing(c.node, this.root);
-                    if (!next) {
-                        return null;
-                    }
-                    c.node = next;
-                } else {
-                    c.before = false;
-                }
-            } else if (c.before) {
-                var prev = _gPreceding(c.node, this.root);
-                if (!prev) {
-                    return null;
-                }
-                c.node = prev;
-            } else {
-                c.before = true;
-            }
-            var node = c.node;
-            if (_jFilterNode(this, node) === 1) {
-                this.referenceNode = c.node;
-                this.pointerBeforeReferenceNode = c.before;
-                return node;
-            }
-        }
-    } finally {
-        this._candidate = null;
-    }
-};
-
-_JNodeIterator.prototype.nextNode = function() {
-    return this._traverse(true);
-};
-
-_JNodeIterator.prototype.previousNode = function() {
-    return this._traverse(false);
-};
-
-_JNodeIterator.prototype.detach = function() {};
-
-// DOM's "NodeIterator pre-removing steps", for the reference and for the
-// node being filtered.
-function _jIteratorPreRemove(it, removed) {
-    var ref = { node: it.referenceNode, before: it.pointerBeforeReferenceNode };
-    _jMovePointer(it.root, ref, removed);
-    it.referenceNode = ref.node;
-    it.pointerBeforeReferenceNode = ref.before;
-    if (it._candidate) {
-        _jMovePointer(it.root, it._candidate, removed);
-    }
-}
-
-function _jMovePointer(root, ptr, removed) {
-    if (!_gIsInclusiveAncestor(removed, ptr.node) || removed === root) {
-        return;
-    }
-    if (ptr.before) {
-        var next = null;
-        for (var n = removed; n && n !== root; n = n.parentNode) {
-            if (n.nextSibling) {
-                next = n.nextSibling;
-                break;
-            }
-        }
-        if (next && _gIsInclusiveAncestor(root, next)) {
-            ptr.node = next;
-            return;
-        }
-        ptr.before = false;
-    }
-    var prev = removed.previousSibling;
-    if (!prev) {
-        ptr.node = removed.parentNode;
-        return;
-    }
-    while (prev.lastChild) {
-        prev = prev.lastChild;
-    }
-    ptr.node = prev;
-}
-
-function _JTreeWalker(root, whatToShow, filter) {
-    this.root = _jTraversalRoot(root);
-    this._current = this.root;
-    this.whatToShow = whatToShow === undefined ? 0xFFFFFFFF : (Number(whatToShow) >>> 0);
-    this.filter = filter === undefined ? null : filter;
-    this._active = false;
-}
-
-Object.defineProperty(_JTreeWalker.prototype, "currentNode", {
-    get: function() { return this._current; },
-    set: function(node) {
-        if (!node || typeof node !== "object" || node.nodeType === undefined) {
-            throw new TypeError("the value is not of type 'Node'");
-        }
-        this._current = node;
-    },
-    configurable: true
-});
-
-_JTreeWalker.prototype.parentNode = function() {
-    var node = this._current;
-    while (node && node !== this.root) {
-        node = node.parentNode;
-        if (node && _jFilterNode(this, node) === 1) {
-            this._current = node;
-            return node;
-        }
-    }
-    return null;
-};
-
-// DOM's "traverse children": `first` picks firstChild/nextSibling.
-_JTreeWalker.prototype._children = function(first) {
-    var node = first ? this._current.firstChild : this._current.lastChild;
-    while (node) {
-        var result = _jFilterNode(this, node);
-        if (result === 1) {
-            this._current = node;
-            return node;
-        }
-        if (result === 3) {
-            var child = first ? node.firstChild : node.lastChild;
-            if (child) {
-                node = child;
-                continue;
-            }
-        }
-        while (node) {
-            var sibling = first ? node.nextSibling : node.previousSibling;
-            if (sibling) {
-                node = sibling;
-                break;
-            }
-            var parent = node.parentNode;
-            if (!parent || parent === this.root || parent === this._current) {
-                return null;
-            }
-            node = parent;
-        }
-    }
-    return null;
-};
-
-_JTreeWalker.prototype.firstChild = function() {
-    return this._children(true);
-};
-
-_JTreeWalker.prototype.lastChild = function() {
-    return this._children(false);
-};
-
-// DOM's "traverse siblings": `next` picks nextSibling/firstChild.
-_JTreeWalker.prototype._siblings = function(next) {
-    var node = this._current;
-    if (node === this.root) {
-        return null;
-    }
-    for (;;) {
-        var sibling = next ? node.nextSibling : node.previousSibling;
-        while (sibling) {
-            node = sibling;
-            var result = _jFilterNode(this, node);
-            if (result === 1) {
-                this._current = node;
-                return node;
-            }
-            sibling = next ? node.firstChild : node.lastChild;
-            if (result === 2 || !sibling) {
-                sibling = next ? node.nextSibling : node.previousSibling;
-            }
-        }
-        node = node.parentNode;
-        if (!node || node === this.root) {
-            return null;
-        }
-        if (_jFilterNode(this, node) === 1) {
-            return null;
-        }
-    }
-};
-
-_JTreeWalker.prototype.nextSibling = function() {
-    return this._siblings(true);
-};
-
-_JTreeWalker.prototype.previousSibling = function() {
-    return this._siblings(false);
-};
-
-_JTreeWalker.prototype.previousNode = function() {
-    var node = this._current;
-    while (node !== this.root) {
-        var sibling = node.previousSibling;
-        while (sibling) {
-            node = sibling;
-            var result = _jFilterNode(this, node);
-            while (result !== 2 && node.lastChild) {
-                node = node.lastChild;
-                result = _jFilterNode(this, node);
-            }
-            if (result === 1) {
-                this._current = node;
-                return node;
-            }
-            sibling = node.previousSibling;
-        }
-        if (node === this.root || !node.parentNode) {
-            return null;
-        }
-        node = node.parentNode;
-        if (_jFilterNode(this, node) === 1) {
-            this._current = node;
-            return node;
-        }
-    }
-    return null;
-};
-
-_JTreeWalker.prototype.nextNode = function() {
-    var node = this._current;
-    var result = 1;
-    for (;;) {
-        while (result !== 2 && node.firstChild) {
-            node = node.firstChild;
-            result = _jFilterNode(this, node);
-            if (result === 1) {
-                this._current = node;
-                return node;
-            }
-        }
-        var sibling = null;
-        var temp = node;
-        while (temp) {
-            if (temp === this.root) {
-                return null;
-            }
-            sibling = temp.nextSibling;
-            if (sibling) {
-                node = sibling;
-                break;
-            }
-            temp = temp.parentNode;
-        }
-        if (!temp) {
-            return null;
-        }
-        result = _jFilterNode(this, node);
-        if (result === 1) {
-            this._current = node;
-            return node;
-        }
-    }
-};
 
 // ---------------------------------------------------------------------------
 // Ranges (DOM 5). A range of a document of this file follows its mutations

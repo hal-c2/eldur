@@ -18,7 +18,6 @@ var btoa = _host("btoa");
 var classList = _host("classList");
 var confirm = _host("confirm");
 var connected = _host("connected");
-var customElements = _host("customElements");
 var CustomEvent = _host("CustomEvent");
 var dataset = _host("dataset");
 var declareWindowNames = _host("declareWindowNames");
@@ -28,7 +27,6 @@ var DOMException = _host("DOMException");
 var event = _host("event");
 var Event = _host("Event");
 var EventTarget = _host("EventTarget");
-var fetch = _host("fetch");
 var fire = _host("fire");
 var fireSubmit = _host("fireSubmit");
 var focus = _host("focus");
@@ -48,16 +46,13 @@ var handlerSource = _host("handlerSource");
 var hasAttribute = _host("hasAttribute");
 var hiddenAttribute = _host("hiddenAttribute");
 var history = _host("history");
-var HTMLElement = _host("HTMLElement");
 var inlineNode = _host("inlineNode");
 var InputEvent = _host("InputEvent");
-var IntersectionObserver = _host("IntersectionObserver");
 var KeyboardEvent = _host("KeyboardEvent");
 var localStorage = _host("localStorage");
 var location = _host("location");
 var matchMedia = _host("matchMedia");
 var MouseEvent = _host("MouseEvent");
-var MutationObserver = _host("MutationObserver");
 var navigateFrames = _host("navigateFrames");
 var navigator = _host("navigator");
 var Node = _host("Node");
@@ -68,7 +63,6 @@ var PointerEvent = _host("PointerEvent");
 var prompt = _host("prompt");
 var Range = _host("Range");
 var removeAttribute = _host("removeAttribute");
-var ResizeObserver = _host("ResizeObserver");
 var scroll = _host("scroll");
 var scrollBy = _host("scrollBy");
 var scrollTo = _host("scrollTo");
@@ -1400,6 +1394,837 @@ function _nodeInvoke(node, ev, capture) {
 }
 
 // ---------------------------------------------------------------------------
+// Mutation observers (DOM 4.3). The host keeps who observes what (it reads the
+// tree) and makes the records; the observer, its records, the one microtask
+// that notifies every observer, and the callbacks are the realm's.
+// ---------------------------------------------------------------------------
+
+var _MO_ROUNDS = 1000;
+var _mo = _moFresh();
+
+function _moFresh() {
+    return { pending: [], queued: false, nextId: 0, cause: null, chained: false, rounds: 0, stopped: false };
+}
+
+function MutationObserver(callback) {
+    if (typeof callback !== "function") {
+        throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.");
+    }
+    var self = this instanceof MutationObserver ? this : Object.create(MutationObserver.prototype);
+    self._cb = callback;
+    self._page = Host.portPage();
+    self._id = ++_mo.nextId;
+    self._records = [];
+    return self;
+}
+
+MutationObserver.prototype.observe = function(target, options) {
+    Host.mutationTarget(target);
+    var o = options || {};
+    var opts = {
+        childList: Boolean(o.childList),
+        attributes: o.attributes !== undefined ? Boolean(o.attributes) : o.attributeOldValue !== undefined || o.attributeFilter !== undefined,
+        characterData: o.characterData !== undefined ? Boolean(o.characterData) : o.characterDataOldValue !== undefined,
+        subtree: Boolean(o.subtree),
+        attributeOldValue: Boolean(o.attributeOldValue),
+        characterDataOldValue: Boolean(o.characterDataOldValue),
+        attributeFilter: o.attributeFilter !== undefined ? Array.prototype.map.call(o.attributeFilter, String) : null
+    };
+    var fail = "Failed to execute 'observe' on 'MutationObserver': ";
+    if (!opts.childList && !opts.attributes && !opts.characterData) {
+        throw new TypeError(fail + "The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
+    }
+    if (opts.attributeOldValue && !opts.attributes) {
+        throw new TypeError(fail + "The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.");
+    }
+    if (opts.attributeFilter && !opts.attributes) {
+        throw new TypeError(fail + "The options object may only set 'attributeFilter' when 'attributes' is true or not present.");
+    }
+    if (opts.characterDataOldValue && !opts.characterData) {
+        throw new TypeError(fail + "The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
+    }
+    Host.mutationObserve(this, target, opts);
+};
+
+MutationObserver.prototype.disconnect = function() {
+    Host.mutationDisconnect(this);
+    this._records = [];
+};
+
+MutationObserver.prototype.takeRecords = function() {
+    var out = this._records;
+    this._records = [];
+    return out;
+};
+
+// `mutations`: records the host made, each with its observer.
+function _moRecords(queued) {
+    for (var k = 0; k < queued.length; ++k) {
+        var obs = queued[k][0];
+        obs._records.push(queued[k][1]);
+        if (_mo.pending.indexOf(obs) < 0) {
+            _mo.pending.push(obs);
+        }
+    }
+    // Whether this notification holds a record the last one's callbacks made,
+    // directly or through promises they began. A chain an older callback
+    // began is not: it goes on outside the loop the guard is for. Any one
+    // such record counts, whoever queued the notification first.
+    var chained = _mo.cause !== null && _micro.cause === _mo.cause;
+    if (!_mo.queued) {
+        _mo.queued = true;
+        _mo.chained = chained;
+        // Every page's observers are in it: the page that mutated first may go
+        // before it runs, and each callback is bound to its own page in it.
+        _microEnqueue(_moNotify, 0);
+    } else if (chained) {
+        _mo.chained = true;
+    }
+}
+
+// `mutationsTaken`: an operation that threw moved nothing.
+function _moTakeBack(queued) {
+    queued.forEach(function(q) {
+        var at = q[0]._records.indexOf(q[1]);
+        if (at >= 0) {
+            q[0]._records.splice(at, 1);
+        }
+    });
+}
+
+function _moNotify() {
+    _mo.queued = false;
+    var list = _mo.pending.sort(function(a, b) { return a._id - b._id; });
+    _mo.pending = [];
+    // A callback whose own change is always a new record is a loop a browser
+    // runs until the tab is killed, awaiting or not. Only notifications the
+    // previous one's callbacks made count, so other code making records, however many times,
+    // never trips it; past a thousand in a row, the records go.
+    if (!_mo.chained) {
+        _mo.rounds = 0;
+        _mo.stopped = false;
+    }
+    _mo.chained = false;
+    if (++_mo.rounds > _MO_ROUNDS) {
+        if (!_mo.stopped) {
+            _mo.stopped = true;
+            console.error("eldur: MutationObserver callbacks made new records for " + _MO_ROUNDS
+                + " notifications in a row; their records are dropped");
+        }
+        list.forEach(function(obs) { obs._records = []; });
+        return;
+    }
+    var cause = _micro.cause;
+    // Each notification's callbacks, and every job they queue, run under a
+    // cause of its own.
+    _mo.cause = {};
+    _micro.cause = _mo.cause;
+    try {
+        for (var i = 0; i < list.length; ++i) {
+            var records = list[i].takeRecords();
+            if (records.length === 0) {
+                continue;
+            }
+            try {
+                _inPage(list[i]._page, list[i]._cb, list[i], [records, list[i]]);
+            } catch (err) {
+                console.error(err && err.stack ? err.stack : err);
+            }
+        }
+    } finally {
+        _micro.cause = cause;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Resize and intersection observers. The host measures (it lays out) and keeps
+// what each target last was, in a machine of its own; the observer and its
+// callback are the realm's, which the host posts what it found (`observed`).
+// ---------------------------------------------------------------------------
+
+function ResizeObserver(callback) {
+    if (typeof callback !== "function") {
+        throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
+    }
+    var self = this instanceof ResizeObserver ? this : Object.create(ResizeObserver.prototype);
+    self._cb = callback;
+    self._page = Host.portPage();
+    self._m = Host.resizeObserverMake(self);
+    return self;
+}
+
+ResizeObserver.prototype.observe = function(target, options) {
+    this._m.observe(target, options);
+};
+
+ResizeObserver.prototype.unobserve = function(target) {
+    this._m.unobserve(target);
+};
+
+ResizeObserver.prototype.disconnect = function() {
+    this._m.disconnect();
+};
+
+function IntersectionObserver(callback, options) {
+    if (typeof callback !== "function") {
+        throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
+    }
+    var self = this instanceof IntersectionObserver ? this : Object.create(IntersectionObserver.prototype);
+    self._cb = callback;
+    self._page = Host.portPage();
+    var m = self._m = Host.intersectionObserverMake(self, options);
+    Object.defineProperty(self, "root", { value: m.root, enumerable: true });
+    Object.defineProperty(self, "rootMargin", { value: m.rootMargin, enumerable: true });
+    Object.defineProperty(self, "thresholds", { value: Object.freeze(m.thresholds.slice()), enumerable: true });
+    return self;
+}
+
+IntersectionObserver.prototype.observe = function(target) {
+    this._m.observe(target);
+};
+
+IntersectionObserver.prototype.unobserve = function(target) {
+    this._m.unobserve(target);
+};
+
+IntersectionObserver.prototype.disconnect = function() {
+    this._m.disconnect();
+};
+
+IntersectionObserver.prototype.takeRecords = function() {
+    return this._m.takeRecords();
+};
+
+// `observed`: what a resize or intersection observer's machine found.
+function _observed(observer, entries) {
+    try {
+        _inPage(observer._page, observer._cb, observer, [entries, observer]);
+    } catch (err) {
+        console.error(err && err.stack ? err.stack : err);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// fetch: the promise and the response are the realm's; the host makes the
+// request and posts what came back (`response`).
+// ---------------------------------------------------------------------------
+
+var _fetches = {};
+var _fetchNext = 1;
+
+function fetch(input, initOpts) {
+    var url = String(input);
+    var opts = initOpts || {};
+    var method = opts.method ? String(opts.method).toUpperCase() : "GET";
+    var headers = [];
+    if (opts.headers && typeof opts.headers === "object") {
+        Object.keys(opts.headers).forEach(function(h) {
+            headers.push([h, String(opts.headers[h])]);
+        });
+    }
+    var body = opts.body !== undefined && opts.body !== null ? opts.body : null;
+    return new Promise(function(resolve, reject) {
+        var id = _fetchNext++;
+        _fetches[id] = { resolve: resolve, reject: reject, url: url, page: Host.portPage() };
+        Host.fetchStart(id, method, url, headers, body);
+    });
+}
+
+// XMLHttpRequest's `getResponseHeader` over the headers' text: a name's
+// values, in order, joined by ", ".
+function _fetchHeader(text, name) {
+    var want = String(name).toLowerCase();
+    var found = [];
+    text.split(/\r?\n/).forEach(function(line) {
+        var at = line.indexOf(":");
+        if (at > 0 && line.slice(0, at).trim().toLowerCase() === want) {
+            found.push(line.slice(at + 1).trim());
+        }
+    });
+    return found.length > 0 ? found.join(", ") : null;
+}
+
+function _fetchResponse(message) {
+    var f = _fetches[message.id];
+    if (!f) {
+        return;
+    }
+    delete _fetches[message.id];
+    // Settled in the page that asked, so what it runs next is in its document.
+    _inPage(f.page, function() {
+        if (message.failed) {
+            f.reject(new TypeError(message.reason || "Network request failed for " + f.url));
+            return;
+        }
+        var bodyText = message.body;
+        var bytes = message.bytes;
+        var ok = message.status >= 200 && message.status < 300;
+        function header(name) {
+            return _fetchHeader(message.headers, name);
+        }
+        // What reads the body settles at once: the bytes are here already.
+        f.resolve({
+            ok: ok,
+            status: message.status,
+            statusText: message.statusText || (ok ? "OK" : ""),
+            url: f.url,
+            headers: {
+                get: function(name) { return header(name); }
+            },
+            text: function() {
+                return Promise.resolve(bodyText);
+            },
+            json: function() {
+                return new Promise(function(res) { res(JSON.parse(bodyText)); });
+            },
+            blob: function() {
+                var type = header("content-type");
+                return Promise.resolve(Host._blobMake(bytes, type === null ? "" : type));
+            },
+            arrayBuffer: function() {
+                return Promise.resolve(new Uint8Array(bytes).buffer);
+            },
+            bytes: function() {
+                return Promise.resolve(new Uint8Array(bytes));
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Traversal (DOM 6): NodeIterator and TreeWalker. Their filters are page
+// code, so the walkers are the realm's; they read the tree through the nodes'
+// own DOM properties (docs/spec/script-worker.md, Host→page call sites).
+// ---------------------------------------------------------------------------
+
+function _travRoot(root) {
+    if (!root || typeof root !== "object" || root.nodeType === undefined) {
+        throw new TypeError("parameter 1 is not of type 'Node'");
+    }
+    return root;
+}
+
+function _travIsInclusiveAncestor(a, b) {
+    for (var n = b; n; n = n.parentNode) {
+        if (n === a) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function _travFollowing(node, root) {
+    if (node.firstChild) {
+        return node.firstChild;
+    }
+    for (var n = node; n && n !== root; n = n.parentNode) {
+        if (n.nextSibling) {
+            return n.nextSibling;
+        }
+    }
+    return null;
+}
+
+function _travPreceding(node, root) {
+    if (node === root) {
+        return null;
+    }
+    var prev = node.previousSibling;
+    if (prev) {
+        while (prev.lastChild) {
+            prev = prev.lastChild;
+        }
+        return prev;
+    }
+    return node.parentNode;
+}
+
+// DOM's "filter": FILTER_ACCEPT, _REJECT or _SKIP for `node`.
+function _travFilter(walker, node) {
+    if (walker._active) {
+        throw new DOMException("the filter is already running", "InvalidStateError");
+    }
+    var bit = 1 << (node.nodeType - 1);
+    if ((walker.whatToShow & bit) === 0) {
+        return 3;
+    }
+    var filter = walker.filter;
+    if (filter === null || filter === undefined) {
+        return 1;
+    }
+    walker._active = true;
+    var result;
+    try {
+        result = typeof filter === "function" ? filter.call(undefined, node) : filter.acceptNode(node);
+    } finally {
+        walker._active = false;
+    }
+    return Number(result);
+}
+
+function _TravIterator(root, whatToShow, filter) {
+    this.root = _travRoot(root);
+    this.referenceNode = this.root;
+    this.pointerBeforeReferenceNode = true;
+    this.whatToShow = whatToShow === undefined ? 0xFFFFFFFF : (Number(whatToShow) >>> 0);
+    this.filter = filter === undefined ? null : filter;
+    this._active = false;
+    // The host tells the realm before it removes a node of the document
+    // (`removing`), for the pre-removing steps. The list is on the document,
+    // as the listener lists are on their records (§ Events): it lives as long
+    // as the iterators can be reached through it.
+    var doc = root.nodeType === 9 ? root : root.ownerDocument;
+    if (doc && Host.traversalWatch(doc)) {
+        (doc._realmIterators || (doc._realmIterators = [])).push(this);
+    }
+}
+
+// The node being filtered is a pointer like the reference, which a filter
+// that removes it moves as well (as Blink and WebKit have it; DOM's
+// traverse keeps it in a local, which a removal would strand outside the
+// tree).
+_TravIterator.prototype._traverse = function(forward) {
+    var c = this._candidate = { node: this.referenceNode, before: this.pointerBeforeReferenceNode };
+    try {
+        for (;;) {
+            if (forward) {
+                if (!c.before) {
+                    var next = _travFollowing(c.node, this.root);
+                    if (!next) {
+                        return null;
+                    }
+                    c.node = next;
+                } else {
+                    c.before = false;
+                }
+            } else if (c.before) {
+                var prev = _travPreceding(c.node, this.root);
+                if (!prev) {
+                    return null;
+                }
+                c.node = prev;
+            } else {
+                c.before = true;
+            }
+            var node = c.node;
+            if (_travFilter(this, node) === 1) {
+                this.referenceNode = c.node;
+                this.pointerBeforeReferenceNode = c.before;
+                return node;
+            }
+        }
+    } finally {
+        this._candidate = null;
+    }
+};
+
+_TravIterator.prototype.nextNode = function() {
+    return this._traverse(true);
+};
+
+_TravIterator.prototype.previousNode = function() {
+    return this._traverse(false);
+};
+
+_TravIterator.prototype.detach = function() {};
+
+// DOM's "NodeIterator pre-removing steps", for the reference and for the
+// node being filtered.
+function _travPreRemove(it, removed) {
+    var ref = { node: it.referenceNode, before: it.pointerBeforeReferenceNode };
+    _travMovePointer(it.root, ref, removed);
+    it.referenceNode = ref.node;
+    it.pointerBeforeReferenceNode = ref.before;
+    if (it._candidate) {
+        _travMovePointer(it.root, it._candidate, removed);
+    }
+}
+
+function _travMovePointer(root, ptr, removed) {
+    if (!_travIsInclusiveAncestor(removed, ptr.node) || removed === root) {
+        return;
+    }
+    if (ptr.before) {
+        var next = null;
+        for (var n = removed; n && n !== root; n = n.parentNode) {
+            if (n.nextSibling) {
+                next = n.nextSibling;
+                break;
+            }
+        }
+        if (next && _travIsInclusiveAncestor(root, next)) {
+            ptr.node = next;
+            return;
+        }
+        ptr.before = false;
+    }
+    var prev = removed.previousSibling;
+    if (!prev) {
+        ptr.node = removed.parentNode;
+        return;
+    }
+    while (prev.lastChild) {
+        prev = prev.lastChild;
+    }
+    ptr.node = prev;
+}
+
+function _TravWalker(root, whatToShow, filter) {
+    this.root = _travRoot(root);
+    this._current = this.root;
+    this.whatToShow = whatToShow === undefined ? 0xFFFFFFFF : (Number(whatToShow) >>> 0);
+    this.filter = filter === undefined ? null : filter;
+    this._active = false;
+}
+
+Object.defineProperty(_TravWalker.prototype, "currentNode", {
+    get: function() { return this._current; },
+    set: function(node) {
+        if (!node || typeof node !== "object" || node.nodeType === undefined) {
+            throw new TypeError("the value is not of type 'Node'");
+        }
+        this._current = node;
+    },
+    configurable: true
+});
+
+_TravWalker.prototype.parentNode = function() {
+    var node = this._current;
+    while (node && node !== this.root) {
+        node = node.parentNode;
+        if (node && _travFilter(this, node) === 1) {
+            this._current = node;
+            return node;
+        }
+    }
+    return null;
+};
+
+// DOM's "traverse children": `first` picks firstChild/nextSibling.
+_TravWalker.prototype._children = function(first) {
+    var node = first ? this._current.firstChild : this._current.lastChild;
+    while (node) {
+        var result = _travFilter(this, node);
+        if (result === 1) {
+            this._current = node;
+            return node;
+        }
+        if (result === 3) {
+            var child = first ? node.firstChild : node.lastChild;
+            if (child) {
+                node = child;
+                continue;
+            }
+        }
+        while (node) {
+            var sibling = first ? node.nextSibling : node.previousSibling;
+            if (sibling) {
+                node = sibling;
+                break;
+            }
+            var parent = node.parentNode;
+            if (!parent || parent === this.root || parent === this._current) {
+                return null;
+            }
+            node = parent;
+        }
+    }
+    return null;
+};
+
+_TravWalker.prototype.firstChild = function() {
+    return this._children(true);
+};
+
+_TravWalker.prototype.lastChild = function() {
+    return this._children(false);
+};
+
+// DOM's "traverse siblings": `next` picks nextSibling/firstChild.
+_TravWalker.prototype._siblings = function(next) {
+    var node = this._current;
+    if (node === this.root) {
+        return null;
+    }
+    for (;;) {
+        var sibling = next ? node.nextSibling : node.previousSibling;
+        while (sibling) {
+            node = sibling;
+            var result = _travFilter(this, node);
+            if (result === 1) {
+                this._current = node;
+                return node;
+            }
+            sibling = next ? node.firstChild : node.lastChild;
+            if (result === 2 || !sibling) {
+                sibling = next ? node.nextSibling : node.previousSibling;
+            }
+        }
+        node = node.parentNode;
+        if (!node || node === this.root) {
+            return null;
+        }
+        if (_travFilter(this, node) === 1) {
+            return null;
+        }
+    }
+};
+
+_TravWalker.prototype.nextSibling = function() {
+    return this._siblings(true);
+};
+
+_TravWalker.prototype.previousSibling = function() {
+    return this._siblings(false);
+};
+
+_TravWalker.prototype.previousNode = function() {
+    var node = this._current;
+    while (node !== this.root) {
+        var sibling = node.previousSibling;
+        while (sibling) {
+            node = sibling;
+            var result = _travFilter(this, node);
+            while (result !== 2 && node.lastChild) {
+                node = node.lastChild;
+                result = _travFilter(this, node);
+            }
+            if (result === 1) {
+                this._current = node;
+                return node;
+            }
+            sibling = node.previousSibling;
+        }
+        if (node === this.root || !node.parentNode) {
+            return null;
+        }
+        node = node.parentNode;
+        if (_travFilter(this, node) === 1) {
+            this._current = node;
+            return node;
+        }
+    }
+    return null;
+};
+
+_TravWalker.prototype.nextNode = function() {
+    var node = this._current;
+    var result = 1;
+    for (;;) {
+        while (result !== 2 && node.firstChild) {
+            node = node.firstChild;
+            result = _travFilter(this, node);
+            if (result === 1) {
+                this._current = node;
+                return node;
+            }
+        }
+        var sibling = null;
+        var temp = node;
+        while (temp) {
+            if (temp === this.root) {
+                return null;
+            }
+            sibling = temp.nextSibling;
+            if (sibling) {
+                node = sibling;
+                break;
+            }
+            temp = temp.parentNode;
+        }
+        if (!temp) {
+            return null;
+        }
+        result = _travFilter(this, node);
+        if (result === 1) {
+            this._current = node;
+            return node;
+        }
+    }
+};
+
+// DOM's "NodeIterator pre-removing steps" for every iterator of `doc`.
+function _travRemoving(doc, node) {
+    var list = doc._realmIterators;
+    for (var i = 0; list && i < list.length; ++i) {
+        _travPreRemove(list[i], node);
+    }
+}
+
+function createNodeIterator(root, whatToShow, filter) {
+    return new _TravIterator(root, whatToShow, filter);
+}
+
+function createTreeWalker(root, whatToShow, filter) {
+    return new _TravWalker(root, whatToShow, filter);
+}
+
+// ---------------------------------------------------------------------------
+// Custom elements (HTML §4.13): the registry's constructors, their runs and
+// the lifecycle callbacks are page code, so they are the realm's
+// (docs/spec/script-worker.md, Host→page call sites). The host knows each
+// definition by its name and observed attributes, finds the elements to
+// upgrade, keeps the reaction queues in the order DOM gives, and posts
+// `upgrade` and `reaction`.
+// ---------------------------------------------------------------------------
+
+function _ceFresh() {
+    // `ctors`: each defined name's constructor. `upgrading`: the element the
+    // next `HTMLElement` constructor call becomes.
+    return { ctors: {}, waiting: {}, upgrading: null };
+}
+var _ce = _ceFresh();
+
+var _CE_RESERVED = {
+    "annotation-xml": true, "color-profile": true, "font-face": true, "font-face-src": true,
+    "font-face-uri": true, "font-face-format": true, "font-face-name": true, "missing-glyph": true
+};
+
+function _ceError(name, message) {
+    var err = new Error(message);
+    err.name = name;
+    return err;
+}
+
+function _ceValidName(name) {
+    return /^[a-z](?:[-.0-9_a-z]|[^\x00-\x7f])*-(?:[-.0-9_a-z]|[^\x00-\x7f])*$/.test(name)
+        && !_CE_RESERVED[name];
+}
+
+function _ceNameOf(ctor) {
+    for (var name in _ce.ctors) {
+        if (_ce.ctors[name] === ctor) {
+            return name;
+        }
+    }
+    return null;
+}
+
+function HTMLElement() {
+    var target = new.target;
+    if (!target) {
+        throw new TypeError("Failed to construct 'HTMLElement': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    }
+    var w = _ce.upgrading;
+    _ce.upgrading = null;
+    if (!w) {
+        var name = _ceNameOf(target);
+        if (name === null) {
+            throw new TypeError("Illegal constructor");
+        }
+        w = Host.ceMake(name);
+    }
+    Object.setPrototypeOf(w, target.prototype);
+    // The class's members win over the element's, as they would over
+    // HTMLElement.prototype's in a browser: the element holds its DOM
+    // properties itself, so the ones the class declares go.
+    for (var proto = target.prototype; proto && proto !== HTMLElement.prototype; proto = Object.getPrototypeOf(proto)) {
+        var names = Object.getOwnPropertyNames(proto);
+        for (var i = 0; i < names.length; ++i) {
+            if (names[i] !== "constructor" && Object.prototype.hasOwnProperty.call(w, names[i])) {
+                delete w[names[i]];
+            }
+        }
+    }
+    return w;
+}
+
+// Every element is an HTMLElement to `instanceof`, not only custom ones.
+Object.defineProperty(HTMLElement, Symbol.hasInstance, {
+    value: function(obj) {
+        return !!(obj && typeof obj === "object" && obj.__eldurWrapper && obj.nodeType === 1);
+    }
+});
+
+// The host's `upgrade`: runs the constructor of `name` for `element`, and
+// answers whether it made that element. One that throws is reported.
+function _ceUpgrade(element, name) {
+    var ctor = _ce.ctors[name];
+    _ce.upgrading = element;
+    try {
+        var made = new ctor();
+        if (made !== element) {
+            throw new TypeError("Failed to construct '" + name + "': the constructor did not return the element");
+        }
+        return true;
+    } catch (err) {
+        Host._ceReport(err);
+        return false;
+    } finally {
+        _ce.upgrading = null;
+    }
+}
+
+// The host's `reaction`: a lifecycle callback, if the element has one.
+function _ceReaction(element, method, args) {
+    if (typeof element[method] !== "function") {
+        return;
+    }
+    try {
+        element[method].apply(element, args);
+    } catch (err) {
+        Host._ceReport(err);
+    }
+}
+
+var customElements = {
+    define: function(name, ctor, options) {
+        name = String(name);
+        if (typeof ctor !== "function") {
+            throw new TypeError("Failed to execute 'define' on 'CustomElementRegistry': The provided value is not of type 'CustomElementConstructor'.");
+        }
+        if (!_ceValidName(name)) {
+            throw _ceError("SyntaxError", "Failed to execute 'define' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name");
+        }
+        if (Object.prototype.hasOwnProperty.call(_ce.ctors, name)) {
+            throw _ceError("NotSupportedError", "Failed to execute 'define' on 'CustomElementRegistry': the name \"" + name + "\" has already been used with this registry");
+        }
+        if (_ceNameOf(ctor) !== null) {
+            throw _ceError("NotSupportedError", "Failed to execute 'define' on 'CustomElementRegistry': this constructor has already been used with this registry");
+        }
+        if (options && options.extends !== undefined) {
+            Host.unsupported("customElements.define() with { extends } (customized built-in elements)");
+            return;
+        }
+        // Read and made strings here: only the names cross.
+        var observed = ctor.observedAttributes;
+        observed = observed ? Array.prototype.slice.call(observed).map(function(a) { return String(a).toLowerCase(); }) : [];
+        _ce.ctors[name] = ctor;
+        Host.ceDefine(name, observed);
+        var waiting = _ce.waiting[name];
+        if (waiting) {
+            delete _ce.waiting[name];
+            waiting.resolve(ctor);
+        }
+    },
+    get: function(name) {
+        name = String(name);
+        return Object.prototype.hasOwnProperty.call(_ce.ctors, name) ? _ce.ctors[name] : undefined;
+    },
+    getName: function(ctor) {
+        return _ceNameOf(ctor);
+    },
+    whenDefined: function(name) {
+        name = String(name);
+        if (!_ceValidName(name)) {
+            return Promise.reject(_ceError("SyntaxError", "Failed to execute 'whenDefined' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name"));
+        }
+        if (Object.prototype.hasOwnProperty.call(_ce.ctors, name)) {
+            return Promise.resolve(_ce.ctors[name]);
+        }
+        if (!_ce.waiting[name]) {
+            var entry = {};
+            entry.promise = new Promise(function(resolve) { entry.resolve = resolve; });
+            _ce.waiting[name] = entry;
+        }
+        return _ce.waiting[name].promise;
+    },
+    upgrade: function(root) {
+        Host.ceUpgradeTree(root);
+    }
+};
+
+// ---------------------------------------------------------------------------
 // The port: what the host says to the realm, and what the realm hands it.
 // ---------------------------------------------------------------------------
 
@@ -1421,9 +2246,10 @@ function _inPage(page, fn, self, args) {
 }
 
 // A message from the host: in one thread this runs before `post` returns, in
-// a worker it runs when it comes. Only an event has an answer (whether its
-// default action is still to be done), which in a worker comes back as a
-// message of its own.
+// a worker it runs when it comes. Only an event (whether its default action
+// is still to be done) and an upgrade (whether the constructor made the
+// element) have an answer, which in a worker comes back as a message of its
+// own.
 function _receive(message) {
     switch (message.kind) {
     case "microtasks":
@@ -1440,6 +2266,26 @@ function _receive(message) {
         return _dispatch(message);
     case "nodeEvent":
         return _nodeDispatch(message);
+    case "mutations":
+        _moRecords(message.queued);
+        break;
+    case "mutationsTaken":
+        _moTakeBack(message.queued);
+        break;
+    case "observed":
+        _observed(message.observer, message.entries);
+        break;
+    case "response":
+        _fetchResponse(message);
+        break;
+    case "upgrade":
+        return _ceUpgrade(message.element, message.name);
+    case "reaction":
+        _ceReaction(message.element, message.method, message.args);
+        break;
+    case "removing":
+        _travRemoving(message.doc, message.node);
+        break;
     case "forget":
         _forgetListeners(message.store);
         break;
@@ -1451,6 +2297,9 @@ function _receive(message) {
         _rej.soon = [];
         _timers = [];
         _rafQueue = [];
+        _mo = _moFresh();
+        _fetches = {};
+        _ce = _ceFresh();
         break;
     default:
         console.error("eldur: the realm has no message " + message.kind);
@@ -1458,16 +2307,15 @@ function _receive(message) {
     return undefined;
 }
 
-// The host still runs some page code itself (observers, fetch, animations,
-// a frame's scripts; docs/spec/script-worker.md, Host→page call sites): until
+// The host still runs some page code itself (custom element reactions,
+// animations, a frame's scripts; docs/spec/script-worker.md, Host→page call
+// sites): until
 // those move here it makes the page's promises, queues its jobs and its tasks
 // with what the realm hands it.
 Host.portConnect(_receive, {
     Promise: Promise,
-    enqueue: _microEnqueue,
-    cause: function() { return _micro.cause; },
-    setCause: function(cause) { _micro.cause = cause; },
     setTimeout: setTimeout,
+    enqueue: _microEnqueue,
     // What the host's own objects (a node wrapper's `addEventListener` and
     // `on…`, an `EventTarget`, a never-drawn node) still call.
     events: {
@@ -1481,7 +2329,17 @@ Host.portConnect(_receive, {
         nodeListen: _nodeListen,
         nodeUnlisten: _nodeUnlisten
     },
+    traversal: {
+        createNodeIterator: createNodeIterator,
+        createTreeWalker: createTreeWalker
+    },
     window: {
+        HTMLElement: HTMLElement,
+        customElements: customElements,
+        fetch: fetch,
+        MutationObserver: MutationObserver,
+        ResizeObserver: ResizeObserver,
+        IntersectionObserver: IntersectionObserver,
         Promise: Promise,
         queueMicrotask: queueMicrotask,
         structuredClone: structuredClone,

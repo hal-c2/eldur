@@ -153,6 +153,11 @@ fn node_iterator_removal() {
 }
 
 #[test]
+fn traversal_filters() {
+    check("traversal_filters");
+}
+
+#[test]
 fn runtime_lookups() {
     check("runtime_lookups");
 }

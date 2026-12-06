@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><title>Traversal filters</title></head>
+<body>
+<div id="drawn"><p id="p1">one</p><span id="s1">two</span><p id="p2">three<b id="b1">four</b></p></div>
+<script>
+// A filter is the page's: a function called with no `this` and the node, or
+// an object whose `acceptNode` is called with the object as `this`; what it
+// returns is made a number; what it throws goes to the caller; a filter that
+// walks with its own walker again is refused.
+function names(list) { return list.map(function (n) { return n.nodeName; }).join(' '); }
+function walk(w) { var out = []; for (var n = w.nextNode(); n; n = w.nextNode()) out.push(n); return out; }
+var drawn = document.getElementById('drawn');
+
+var thisSeen = [];
+var tw = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT, function (node) {
+  'use strict';
+  thisSeen.push(this === undefined ? 'undefined' : typeof this);
+  return node.nodeName === 'SPAN' ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT;
+});
+console.log('T function filter ' + names(walk(tw)) + ' this=' + thisSeen[0] + ' calls=' + thisSeen.length);
+console.log('T filter kept ' + (typeof tw.filter) + ' root=' + tw.root.id + ' show=' + tw.whatToShow);
+
+var obj = { calls: 0, acceptNode: function (node) { this.calls++; return node.nodeName === 'P' ? '1' : 3; } };
+var tw2 = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT, obj);
+console.log('T object filter ' + names(walk(tw2)) + ' calls=' + obj.calls + ' same=' + (tw2.filter === obj));
+
+var rejecting = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT, function (node) {
+  return node.id === 'p2' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+});
+console.log('T reject skips the subtree ' + names(walk(rejecting)));
+
+var thrower = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT, function () { throw new Error('boom'); });
+try { thrower.nextNode(); console.log('T no throw'); } catch (e) { console.log('T thrown ' + e.message + ' current=' + thrower.currentNode.id); }
+
+var inner;
+var nested = document.createTreeWalker(drawn, NodeFilter.SHOW_ELEMENT, function () {
+  try { nested.nextNode(); inner = "none"; } catch (e) { inner = e.name; }
+  return NodeFilter.FILTER_ACCEPT;
+});
+nested.firstChild();
+console.log('T nested ' + inner + ' current=' + nested.currentNode.id);
+
+var it = document.createNodeIterator(drawn, NodeFilter.SHOW_TEXT, { acceptNode: function (n) { return n.data.length > 3 ? 1 : 2; } });
+var texts = [];
+for (var t = it.nextNode(); t; t = it.nextNode()) texts.push(t.data);
+console.log('T iterator text ' + texts.join(',') + ' ref=' + it.referenceNode.data + ' before=' + it.pointerBeforeReferenceNode);
+console.log('T iterator back ' + (it.previousNode() || {}).data + ' ' + (it.previousNode() || {}).data);
+
+var made = document.implementation.createHTMLDocument('');
+['x', 'y', 'z'].forEach(function (k) { made.body.appendChild(made.createElement(k)); });
+var seen = [];
+var mw = made.createTreeWalker(made.body, NodeFilter.SHOW_ELEMENT, function (n) { seen.push(n.nodeName); return n.nodeName === 'Y' ? 3 : 1; });
+console.log('T made ' + names(walk(mw)) + ' [' + seen.join(' ') + ']');
+var mi = made.createNodeIterator(made.body, NodeFilter.SHOW_ELEMENT, null);
+mi.nextNode(); mi.nextNode();
+made.body.removeChild(made.body.firstChild.nextSibling);
+console.log('T made iterator after removal ' + mi.referenceNode.nodeName + ' ' + mi.pointerBeforeReferenceNode + ' next=' + (mi.nextNode() || {}).nodeName);
+console.log('T done');
+</script></body></html>

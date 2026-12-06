@@ -1,0 +1,26 @@
+<!doctype html><html><body><script>
+var log = [];
+class XFoo extends HTMLElement {
+    static get observedAttributes() { return ["Data-A", 5]; }
+    constructor() { super(); this.made = true; log.push("ctor " + this.tagName); }
+    connectedCallback() { log.push("connected " + this.made); }
+    attributeChangedCallback(n, o, v) { log.push("attr " + n + " " + o + " " + v); }
+    get title() { return "class"; }
+}
+customElements.define("x-foo", XFoo);
+console.log("LC get=" + (customElements.get("x-foo") === XFoo) + " name=" + customElements.getName(XFoo) + " none=" + customElements.get("x-none"));
+try { customElements.define("x-foo", class extends HTMLElement {}); } catch (e) { console.log("LC again=" + e.name); }
+try { customElements.define("x-foo2", XFoo); } catch (e) { console.log("LC ctorAgain=" + e.name); }
+try { customElements.define("nodash", class extends HTMLElement {}); } catch (e) { console.log("LC bad=" + e.name); }
+try { customElements.define("x-fn", 5); } catch (e) { console.log("LC notFn=" + e.name); }
+try { HTMLElement(); } catch (e) { console.log("LC call=" + e.name); }
+try { new (class extends HTMLElement {})(); } catch (e) { console.log("LC undefined=" + e.name); }
+var made = new XFoo();
+console.log("LC made=" + (made instanceof XFoo) + ":" + (made instanceof HTMLElement) + ":" + made.title + ":" + made.made + ":" + made.tagName);
+customElements.whenDefined("x-later").then(function(c) { log.push("later " + (c === XLater)); });
+customElements.whenDefined("x-foo").then(function(c) { log.push("defined " + (c === XFoo)); });
+customElements.whenDefined("nodash").catch(function(e) { log.push("whenBad " + e.name); });
+class XLater extends HTMLElement {}
+customElements.define("x-later", XLater);
+setTimeout(function() { console.log("LC log=" + log.join()); console.log("LC done"); }, 0);
+</script></body></html>

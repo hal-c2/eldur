@@ -20,7 +20,7 @@ var _treeGen = 0;
 //    the page realm's (eldur_realm.js).
 // 2. Browser globals absent in QML: setTimeout/setInterval/clearTimeout/clearInterval,
 //    requestAnimationFrame/cancelAnimationFrame, localStorage (QtQuick.LocalStorage),
-//    sessionStorage, fetch (XMLHttpRequest + Promise), alert, performance, window,
+//    sessionStorage, fetch's request (XMLHttpRequest), alert, performance, window,
 //    location, history, navigator, matchMedia.
 // 3. Dynamic DOM fallback shim (Eldur.document, Eldur.classList, Eldur.dataset,
 //    Eldur.setStyle, Eldur.setAttribute, Eldur.setInnerHTML, Eldur.listen) and DOM-like
@@ -677,8 +677,6 @@ function _resetPageState() {
     _dialogs = [];
     _dialogs.moved = 0;
     _ce.defs = {};
-    _ce.waiting = {};
-    _ce.upgrading = null;
     _ce.making = false;
     _ce.any = false;
     _ce.reactions = null;
@@ -1500,9 +1498,11 @@ function _pageLeave(entered) {
 // ---------------------------------------------------------------------------
 
 // What the realm handed at load: `receive`, its message handler, and the
-// intrinsics the host's own page code still needs (`Promise`, `enqueue(job,
-// page)`, `cause()`, `setCause(cause)`, `setTimeout`), and `window`, the
-// window's names for the realm's own. Null on a host with no page script.
+// intrinsics the host's own page code still needs (`Promise`, `setTimeout`,
+// `enqueue(job, page)`),
+// what a host object's methods forward to (`events`, `traversal`), and
+// `window`, the window's names for the realm's own. Null on a host with no
+// page script.
 var _realm = null;
 var _portReceive = null;
 
@@ -2014,150 +2014,97 @@ var localStorage = (function() {
 })();
 
 // ---------------------------------------------------------------------------
-// 5. Fetch (Promise wrapper around QML's XMLHttpRequest)
+// 5. Fetch: the request, over QML's XMLHttpRequest (the realm's `fetch`)
 // ---------------------------------------------------------------------------
 
-// A fetch's response, over its body's bytes and how its headers are read.
-// What reads the body settles at once: the bytes are here already.
-function _fetchResponse(url, status, statusText, header, bytes, textOf) {
-    var ok = status >= 200 && status < 300;
-    // Fetch's body is read as Encoding's "UTF-8 decode": only UTF-8's own
-    // byte order mark is taken off.
-    var text = function() {
-        if (textOf) {
-            return textOf();
+// The bytes of a fetch's body as text, as Encoding's "UTF-8 decode": only
+// UTF-8's own byte order mark is taken off.
+function _fetchText(bytes) {
+    var bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    return _utf8Decode(bytes, bom ? 3 : 0);
+}
+
+// The realm's `fetch` asks for `id` with its arguments made strings (a Blob
+// body stays a Blob), and settles its promise when the host posts the
+// `response` (or that it failed): the host never holds the page's promise or
+// its callbacks. The response carries the body's bytes, for `blob()` and
+// `arrayBuffer()`, and its text.
+function fetchStart(id, method, url, headers, body) {
+    var gen = _pageGen;
+    if (url.indexOf("blob:") === 0) {
+        _fetchBlob(id, url, method, gen);
+        return;
+    }
+    var xhr = new XMLHttpRequest();
+    xhr.open(method, url, true);
+    // An XHR that keeps only text gives its text's UTF-8.
+    try {
+        xhr.responseType = "arraybuffer";
+    } catch (err) {
+    }
+    var typeSet = false;
+    for (var i = 0; i < headers.length; ++i) {
+        typeSet = typeSet || headers[i][0].toLowerCase() === "content-type";
+        xhr.setRequestHeader(headers[i][0], headers[i][1]);
+    }
+    xhr.onreadystatechange = function() {
+        if (xhr.readyState !== XMLHttpRequest.DONE || gen !== _pageGen) {
+            return;
         }
-        var bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-        return _utf8Decode(bytes, bom ? 3 : 0);
-    };
-    return {
-        ok: ok,
-        status: status,
-        statusText: statusText || (ok ? "OK" : ""),
-        url: url,
-        headers: {
-            get: function(name) { return header(String(name)); }
-        },
-        text: function() {
-            return _realm.Promise.resolve(text());
-        },
-        json: function() {
-            return new _realm.Promise(function(res) { res(JSON.parse(text())); });
-        },
-        blob: function() {
-            var type = header("content-type");
-            return _realm.Promise.resolve(_blobMake(bytes, type === null || type === undefined ? "" : type));
-        },
-        arrayBuffer: function() {
-            return _realm.Promise.resolve(new Uint8Array(bytes).buffer);
-        },
-        bytes: function() {
-            return _realm.Promise.resolve(new Uint8Array(bytes));
+        var raw = xhr.response;
+        var bytes, bodyText;
+        if (raw instanceof ArrayBuffer) {
+            bytes = new Uint8Array(raw);
+            bodyText = _fetchText(bytes);
+        } else {
+            bodyText = xhr.responseText || "";
+            bytes = _utf8Encode(bodyText);
         }
+        var rawStatus = Number(xhr.status) || 0;
+        var isLocalOk = rawStatus === 0 && url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0 && bytes.length > 0;
+        var status = isLocalOk ? 200 : rawStatus;
+        _portPost({
+            kind: "response", id: id, status: status, statusText: xhr.statusText || "",
+            headers: xhr.getAllResponseHeaders() || "", body: bodyText, bytes: bytes
+        });
     };
+    xhr.onerror = function() {
+        if (gen !== _pageGen) {
+            return;
+        }
+        _portPost({ kind: "response", id: id, failed: true });
+    };
+    if (body instanceof Blob) {
+        // Fetch §5.2 "extract": a Blob's type is the request's when it has none.
+        if (!typeSet && body.type !== "") {
+            xhr.setRequestHeader("Content-Type", body.type);
+        }
+        xhr.send(new Uint8Array(body._blob.bytes).buffer);
+    } else if (body !== null) {
+        xhr.send(body);
+    } else {
+        xhr.send();
+    }
 }
 
 // A `blob:` URL is read from the Blob it names, in a task, as a browser's
 // blob URL store answers (FileAPI §8.3); a revoked one is a network error.
-function _fetchBlob(url, method) {
-    var gen = _pageGen;
-    var page = _root;
+function _fetchBlob(id, url, method, gen) {
     var blob = method === "GET" ? _blobAt(url) : null;
-    return new _realm.Promise(function(resolve, reject) {
-        _realm.setTimeout(function() {
-            if (gen !== _pageGen) {
-                return;
-            }
-            _asPage(page, function() {
-                if (!blob) {
-                    reject(new TypeError("Failed to fetch"));
-                    return;
-                }
-                var b = blob._blob;
-                var headers = { "content-type": b.type, "content-length": String(b.bytes.length) };
-                resolve(_fetchResponse(url, 200, "OK", function(name) {
-                    var v = headers[name.toLowerCase()];
-                    return v === undefined ? null : v;
-                }, b.bytes, null));
-            });
-        }, 0);
-    });
-}
-
-function fetch(input, initOpts) {
-    var url = String(input);
-    var opts = initOpts || {};
-    var method = opts.method ? String(opts.method).toUpperCase() : "GET";
-    if (url.indexOf("blob:") === 0) {
-        return _fetchBlob(url, method);
-    }
-
-    return new _realm.Promise(function(resolve, reject) {
-        var gen = _pageGen;
-        var page = _root;
-        var xhr = new XMLHttpRequest();
-        xhr.open(method, url, true);
-        // The body's bytes, for `blob()` and `arrayBuffer()`; an XHR that
-        // keeps only text gives its text's UTF-8.
-        try {
-            xhr.responseType = "arraybuffer";
-        } catch (err) {
+    _queueHostTask(function() {
+        if (gen !== _pageGen) {
+            return;
         }
-
-        var typeSet = false;
-        if (opts.headers && typeof opts.headers === "object") {
-            var headerNames = Object.keys(opts.headers);
-            for (var i = 0; i < headerNames.length; ++i) {
-                var h = headerNames[i];
-                typeSet = typeSet || h.toLowerCase() === "content-type";
-                xhr.setRequestHeader(h, String(opts.headers[h]));
-            }
+        if (!blob) {
+            _portPost({ kind: "response", id: id, failed: true, reason: "Failed to fetch" });
+            return;
         }
-
-        function done() {
-            var raw = xhr.response;
-            var bytes, textOf = null;
-            if (raw instanceof ArrayBuffer) {
-                bytes = new Uint8Array(raw);
-            } else {
-                var bodyText = xhr.responseText || "";
-                bytes = _utf8Encode(bodyText);
-                textOf = function() { return bodyText; };
-            }
-            var rawStatus = Number(xhr.status) || 0;
-            var isLocalOk = rawStatus === 0 && url.indexOf("http://") !== 0 && url.indexOf("https://") !== 0 && bytes.length > 0;
-            resolve(_fetchResponse(url, isLocalOk ? 200 : rawStatus, xhr.statusText, function(name) {
-                return xhr.getResponseHeader(name);
-            }, bytes, textOf));
-        }
-
-        // Settled in the page that asked, so what it runs next is in its document.
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState !== XMLHttpRequest.DONE || gen !== _pageGen) {
-                return;
-            }
-            _asPage(page, done);
-        };
-
-        xhr.onerror = function() {
-            if (gen !== _pageGen) {
-                return;
-            }
-            _asPage(page, function() { reject(new TypeError("Network request failed for " + url)); });
-        };
-
-        var body = opts.body;
-        if (body instanceof Blob) {
-            // Fetch §5.2 "extract": a Blob's type is the request's when it has none.
-            if (!typeSet && body.type !== "") {
-                xhr.setRequestHeader("Content-Type", body.type);
-            }
-            xhr.send(new Uint8Array(body._blob.bytes).buffer);
-        } else if (body !== undefined && body !== null) {
-            xhr.send(body);
-        } else {
-            xhr.send();
-        }
+        var b = blob._blob;
+        _portPost({
+            kind: "response", id: id, status: 200, statusText: "OK",
+            headers: "content-type: " + b.type + "\r\ncontent-length: " + b.bytes.length,
+            body: _fetchText(b.bytes), bytes: b.bytes
+        });
     });
 }
 
@@ -4723,7 +4670,8 @@ function _mediaClasses() {
         return;
     }
     _mediaClassesMade = true;
-    Object.setPrototypeOf(HTMLMediaElement.prototype, HTMLElement.prototype);
+    // HTMLElement is the realm's (eldur_realm.js), on the window it hands.
+    Object.setPrototypeOf(HTMLMediaElement.prototype, window.HTMLElement.prototype);
     Object.setPrototypeOf(HTMLVideoElement.prototype, HTMLMediaElement.prototype);
     Object.setPrototypeOf(HTMLAudioElement.prototype, HTMLMediaElement.prototype);
     var isMedia = function(tag) {
@@ -13931,12 +13879,15 @@ function EventTarget() {
 // element's wrapper with the class's prototype under it, so the class's
 // methods and the element's DOM properties answer on the same object.
 // Customized built-ins (`{ extends }`) and shadow roots are not supported.
+// The registry's constructors, `HTMLElement`, the constructors' runs and the
+// callbacks are page code and the realm's (docs/spec/script-worker.md,
+// Host→page call sites): the host knows a definition by its name and observed
+// attributes (`ceDefine`), finds what to upgrade, keeps the reaction queues,
+// and posts `upgrade` and `reaction`.
 // ---------------------------------------------------------------------------
 var _ce = {
+    // Each defined name's `{ name, observed }`.
     defs: {},
-    waiting: {},
-    // The wrapper the next `HTMLElement` constructor call becomes.
-    upgrading: null,
     // `new X()` making its own element: `createElement` must not upgrade it.
     making: false,
     any: false,
@@ -13954,72 +13905,26 @@ var _ce = {
     carrying: 0
 };
 
-var _CE_RESERVED = {
-    "annotation-xml": true, "color-profile": true, "font-face": true, "font-face-src": true,
-    "font-face-uri": true, "font-face-format": true, "font-face-name": true, "missing-glyph": true
-};
-
 function _ceError(name, message) {
     var err = new Error(message);
     err.name = name;
     return err;
 }
 
-function _ceValidName(name) {
-    return /^[a-z](?:[-.0-9_a-z]|[^\x00-\x7f])*-(?:[-.0-9_a-z]|[^\x00-\x7f])*$/.test(name)
-        && !_CE_RESERVED[name];
-}
-
-function _ceDefOf(ctor) {
-    for (var name in _ce.defs) {
-        if (_ce.defs[name].ctor === ctor) {
-            return _ce.defs[name];
-        }
+// `new X()` in the realm: the element of a defined name, made for its
+// constructor and not upgraded.
+function ceMake(name) {
+    var def = _ce.defs[name];
+    var w;
+    _ce.making = true;
+    try {
+        w = document.createElement(def.name);
+    } finally {
+        _ce.making = false;
     }
-    return null;
-}
-
-function HTMLElement() {
-    var target = new.target;
-    if (!target) {
-        throw new TypeError("Failed to construct 'HTMLElement': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-    }
-    var w = _ce.upgrading;
-    _ce.upgrading = null;
-    if (!w) {
-        var def = _ceDefOf(target);
-        if (!def) {
-            throw new TypeError("Illegal constructor");
-        }
-        _ce.making = true;
-        try {
-            w = document.createElement(def.name);
-        } finally {
-            _ce.making = false;
-        }
-        _ceBecome(_unwrap(w), def);
-    }
-    Object.setPrototypeOf(w, target.prototype);
-    // The class's members win over the element's, as they would over
-    // HTMLElement.prototype's in a browser: the wrapper holds its DOM
-    // properties itself, so the ones the class declares go.
-    for (var proto = target.prototype; proto && proto !== HTMLElement.prototype; proto = Object.getPrototypeOf(proto)) {
-        var names = Object.getOwnPropertyNames(proto);
-        for (var i = 0; i < names.length; ++i) {
-            if (names[i] !== "constructor" && Object.prototype.hasOwnProperty.call(w, names[i])) {
-                delete w[names[i]];
-            }
-        }
-    }
+    _ceBecome(_unwrap(w), def);
     return w;
 }
-
-// Every element is an HTMLElement to `instanceof`, not only custom ones.
-Object.defineProperty(HTMLElement, Symbol.hasInstance, {
-    value: function(obj) {
-        return !!(obj && typeof obj === "object" && obj.__eldurWrapper && obj.nodeType === 1);
-    }
-});
 
 function _ceBecome(raw, def) {
     var m = _meta(raw);
@@ -14082,15 +13987,7 @@ function _ceDrain(key) {
 }
 
 function _ceInvoke(raw, method, args) {
-    var w = wrap(raw);
-    if (typeof w[method] !== "function") {
-        return;
-    }
-    try {
-        w[method].apply(w, args);
-    } catch (err) {
-        _ceReport(err);
-    }
+    _portPost({ kind: "reaction", element: wrap(raw), method: method, args: args });
 }
 
 function _ceUpgrade(raw, def) {
@@ -14099,19 +13996,10 @@ function _ceUpgrade(raw, def) {
         return;
     }
     m.ceState = "upgrading";
-    var w = wrap(raw);
-    _ce.upgrading = w;
-    try {
-        var made = new def.ctor();
-        if (made !== w) {
-            throw new TypeError("Failed to construct '" + def.name + "': the constructor did not return the element");
-        }
-    } catch (err) {
+    // The realm runs the constructor and reports what it threw.
+    if (!_portPost({ kind: "upgrade", element: wrap(raw), name: def.name })) {
         m.ceState = "failed";
-        _ceReport(err);
         return;
-    } finally {
-        _ce.upgrading = null;
     }
     _ceBecome(raw, def);
     for (var i = 0; i < def.observed.length; ++i) {
@@ -14282,138 +14170,63 @@ function _ceCreated(raw, tag) {
     }
 }
 
-var customElements = {
-    define: function(name, ctor, options) {
-        name = String(name);
-        if (typeof ctor !== "function") {
-            throw new TypeError("Failed to execute 'define' on 'CustomElementRegistry': The provided value is not of type 'CustomElementConstructor'.");
-        }
-        if (!_ceValidName(name)) {
-            throw _ceError("SyntaxError", "Failed to execute 'define' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name");
-        }
-        if (_ce.defs[name]) {
-            throw _ceError("NotSupportedError", "Failed to execute 'define' on 'CustomElementRegistry': the name \"" + name + "\" has already been used with this registry");
-        }
-        if (_ceDefOf(ctor)) {
-            throw _ceError("NotSupportedError", "Failed to execute 'define' on 'CustomElementRegistry': this constructor has already been used with this registry");
-        }
-        if (options && options.extends !== undefined) {
-            unsupported("customElements.define() with { extends } (customized built-in elements)");
-            return;
-        }
-        var observed = ctor.observedAttributes;
-        var def = {
-            name: name,
-            ctor: ctor,
-            observed: observed ? Array.prototype.slice.call(observed).map(function(a) { return String(a).toLowerCase(); }) : []
-        };
-        _ce.defs[name] = def;
-        _ce.any = true;
-        var found = _root ? _queryTree(_root, name, false) : [];
-        for (var i = 0; i < found.length; ++i) {
-            _ceUpgrade(found[i], def);
-        }
-        var waiting = _ce.waiting[name];
-        if (waiting) {
-            delete _ce.waiting[name];
-            waiting.resolve(ctor);
-        }
-    },
-    get: function(name) {
-        var def = _ce.defs[String(name)];
-        return def ? def.ctor : undefined;
-    },
-    getName: function(ctor) {
-        var def = _ceDefOf(ctor);
-        return def ? def.name : null;
-    },
-    whenDefined: function(name) {
-        name = String(name);
-        if (!_ceValidName(name)) {
-            return _realm.Promise.reject(_ceError("SyntaxError", "Failed to execute 'whenDefined' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name"));
-        }
-        if (_ce.defs[name]) {
-            return _realm.Promise.resolve(_ce.defs[name].ctor);
-        }
-        if (!_ce.waiting[name]) {
-            var entry = {};
-            entry.promise = new _realm.Promise(function(resolve) { entry.resolve = resolve; });
-            _ce.waiting[name] = entry;
-        }
-        return _ce.waiting[name].promise;
-    },
-    upgrade: function(root) {
-        var raw = _unwrap(root);
-        if (!_ce.any || !raw) {
-            return;
-        }
-        var all = [raw].concat(_queryTree(raw, "*", false));
-        for (var i = 0; i < all.length; ++i) {
-            var tag = _nodeTag(all[i]).toLowerCase();
-            if (_ce.defs[tag]) {
-                _ceUpgrade(all[i], _ce.defs[tag]);
-            }
+// The realm's `customElements.define`, once it has checked the definition:
+// the elements of the name already in the page are upgraded, in document
+// order.
+function ceDefine(name, observed) {
+    var def = { name: name, observed: observed };
+    _ce.defs[name] = def;
+    _ce.any = true;
+    var found = _root ? _queryTree(_root, name, false) : [];
+    for (var i = 0; i < found.length; ++i) {
+        _ceUpgrade(found[i], def);
+    }
+}
+
+// The realm's `customElements.upgrade(root)`.
+function ceUpgradeTree(root) {
+    var raw = _unwrap(root);
+    if (!_ce.any || !raw) {
+        return;
+    }
+    var all = [raw].concat(_queryTree(raw, "*", false));
+    for (var i = 0; i < all.length; ++i) {
+        var tag = _nodeTag(all[i]).toLowerCase();
+        if (_ce.defs[tag]) {
+            _ceUpgrade(all[i], _ce.defs[tag]);
         }
     }
-};
+}
 
 // DOM's mutation observers. A record is queued for every observer whose
-// registration on the target, or with `subtree` on an ancestor, asks for it;
-// one microtask, queued with the first record, notifies them all in the order
-// they were made. `depth` is how far inside an operation already recording we
-// are: what it does underneath (`setAttribute("class")` setting the class
-// name) is that operation's record, not one of its own.
-var _MO_ROUNDS = 1000;
+// registration on the target, or with `subtree` on an ancestor, asks for it.
+// The host keeps who observes what, as it reads the tree, and makes the
+// records; the observer, its records, the one microtask that notifies them
+// all and the callbacks are the realm's (docs/spec/script-worker.md,
+// Host→page call sites), which the host posts the records to. `depth` is how
+// far inside an operation already recording we are: what it does underneath
+// (`setAttribute("class")` setting the class name) is that operation's
+// record, not one of its own.
 var _mo = _moFresh();
 
 function _moFresh() {
-    return {
-        regs: new Map(), pending: [], queued: false, depth: 0, nextId: 0,
-        cause: null, chained: false, rounds: 0, stopped: false
-    };
+    // `observed`: each observer's nodes, for `disconnect`.
+    return { regs: new Map(), observed: new Map(), depth: 0 };
 }
 
-function MutationObserver(callback) {
-    if (typeof callback !== "function") {
-        throw new TypeError("Failed to construct 'MutationObserver': parameter 1 is not of type 'Function'.");
-    }
-    var self = this instanceof MutationObserver ? this : Object.create(MutationObserver.prototype);
-    self._cb = callback;
-    self._page = _root;
-    self._id = ++_mo.nextId;
-    self._records = [];
-    self._nodes = [];
-    return self;
-}
-
-MutationObserver.prototype.observe = function(target, options) {
+// What `observe` takes first, before its options are read.
+function mutationTarget(target) {
     var raw = _unwrap(target);
     if (!raw || !_isQObject(raw) && !raw.__eldurInline) {
         throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.");
     }
-    var o = options || {};
-    var opts = {
-        childList: Boolean(o.childList),
-        attributes: o.attributes !== undefined ? Boolean(o.attributes) : o.attributeOldValue !== undefined || o.attributeFilter !== undefined,
-        characterData: o.characterData !== undefined ? Boolean(o.characterData) : o.characterDataOldValue !== undefined,
-        subtree: Boolean(o.subtree),
-        attributeOldValue: Boolean(o.attributeOldValue),
-        characterDataOldValue: Boolean(o.characterDataOldValue),
-        attributeFilter: o.attributeFilter !== undefined ? Array.prototype.map.call(o.attributeFilter, String) : null
-    };
-    var fail = "Failed to execute 'observe' on 'MutationObserver': ";
-    if (!opts.childList && !opts.attributes && !opts.characterData) {
-        throw new TypeError(fail + "The options object must set at least one of 'attributes', 'characterData', or 'childList' to true.");
-    }
-    if (opts.attributeOldValue && !opts.attributes) {
-        throw new TypeError(fail + "The options object may only set 'attributeOldValue' to true when 'attributes' is true or not present.");
-    }
-    if (opts.attributeFilter && !opts.attributes) {
-        throw new TypeError(fail + "The options object may only set 'attributeFilter' when 'attributes' is true or not present.");
-    }
-    if (opts.characterDataOldValue && !opts.characterData) {
-        throw new TypeError(fail + "The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.");
-    }
+    return raw;
+}
+
+// The realm's `observe`, its options checked: `observer` is the realm's
+// object, which the host keeps only as a key.
+function mutationObserve(observer, target, opts) {
+    var raw = mutationTarget(target);
     // Keyed by the node's record, which stays when a restyle replaces its item.
     var key = _meta(raw);
     var regs = _mo.regs.get(key);
@@ -14422,38 +14235,36 @@ MutationObserver.prototype.observe = function(target, options) {
         _mo.regs.set(key, regs);
     }
     for (var i = 0; i < regs.length; ++i) {
-        if (regs[i].observer === this) {
+        if (regs[i].observer === observer) {
             regs[i].options = opts;
             return;
         }
     }
-    regs.push({ observer: this, options: opts });
-    this._nodes.push(key);
-};
+    regs.push({ observer: observer, options: opts });
+    var nodes = _mo.observed.get(observer);
+    if (!nodes) {
+        nodes = [];
+        _mo.observed.set(observer, nodes);
+    }
+    nodes.push(key);
+}
 
-MutationObserver.prototype.disconnect = function() {
-    for (var i = 0; i < this._nodes.length; ++i) {
-        var regs = _mo.regs.get(this._nodes[i]);
+function mutationDisconnect(observer) {
+    var nodes = _mo.observed.get(observer) || [];
+    _mo.observed.delete(observer);
+    for (var i = 0; i < nodes.length; ++i) {
+        var regs = _mo.regs.get(nodes[i]);
         if (!regs) {
             continue;
         }
-        var self = this;
-        var left = regs.filter(function(r) { return r.observer !== self; });
+        var left = regs.filter(function(r) { return r.observer !== observer; });
         if (left.length > 0) {
-            _mo.regs.set(this._nodes[i], left);
+            _mo.regs.set(nodes[i], left);
         } else {
-            _mo.regs.delete(this._nodes[i]);
+            _mo.regs.delete(nodes[i]);
         }
     }
-    this._nodes = [];
-    this._records = [];
-};
-
-MutationObserver.prototype.takeRecords = function() {
-    var out = this._records;
-    this._records = [];
-    return out;
-};
+}
 
 function _moRegsOf(node) {
     var m = _itemMeta.get(node);
@@ -14532,71 +14343,10 @@ function _moDeliver(hits, raw, type, name, oldValue, added, removed, prev, next)
             attributeNamespace: null,
             oldValue: hits[k].old && oldValue !== undefined ? oldValue : null
         };
-        obs._records.push(record);
         queued.push([obs, record]);
-        if (_mo.pending.indexOf(obs) < 0) {
-            _mo.pending.push(obs);
-        }
     }
-    // Whether this notification holds a record the last one's callbacks made,
-    // directly or through promises they began. A chain an older callback
-    // began is not: it goes on outside the loop the guard is for. Any one
-    // such record counts, whoever queued the notification first.
-    var chained = _mo.cause !== null && _realm.cause() === _mo.cause;
-    if (!_mo.queued) {
-        _mo.queued = true;
-        _mo.chained = chained;
-        // Every page's observers are in it: the page that mutated first may go
-        // before it runs, and each callback is bound to its own page in it.
-        _realm.enqueue(_moNotify, null);
-    } else if (chained) {
-        _mo.chained = true;
-    }
+    _portPost({ kind: "mutations", queued: queued });
     return queued;
-}
-
-function _moNotify() {
-    _mo.queued = false;
-    var list = _mo.pending.sort(function(a, b) { return a._id - b._id; });
-    _mo.pending = [];
-    // A callback whose own change is always a new record is a loop a browser
-    // runs until the tab is killed, awaiting or not. Only notifications the
-    // previous one's callbacks made count, so other code making records, however many times,
-    // never trips it; past a thousand in a row, the records go.
-    if (!_mo.chained) {
-        _mo.rounds = 0;
-        _mo.stopped = false;
-    }
-    _mo.chained = false;
-    if (++_mo.rounds > _MO_ROUNDS) {
-        if (!_mo.stopped) {
-            _mo.stopped = true;
-            console.error("eldur: MutationObserver callbacks made new records for " + _MO_ROUNDS
-                + " notifications in a row; their records are dropped");
-        }
-        list.forEach(function(obs) { obs._records = []; });
-        return;
-    }
-    var cause = _realm.cause();
-    // Each notification's callbacks, and every job they queue, run under a
-    // cause of its own.
-    _mo.cause = {};
-    _realm.setCause(_mo.cause);
-    try {
-        for (var i = 0; i < list.length; ++i) {
-            var records = list[i].takeRecords();
-            if (records.length === 0) {
-                continue;
-            }
-            try {
-                _asPage(list[i]._page, list[i]._cb, list[i], [records, list[i]]);
-            } catch (err) {
-                console.error(err && err.stack ? err.stack : err);
-            }
-        }
-    } finally {
-        _realm.setCause(cause);
-    }
 }
 
 // One operation an observer records as a whole: what it does underneath makes
@@ -14754,12 +14504,9 @@ function _moRun(queued, op) {
     try {
         return op();
     } catch (err) {
-        queued.forEach(function(q) {
-            var at = q[0]._records.indexOf(q[1]);
-            if (at >= 0) {
-                q[0]._records.splice(at, 1);
-            }
-        });
+        if (queued.length > 0) {
+            _portPost({ kind: "mutationsTaken", queued: queued });
+        }
         throw err;
     }
 }
@@ -14944,11 +14691,7 @@ function _obsStep() {
         // document but its own, and would read as zero.
         _asPage(resized[r]._page, _roMeasure, null, [resized[r], entries]);
         if (entries.length > 0) {
-            try {
-                _asPage(resized[r]._page, resized[r]._cb, resized[r], [entries, resized[r]]);
-            } catch (err) {
-                console.error(err && err.stack ? err.stack : err);
-            }
+            _portPost({ kind: "observed", observer: resized[r]._observer, entries: entries });
             _microCheckpoint();
         }
     }
@@ -14988,15 +14731,13 @@ function _ioDeliver() {
     var list = _obs.ioPending.sort(function(a, b) { return a._id - b._id; });
     _obs.ioPending = [];
     for (var i = 0; i < list.length; ++i) {
+        // The observer's own queue, not whatever the page made its
+        // `takeRecords`.
         var records = list[i].takeRecords();
         if (records.length === 0) {
             continue;
         }
-        try {
-            _asPage(list[i]._page, list[i]._cb, list[i], [records, list[i]]);
-        } catch (err) {
-            console.error(err && err.stack ? err.stack : err);
-        }
+        _portPost({ kind: "observed", observer: list[i]._observer, entries: records });
         _microCheckpoint();
     }
 }
@@ -15049,19 +14790,20 @@ function _roEntry(raw, s) {
     };
 }
 
-function ResizeObserver(callback) {
-    if (typeof callback !== "function") {
-        throw new TypeError("Failed to construct 'ResizeObserver': parameter 1 is not of type 'Function'.");
-    }
-    var self = this instanceof ResizeObserver ? this : Object.create(ResizeObserver.prototype);
-    self._cb = callback;
+// The machine behind the realm's `ResizeObserver` (`observer`), which owns
+// the callback: the host measures, and posts what it found (`observed`).
+function resizeObserverMake(observer) {
+    var self = Object.create(_RoMachine.prototype);
+    self._observer = observer;
     self._page = _root;
     self._id = ++_obs.nextId;
     self._targets = [];
     return self;
 }
 
-ResizeObserver.prototype.observe = function(target, options) {
+function _RoMachine() {}
+
+_RoMachine.prototype.observe = function(target, options) {
     var raw = _unwrap(target);
     if (!raw || !_isQObject(raw) && !raw.__eldurInline) {
         throw new TypeError("Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.");
@@ -15082,7 +14824,7 @@ ResizeObserver.prototype.observe = function(target, options) {
     _obsPoke();
 };
 
-ResizeObserver.prototype.unobserve = function(target) {
+_RoMachine.prototype.unobserve = function(target) {
     var raw = _unwrap(target);
     this._targets = this._targets.filter(function(t) { return t.m.raw !== raw; });
     if (this._targets.length === 0) {
@@ -15093,7 +14835,7 @@ ResizeObserver.prototype.unobserve = function(target) {
     }
 };
 
-ResizeObserver.prototype.disconnect = function() {
+_RoMachine.prototype.disconnect = function() {
     this._targets = [];
     var at = _obs.ro.indexOf(this);
     if (at >= 0) {
@@ -15120,11 +14862,10 @@ function _ioMargin(text) {
     return sides;
 }
 
-function IntersectionObserver(callback, options) {
-    if (typeof callback !== "function") {
-        throw new TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.");
-    }
-    var self = this instanceof IntersectionObserver ? this : Object.create(IntersectionObserver.prototype);
+// The machine behind the realm's `IntersectionObserver` (`observer`), as
+// `resizeObserverMake`'s; its records are its own until it posts them.
+function intersectionObserverMake(observer, options) {
+    var self = Object.create(_IoMachine.prototype);
     var o = options || {};
     var root = o.root === undefined || o.root === null || o.root === document ? null : o.root;
     var thresholds = o.threshold === undefined ? [0] : Array.isArray(o.threshold) ? o.threshold.map(Number) : [Number(o.threshold)];
@@ -15138,7 +14879,7 @@ function IntersectionObserver(callback, options) {
         thresholds = [0];
     }
     var margin = _ioMargin(o.rootMargin === undefined ? "0px" : o.rootMargin);
-    self._cb = callback;
+    self._observer = observer;
     self._page = _root;
     self._id = ++_obs.nextId;
     self._root = root;
@@ -15147,16 +14888,15 @@ function IntersectionObserver(callback, options) {
     self._margin = margin;
     self._targets = [];
     self._records = [];
-    Object.defineProperty(self, "root", { value: root, enumerable: true });
-    Object.defineProperty(self, "rootMargin", {
-        value: margin.map(function(s) { return s.value + (s.percent ? "%" : "px"); }).join(" "),
-        enumerable: true
-    });
-    Object.defineProperty(self, "thresholds", { value: Object.freeze(thresholds), enumerable: true });
+    self.root = root;
+    self.rootMargin = margin.map(function(s) { return s.value + (s.percent ? "%" : "px"); }).join(" ");
+    self.thresholds = thresholds;
     return self;
 }
 
-IntersectionObserver.prototype.observe = function(target) {
+function _IoMachine() {}
+
+_IoMachine.prototype.observe = function(target) {
     var raw = _unwrap(target);
     if (!raw || !_isQObject(raw) && !raw.__eldurInline) {
         throw new TypeError("Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.");
@@ -15176,7 +14916,7 @@ IntersectionObserver.prototype.observe = function(target) {
     _obsPoke();
 };
 
-IntersectionObserver.prototype.unobserve = function(target) {
+_IoMachine.prototype.unobserve = function(target) {
     var raw = _unwrap(target);
     this._targets = this._targets.filter(function(t) { return t.m.raw !== raw; });
     if (this._targets.length === 0) {
@@ -15187,7 +14927,7 @@ IntersectionObserver.prototype.unobserve = function(target) {
     }
 };
 
-IntersectionObserver.prototype.disconnect = function() {
+_IoMachine.prototype.disconnect = function() {
     this._targets = [];
     this._records = [];
     var at = _obs.io.indexOf(this);
@@ -15196,7 +14936,7 @@ IntersectionObserver.prototype.disconnect = function() {
     }
 };
 
-IntersectionObserver.prototype.takeRecords = function() {
+_IoMachine.prototype.takeRecords = function() {
     var out = this._records;
     this._records = [];
     return out;
@@ -30451,7 +30191,6 @@ var window = {
     history: history,
     navigator: navigator,
     performance: performance,
-    fetch: fetch,
     alert: alert,
     confirm: confirm,
     prompt: prompt,
@@ -30473,10 +30212,6 @@ var window = {
     FocusEvent: FocusEvent,
     InputEvent: InputEvent,
     WheelEvent: WheelEvent,
-    MutationObserver: MutationObserver,
-    ResizeObserver: ResizeObserver,
-    IntersectionObserver: IntersectionObserver,
-    HTMLElement: HTMLElement,
     HTMLMediaElement: HTMLMediaElement,
     HTMLVideoElement: HTMLVideoElement,
     HTMLAudioElement: HTMLAudioElement,
@@ -30504,7 +30239,6 @@ var window = {
     FileReader: FileReader,
     ProgressEvent: ProgressEvent,
     URL: _URL,
-    customElements: customElements,
     close: function() {
         if (_root && typeof _root.close === "function") {
             _root.close();

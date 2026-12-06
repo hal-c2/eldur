@@ -117,14 +117,23 @@ swaps only what carries it:
 - **Messages, host to realm.** `_portPost(message)` hands the realm a plain
   object with a `kind`. In one thread the realm handles it before
   `_portPost` returns; in a worker it will handle it when it comes. Only an
-  `event` has an answer (§ Events below). Built: `microtasks`
+  `event` and an `upgrade` have an answer (below). Built: `microtasks`
   (a checkpoint: the realm drains its queue), `timer` (a turn of the event
   loop: the realm runs the first timer due), `frame` (with its
   `timestamp`: the realm runs the frame callbacks queued before it),
   `event` and `nodeEvent` (a dispatch, below), `forget` (a listener record
-  the host lets go of: the realm detaches its listeners' abort signals) and
-  `reset` (a new page: the last page's jobs, timers and frame callbacks are
-  dropped).
+  the host lets go of: the realm detaches its listeners' abort signals),
+  `mutations` (records the host queued for observers) and `mutationsTaken`
+  (records a failed operation takes back), `observed` (resize or
+  intersection entries for one observer), `response` (a request's status,
+  headers as text and body, or that it failed), `removing` (a node about to
+  leave a document an iterator walks), `upgrade` (run a custom element's
+  constructor; the answer is whether it made the element), `reaction` (a
+  custom element's lifecycle callback) and `reset` (a new page: the last
+  page's jobs, timers, frame callbacks, observer records, requests and
+  custom element definitions are dropped).
+- **Answers.** An `event` and an `upgrade` have an answer, `_portPost`'s
+  return value in one thread (§ Events).
 - **Calls, realm to host.** Everything else page code does is a call on
   `Host` that returns its answer: the forwarded names now, requests in a
   worker later.
@@ -148,15 +157,15 @@ interleave in queue order; checked against Chromium). The host keeps its
 checkpoints, the places a browser performs one (after each listener, timer,
 frame callback), and each is now a `microtasks` message (`_microCheckpoint`).
 
-Decided: until the rows of § Host→page call sites that still run in the
-host move, the host makes the page's promises (fetch, the clipboard,
-`customElements.whenDefined`, an animation's `ready`/`finished`), queues
-MutationObserver delivery and tracks its cause with what the realm hands at
-connect (`Promise`, `enqueue(job, page)`, `cause()`, `setCause(cause)`). A
-second `Promise` in the host would make `instanceof Promise` false across
-the two and run its jobs out of order with the page's. Each of those uses
-goes when its row moves, and with the last one the realm stops handing
-them. `window.Promise`, `window.queueMicrotask` and `window.structuredClone`
+Decided: the host still makes the promises of the host objects page code
+holds (the clipboard's, an animation's `ready`/`finished`) with the
+realm's `Promise`, handed at connect. A second `Promise` in the host would
+make `instanceof Promise` false across the two and run its jobs out of
+order with the page's. They go with the membrane, when those objects are
+realm shells. MutationObserver delivery, fetch and `whenDefined` no longer
+need it: they moved (§ Observers, fetch and custom elements), and with
+them the queue and cause calls the realm handed (`enqueue`, `cause`,
+`setCause`). `window.Promise`, `window.queueMicrotask` and `window.structuredClone`
 are set from the same hand-over, so `window.Promise === Promise`.
 
 **The host-free helpers are the realm's.** `sort`, `objectRest`,
@@ -266,6 +275,65 @@ and `qml6_realm_timers_and_frames_run_when_the_host_wakes_them` with the
 clock's calls added, and `qml6_realm_dispatches_events_the_host_makes` with
 the event calls).
 
+### Traversal, observers, fetch and custom elements
+
+**NodeIterator and TreeWalker are the realm's** (DOM §6), as their filters
+are page code: the walk, the filter's call (`this` undefined for a
+function, as Chromium gives; the object for `acceptNode`), the "already
+running" `InvalidStateError` and an iterator's reference and pointer. The
+walk reads the tree through the node objects page code holds
+(`firstChild`, `nextSibling`, `parentNode`). The one thing the realm needs
+from the host is to hear when a node is about to leave a document an
+iterator walks (DOM's pre-removing steps): `Host.traversalWatch(doc)`
+marks the document, and the host's removal posts `removing`. Decided: the
+realm keeps a document's iterators on the document (`_realmIterators`),
+not in a `WeakMap`, for the reason listeners are kept on their record.
+Test: `traversal_filters` (`dom_api_e2e`).
+
+**Observers are the realm's objects.** `MutationObserver`,
+`ResizeObserver` and `IntersectionObserver` are realm constructors: the
+object, its pending records and the callback call (`this` and the second
+argument the observer). For MutationObserver the host keeps the
+registrations, as it reads the tree and makes the records; it posts
+`mutations` and the realm queues the one notify microtask, with the
+mutation's cause and the 1000-round guard. `observe` checks its target
+(`Host.mutationTarget`) before it reads its options, as WebIDL converts
+arguments in order. For resize and intersection the host keeps a machine
+per observer (`resizeObserverMake`, `intersectionObserverMake`) that holds
+the targets and measures each frame, and posts `observed` with the
+entries. Decided: the measuring machines stay in the host, as only the
+host can measure; the realm object forwards `observe`, `unobserve`,
+`disconnect` and `takeRecords` to its machine. Decided: the host delivers
+an intersection observer's queue by the machine's own `takeRecords`, not
+the page's, so a page that replaces `takeRecords` on its observer does not
+change what its callback gets. Test: `observer_objects` (`observers_e2e`).
+
+**fetch is the realm's.** The realm turns the request's URL, method and
+headers into strings, keeps the promise, and asks
+`Host.fetchStart(id, method, url, headers, body)`; the host's request posts
+`response`, with the headers as `getAllResponseHeaders` text, which the
+realm parses (`headers.get` joins repeated names with ", "), and the body
+as its bytes and its UTF-8 text, so `text()`, `json()`, `arrayBuffer()`,
+`bytes()` and `blob()` settle at once. A Blob body stays a Blob (the host
+sends its bytes and, with no `Content-Type` asked for, its type); a `blob:`
+URL is answered by the host from its Blob store, in a task. `blob()` makes
+the host's Blob (`Host._blobMake`), as Blobs are still the host's. A
+request of a page that has gone settles nothing.
+
+**Custom elements are the realm's.** The registry (`define`, `get`,
+`getName`, `whenDefined`, `upgrade`), `HTMLElement` and the constructors
+are the realm's: `define` checks the definition, reads
+`observedAttributes` and makes them strings, and tells the host only the
+name and those strings (`Host.ceDefine`); `new X()` asks the host for the
+element (`Host.ceMake`). The host keeps what needs the tree: it finds the
+elements to upgrade (at `define`, as the parser and `createElement` make
+them, `customElements.upgrade` through `Host.ceUpgradeTree`) and keeps
+each element's reaction queue in the order DOM's [CEReactions] give, then
+posts `upgrade` (the constructor runs in the realm; the answer says
+whether it made the element) and `reaction` (a lifecycle callback). Tests:
+`qml6_realm_runs_custom_element_constructors_and_reactions` (a host that
+is only the port) and `registry` (`custom_elements_e2e`).
+
 ### No precomputed handles
 
 No element maps to a handle the converter computed. The realm asks the host
@@ -337,13 +405,13 @@ still crosses from the realm to the host and is called there.
 | `_setOnSlot` | `on*` properties and handler attributes | **realm** (built); Main.qml still hands the function (`Eldur.setOn(item, type, Page.fn)`) | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
 | `queueListener` / `fireListeners` / `setOnload` | `DOMContentLoaded` and `load` listeners, `window.onload` | **realm** (built) | realm helpers (they need no host) |
 | `_jInvoke` (eldur_dom.js) | listeners on nodes with no item (created, not yet drawn) | **realm** (built): `nodeEvent` | realm dispatch, as above |
-| `_jFilterNode` (eldur_dom.js) | `NodeIterator`/`TreeWalker` filters (function or `acceptNode`) | host | realm traversal over host reads (`firstChild`, `nextSibling`, ...), so the filter runs in the realm |
-| `_moNotify` | `MutationObserver` callbacks | host | the host queues records. The realm's observer receives them as copies with node handles and calls back at its microtask checkpoint |
-| `_obsStep`, `_ioDeliver` | `ResizeObserver`, `IntersectionObserver` callbacks | host | the host measures each frame and sends entries; the realm calls back |
-| `_ceCall` / `_ceInvoke` | custom element reactions (`connectedCallback`, `disconnectedCallback`, `attributeChangedCallback`, constructors) | host | the host sends a reaction queue with each answer that caused it; the realm runs it before returning to page code |
-| `fetch` (`done`, network failure) | promise resolution with the response | host | the host sends a "response"; the realm settles its promise |
-| `_aFire` | animation and transition events, `onfinish` | host | an "event" to the realm |
-| `_inFlushLaterCovered` | listeners queued while another page covered this one | host | realm task queue |
+| `_jFilterNode` (eldur_dom.js) | `NodeIterator`/`TreeWalker` filters (function or `acceptNode`) | **realm** (built): realm traversal; the host posts `removing` | realm traversal over host reads (`firstChild`, `nextSibling`, ...), so the filter runs in the realm |
+| `_moNotify` | `MutationObserver` callbacks | **realm** (built): the host posts `mutations` | the host queues records. The realm's observer receives them as copies with node handles and calls back at its microtask checkpoint |
+| `_obsStep`, `_ioDeliver` | `ResizeObserver`, `IntersectionObserver` callbacks | **realm** (built): the host measures and posts `observed` | the host measures each frame and sends entries; the realm calls back |
+| `_ceCall` / `_ceInvoke` | custom element reactions (`connectedCallback`, `disconnectedCallback`, `attributeChangedCallback`, constructors) | **realm** (built): the host keeps the queues and posts `upgrade` and `reaction` as each operation returns | the host sends a reaction queue with each answer that caused it; the realm runs it before returning to page code |
+| `fetch` (`done`, network failure) | promise resolution with the response | **realm** (built): the host posts `response` | the host sends a "response"; the realm settles its promise |
+| `_aFire` | animation and transition events, `onfinish` | events: **realm** (dispatch); an animation's `onfinish`/`oncancel`: host, as the animation is a host object holding the page's function until the membrane | an "event" to the realm |
+| `_inFlushLaterCovered` | listeners queued while another page covered this one | **realm** (built with dispatch): the queued tasks are the host's, and make events whose listeners run in the realm | realm task queue |
 | `_frameLoad` (eldur_dom.js) | a frame's scripts | host | a realm per frame document |
 | `sort` | `Array.prototype.sort` comparators | **realm** (built) | realm helper |
 | `objectRest` | getters of the source object | **realm** (built) | realm helper |
