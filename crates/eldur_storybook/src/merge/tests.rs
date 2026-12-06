@@ -570,3 +570,31 @@ fn the_merged_component_says_which_property_and_signal_each_arg_is() {
     }
     assert!(text.contains("signal focused()"), "{text}");
 }
+
+#[test]
+fn an_arg_whose_story_value_is_null_is_a_var() {
+    // Primer's Button: `leadingVisual` picks among icon names and is `null`
+    // in the args story. `property string leadingVisual: null` does not load.
+    let s = spec(
+        "Button",
+        &[
+            ("leadingVisual", options(&["SearchIcon", "XIcon"])),
+            ("count", number()),
+        ],
+        &[],
+    );
+    let base = rendering(
+        json!({"leadingVisual": null, "count": null}),
+        &qml("Item {\n    id: root\n}\n"),
+    );
+    let m = merge(&s, &base, &[]);
+    let text = m.document.to_qml();
+    assert!(text.contains("property var leadingVisual: null"), "{text}");
+    assert!(text.contains("property var count: null"), "{text}");
+    let types: Vec<(&str, &str)> = m
+        .properties
+        .iter()
+        .map(|p| (p.property.as_str(), p.ty.as_str()))
+        .collect();
+    assert_eq!(types, [("leadingVisual", "var"), ("count", "var")]);
+}

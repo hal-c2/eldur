@@ -1823,6 +1823,11 @@ impl<'a> Merger<'a> {
     fn decl_type(&self, a: usize) -> (String, Value) {
         let arg = &self.args[a];
         let value = lit_value(&arg.base);
+        // `null`, an object or an array in the args story: a typed property
+        // cannot hold it (`property string x: null` does not load).
+        if matches!(value, Value::Expr(_)) {
+            return ("var".to_owned(), value);
+        }
         let ty = match arg.kind {
             ArgKind::Boolean => "bool",
             ArgKind::String => "string",
