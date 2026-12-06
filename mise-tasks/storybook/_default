@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Turn a Storybook's components into QML components (and .ljos files when ljos is found), with a gallery of their stories, Stories.qml (mise run storybook:test runs the capture's own tests)"
+#USAGE arg "<input>" help="A capture directory (with capture.json), a Storybook's URL, or its static build (a directory with index.json or iframe.html); a URL or a static build is captured first with Node and Playwright's Chromium"
+#USAGE flag "-o --output <dir>" required=#true help="Output directory"
+#USAGE flag "--ljos <when>" help="Lower the output to Ljós's API with ljos migrate --write: auto (when ljos is found, the default), always (fail without it), never" {
+#USAGE   choices "auto" "always" "never"
+#USAGE }
+#USAGE flag "--components <names>" help="Only these components, comma-separated: a component's name, a title (Components/Button), or a title's last segment"
+#USAGE flag "--force" help="Overwrite files changed since eldur storybook wrote them, and files it did not write"
+#USAGE flag "--capture-dir <dir>" help="Where a URL or a static build is captured to (default <out>/.capture)"
+#USAGE flag "-q --quiet" help="Suppress the per-component and summary lines, and the capture's progress"
+#USAGE flag "--message-format <format>" help="human lines, or json, one object per line on stdout" {
+#USAGE   choices "human" "json"
+#USAGE }
+set -euo pipefail
+task_name="storybook"
+# shellcheck source=mise-tasks/_lib/common.sh
+. "$(dirname "$0")/../_lib/common.sh"
+# The spec above checks and documents the arguments; eldur's own parser reads
+# them, so the two stay one interface. eldur runs where mise was run, so the
+# paths in the arguments mean what the caller typed.
+eldur="$(build_eldur)"
+cd "${MISE_ORIGINAL_CWD:-$root}"
+exec "$eldur" storybook "$@"
