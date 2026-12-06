@@ -633,16 +633,21 @@ falls back to the story's own rendering, with a note.
   gets a different file in each rendering. The name should come from the
   markup without its generated ids (`eldur_dom`).
 - **Converter:**
-  - `ljos migrate` cannot lower bound `Layout.*` sizes, `Layout.row` in a
-    `GridLayout` or nested layouts. Most of Primer's files stay `.qml`.
+  - A `ColumnLayout` or `RowLayout` in which no child fills is kept by
+    `ljos migrate`: Qt spreads the free room over the children and
+    Ljós's `Column`/`Row` leave it at the end. CSS leaves it at the end
+    too, so the converter should give such a layout a filling child.
   - The cascade has no `fill` or `stroke`, so an SVG that inherits
     `currentColor` from them paints in its default colour (Carbon's
     `IconButtonWithBadge`).
   - An element with `tabindex="-1"` is still a tab stop on pages laid out
     by path.
-- **ljos:**
-  - A `Window`'s `color` is not painted.
-  - "Property 'Accessible.name' does not exist on Button" for a binding
-    on a `Button`.
   - `EldurLines`'s `Component.onCompleted` takes about 47 ms on Primer's
-    gallery, over the 32 ms soft budget.
+    gallery, over ljos's 32 ms soft budget.
+- **ljos** (filed in hal-c2/ljos-ui):
+  - #1048: `ljos render` leaves a root `Window`'s `color` out of the PNG.
+  - #1049: a `Binding` on `"Accessible.name"` fails at run time.
+  - `ljos migrate` keeps most of Primer's files: #1050 (a member of a
+    declared `property font`, in `EldurLines.qml`), #1051 (`Layout.row`
+    in a `GridLayout`), #1052 (a `Layout.*` size that is a binding),
+    #1053 (a filling layout nested in another).
