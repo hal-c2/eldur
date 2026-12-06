@@ -10764,3 +10764,47 @@ setTimeout(function () { log("events " + events.join(",")); }, 50);"#,
         out.page_js
     );
 }
+
+/// A `<progress max=20 value=10>` that loses its `max` has the default
+/// maximum again, 1, and its value clamped to it, as Chromium 158 has it
+/// (`max` 1, `value` 1, `position` 1). The bar's `to` stands for a `max`
+/// only until the page writes or removes one: a bar converted without its
+/// attributes (`d`) reads its `to` before that, and the default after.
+#[test]
+fn qml6_a_progress_bar_without_its_max_has_the_default_again() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("b", 1, "progB", TargetKind::Progress)
+        .with_id("d", 2, "progD", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+function verify() {
+    var b = document.getElementById("b"), d = document.getElementById("d");
+    var lines = ["init " + b.max + " " + b.value + " " + d.max + " " + d.value];
+    b.removeAttribute("max");
+    d.removeAttribute("max");
+    lines.push("removed " + b.max + " " + b.value + " " + b.position + " " + d.max + " " + d.value + " " + d.position);
+    return lines.join("\n");
+}
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: progB; objectName: "b"; property string eldurTag: "progress"; property var eldurAttrs: ({ "max": "20", "value": "10" }); from: 0; to: 20; value: 10 }
+    ProgressBar { id: progD; objectName: "d"; property string eldurTag: "progress"; from: 0; to: 20; value: 10 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_PROGRESS\n" + Page.verify());
+        console.log("ELDUR_PROGRESS_RAW", progB.to, progB.value, progD.to, progD.value);
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_PROGRESS\ninit 20 10 20 10\nremoved 1 1 1 1 1 1"),
+        "{output}"
+    );
+    assert!(output.contains("ELDUR_PROGRESS_RAW 1 1 1 1"), "{output}");
+}

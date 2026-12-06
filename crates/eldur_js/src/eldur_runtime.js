@@ -12791,7 +12791,9 @@ function _isProgress(raw) {
 function _progressMax(raw) {
     var attr = getAttribute(raw, "max");
     if (attr === null) {
-        return raw.to > 0 ? raw.to : 1;
+        // Once the page has written or removed a `max`, the attribute alone
+        // says what it is: a removed one is the default again.
+        return !_meta(raw).progressMaxWritten && raw.to > 0 ? raw.to : 1;
     }
     var n = _htmlFloat(attr);
     return n !== null && n > 0 ? n : 1;
@@ -12927,6 +12929,7 @@ function _attributeSet(raw, m, name, val, given) {
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = true;
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, false);
     } else if (name === "value") {
         if (typeof raw.find === "function" && typeof raw.currentIndex === "number") {
@@ -13127,6 +13130,7 @@ function _attributeRemoved(raw, m, name) {
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = false;
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, name === "value");
     } else if (name === "class") {
         _setClassNameAt(raw, "");
