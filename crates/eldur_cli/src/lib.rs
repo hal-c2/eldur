@@ -24,7 +24,9 @@ pub use convert_cmd::{
 };
 pub use message::{DiagnosticRecord, MessageFormat};
 pub use resources::FsResources;
-pub use storybook_cmd::{FileFate, LjosArg, StorybookArgs, StorybookOutcome, StorybookTools};
+pub use storybook_cmd::{
+    FileFate, LjosArg, StorybookArgs, StorybookOutcome, StorybookTools, VerifyArg, VerifySummary,
+};
 pub use watch_cmd::{WatchChannel, WatchStop};
 
 /// Top-level `eldur` command-line parser.
