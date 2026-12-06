@@ -9651,6 +9651,81 @@ Item {
     assert!(!output.contains("Error"), "{output}");
 }
 
+// Main.qml sets a page's handler attributes by name, from the table its
+// page.js handed the realm, so no function crosses from the host
+// (docs/spec/script-worker.md, The membrane). A frame's page.js can load
+// between a page's own and its Main.qml's `handlerAttributes`, so a table is
+// found by its number; it is used once. An `on…` attribute a script sets is
+// named by its text, which page.js compiled beforehand.
+#[test]
+fn qml6_realm_sets_handler_attributes_by_name() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm-handler-names");
+    dir.write_file("eldur_runtime.js", PORT_AND_EVENTS_HOST);
+    dir.write_file(
+        "page.js",
+        r#".import "eldur_realm.js" as Eldur
+var log = [];
+var first = Eldur.handlerTable({ onHit: function(e) { log.push("first:" + e.type); } });
+var second = Eldur.handlerTable({ onHit: function(e) { log.push("second:" + e.type); } });
+Eldur.handlerSource("log()", function(event) { log.push("text:" + event.type); });
+function show(label) {
+    console.log("S " + label + "=" + log.join());
+    log = [];
+}
+"#,
+    );
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_runtime.js" as Host
+
+Item {
+    Component.onCompleted: {
+        try {
+            var a = Host.node("a", null);
+            var b = Host.node("b", null);
+            Host.post({ kind: "handlerAttributes", table: Page.first, attributes: [
+                { item: a, type: "click", name: "onHit", bound: false },
+                { item: a, type: "click", name: "nothing", bound: false }] });
+            Host.post({ kind: "handlerAttributes", table: Page.second, attributes: [
+                { item: b, type: "click", name: "onHit", bound: true }] });
+            Host.post({ kind: "handlerAttributes", table: Page.first, attributes: [
+                { item: b, type: "click", name: "onHit", bound: false }] });
+            Host.post({ kind: "attribute", item: a, type: "keyup", source: "log()" });
+            Host.post({ kind: "attribute", item: b, type: "keyup", source: "never compiled" });
+            Host.dispatch(a, "click", false, false);
+            Host.dispatch(b, "click", false, false);
+            Host.dispatch(a, "keyup", false, false);
+            Host.dispatch(b, "keyup", false, false);
+            Page.show("heard");
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    assert!(
+        output.contains("S heard=first:click,second:click,text:keyup"),
+        "{output}"
+    );
+    // A name its table lacks, and a table already used.
+    assert_eq!(
+        output.matches("eldur: page.js names no handler ").count(),
+        2,
+        "{output}"
+    );
+    assert!(output.contains("names no handler nothing"), "{output}");
+    assert!(!output.contains("Error"), "{output}");
+}
+
 // A host that is only the port and what custom elements ask of it
 // (docs/spec/script-worker.md, Host→page call sites): it is told each
 // definition's name and observed attributes, makes the element `new X()`

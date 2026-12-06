@@ -2,10 +2,12 @@
 
 Status: stage 1 in progress. Built: the page realm module, the
 rewriter's realm mode, the port, the realm's own promises, microtask, timer
-and animation-frame queues and helpers, and its listener lists and event
-dispatch (§ Stage 1: what is built). Not built yet: the membrane, and the
-move into the realm of the rest of the algorithms that call page code (§ Host→page call sites lists each, with what it becomes and whether it
-moved).
+and animation-frame queues and helpers, its listener lists and event
+dispatch, traversal filters, the observers, fetch's completions, custom
+elements, and handler attributes by name (§ Stage 1: what is built). Not
+built yet: the membrane's handles and copies, and the move into the realm
+of the few algorithms left that call page code (§ Host→page call sites
+lists each, with what it becomes and whether it moved).
 
 ## Why
 
@@ -129,7 +131,10 @@ swaps only what carries it:
   headers as text and body, or that it failed), `removing` (a node about to
   leave a document an iterator walks), `upgrade` (run a custom element's
   constructor; the answer is whether it made the element), `reaction` (a
-  custom element's lifecycle callback) and `reset` (a new page: the last
+  custom element's lifecycle callback), `handlerAttributes` (Main.qml's
+  handler attributes: the number of the table page.js handed and each
+  function's name), `attribute` (an `on…` attribute a script set: its
+  text) and `reset` (a new page: the last
   page's jobs, timers, frame callbacks, observer records, requests and
   custom element definitions are dropped).
 - **Answers.** An `event` and an `upgrade` have an answer, `_portPost`'s
@@ -251,8 +256,7 @@ previous one. That is stage 2's to build.
 
 Decided: the host's own objects that page code calls (a node wrapper's
 `addEventListener` and `on…` property, an `EventTarget`, a never-drawn
-node, Main.qml's `Eldur.setOn` for a handler attribute) still reach the
-realm through what it hands at connect (`events`). They go with the
+node) still reach the realm through what it hands at connect (`events`). They go with the
 membrane, when page code holds realm objects whose methods are the realm's.
 
 Decided: no host function is a listener. A `<details>` summary's toggle was
@@ -334,6 +338,43 @@ whether it made the element) and `reaction` (a lifecycle callback). Tests:
 `qml6_realm_runs_custom_element_constructors_and_reactions` (a host that
 is only the port) and `registry` (`custom_elements_e2e`).
 
+### Handler attributes by name
+
+Main.qml no longer hands the realm a function. page.js hands the realm a
+table of its handler attributes' functions as it loads
+(`var __eldur_handlers = Eldur.handlerTable({…})`) and gets back a number;
+Main.qml's root `Component.onCompleted`, after `Eldur.init`, passes that
+number and each attribute's item, type, function name and whether QML
+delivers the event itself (`Eldur.handlerAttributes`, one `handlerAttributes`
+message). The realm sets each as `setOn` or `setOnBound` did.
+
+Decided: the table is handed at load and looked up when Main.qml sets the
+attributes, not when an event first reaches a handler. Main.qml used to set
+`Page.fn`, a hoisted function, before any script ran; the table exists by
+then too, so a page sees the same handler at the same place among the
+listeners, and a name page.js lacks is an error at once, not a click that
+does nothing.
+
+Decided: tables are found by number, and each is used once. A frame's page
+can be made while its parent is, so another page.js can hand its table
+between a page's own and its Main.qml's `handlerAttributes`; the last table
+handed would then be the frame's. A used table is dropped, so the realm
+keeps no page's functions after its creation. `reset` does not clear the
+tables: the host's init, which posts it, runs between the two.
+
+Decided: an `on…` attribute a script sets (`el.setAttribute("onclick",
+"…")`) is named by its text too. page.js compiles each such text it can
+see beforehand (`Eldur.handlerSource`, scripts/frames.rs), into the realm's
+table now, not the host's; the host posts `attribute` with the text, and
+the realm sets the function if it has one.
+
+The converter's static wiring (QML handlers that call `Page.fn`) is used
+only when `dispatch_by_path` is off, which no page with a script or a
+handler attribute is, so it never names a page function. Tests:
+`a_handler_attribute_crosses_by_name_not_as_a_function` (`realm`, Main.qml
+names no page function) and `qml6_realm_sets_handler_attributes_by_name`
+(`qml_runtime`: tables by number, used once, and attribute text).
+
 ### No precomputed handles
 
 No element maps to a handle the converter computed. The realm asks the host
@@ -376,6 +417,15 @@ the transport:
   `DataCloneError`. This rule cannot be enforced until every row below runs
   page code in the realm.
 
+Where functions still cross, in one thread: page code calls the host's own
+objects (a node wrapper's `addEventListener` and `on…` properties, an
+`EventTarget`, an animation's `onfinish`/`oncancel`, `FormData` and
+`URLSearchParams` `forEach`) with its functions, and those reach the realm
+through what it hands at connect (`events`) or run in the host. Each goes
+when page code holds realm shells, whose methods are the realm's. Main.qml
+hands none: its handler attributes cross by name (§ Handler attributes by
+name).
+
 A realm object is a shell that forwards to its host object by handle. A
 property the page sets on it (an expando) stays on the shell. A get looks
 first at the shell's own properties, then at the realm prototype chain, and
@@ -402,7 +452,7 @@ still crosses from the realm to the host and is called there.
 | `_ensureRafAnim` (frame) | `requestAnimationFrame` callbacks | **realm** (built), woken by `frame` | realm queue. The host sends "frame" with the timestamp, after the frame's scroll events |
 | `_dispatchDynamic` → `_dispatchOnPage`, `fire`, `fireSubmit` | listeners for native events (input, focus, load, scroll, resize, and the rest) | **realm** (built): the host makes the event and its path and posts `event`; the realm answers whether it was cancelled | the host sends the realm an "event" (type, target handle, native data). The realm builds the path and calls listeners. It answers with the default actions not prevented, which the host carries out |
 | `_addListener` dispatch (`fn.call(target, ev)`, `handleEvent`) | `addEventListener` listeners, script `dispatchEvent` | **realm** (built), keyed by the host's record of the node | realm listener lists and dispatch, keyed by node handle |
-| `_setOnSlot` | `on*` properties and handler attributes | **realm** (built); Main.qml still hands the function (`Eldur.setOn(item, type, Page.fn)`) | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
+| `_setOnSlot` | `on*` properties and handler attributes | **realm** (built); Main.qml sets handler attributes by name (`handlerAttributes`), and the host names an `on…` attribute a script sets by its text (`attribute`) | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
 | `queueListener` / `fireListeners` / `setOnload` | `DOMContentLoaded` and `load` listeners, `window.onload` | **realm** (built) | realm helpers (they need no host) |
 | `_jInvoke` (eldur_dom.js) | listeners on nodes with no item (created, not yet drawn) | **realm** (built): `nodeEvent` | realm dispatch, as above |
 | `_jFilterNode` (eldur_dom.js) | `NodeIterator`/`TreeWalker` filters (function or `acceptNode`) | **realm** (built): realm traversal; the host posts `removing` | realm traversal over host reads (`firstChild`, `nextSibling`, ...), so the filter runs in the realm |

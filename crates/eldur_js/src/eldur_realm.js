@@ -42,7 +42,6 @@ var getInnerText = _host("getInnerText");
 var getStyle = _host("getStyle");
 var getText = _host("getText");
 var getTitle = _host("getTitle");
-var handlerSource = _host("handlerSource");
 var hasAttribute = _host("hasAttribute");
 var hiddenAttribute = _host("hiddenAttribute");
 var history = _host("history");
@@ -1199,6 +1198,57 @@ function setOnBound(item, eventType, handler) {
     _setOnSlot(Host.listenerHome(item, eventType), String(eventType), handler);
 }
 
+// The handler attributes' functions of each page being made, by the number
+// `handlerTable` gave its page.js. Page.js hands its table as it loads, and
+// Main.qml sets the attributes at the end of the same creation by name
+// (`handlerAttributes`), so no function crosses from the host. A frame's
+// page made in between has a number of its own. Not cleared by `reset`: the
+// host's init, which resets, runs between the two.
+var _handlerTables = {};
+var _handlerTableCount = 0;
+
+function handlerTable(table) {
+    _handlerTableCount += 1;
+    _handlerTables[_handlerTableCount] = table;
+    return _handlerTableCount;
+}
+
+// The host's `handlerAttributes`: each `{item, type, name, bound}` is set
+// before any script runs with the function its page.js named, as `setOn`, or
+// as `setOnBound` when `bound` (an event QML delivers itself: a key, a
+// form's submit). The table is used once.
+function _handlerAttributes(number, attributes) {
+    var table = _handlerTables[number];
+    delete _handlerTables[number];
+    for (var i = 0; i < attributes.length; i++) {
+        var a = attributes[i];
+        var fn = table && Object.prototype.hasOwnProperty.call(table, a.name) ? table[a.name] : null;
+        if (typeof fn !== "function") {
+            console.error("eldur: page.js names no handler " + a.name);
+        } else if (a.bound) {
+            setOnBound(a.item, a.type, fn);
+        } else {
+            setOn(a.item, a.type, fn);
+        }
+    }
+}
+
+// A handler a script sets as an `on…` attribute's text, compiled beforehand
+// since nothing compiles source at run time; the host names it by its text
+// when the attribute is set (`attribute`).
+var _handlerSources = Object.create(null);
+
+function handlerSource(source, fn) {
+    _handlerSources[source] = fn;
+}
+
+function _attributeHandler(item, type, source) {
+    var fn = _handlerSources[source];
+    if (typeof fn === "function") {
+        setOn(item, type, fn);
+    }
+}
+
 // Among the listeners where it was first set; a new function keeps the place.
 // Setting null gives the place up (measured in Chromium).
 function _setOnSlot(home, type, handler) {
@@ -2282,6 +2332,12 @@ function _receive(message) {
         return _ceUpgrade(message.element, message.name);
     case "reaction":
         _ceReaction(message.element, message.method, message.args);
+        break;
+    case "handlerAttributes":
+        _handlerAttributes(message.table, message.attributes);
+        break;
+    case "attribute":
+        _attributeHandler(message.item, message.type, message.source);
         break;
     case "removing":
         _travRemoving(message.doc, message.node);

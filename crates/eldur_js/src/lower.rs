@@ -48,6 +48,9 @@ pub(crate) struct SharedRewriteState {
     /// `Analysis::needs_cascade`: `visible` alone would be undone by the next
     /// restyle, which only hears about inline `display` through `setStyle`.
     pub keeps_cascade: bool,
+    /// `Analysis::dispatch_by_path`: Main.qml sets handler attributes by
+    /// name, from the table page.js hands the realm.
+    pub dispatch_by_path: bool,
     /// Tracks which `(qml_id, event)` pairs already have a forwarding `EventBinding`
     /// registered for `Eldur.listen` / `Eldur.dispatchEvent`.
     pub dynamic_listener_slots: HashSet<(String, String)>,
