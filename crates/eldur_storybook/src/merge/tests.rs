@@ -1,0 +1,511 @@
+use super::*;
+use crate::{Action, ArgType};
+use serde_json::json;
+
+/// A rendering from QML text. Provenance comes from `node="…"` in the
+/// comment before each child, and `// node: …` in the header for the root.
+fn rendering(args: serde_json::Value, qml: &str) -> Rendering {
+    let document = crate::qml_read::parse(qml).expect("test QML parses");
+    let mut provenance = Vec::new();
+    if let Some(node) = document
+        .header
+        .iter()
+        .find_map(|h| h.strip_prefix("node: "))
+    {
+        provenance.push((Vec::new(), node.to_owned()));
+    }
+    fn walk(obj: &Object, path: &[usize], out: &mut Vec<(Vec<usize>, String)>) {
+        let mut pending: Option<String> = None;
+        let mut index = 0;
+        for m in &obj.members {
+            match m {
+                Member::Comment(c) => {
+                    pending = c
+                        .split_once("node=\"")
+                        .and_then(|(_, rest)| rest.split('"').next())
+                        .map(str::to_owned);
+                }
+                Member::Child(child) => {
+                    let mut p = path.to_vec();
+                    p.push(index);
+                    if let Some(node) = pending.take() {
+                        out.push((p.clone(), node));
+                    }
+                    walk(child, &p, out);
+                    index += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(&document.root, &[], &mut provenance);
+    let args = args
+        .as_object()
+        .expect("args are an object")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Rendering {
+        args,
+        varied: None,
+        document,
+        provenance,
+    }
+}
+
+fn varied(mut r: Rendering, arg: &str) -> Rendering {
+    r.varied = Some(arg.to_owned());
+    r
+}
+
+fn spec(name: &str, args: &[(&str, ArgType)], actions: &[(&str, &str, &str)]) -> ComponentSpec {
+    ComponentSpec {
+        name: name.to_owned(),
+        arg_types: args
+            .iter()
+            .map(|(n, t)| ((*n).to_owned(), t.clone()))
+            .collect(),
+        actions: actions
+            .iter()
+            .map(|(arg, event, node)| Action {
+                arg: (*arg).to_owned(),
+                event: (*event).to_owned(),
+                node: (*node).to_owned(),
+            })
+            .collect(),
+    }
+}
+
+fn boolean() -> ArgType {
+    ArgType::new(ArgKind::Boolean)
+}
+
+fn string() -> ArgType {
+    ArgType::new(ArgKind::String)
+}
+
+fn number() -> ArgType {
+    ArgType::new(ArgKind::Number)
+}
+
+fn options(values: &[&str]) -> ArgType {
+    let mut t = ArgType::new(ArgKind::Enum);
+    t.options = Some(values.iter().map(|v| json!(v)).collect());
+    t
+}
+
+fn qml(body: &str) -> String {
+    format!("import QtQuick\n\n{body}")
+}
+
+fn messages(m: &Merged) -> Vec<String> {
+    m.diagnostics.iter().map(ToString::to_string).collect()
+}
+
+fn has(m: &Merged, needle: &str) -> bool {
+    m.diagnostics.iter().any(|d| d.to_string().contains(needle))
+}
+
+#[test]
+fn ids_of_a_sample_are_renamed_to_the_base_ones() {
+    let s = spec("Card", &[("wide", boolean())], &[]);
+    let base = rendering(
+        json!({"wide": false}),
+        &qml(
+            "Rectangle {\n    id: card\n    width: 10\n\n    // <span class=\"title\">\n    Text {\n        id: title\n        width: card.width\n    }\n}\n",
+        ),
+    );
+    let wide = rendering(
+        json!({"wide": true}),
+        &qml(
+            "Rectangle {\n    id: card2\n    width: 20\n\n    // <span class=\"title\">\n    Text {\n        id: title3\n        width: card2.width - title3.x\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[wide]);
+    let root = &m.document.root;
+    assert_eq!(root.id.as_deref(), Some("card"));
+    let title = root.children().next().expect("the title");
+    assert_eq!(title.id.as_deref(), Some("title"));
+    // `title3.x` is the base's `title`, so only the arithmetic differs.
+    assert_eq!(
+        title.get("width"),
+        Some(&Value::expr(
+            "card.wide ? card.width - title.x : card.width"
+        )),
+        "{}",
+        m.document.to_qml()
+    );
+    assert_eq!(root.get("width"), Some(&Value::expr("card.wide ? 20 : 10")));
+}
+
+#[test]
+fn an_element_inserted_in_the_middle_is_visible_only_where_it_is() {
+    let s = spec("Alert", &[("icon", boolean())], &[]);
+    let base = rendering(
+        json!({"icon": false}),
+        &qml(
+            "Row {\n    id: root\n\n    // <span class=\"a\">\n    Text {\n        text: \"a\"\n    }\n\n    // <span class=\"c\">\n    Text {\n        text: \"c\"\n    }\n}\n",
+        ),
+    );
+    let with = rendering(
+        json!({"icon": true}),
+        &qml(
+            "Row {\n    id: root\n\n    // <span class=\"a\">\n    Text {\n        text: \"a\"\n    }\n\n    // <svg class=\"icon\">\n    Image {\n        source: \"i.svg\"\n    }\n\n    // <span class=\"c\">\n    Text {\n        text: \"c\"\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[with]);
+    let kids: Vec<&Object> = m.document.root.children().collect();
+    let types: Vec<&str> = kids.iter().map(|k| k.type_name.as_str()).collect();
+    assert_eq!(types, ["Text", "Image", "Text"]);
+    assert_eq!(kids[1].get("visible"), Some(&Value::expr("root.icon")));
+    assert_eq!(kids[0].get("visible"), None);
+    assert_eq!(kids[2].get("visible"), None);
+}
+
+#[test]
+fn literals_are_factored_out_of_the_same_expression() {
+    let s = spec("Tag", &[("size", options(&["small", "medium"]))], &[]);
+    let base = rendering(
+        json!({"size": "medium"}),
+        &qml("Item {\n    id: root\n    implicitWidth: Math.min(implicitHeight, 120)\n}\n"),
+    );
+    let small = rendering(
+        json!({"size": "small"}),
+        &qml("Item {\n    id: root\n    implicitWidth: Math.min(implicitHeight, 96)\n}\n"),
+    );
+    let m = merge(&s, &base, &[small]);
+    assert_eq!(
+        m.document.root.get("implicitWidth"),
+        Some(&Value::expr(
+            "Math.min(implicitHeight, (root.tagSize === \"small\" ? 96 : 120))"
+        ))
+    );
+    // `size` is taken: the property is prefixed, with a note.
+    assert!(has(&m, "is the property tagSize"), "{:?}", messages(&m));
+}
+
+#[test]
+fn probe_text_becomes_the_arg() {
+    let s = spec("Badge", &[("label", string())], &[]);
+    let base = rendering(
+        json!({"label": "New"}),
+        &qml(
+            "Rectangle {\n    id: root\n\n    // <span class=\"label\">\n    Text {\n        text: \"New!\"\n    }\n}\n",
+        ),
+    );
+    let probe = rendering(
+        json!({"label": crate::bind::probe_text("label")}),
+        &qml(&format!(
+            "Rectangle {{\n    id: root\n\n    // <span class=\"label\">\n    Text {{\n        text: \"{}!\"\n    }}\n}}\n",
+            crate::bind::probe_text("label")
+        )),
+    );
+    let m = merge(&s, &base, &[varied(probe, "label")]);
+    let text = m.document.root.children().next().expect("text");
+    assert_eq!(text.get("text"), Some(&Value::expr("root.label + \"!\"")));
+    let decl = m.document.root.members.iter().find_map(|m| match m {
+        Member::PropertyDecl {
+            ty, name, value, ..
+        } if name == "label" => Some((ty.clone(), value.clone())),
+        _ => None,
+    });
+    assert_eq!(
+        decl,
+        Some(("string".to_owned(), Some(Value::String("New".to_owned()))))
+    );
+}
+
+#[test]
+fn numbers_fit_a_line_or_fall_back_to_a_lookup() {
+    let s = spec("Meter", &[("count", number())], &[]);
+    let make = |count: f64, width: f64, height: f64| {
+        rendering(
+            json!({ "count": count }),
+            &qml(&format!(
+                "Rectangle {{\n    id: root\n    width: {width}\n    height: {height}\n}}\n"
+            )),
+        )
+    };
+    let base = make(1.0, 14.0, 10.0);
+    let samples = [make(2.0, 18.0, 11.0), make(5.0, 30.0, 40.0)];
+    let m = merge(&s, &base, &samples);
+    assert_eq!(
+        m.document.root.get("width"),
+        Some(&Value::expr("4 * root.count + 10"))
+    );
+    assert_eq!(
+        m.document.root.get("height"),
+        Some(&Value::expr("({ \"2\": 11, \"5\": 40 })[root.count] ?? 10"))
+    );
+    assert!(
+        has(&m, "Meter.height is not linear in count"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn interacting_args_warn_and_ask_for_the_pair() {
+    let s = spec(
+        "Button",
+        &[
+            ("primary", boolean()),
+            ("size", options(&["small", "medium"])),
+        ],
+        &[],
+    );
+    let make = |args: serde_json::Value, color: &str| {
+        rendering(
+            args,
+            &qml(&format!(
+                "Rectangle {{\n    id: root\n    color: \"{color}\"\n}}\n"
+            )),
+        )
+    };
+    let base = make(json!({"primary": false, "size": "medium"}), "#ffffff");
+    let primary = make(json!({"primary": true, "size": "medium"}), "#1ea7fd");
+    let small = make(json!({"primary": false, "size": "small"}), "#eeeeee");
+    let m = merge(&s, &base, &[primary, small]);
+    assert_eq!(
+        m.document.root.get("color"),
+        Some(&Value::expr(
+            "root.buttonSize === \"small\" ? \"#eeeeee\" : (root.primary ? \"#1ea7fd\" : \"#ffffff\")"
+        ))
+    );
+    assert!(
+        has(&m, "Button.color depends on primary and size"),
+        "{:?}",
+        messages(&m)
+    );
+    assert_eq!(
+        m.capture_requests,
+        [CaptureRequest {
+            component: "Button".to_owned(),
+            args: ["primary".to_owned(), "size".to_owned()],
+            properties: vec!["Button.color".to_owned()],
+        }]
+    );
+}
+
+#[test]
+fn a_button_root_keeps_its_own_clicked_and_text() {
+    let s = spec(
+        "Button",
+        &[
+            ("children", string()),
+            ("disabled", boolean()),
+            ("onClick", ArgType::new(ArgKind::Action)),
+        ],
+        &[("onClick", "click", "n1")],
+    );
+    let make = |args: serde_json::Value, text: &str| {
+        rendering(
+            args,
+            &format!(
+                "// node: n1\n\nimport QtQuick\nimport QtQuick.Controls.Basic\n\nButton {{\n    id: root\n    text: \"{text}\"\n}}\n"
+            ),
+        )
+    };
+    let probe = crate::bind::probe_text("children");
+    let base = make(json!({"children": "Go", "disabled": false}), "Go");
+    let label = make(json!({"children": probe, "disabled": false}), &probe);
+    let m = merge(&s, &base, &[label]);
+    let text = m.document.to_qml();
+    // `children` is `text`, which a Button has: the arg is the Button's own.
+    assert!(text.contains("    text: \"Go\"\n"), "{text}");
+    assert!(!text.contains("buttonText"), "{text}");
+    assert!(!text.contains("signal"), "{text}");
+    assert!(text.contains("enabled: !root.disabled"), "{text}");
+    assert!(
+        has(&m, "is the root Button's own text"),
+        "{:?}",
+        messages(&m)
+    );
+    assert!(
+        has(&m, "is the root Button's own signal clicked"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn an_arg_the_root_does_not_have_is_declared() {
+    let s = spec("Button", &[("label", string())], &[]);
+    let make = |args: serde_json::Value, text: &str| {
+        rendering(
+            args,
+            &format!(
+                "import QtQuick.Controls.Basic\n\nButton {{\n    id: root\n    text: \"{text}\"\n}}\n"
+            ),
+        )
+    };
+    let probe = crate::bind::probe_text("label");
+    let base = make(json!({"label": "Go"}), "Go");
+    let label = make(json!({"label": probe}), &probe);
+    let m = merge(&s, &base, &[label]);
+    let text = m.document.to_qml();
+    assert!(text.contains("property string label: \"Go\""), "{text}");
+    assert!(text.contains("text: root.label"), "{text}");
+}
+
+#[test]
+fn actions_are_wired_to_their_node_or_reported() {
+    let s = spec(
+        "Chip",
+        &[
+            ("onClick", ArgType::new(ArgKind::Action)),
+            ("onDismiss", ArgType::new(ArgKind::Action)),
+            ("onHover", ArgType::new(ArgKind::Action)),
+        ],
+        &[("onClick", "click", "n1"), ("onDismiss", "click", "n3")],
+    );
+    let base = rendering(
+        json!({}),
+        "// node: n1\n\nimport QtQuick\n\nRectangle {\n    id: root\n\n    // <span class=\"label\" node=\"n2\">\n    Text {\n        text: \"x\"\n    }\n\n    // <button class=\"close\" node=\"n3\">\n    MouseArea {\n        width: 8\n    }\n}\n",
+    );
+    let m = merge(&s, &base, &[]);
+    let text = m.document.to_qml();
+    assert!(text.contains("signal clicked()"), "{text}");
+    assert!(text.contains("signal dismissed()"), "{text}");
+    assert!(text.contains("signal hover()"), "{text}");
+    // A Rectangle has no click of its own: a TapHandler gives it one.
+    assert!(
+        text.contains("TapHandler {\n        onTapped: root.clicked()"),
+        "{text}"
+    );
+    assert!(text.contains("onClicked: root.dismissed()"), "{text}");
+    assert!(
+        has(
+            &m,
+            "Chip.onHover was never seen to fire; signal hover is declared but not connected"
+        ),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn a_child_whose_type_changes_is_loaded() {
+    let s = spec("Field", &[("multiline", boolean())], &[]);
+    let base = rendering(
+        json!({"multiline": false}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <input class=\"field\">\n    TextField {\n        id: input\n        Layout.fillWidth: true\n        placeholderText: \"Name\"\n    }\n}\n",
+        ),
+    );
+    let multi = rendering(
+        json!({"multiline": true}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <textarea class=\"field\">\n    TextArea {\n        id: area\n        Layout.fillWidth: true\n        placeholderText: \"Name\"\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[multi]);
+    let text = m.document.to_qml();
+    let loader = m
+        .document
+        .root
+        .children()
+        .find(|c| c.type_name == "Loader")
+        .unwrap_or_else(|| panic!("a Loader: {text}"));
+    assert_eq!(loader.get("Layout.fillWidth"), Some(&Value::Bool(true)));
+    assert_eq!(
+        loader.get("sourceComponent"),
+        Some(&Value::expr(
+            "root.multiline ? textAreaComponent : textFieldComponent"
+        )),
+        "{text}"
+    );
+    let components: Vec<&Object> = m
+        .document
+        .root
+        .children()
+        .filter(|c| c.type_name == "Component")
+        .collect();
+    assert_eq!(components.len(), 2, "{text}");
+    assert!(
+        !text.contains("Layout.fillWidth: true\n            placeholderText"),
+        "{text}"
+    );
+    assert!(
+        has(&m, "is a TextField or a TextArea depending on its args"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn a_root_whose_type_changes_is_an_item_with_a_loader() {
+    let s = spec("Link", &[("href", boolean())], &[]);
+    let base = rendering(
+        json!({"href": false}),
+        &qml("Text {\n    id: root\n    text: \"Go\"\n}\n"),
+    );
+    let with = rendering(
+        json!({"href": true}),
+        &qml("Button {\n    id: root\n    text: \"Go\"\n}\n"),
+    );
+    let m = merge(&s, &base, &[with]);
+    let text = m.document.to_qml();
+    assert_eq!(m.document.root.type_name, "Item", "{text}");
+    assert!(
+        text.contains("sourceComponent: root.href ? buttonComponent : textComponent"),
+        "{text}"
+    );
+    assert!(text.contains("id: textShape"), "{text}");
+    assert!(text.contains("id: buttonShape"), "{text}");
+}
+
+#[test]
+fn a_known_default_fills_a_property_set_in_some_renderings_only() {
+    let s = spec("Text", &[("strong", boolean())], &[]);
+    let base = rendering(json!({"strong": false}), &qml("Text {\n    id: root\n}\n"));
+    let strong = rendering(
+        json!({"strong": true}),
+        &qml("Text {\n    id: root\n    font.bold: true\n    lineHeight: 2\n}\n"),
+    );
+    let m = merge(&s, &base, &[strong]);
+    assert_eq!(
+        m.document.root.get("font.bold"),
+        Some(&Value::expr("root.strong"))
+    );
+    assert!(
+        has(&m, "Text.lineHeight is set in some renderings only"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
+fn unsampled_and_unsupported_args_are_reported() {
+    let s = spec(
+        "Box",
+        &[
+            ("flat", boolean()),
+            ("style", ArgType::new(ArgKind::Unsupported)),
+        ],
+        &[],
+    );
+    let base = rendering(json!({"flat": false}), &qml("Item {\n    id: root\n}\n"));
+    let m = merge(&s, &base, &[]);
+    let text = m.document.to_qml();
+    assert!(text.contains("property bool flat: false"), "{text}");
+    assert!(!text.contains("style"), "{text}");
+    assert!(has(&m, "Box.flat was not sampled"), "{:?}", messages(&m));
+    assert!(has(&m, "Box.style is of a kind"), "{:?}", messages(&m));
+}
+
+#[test]
+fn combinations_are_left_out_with_a_note() {
+    let s = spec("Box", &[("a", boolean()), ("b", boolean())], &[]);
+    let base = rendering(
+        json!({"a": false, "b": false}),
+        &qml("Item {\n    id: root\n}\n"),
+    );
+    let both = rendering(
+        json!({"a": true, "b": true}),
+        &qml("Item {\n    id: root\n    x: 1\n}\n"),
+    );
+    let m = merge(&s, &base, &[both]);
+    assert!(has(&m, "combines a and b"), "{:?}", messages(&m));
+    assert_eq!(m.document.root.get("x"), None);
+}

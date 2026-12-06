@@ -479,6 +479,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eldur_storybook"
+version = "0.1.0"
+dependencies = [
+ "eldur_qml",
+ "insta",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "encode_unicode"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
