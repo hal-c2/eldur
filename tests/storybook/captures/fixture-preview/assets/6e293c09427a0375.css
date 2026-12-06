@@ -1,0 +1,7 @@
+@font-face { font-family: Fixture; src: url("cc0eaf67cfb5b2a6.woff2") format("woff2"); }
+.btn { font: 14px sans-serif; padding: 4px 8px; border: 1px solid rgb(136, 136, 136); background: url("84dc815cd9e131b9.svg") right center no-repeat white; }
+.btn.primary { background-color: var(--accent); color: white; }
+.btn-small { font-size: 12px; }
+.btn-large { font-size: 18px; }
+.card { border: 1px solid rgb(204, 204, 204); padding: 8px; width: 200px; }
+.card.raised { box-shadow: rgba(0, 0, 0, 0.267) 0px 2px 4px; }
