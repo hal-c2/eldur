@@ -1,0 +1,6 @@
+---
+source: crates/eldur_convert/tests/component.rs
+assertion_line: 61
+expression: "diagnostics.join(\"\\n\")"
+---
+

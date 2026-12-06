@@ -313,3 +313,66 @@ fn a_root_with_an_intrinsic_width_fits_its_content() {
         }
     }
 }
+
+/// An empty root sized only by its CSS keeps that size: the sizes that
+/// placed it in its parent's layout are dropped with the placement, so its
+/// own width, height and minimums become its implicit size. Carbon's
+/// Skeleton button is an empty `inline-flex` box with `inline-size` and
+/// `min-block-size`. Chromium (1280×800): 150×48, 158×48 (padding 4px),
+/// 150×48, 1248×30 (border-box), 106×26 (minimums and padding 3px), 100×30.
+#[test]
+fn an_empty_root_takes_its_size_from_its_css() {
+    for (style, width, height) in [
+        (
+            "display:inline-flex;inline-size:9.375rem;min-block-size:3rem",
+            150.0,
+            48.0,
+        ),
+        (
+            "display:inline-block;width:150px;height:40px;padding:4px",
+            158.0,
+            48.0,
+        ),
+        ("display:block;width:150px;min-height:48px", 150.0, 48.0),
+        (
+            "display:flex;height:30px;padding:2px;box-sizing:border-box",
+            1248.0,
+            30.0,
+        ),
+        (
+            "display:inline-flex;min-width:100px;min-height:20px;padding:3px",
+            106.0,
+            26.0,
+        ),
+        (
+            "display:inline-block;width:100px;height:100px;max-height:30px",
+            100.0,
+            30.0,
+        ),
+    ] {
+        let out = inline_case(&format!(
+            "<div data-eldur-root style=\"{style};background:#e8e8e8\"></div>"
+        ));
+        let qml = out.document.to_qml();
+        let size = qml_size(&qml);
+        assert_eq!(size, (width, height), "{style}: {qml}");
+    }
+}
+
+/// An empty root's `implicitWidth` and `implicitHeight`, which nothing in it
+/// can change. `component_e2e` checks the size Qt gives a root with content.
+fn qml_size(qml: &str) -> (f64, f64) {
+    let num = |p: &str| {
+        number(qml, p).unwrap_or_else(|| panic!("{p} is not a number:\n{qml}"))
+    };
+    (num("implicitWidth"), num("implicitHeight"))
+}
+
+/// Chromium: the placeholder is 150×48, from `inline-size` and
+/// `min-block-size` alone; `component_e2e` checks Qt lays it out so.
+#[test]
+fn an_empty_inline_flex_root_with_an_overlay_keeps_its_css_size() {
+    let out = case("skeleton");
+    let qml = snapshot("skeleton", &out);
+    assert_eq!(number(&qml, "implicitWidth"), Some(150.0), "{qml}");
+}

@@ -18,6 +18,7 @@ const CASES: &[&str] = &[
     "fallback-body",
     "missing",
     "fullscreen",
+    "skeleton",
 ];
 
 const TEST: &str = r##"
@@ -82,6 +83,11 @@ TestCase {
 
     function test_fullscreen() {
         size("banner", make("fullscreen"), 1280, 50, 0)
+    }
+
+    // Empty, sized by its inline-size and min-block-size alone.
+    function test_skeleton() {
+        size("placeholder", make("skeleton"), 150, 48, 0)
     }
 }
 }
@@ -157,5 +163,5 @@ fn components_load_without_warnings_at_chromium_sizes() {
             || l.contains("file://")
     });
     assert!(problems.is_empty(), "{problems:?}\n{text}");
-    assert!(text.contains("Totals: 8 passed, 0 failed"), "{text}");
+    assert!(text.contains("Totals: 9 passed, 0 failed"), "{text}");
 }

@@ -1,0 +1,6 @@
+---
+source: crates/eldur_convert/tests/component.rs
+assertion_line: 59
+expression: "provenance.join(\"\\n\")"
+---
+[] n2

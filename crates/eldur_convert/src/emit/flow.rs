@@ -1423,7 +1423,7 @@ impl Emitter<'_, '_> {
     }
 
     /// `Layout.*` sizing of a block-level box in a `ColumnLayout`.
-    fn flow_item(&mut self, obj: &mut Object, b: &LayoutBox<'_>) {
+    pub(super) fn flow_item(&mut self, obj: &mut Object, b: &LayoutBox<'_>) {
         let style = &*b.style;
         let line = b.node.and_then(|n| crate::boxes::node_line(self.doc, n));
         let insets = self.insets(style, line);
