@@ -20,6 +20,8 @@ const CASES: &[&str] = &[
     "fullscreen",
     "skeleton",
     "capped-button",
+    "margins",
+    "margins-padded",
 ];
 
 const TEST: &str = r##"
@@ -96,6 +98,12 @@ TestCase {
         size("capped button", make("capped-button"), 114.70, 48, 1)
     }
 
+    // Its first and last children's margins collapse through its top and
+    // bottom, outside its box (CSS 2.2 §8.3.1); padding keeps the bottom's in.
+    function test_margins() {
+        size("note", make("margins"), 1248, 64, 0)
+        size("padded note", make("margins-padded"), 1248, 84, 0)
+    }
 }
 }
 "##;
@@ -170,5 +178,5 @@ fn components_load_without_warnings_at_chromium_sizes() {
             || l.contains("file://")
     });
     assert!(problems.is_empty(), "{problems:?}\n{text}");
-    assert!(text.contains("Totals: 10 passed, 0 failed"), "{text}");
+    assert!(text.contains("Totals: 11 passed, 0 failed"), "{text}");
 }
