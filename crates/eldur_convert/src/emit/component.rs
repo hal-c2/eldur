@@ -238,7 +238,13 @@ impl OwnSize {
         }
         let base = match preferred {
             Some(n) => Value::Number(n),
-            None => obj.get(name).cloned().unwrap_or(Value::Number(0.0)),
+            None => match obj.get(name) {
+                Some(set) => set.clone(),
+                None => match unset_size(&obj.type_name, axis) {
+                    Some(own) => own,
+                    None => return,
+                },
+            },
         };
         let value = match base {
             Value::Number(n) => {
@@ -257,5 +263,27 @@ impl OwnSize {
             other => other,
         };
         obj.set(name, value);
+    }
+}
+
+/// A type's implicit size when nothing sets it, written without reading it:
+/// a binding on `implicitWidth` that reads `implicitWidth` loops.
+fn unset_size(type_name: &str, axis: Axis) -> Option<Value> {
+    match (type_name, axis) {
+        // Nothing in them sizes them.
+        ("Item" | "Rectangle", _) => Some(Value::Number(0.0)),
+        // A control in the Basic style (doc.qt.io, "Customizing Qt Quick
+        // Controls"): its background's size or its content's with the
+        // padding, whichever is larger.
+        ("Button", Axis::Width) => Some(Value::expr(
+            "Math.max(implicitBackgroundWidth + leftInset + rightInset, \
+             implicitContentWidth + leftPadding + rightPadding)",
+        )),
+        ("Button", Axis::Height) => Some(Value::expr(
+            "Math.max(implicitBackgroundHeight + topInset + bottomInset, \
+             implicitContentHeight + topPadding + bottomPadding)",
+        )),
+        // Any other type sizes itself, and a bound on that size would read it.
+        _ => None,
     }
 }

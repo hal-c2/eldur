@@ -19,6 +19,7 @@ const CASES: &[&str] = &[
     "missing",
     "fullscreen",
     "skeleton",
+    "capped-button",
 ];
 
 const TEST: &str = r##"
@@ -89,6 +90,12 @@ TestCase {
     function test_skeleton() {
         size("placeholder", make("skeleton"), 150, 48, 0)
     }
+
+    // A maximum alone does not size it: its label and padding do.
+    function test_capped_button() {
+        size("capped button", make("capped-button"), 114.70, 48, 1)
+    }
+
 }
 }
 "##;
@@ -163,5 +170,5 @@ fn components_load_without_warnings_at_chromium_sizes() {
             || l.contains("file://")
     });
     assert!(problems.is_empty(), "{problems:?}\n{text}");
-    assert!(text.contains("Totals: 9 passed, 0 failed"), "{text}");
+    assert!(text.contains("Totals: 10 passed, 0 failed"), "{text}");
 }
