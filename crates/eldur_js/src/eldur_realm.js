@@ -3600,7 +3600,7 @@ function _timerInsert(t) {
     _timers.splice(at, 0, t);
 }
 
-function _scheduleTimer(callback, delay, repeat, extraArgs) {
+function _scheduleTimer(callback, delay, repeat, extraArgs, page) {
     if (typeof callback !== "function") {
         return 0;
     }
@@ -3608,7 +3608,8 @@ function _scheduleTimer(callback, delay, repeat, extraArgs) {
     var ms = Math.max(0, Number(delay) || 0);
     _timerInsert({
         id: id, ms: ms, due: Date.now() + ms, seq: _timerSeq++,
-        repeat: Boolean(repeat), callback: callback, args: extraArgs, page: Host.portPage()
+        repeat: Boolean(repeat), callback: callback, args: extraArgs,
+        page: page === undefined ? Host.portPage() : page
     });
     _wakeForTimers();
     return id;
@@ -5336,7 +5337,7 @@ function _receiveKind(message) {
         _frameRun(message.timestamp);
         break;
     case "task":
-        _hostTask(message.id, message.ms);
+        _hostTask(message.id, message.ms, message.page);
         break;
     case "job":
         _microEnqueue(function() { Host.portTask(message.id); });
@@ -5406,10 +5407,12 @@ function _receiveKind(message) {
 
 // A task of the host's (`task`): queued with the page's timers, so it runs
 // in their order, as a browser's task does.
-function _hostTask(id, ms) {
-    setTimeout(function() {
+// `page`, when the host names one, is the page whose task it is, which need
+// not be the page on top.
+function _hostTask(id, ms, page) {
+    _scheduleTimer(function() {
         _hostRuns(Host.portTask, Host, [id]);
-    }, ms || 0);
+    }, ms || 0, false, [], page);
 }
 
 Host.portConnect(_receive);

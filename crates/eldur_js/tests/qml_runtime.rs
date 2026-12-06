@@ -10378,3 +10378,77 @@ Item {
         assert!(output.contains(line), "{line} missing:\n{output}");
     }
 }
+
+/// A connection's events and settled operations are its page's: they run in
+/// the page that made it, whichever page is on top when Ljós tells of them,
+/// and one made by a page that is still up settles though the page on top
+/// when Ljós told of it has gone since.
+#[test]
+fn qml6_a_peer_connections_callbacks_run_in_its_page() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var pcs = [];
+function offer(tag, kill) {
+  var pc = new RTCPeerConnection();
+  pcs.push(pc);
+  var dc = pc.createDataChannel("x");
+  if (!kill) {
+    dc.onopen = function () { log(tag + " open " + Eldur._root.objectName); };
+  }
+  if (kill) {
+    // Told while `kill` is on top; it goes before the task runs.
+    pc._rtc.q.resolved.connect(function () { kill.destroy(); });
+  }
+  pc.createOffer().then(function (o) { log(tag + " offer " + o.type + " " + Eldur._root.objectName); },
+    function (e) { log(tag + " failed " + e.name); });
+}
+// From a task of A's, once B has gone; `up` puts `c` on top.
+function later(c, up) {
+  setTimeout(function () { offer("second", c); up(c); }, 450);
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var b
+    Component { id: pageMaker; Item {} }
+    function up(c) { (Page.__eldur_init || Eldur.init)(c); }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "A" }));
+        Page.offer("first", null);
+        // A's, told while C is on top.
+        Page.later(pageMaker.createObject(root, { objectName: "C" }), root.up);
+        root.b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Eldur.init)(root.b);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 300
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                root.b.destroy();
+                break;
+            case 2: Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    let mut lines = fapi_lines(&output);
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "first offer offer A",
+            "first open A",
+            "second offer offer A",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

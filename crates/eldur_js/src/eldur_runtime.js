@@ -1827,12 +1827,17 @@ var _portEntered = [];
 
 // The page the code running now is for, by number; 0 when there is none.
 function portPage() {
-    if (!_root) {
+    return _portPageOf(_root);
+}
+
+// The number page `root` goes by; 0 for none.
+function _portPageOf(root) {
+    if (!root) {
         return 0;
     }
-    var at = _portPages.indexOf(_root);
+    var at = _portPages.indexOf(root);
     if (at < 0) {
-        _portPages.push(_root);
+        _portPages.push(root);
         at = _portPages.length - 1;
     }
     return at + 1;
@@ -1967,13 +1972,22 @@ function _timerRunOne() {
 
 // A task of the host's own that runs page code (a frame's scripts, a media
 // element's or a connection's events), queued with the page's timers, as a
-// browser queues both on the event loop; `ms` later, as a timer's.
-function _queueHostTask(fn, ms) {
+// browser queues both on the event loop; `ms` later, as a timer's. `page`,
+// when given, is the page whose task it is, run in it and dropped with it;
+// otherwise it is the page on top's.
+function _queueHostTask(fn, ms, page) {
     var wait = Math.max(0, Number(ms) || 0);
+    if (page !== undefined && !_portReceive) {
+        var own = fn;
+        fn = function() {
+            _asPage(page, own);
+        };
+    }
     if (_portReceive) {
         var id = ++_portTaskCount;
         _portTasks[id] = fn;
-        _portPost({ kind: "task", id: id, ms: wait });
+        _portPost({ kind: "task", id: id, ms: wait,
+            page: page === undefined ? undefined : _portPageOf(page) });
     } else if (wait === 0) {
         Qt.callLater(fn);
     } else {
@@ -5396,13 +5410,7 @@ function _rtcChannel(pc, qc, announced) {
     };
     Object.defineProperty(ch, "_dc", { value: d });
     st.channels.push(ch);
-    var task = function(fn) {
-        _queueHostTask(function() {
-            if (!st.closed) {
-                fn();
-            }
-        }, 0);
-    };
+    var task = st.task;
     qc.opened.connect(function() {
         task(function() {
             if (d.readyState === "closing" || d.readyState === "closed") {
@@ -5908,12 +5916,17 @@ function RTCPeerConnection(config) {
         transceivers: [], final: null, streams: {}, task: null
     };
     Object.defineProperty(this, "_rtc", { value: st });
+    // Ljós tells of the connection whichever page is on top then; its tasks
+    // are the page's that made it, which may be covered, or outlive the page
+    // that was on top (WebRTC §4.4.1.1: its tasks are queued on its
+    // document's networking task source).
+    var page = _root;
     var task = function(fn) {
         _queueHostTask(function() {
             if (!st.closed) {
                 fn();
             }
-        }, 0);
+        }, 0, page);
     };
     st.task = task;
     _rtcTrackEventProto();
