@@ -375,7 +375,7 @@ The following browser APIs are not supported in QML and emit `Diagnostic` entrie
 - **Web Components & Shadow DOM (`customElements`, `attachShadow`, `ShadowRoot`, `HTMLTemplateElement.content`)**: QML uses its own component system (`Component` / `Qt.createQmlObject`) rather than HTML Shadow DOM encapsulation.
 - **Rich text selection ranges (`document.createRange`, `window.getSelection`, `Range`, `Selection`)**: QML `Text` and `TextField` do not expose DOM `Node`/character offset `Range` trees.
 - **2D/WebGL Canvas (`canvas.getContext`, `WebGLRenderingContext`, `OffscreenCanvas`)**: `eldur_convert` maps `<canvas>` to a placeholder QML `Rectangle` rather than a full HTML5 `CanvasRenderingContext2D` / WebGL surface.
-- **Real-time media beyond local capture (`getDisplayMedia`, `MediaRecorder`, `HTMLMediaElement.captureStream`, `canvas.captureStream`, Web Audio, and an `RTCPeerConnection`'s media tracks)**: QtMultimedia has no screen-capture stream or audio graph a script could drive; `getDisplayMedia` and `captureStream` reject or throw `NotSupportedError` and warn once (§15). `RTCPeerConnection` and data channels work on Ljós's `Ljos.WebRtc` module and throw `NotSupportedError` where it is missing (§16).
+- **Real-time media beyond local capture (`getDisplayMedia`, `MediaRecorder`, `HTMLMediaElement.captureStream`, `canvas.captureStream`, Web Audio, and sending a microphone or playing received audio over an `RTCPeerConnection`)**: QtMultimedia has no screen-capture stream or audio graph a script could drive; `getDisplayMedia` and `captureStream` reject or throw `NotSupportedError` and warn once (§15). `RTCPeerConnection`, its data channels and a camera's video track work on Ljós's `Ljos.WebRtc` module and throw `NotSupportedError` where it is missing (§16).
 - **Unsupported JS runtime intrinsics (`BigInt`, `WeakRef`, `FinalizationRegistry`, `Proxy`, private `#fields`)**: Not supported by Qt 6.11's V4 JavaScript engine.
 
 ---
@@ -659,7 +659,10 @@ Every device is chosen before any is opened, so one missing fails the call.
 (not on `stop()`, Media Capture §4.3.1). Setting a stream as
 `srcObject` binds its camera to the element's `VideoOutput` through a
 `CaptureSession` (and its microphone to an `AudioOutput`), replacing the
-player; `videoWidth`/`videoHeight` are the camera's format.
+player; `videoWidth`/`videoHeight` are the camera's format. A stream an
+`RTCPeerConnection` received shows its live video track in the element's
+`VideoOutput` (`Ljos.WebRtc`'s `MediaTrack.videoOutput`, §16); its audio is
+not played.
 
 **DOMException.** A constructor with `name`, `message` and the legacy
 `code`, an `Error` by its prototype, as the runtime's other rejections use.
@@ -682,7 +685,9 @@ nothing.
 
 Known gaps: the controls are not drawn; only the first `<source>` is tried;
 `<track>` is not shown; `loadstart`, `progress`, `suspend`, `stalled`,
-`abort` and a video's `resize` are never fired; size, frame-rate and
+`abort` and a video's `resize` are never fired (nor for a received
+stream's video); `paused` is false at once when an autoplaying element is
+given a stream, where Chromium waits for its first frame; size, frame-rate and
 audio-processing constraints are not applied to the device. A page's `<script>` kept for a computed lookup
 is an invisible `Text` holding its source, which a big inline script makes
 costly to lay out.
@@ -759,10 +764,54 @@ with `toJSON()`. A candidate's `foundation`, `component`, `priority`,
 where the line has none; `new RTCIceCandidate({})` throws `TypeError`, as
 both `sdpMid` and `sdpMLineIndex` are null.
 
-Not supported yet: media tracks. `addTrack`, `addTransceiver` and
-`removeTrack` throw `NotSupportedError`, `getSenders`, `getReceivers` and
-`getTransceivers` give empty lists, and `track` is never fired;
-`getStats()` rejects with `NotSupportedError`; `iceServers` are handed to
+**Media.** `Ljos.WebRtc`'s `MediaTrack`, `RtpTransceiver`, `RtpSender`
+and `RtpReceiver` carry a connection's media; `RTCRtpTransceiver`,
+`RTCRtpSender`, `RTCRtpReceiver` and `RTCTrackEvent` are runtime globals.
+`tests/corpus/83-peerconnection-pc1` is the WebRTC samples' call between
+two connections in one page; `crates/eldur_js/tests/qml_runtime.rs`
+checks the members below against what Chromium logged for the same
+script, line for line.
+
+| W3C member | `Ljos.WebRtc` |
+|---|---|
+| `addTrack(track, ...streams)` | `addTrack(mediaTrack, streamIds)`; the argument and closed-connection errors are Chromium's, and a track already sent is an `InvalidAccessError` |
+| `addTransceiver(trackOrKind, {direction, streams})` | `addTransceiver(mediaTrack or kind, {direction, streams: ids})`; an invalid direction or kind is Chromium's `TypeError` |
+| `getTransceivers()`, `getSenders()`, `getReceivers()` | the methods of the same names; the same Ljós object is always the same wrapper, so `===` holds between calls and with an event's members; after `close()` they keep what they listed |
+| `createOffer({offerToReceiveAudio, offerToReceiveVideo})` | done here, as Chromium does: `false` or 0 turns a `sendrecv` transceiver of that kind `sendonly` and a `recvonly` one `inactive`; `true` or 1 adds a `recvonly` transceiver when none receives that kind; more than 1 rejects with `InvalidAccessError` |
+| `ontrack`, `track` | `track(receiver, track, transceiver, streams)`: an `RTCTrackEvent` whose `streams` are this connection's `MediaStream`s of those ids, one per id for the connection's life, holding the received tracks |
+| `RTCRtpTransceiver` `mid`, `direction`, `currentDirection`, `sender`, `receiver`, `stop()` | the properties and `stop()`; a closed connection's transceivers read `stopped` and a null `mid`. Setting `direction` checks as Chromium does: an invalid value is ignored with its warning, `stopped` is a `TypeError`, a stopping transceiver or closed connection an `InvalidStateError` |
+| `RTCRtpSender.track`, `RTCRtpReceiver.track` | the page's track, or the received `MediaStreamTrack` made for the receiver's `MediaTrack` (its `id` is Ljós's `trackId`, its `label` `remote video`/`remote audio`) |
+| `RTCRtpSender.getCapabilities(kind)`, `RTCRtpReceiver.getCapabilities(kind)` | Ljós's codecs: `audio/opus` 48000 Hz, 2 channels, and `video/H264` 90000 Hz, with their `sdpFmtpLine`s; another kind is null |
+
+A received track is `muted` until media comes, and fires `unmute` and
+`mute` as Ljós's `muted` changes; it ends (`readyState` `ended`, an `ended`
+event) when its transceiver is stopped or the connection is closed. A
+page's track is sent as a `MediaTrack`, made the first time it is added,
+whose `trackId` becomes the track's `id`. A camera's video track sends the
+camera (`MediaTrack.camera`), and its `enabled` follows the track's. Any
+other track, a microphone's among them, is sent as a `MediaTrack` with no
+media, which the other end receives as a track that stays muted, and says
+once `eldur: Ljos.WebRtc cannot send a microphone yet: …` (or, for another
+video track, `eldur: Ljos.WebRtc sends only a camera's video: …`). A
+disabled camera track sends nothing, where Chromium sends black frames.
+
+Not supported yet: `removeTrack`, `RTCRtpTransceiver.setCodecPreferences`,
+`RTCRtpSender.setStreams` and `getParameters` throw `NotSupportedError`;
+`replaceTrack`, `setParameters` and every `getStats()` reject with it
+(`NotSupportedError` "RTCPeerConnection.removeTrack is not supported by
+Ljos.WebRtc yet", and so on). A sender's and receiver's `transport`,
+`rtcpTransport` and `dtmf` are null, and a receiver's contributing and
+synchronization sources are empty. Received audio is not played: a media
+element given a stream with received audio says once `eldur: Ljos.WebRtc
+does not play a received audio track yet: …`. A stopped transceiver's
+sender and receiver leave `getSenders()` and `getReceivers()` at once,
+where Chromium keeps them until the next negotiation. A received stream
+fires no `addtrack` or `removetrack`, and a video track it gets after it
+was set as an element's `srcObject` is not shown until `srcObject` is set
+again. Ljós has no `AudioInput`, so a `getUserMedia` that asks for audio
+rejects with `NotReadableError` there (§15): pc1 asks for both, so in Ljós
+it gets no stream; a page that asks for video alone gets the camera.
+`iceServers` are handed to
 Ljós, which gathers host candidates only, so STUN and TURN servers are not
 used and two peers connect only on a network they share. Certificates
 (`generateCertificate`, `certificates`), `restartIce()`, `peerIdentity`,
