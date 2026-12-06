@@ -18,6 +18,7 @@ eldur_qml = { path = "crates/eldur_qml" }
 eldur_convert = { path = "crates/eldur_convert" }
 eldur_cache = { path = "crates/eldur_cache" }
 eldur_fetch = { path = "crates/eldur_fetch" }
+eldur_storybook = { path = "crates/eldur_storybook" }
 
 # Parsers. All permissively licensed (no MPL: no servo `selectors`,
 # `cssparser`, `stylo` or `lightningcss`).

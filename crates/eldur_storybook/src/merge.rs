@@ -1,0 +1,2079 @@
+//! Alignment, bindings, signals and structure (§4.2–4.5). The crate docs
+//! say what each rule is; this file says how.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use eldur_qml::{Document, Import, Member, Object, Value};
+
+use crate::bind::{ArgInfo, Binder, Bound, Note, Variation};
+use crate::expr::{Lit, Token, paren, rename_ids, rename_object, rename_value, tokenize};
+use crate::names;
+use crate::{
+    ArgKind, ArgType, CaptureRequest, ComponentSpec, Diagnostic, Merged, Rendering, Severity,
+};
+
+/// Merges the renderings of one component into one parameterised component.
+///
+/// `base` is the args story at its base args; each of `samples` changes one
+/// arg (named by its `varied`, or worked out from its `args`). Samples that
+/// change no explorable arg, or several, are left out with a note: a
+/// combination of args is not merged yet.
+#[must_use]
+pub fn merge(spec: &ComponentSpec, base: &Rendering, samples: &[Rendering]) -> Merged {
+    let mut m = Merger::new(spec, base, samples);
+    let document = m.run();
+    m.requests.sort();
+    Merged {
+        document,
+        diagnostics: m.diagnostics,
+        capture_requests: m.requests,
+    }
+}
+
+fn explorable(kind: ArgKind) -> bool {
+    matches!(
+        kind,
+        ArgKind::Boolean | ArgKind::Enum | ArgKind::String | ArgKind::Number
+    )
+}
+
+fn kind_default(ty: &ArgType) -> serde_json::Value {
+    match ty.kind {
+        ArgKind::Boolean => serde_json::Value::Bool(false),
+        ArgKind::Number => serde_json::Value::from(0),
+        ArgKind::Enum => ty
+            .options
+            .as_ref()
+            .and_then(|o| o.first().cloned())
+            .unwrap_or_default(),
+        _ => serde_json::Value::String(String::new()),
+    }
+}
+
+/// A child as found in one rendering: the comments before it are the
+/// converter's description of its element.
+struct Entry<'a> {
+    obj: &'a Object,
+    comments: Vec<String>,
+    path: Option<Vec<usize>>,
+}
+
+/// An object across renderings, before its own children are aligned.
+struct Proto<'a> {
+    objs: Vec<Option<&'a Object>>,
+    paths: Vec<Option<Vec<usize>>>,
+    comments: Vec<String>,
+}
+
+enum PSlot<'a> {
+    One(Proto<'a>),
+    Shapes(Vec<Proto<'a>>),
+}
+
+struct Node<'a> {
+    index: usize,
+    type_name: String,
+    objs: Vec<Option<&'a Object>>,
+    provs: Vec<Option<String>>,
+    comments: Vec<String>,
+    path: String,
+    children: Vec<Slot<'a>>,
+    /// Inline objects (`background: Rectangle {}`) aligned like children;
+    /// one whose type changes has shapes.
+    values: Vec<(String, Slot<'a>)>,
+    id: Option<String>,
+}
+
+enum Slot<'a> {
+    One(Node<'a>),
+    Shapes(Vec<Node<'a>>),
+}
+
+enum Root<'a> {
+    One(Node<'a>),
+    Shapes(Vec<Node<'a>>),
+}
+
+/// The converter's `<tag id=".." class="a b">` comment, as a key.
+fn describe(comments: &[String]) -> (Option<String>, Option<String>) {
+    let Some(c) = comments
+        .iter()
+        .rev()
+        .find(|c| c.starts_with('<') && c.ends_with('>'))
+    else {
+        return (None, None);
+    };
+    let inner = &c[1..c.len() - 1];
+    let tag = inner
+        .split(|ch: char| ch.is_whitespace())
+        .next()
+        .map(str::to_owned);
+    let class = inner.split_once("class=\"").and_then(|(_, rest)| {
+        rest.split('"')
+            .next()
+            .and_then(|cls| cls.split_whitespace().next())
+            .map(str::to_owned)
+    });
+    (tag, class)
+}
+
+type Key = (String, Option<String>, Option<String>);
+
+fn key_of(obj: &Object, comments: &[String]) -> Key {
+    let (tag, class) = describe(comments);
+    (obj.type_name.clone(), tag, class)
+}
+
+fn proto_key(p: &Proto<'_>) -> Key {
+    let obj = p
+        .objs
+        .iter()
+        .flatten()
+        .next()
+        .expect("a proto has an object");
+    key_of(obj, &p.comments)
+}
+
+/// Longest common subsequence of two sequences under `eq`, as index pairs.
+fn lcs(n: usize, m: usize, eq: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    let mut table = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            table[i][j] = if eq(i, j) {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut out = Vec::new();
+    while i < n && j < m {
+        if eq(i, j) && table[i][j] == table[i + 1][j + 1] + 1 {
+            out.push((i, j));
+            i += 1;
+            j += 1;
+        } else if table[i + 1][j] >= table[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+fn child_entries<'a>(obj: &'a Object, path: Option<&Vec<usize>>) -> Vec<Entry<'a>> {
+    let mut out = Vec::new();
+    let mut pending = Vec::new();
+    let mut index = 0;
+    for m in &obj.members {
+        match m {
+            Member::Comment(c) => pending.push(c.clone()),
+            Member::Child(child) => {
+                out.push(Entry {
+                    obj: child,
+                    comments: std::mem::take(&mut pending),
+                    path: path.map(|p| {
+                        let mut p = p.clone();
+                        p.push(index);
+                        p
+                    }),
+                });
+                index += 1;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn known_default(name: &str) -> Option<Value> {
+    Some(match name {
+        "visible" | "enabled" => Value::Bool(true),
+        "opacity" | "scale" => Value::Number(1.0),
+        "rotation"
+        | "z"
+        | "x"
+        | "y"
+        | "radius"
+        | "Layout.leftMargin"
+        | "Layout.rightMargin"
+        | "Layout.topMargin"
+        | "Layout.bottomMargin"
+        | "Layout.margins" => Value::Number(0.0),
+        "clip" | "font.bold" | "font.italic" | "font.underline" | "font.strikeout"
+        | "Layout.fillWidth" | "Layout.fillHeight" => Value::Bool(false),
+        "text" => Value::String(String::new()),
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum MemberKey {
+    Decl(String),
+    Signal(String),
+    Prop(String),
+    Function(String),
+    Handler(String),
+    Behavior(String),
+}
+
+fn member_key(m: &Member) -> Option<MemberKey> {
+    Some(match m {
+        Member::PropertyDecl { name, .. } => MemberKey::Decl(name.clone()),
+        Member::Signal { name, .. } => MemberKey::Signal(name.clone()),
+        Member::Property { name, .. } => MemberKey::Prop(name.clone()),
+        Member::Function { name, .. } => MemberKey::Function(name.clone()),
+        Member::Handler { name, .. } => MemberKey::Handler(name.clone()),
+        Member::Behavior { property, .. } => MemberKey::Behavior(property.clone()),
+        Member::Child(_) | Member::Comment(_) => return None,
+    })
+}
+
+fn find_member<'o>(obj: &'o Object, key: &MemberKey) -> Option<&'o Member> {
+    obj.members
+        .iter()
+        .find(|m| member_key(m).as_ref() == Some(key))
+}
+
+/// Literals and text of a value, when it is one the merge can split.
+fn value_tokens(v: &Value) -> Option<Vec<Token>> {
+    Some(match v {
+        Value::Expr(s) => tokenize(s),
+        Value::String(s) => vec![Token::Lit(Lit::Str(s.clone()))],
+        Value::Number(n) => vec![Token::Lit(Lit::Num(*n))],
+        Value::Bool(b) => vec![Token::Lit(Lit::Bool(*b))],
+        Value::Color(c) => vec![Token::Lit(Lit::Str(c.to_qml_string()))],
+        Value::List(_) | Value::Object(_) | Value::Block(_) => return None,
+    })
+}
+
+fn value_lit(v: &Value) -> Option<Lit> {
+    Some(match v {
+        Value::Expr(s) => Lit::Js(s.clone()),
+        Value::String(s) => Lit::Str(s.clone()),
+        Value::Number(n) => Lit::Num(*n),
+        Value::Bool(b) => Lit::Bool(*b),
+        Value::Color(c) => Lit::Str(c.to_qml_string()),
+        Value::List(_) | Value::Object(_) | Value::Block(_) => return None,
+    })
+}
+
+fn same_skeleton(toks: &[(usize, Vec<Token>)]) -> bool {
+    let first = &toks[0].1;
+    toks.iter().all(|(_, t)| {
+        t.len() == first.len()
+            && t.iter().zip(first).all(|(a, b)| match (a, b) {
+                (Token::Text(x), Token::Text(y)) => x == y,
+                (Token::Lit(_), Token::Lit(_)) => true,
+                _ => false,
+            })
+    })
+}
+
+fn value_js(v: &Value) -> String {
+    match v {
+        Value::Bool(b) => b.to_string(),
+        Value::Expr(s) => s.clone(),
+        other => value_lit(other).map_or_else(String::new, |l| l.to_js()),
+    }
+}
+
+struct Merger<'a> {
+    spec: &'a ComponentSpec,
+    renderings: Vec<&'a Rendering>,
+    variations: Vec<Option<Variation>>,
+    args: Vec<ArgInfo>,
+    /// Indexes into `args` of the explorable args, by arg name.
+    arg_index: BTreeMap<String, usize>,
+    diagnostics: Vec<Diagnostic>,
+    requests: Vec<CaptureRequest>,
+    next_index: usize,
+    used_ids: BTreeSet<String>,
+    renames: Vec<BTreeMap<String, String>>,
+    root_id: String,
+    /// Component ids of shapes, by node index.
+    shape_components: BTreeMap<usize, String>,
+    /// Hoisted `Component { }` objects for shapes.
+    components: Vec<Object>,
+    /// (event, signal) to wire, by node index.
+    wiring: BTreeMap<usize, Vec<(String, String)>>,
+    /// Args some binding depends on.
+    used_args: BTreeSet<usize>,
+    /// Properties set only in some renderings that were reported.
+    reported_partial: BTreeSet<String>,
+    /// Signals the root declares.
+    signals: Vec<String>,
+    /// The id of a slot's `Loader`, by its first shape's node index.
+    slot_loaders: BTreeMap<usize, String>,
+    /// (Loader id, shape id) by shape node index.
+    shape_scopes: BTreeMap<usize, (String, String)>,
+    /// Inside a shape: its Loader's id is its own.
+    scope: Vec<(String, String)>,
+    loaders: Vec<LoaderInfo>,
+    had_components: bool,
+}
+
+/// A `Loader` with an id, for what refers to it from outside (`mirror`).
+struct LoaderInfo {
+    id: String,
+    /// (shape id, QML type, declared property types) per shape.
+    shapes: Vec<(String, String, BTreeMap<String, String>)>,
+}
+
+impl<'a> Merger<'a> {
+    fn new(spec: &'a ComponentSpec, base: &'a Rendering, samples: &'a [Rendering]) -> Self {
+        let mut m = Merger {
+            spec,
+            renderings: vec![base],
+            variations: vec![None],
+            args: Vec::new(),
+            arg_index: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            requests: Vec::new(),
+            next_index: 0,
+            used_ids: BTreeSet::new(),
+            renames: Vec::new(),
+            root_id: "root".to_owned(),
+            shape_components: BTreeMap::new(),
+            components: Vec::new(),
+            wiring: BTreeMap::new(),
+            used_args: BTreeSet::new(),
+            reported_partial: BTreeSet::new(),
+            signals: Vec::new(),
+            slot_loaders: BTreeMap::new(),
+            shape_scopes: BTreeMap::new(),
+            scope: Vec::new(),
+            loaders: Vec::new(),
+            had_components: false,
+        };
+        for (name, ty) in &spec.arg_types {
+            if !explorable(ty.kind) {
+                continue;
+            }
+            let value = base
+                .args
+                .get(name)
+                .or(ty.default.as_ref())
+                .cloned()
+                .unwrap_or_else(|| kind_default(ty));
+            m.arg_index.insert(name.clone(), m.args.len());
+            m.args.push(ArgInfo {
+                name: name.clone(),
+                kind: ty.kind,
+                // Set once the root's id and the property names are known.
+                reference: String::new(),
+                base: Lit::from_json(&value),
+            });
+        }
+        for (k, sample) in samples.iter().enumerate() {
+            if let Some(v) = m.variation_of(k, sample) {
+                m.renderings.push(sample);
+                m.variations.push(Some(v));
+            }
+        }
+        m.renames = vec![BTreeMap::new(); m.renderings.len()];
+        m
+    }
+
+    fn diag(&mut self, severity: Severity, subject: impl Into<String>, message: impl Into<String>) {
+        self.diagnostics.push(Diagnostic {
+            severity,
+            subject: subject.into(),
+            message: message.into(),
+        });
+    }
+
+    /// Which arg a sample changed, and to what.
+    fn variation_of(&mut self, k: usize, sample: &Rendering) -> Option<Variation> {
+        let base = self.renderings[0];
+        let differs = |name: &str, a: usize| {
+            let v = sample.args.get(name).map(Lit::from_json);
+            v.is_some_and(|v| !v.same(&self.args[a].base))
+        };
+        let changed: Vec<String> = self
+            .arg_index
+            .iter()
+            .filter(|(name, a)| differs(name, **a))
+            .map(|(n, _)| n.clone())
+            .collect();
+        let subject = format!("{} sample {}", self.spec.name, k + 1);
+        let name = match &sample.varied {
+            Some(v) => {
+                if !self.arg_index.contains_key(v) {
+                    self.diag(
+                        Severity::Warning,
+                        subject,
+                        format!("varies {v}, which is not an arg the merge explores; left out"),
+                    );
+                    return None;
+                }
+                if changed.iter().any(|c| c != v) {
+                    let others: Vec<&str> = changed
+                        .iter()
+                        .filter(|c| *c != v)
+                        .map(String::as_str)
+                        .collect();
+                    self.diag(
+                        Severity::Warning,
+                        subject.clone(),
+                        format!(
+                            "is said to vary {v} but also changes {}; taken as varying {v} alone",
+                            others.join(", ")
+                        ),
+                    );
+                }
+                v.clone()
+            }
+            None => match changed.as_slice() {
+                [one] => one.clone(),
+                [] => {
+                    self.diag(Severity::Info, subject, "has the base args; left out");
+                    return None;
+                }
+                several => {
+                    self.diag(
+                        Severity::Info,
+                        subject,
+                        format!(
+                            "combines {}; combinations are not merged yet, so it is left out",
+                            several.join(" and ")
+                        ),
+                    );
+                    return None;
+                }
+            },
+        };
+        let a = self.arg_index[&name];
+        let value = sample
+            .args
+            .get(&name)
+            .map(Lit::from_json)
+            .unwrap_or_else(|| self.args[a].base.clone());
+        if value.same(&self.args[a].base) {
+            self.diag(
+                Severity::Info,
+                subject,
+                format!("leaves {name} at its base value; left out"),
+            );
+            return None;
+        }
+        let _ = base;
+        Some(Variation { arg: a, value })
+    }
+
+    fn n(&self) -> usize {
+        self.renderings.len()
+    }
+
+    fn run(&mut self) -> Document {
+        let root = self.align_roots();
+        let mut root = root;
+        self.assign_ids(&mut root);
+        self.name_args(&root);
+        self.plan_signals(&root);
+        let mut object = self.emit_root(&root);
+        self.finish_root(&mut object, &root);
+        self.mirror(&mut object);
+        self.report_unused_args();
+
+        let mut doc = Document::new(object);
+        doc.header = vec![format!(
+            "Generated by Eldur from the Storybook component {}: {} renderings merged.",
+            self.spec.name,
+            self.n()
+        )];
+        for r in &self.renderings {
+            for p in &r.document.pragmas {
+                if !doc.pragmas.contains(p) {
+                    doc.pragmas.push(p.clone());
+                }
+            }
+            for i in &r.document.imports {
+                doc.import(i.clone());
+            }
+        }
+        if self.had_components {
+            doc.import(Import::module("QtQuick"));
+            // A shape's Component reads the root's args and the ids around it.
+            let bound = "ComponentBehavior: Bound".to_owned();
+            if !doc.pragmas.contains(&bound) {
+                doc.pragmas.push(bound);
+            }
+        }
+        doc
+    }
+
+    // ---- alignment ----
+
+    fn align_roots(&mut self) -> Root<'a> {
+        let n = self.n();
+        let mut groups: Vec<(String, Proto<'a>)> = Vec::new();
+        for r in 0..n {
+            let obj = &self.renderings[r].document.root;
+            let at = match groups.iter().position(|(t, _)| *t == obj.type_name) {
+                Some(at) => at,
+                None => {
+                    groups.push((
+                        obj.type_name.clone(),
+                        Proto {
+                            objs: vec![None; n],
+                            paths: vec![None; n],
+                            comments: Vec::new(),
+                        },
+                    ));
+                    groups.len() - 1
+                }
+            };
+            groups[at].1.objs[r] = Some(obj);
+            groups[at].1.paths[r] = Some(Vec::new());
+        }
+        let name = self.spec.name.clone();
+        if groups.len() == 1 {
+            let (_, proto) = groups.pop().expect("one group");
+            return Root::One(self.build(proto, &name));
+        }
+        let types: Vec<String> = groups.iter().map(|(t, _)| t.clone()).collect();
+        self.diag(
+            Severity::Warning,
+            name.clone(),
+            format!(
+                "is {} depending on its args, which cannot be aligned; each is a Component and a \
+                 Loader picks one",
+                one_of(&types.iter().map(String::as_str).collect::<Vec<_>>())
+            ),
+        );
+        let shapes = groups
+            .into_iter()
+            .map(|(t, p)| self.build(p, &format!("{name}.{t}")))
+            .collect();
+        Root::Shapes(shapes)
+    }
+
+    fn build(&mut self, proto: Proto<'a>, path: &str) -> Node<'a> {
+        let n = self.n();
+        let present: Vec<usize> = (0..n).filter(|r| proto.objs[*r].is_some()).collect();
+        let rep = proto.objs[present[0]].expect("present");
+        let provs: Vec<Option<String>> = (0..n)
+            .map(|r| {
+                let p = proto.paths[r].as_ref()?;
+                self.renderings[r]
+                    .provenance
+                    .iter()
+                    .find(|(q, _)| q == p)
+                    .map(|(_, id)| id.clone())
+            })
+            .collect();
+        let mut slots: Vec<PSlot<'a>> = Vec::new();
+        for (k, &r) in present.iter().enumerate() {
+            let obj = proto.objs[r].expect("present");
+            let entries = child_entries(obj, proto.paths[r].as_ref());
+            if k == 0 {
+                slots = entries
+                    .into_iter()
+                    .map(|e| PSlot::One(Self::proto_from(e, r, n)))
+                    .collect();
+            } else {
+                slots = Self::align_into(slots, entries, r, n);
+            }
+        }
+        let index = self.next_index;
+        self.next_index += 1;
+        let mut children = Vec::new();
+        for slot in slots {
+            children.push(match slot {
+                PSlot::One(p) => {
+                    let child_path = Self::child_path(path, &p);
+                    Slot::One(self.build(p, &child_path))
+                }
+                PSlot::Shapes(ps) => Slot::Shapes(
+                    ps.into_iter()
+                        .map(|p| {
+                            let child_path = Self::child_path(path, &p);
+                            self.build(p, &child_path)
+                        })
+                        .collect(),
+                ),
+            });
+        }
+        // Inline objects: a property whose value is an object in every
+        // rendering that sets it, with shapes when its type changes.
+        let mut values = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for &r in &present {
+            for m in &proto.objs[r].expect("present").members {
+                if let Member::Property {
+                    name,
+                    value: Value::Object(_),
+                } = m
+                    && !names.contains(name)
+                {
+                    names.push(name.clone());
+                }
+            }
+        }
+        for name in names {
+            let mut objs: Vec<Option<&'a Object>> = vec![None; n];
+            let mut types = BTreeSet::new();
+            let mut plain = false;
+            for &r in &present {
+                match proto.objs[r].expect("present").get(&name) {
+                    Some(Value::Object(o)) => {
+                        types.insert(o.type_name.clone());
+                        objs[r] = Some(o);
+                    }
+                    Some(_) => plain = true,
+                    None => {}
+                }
+            }
+            if plain {
+                continue;
+            }
+            let sub_path = format!("{path}.{name}");
+            let slot = if types.len() == 1 {
+                let sub = Proto {
+                    objs,
+                    paths: vec![None; n],
+                    comments: Vec::new(),
+                };
+                Slot::One(self.build(sub, &sub_path))
+            } else {
+                let mut shapes = Vec::new();
+                for t in types {
+                    let sub = Proto {
+                        objs: objs
+                            .iter()
+                            .map(|o| o.filter(|o| o.type_name == t))
+                            .collect(),
+                        paths: vec![None; n],
+                        comments: Vec::new(),
+                    };
+                    shapes.push(self.build(sub, &sub_path));
+                }
+                // The base's shape first, as children's shapes are.
+                shapes.sort_by_key(|s| s.objs.iter().position(Option::is_some));
+                Slot::Shapes(shapes)
+            };
+            values.push((name, slot));
+        }
+        Node {
+            index,
+            type_name: rep.type_name.clone(),
+            objs: proto.objs,
+            provs,
+            comments: proto.comments,
+            path: path.to_owned(),
+            children,
+            values,
+            id: None,
+        }
+    }
+
+    fn child_path(parent: &str, p: &Proto<'_>) -> String {
+        let obj = p
+            .objs
+            .iter()
+            .flatten()
+            .next()
+            .expect("a proto has an object");
+        format!(
+            "{parent}.{}",
+            obj.id.clone().unwrap_or_else(|| obj.type_name.clone())
+        )
+    }
+
+    fn proto_from(e: Entry<'a>, r: usize, n: usize) -> Proto<'a> {
+        let mut objs = vec![None; n];
+        let mut paths = vec![None; n];
+        objs[r] = Some(e.obj);
+        paths[r] = e.path;
+        Proto {
+            objs,
+            paths,
+            comments: e.comments,
+        }
+    }
+
+    fn attach(p: &mut Proto<'a>, e: Entry<'a>, r: usize) {
+        p.objs[r] = Some(e.obj);
+        p.paths[r] = e.path;
+    }
+
+    fn slot_match(slot: &PSlot<'_>, key: &Key) -> bool {
+        match slot {
+            PSlot::One(p) => proto_key(p) == *key,
+            PSlot::Shapes(ps) => ps.iter().any(|p| proto_key(p) == *key),
+        }
+    }
+
+    /// The tag and first class the slot's element was made from.
+    fn slot_element(slot: &PSlot<'_>) -> (Option<String>, Option<String>) {
+        let p = match slot {
+            PSlot::One(p) => p,
+            PSlot::Shapes(ps) => &ps[0],
+        };
+        let (_, tag, class) = proto_key(p);
+        (tag, class)
+    }
+
+    /// Adds one rendering's children to the union of the earlier ones.
+    fn align_into(
+        slots: Vec<PSlot<'a>>,
+        entries: Vec<Entry<'a>>,
+        r: usize,
+        n: usize,
+    ) -> Vec<PSlot<'a>> {
+        let keys: Vec<Key> = entries.iter().map(|e| key_of(e.obj, &e.comments)).collect();
+        let pairs = lcs(slots.len(), entries.len(), |i, j| {
+            Self::slot_match(&slots[i], &keys[j])
+        });
+        let mut out = Vec::new();
+        let mut slots: Vec<Option<PSlot<'a>>> = slots.into_iter().map(Some).collect();
+        let mut entries: Vec<Option<Entry<'a>>> = entries.into_iter().map(Some).collect();
+        let (mut si, mut ei) = (0, 0);
+        let ends = pairs
+            .iter()
+            .copied()
+            .chain(std::iter::once((slots.len(), entries.len())));
+        for (pi, pj) in ends {
+            let gap_slots: Vec<PSlot<'a>> = (si..pi).filter_map(|i| slots[i].take()).collect();
+            let gap_entries: Vec<Entry<'a>> = (ei..pj).filter_map(|j| entries[j].take()).collect();
+            Self::fill_gap(&mut out, gap_slots, gap_entries, r, n);
+            if pi < slots.len() {
+                let mut slot = slots[pi].take().expect("each slot once");
+                let entry = entries[pj].take().expect("each entry once");
+                let key = &keys[pj];
+                match &mut slot {
+                    PSlot::One(p) => Self::attach(p, entry, r),
+                    PSlot::Shapes(ps) => {
+                        let p = ps
+                            .iter_mut()
+                            .find(|p| proto_key(p) == *key)
+                            .expect("matched a shape");
+                        Self::attach(p, entry, r);
+                    }
+                }
+                out.push(slot);
+            }
+            si = pi + 1;
+            ei = pj + 1;
+        }
+        out
+    }
+
+    /// Children between two matched ones: one on each side made from the same
+    /// tag, or with the same first class, is one element (a changed class,
+    /// or a changed tag or QML type: shapes); anything else is present in
+    /// some renderings only.
+    fn fill_gap(
+        out: &mut Vec<PSlot<'a>>,
+        gap_slots: Vec<PSlot<'a>>,
+        gap_entries: Vec<Entry<'a>>,
+        r: usize,
+        n: usize,
+    ) {
+        if gap_slots.len() == 1 && gap_entries.len() == 1 {
+            let mut slot = gap_slots.into_iter().next().expect("one");
+            let entry = gap_entries.into_iter().next().expect("one");
+            let (_, tag, class) = key_of(entry.obj, &entry.comments);
+            let (slot_tag, slot_class) = Self::slot_element(&slot);
+            if slot_tag == tag || (class.is_some() && slot_class == class) {
+                match &mut slot {
+                    PSlot::One(p) if proto_key(p).0 == entry.obj.type_name => {
+                        Self::attach(p, entry, r);
+                    }
+                    PSlot::One(_) => {
+                        let PSlot::One(p) = slot else { unreachable!() };
+                        slot = PSlot::Shapes(vec![p, Self::proto_from(entry, r, n)]);
+                    }
+                    PSlot::Shapes(ps) => {
+                        match ps
+                            .iter_mut()
+                            .find(|p| proto_key(p).0 == entry.obj.type_name)
+                        {
+                            Some(p) => Self::attach(p, entry, r),
+                            None => ps.push(Self::proto_from(entry, r, n)),
+                        }
+                    }
+                }
+                out.push(slot);
+            } else {
+                out.push(slot);
+                out.push(PSlot::One(Self::proto_from(entry, r, n)));
+            }
+            return;
+        }
+        out.extend(gap_slots);
+        out.extend(
+            gap_entries
+                .into_iter()
+                .map(|e| PSlot::One(Self::proto_from(e, r, n))),
+        );
+    }
+
+    // ---- ids ----
+
+    fn assign_ids(&mut self, root: &mut Root<'a>) {
+        match root {
+            Root::One(node) => {
+                // The root's id is what bindings read args through.
+                let id = node
+                    .objs
+                    .iter()
+                    .flatten()
+                    .find_map(|o| o.id.clone())
+                    .unwrap_or_else(|| "root".to_owned());
+                self.root_id = id.clone();
+                self.used_ids.insert(id.clone());
+                for r in 0..self.n() {
+                    if let Some(Some(old)) = node.objs[r].map(|o| o.id.clone()) {
+                        self.renames[r].insert(old, id.clone());
+                    }
+                }
+                node.id = Some(id);
+                self.assign_below(node, true);
+                self.assign_below(node, false);
+            }
+            Root::Shapes(shapes) => {
+                self.used_ids.insert("root".to_owned());
+                self.used_ids.insert("shapeLoader".to_owned());
+                for shape in shapes.iter_mut() {
+                    let base = names::lower_camel(&shape.type_name);
+                    let id = self.unique(&format!("{base}Shape"));
+                    for r in 0..self.n() {
+                        if let Some(Some(old)) = shape.objs[r].map(|o| o.id.clone()) {
+                            self.renames[r].insert(old, id.clone());
+                        }
+                    }
+                    shape.id = Some(id);
+                    let component = self.unique(&format!("{base}Component"));
+                    self.shape_components.insert(shape.index, component);
+                }
+                for shape in shapes.iter_mut() {
+                    self.assign_below(shape, true);
+                }
+                for shape in shapes.iter_mut() {
+                    self.assign_below(shape, false);
+                }
+            }
+        }
+    }
+
+    fn unique(&mut self, want: &str) -> String {
+        let mut id = want.to_owned();
+        let mut k = 2;
+        while self.used_ids.contains(&id) || eldur_qml::is_reserved(&id) {
+            id = format!("{want}{k}");
+            k += 1;
+        }
+        self.used_ids.insert(id.clone());
+        id
+    }
+
+    /// Ids for the objects under `node`: the base's first (`base_pass`), so
+    /// they are kept as they are, then the others'.
+    fn assign_below(&mut self, node: &mut Node<'a>, base_pass: bool) {
+        let slots = node
+            .values
+            .iter_mut()
+            .map(|(_, s)| s)
+            .chain(node.children.iter_mut());
+        for slot in slots {
+            match slot {
+                Slot::One(child) => {
+                    self.assign_one(child, base_pass);
+                    self.assign_below(child, base_pass);
+                }
+                Slot::Shapes(shapes) => {
+                    self.assign_shapes(shapes, base_pass);
+                    for shape in shapes.iter_mut() {
+                        self.assign_below(shape, base_pass);
+                    }
+                }
+            }
+        }
+    }
+
+    fn assign_one(&mut self, child: &mut Node<'a>, base_pass: bool) {
+        if child.id.is_some() {
+            return;
+        }
+        let want = if base_pass {
+            child.objs[0].and_then(|o| o.id.clone())
+        } else {
+            child.objs.iter().flatten().find_map(|o| o.id.clone())
+        };
+        if let Some(want) = want {
+            let id = self.unique(&want);
+            for r in 0..self.n() {
+                if let Some(Some(old)) = child.objs[r].map(|o| o.id.clone()) {
+                    self.renames[r].insert(old, id.clone());
+                }
+            }
+            child.id = Some(id);
+        }
+    }
+
+    /// The `Loader` of a slot with shapes takes the element's id, so what
+    /// refers to the element from outside refers to the `Loader`; each shape
+    /// gets an id of its own (`emailTextArea`), which what is inside it uses.
+    fn assign_shapes(&mut self, shapes: &mut [Node<'a>], base_pass: bool) {
+        let key = shapes[0].index;
+        if !self.shape_components.contains_key(&key) {
+            for shape in shapes.iter() {
+                let base = names::lower_camel(&shape.type_name);
+                let id = self.unique(&format!("{base}Component"));
+                self.shape_components.insert(shape.index, id);
+            }
+        }
+        if self.slot_loaders.contains_key(&key) {
+            return;
+        }
+        let want = if base_pass {
+            shapes
+                .iter()
+                .find_map(|s| s.objs[0].and_then(|o| o.id.clone()))
+        } else {
+            shapes
+                .iter()
+                .find_map(|s| s.objs.iter().flatten().find_map(|o| o.id.clone()))
+        };
+        let Some(want) = want else { return };
+        let loader = self.unique(&want);
+        self.slot_loaders.insert(key, loader.clone());
+        for shape in shapes.iter_mut() {
+            let id = self.unique(&format!("{loader}{}", shape.type_name));
+            for r in 0..self.n() {
+                if let Some(Some(old)) = shape.objs[r].map(|o| o.id.clone()) {
+                    self.renames[r].insert(old, loader.clone());
+                }
+            }
+            self.shape_scopes
+                .insert(shape.index, (loader.clone(), id.clone()));
+            shape.id = Some(id);
+        }
+    }
+
+    // ---- names ----
+
+    fn root_type(root: &Root<'_>) -> String {
+        match root {
+            Root::One(n) => n.type_name.clone(),
+            Root::Shapes(_) => "Item".to_owned(),
+        }
+    }
+
+    fn root_decls(root: &Root<'_>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        if let Root::One(n) = root {
+            for o in n.objs.iter().flatten() {
+                for m in &o.members {
+                    if let Member::PropertyDecl { name, .. } | Member::Signal { name, .. } = m {
+                        out.insert(name.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn name_args(&mut self, root: &Root<'a>) {
+        let root_type = Self::root_type(root);
+        let declared = Self::root_decls(root);
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        for a in 0..self.args.len() {
+            let is_string = self.args[a].kind == ArgKind::String;
+            let arg = self.args[a].name.clone();
+            let natural = names::natural_property(&arg, is_string);
+            let clash = names::taken_on(&root_type, &natural)
+                || declared.contains(&natural)
+                || taken.contains(&natural);
+            let name = if clash {
+                let mut p = names::prefixed(&self.spec.name, &natural);
+                while taken.contains(&p) || declared.contains(&p) {
+                    p.push('_');
+                }
+                self.diag(
+                    Severity::Info,
+                    format!("{}.{arg}", self.spec.name),
+                    format!("is the property {p}: {natural} is taken on the root ({root_type})"),
+                );
+                p
+            } else {
+                natural
+            };
+            taken.insert(name.clone());
+            self.args[a].reference = format!("{}.{name}", self.root_id);
+        }
+    }
+
+    fn prop_name(&self, a: usize) -> &str {
+        self.args[a]
+            .reference
+            .split_once('.')
+            .map_or("", |(_, n)| n)
+    }
+
+    // ---- signals ----
+
+    /// Every merged object some rendering made from the element `node_id`:
+    /// several when the element's QML type changes (shapes).
+    fn find_nodes<'n>(root: &'n Root<'a>, node_id: &str) -> Vec<&'n Node<'a>> {
+        fn walk<'n, 'a>(node: &'n Node<'a>, id: &str, out: &mut Vec<&'n Node<'a>>) {
+            if node.provs.iter().any(|p| p.as_deref() == Some(id)) {
+                out.push(node);
+            }
+            for slot in &node.children {
+                match slot {
+                    Slot::One(c) => walk(c, id, out),
+                    Slot::Shapes(cs) => cs.iter().for_each(|c| walk(c, id, out)),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        match root {
+            Root::One(n) => walk(n, node_id, &mut out),
+            Root::Shapes(ns) => ns.iter().for_each(|n| walk(n, node_id, &mut out)),
+        }
+        out
+    }
+
+    /// Signal declarations for the root, in action order.
+    fn plan_signals(&mut self, root: &Root<'a>) {
+        let root_type = Self::root_type(root);
+        let declared = Self::root_decls(root);
+        let props: BTreeSet<String> = (0..self.args.len())
+            .map(|a| self.prop_name(a).to_owned())
+            .collect();
+        let mut actions: Vec<(String, Option<(String, String)>)> = Vec::new();
+        for a in &self.spec.actions {
+            if !actions.iter().any(|(arg, _)| *arg == a.arg) {
+                actions.push((a.arg.clone(), Some((a.event.clone(), a.node.clone()))));
+            }
+        }
+        for (name, ty) in &self.spec.arg_types {
+            if ty.kind == ArgKind::Action && !actions.iter().any(|(arg, _)| arg == name) {
+                actions.push((name.clone(), None));
+            }
+        }
+        let mut signals: Vec<String> = Vec::new();
+        for (arg, probe) in actions {
+            let natural = names::signal_name(&arg);
+            let subject = format!("{}.{arg}", self.spec.name);
+            let targets: Vec<usize> = probe
+                .as_ref()
+                .map(|(_, node)| Self::find_nodes(root, node))
+                .unwrap_or_default()
+                .iter()
+                .map(|n| n.index)
+                .collect();
+            let on_root = matches!(root, Root::One(r) if targets == [r.index]);
+            if on_root && names::has_signal(&root_type, &natural) {
+                self.diag(
+                    Severity::Info,
+                    subject,
+                    format!("is the root {root_type}'s own signal {natural}"),
+                );
+                continue;
+            }
+            let clash = names::taken_on(&root_type, &natural)
+                || declared.contains(&natural)
+                || props.contains(&natural)
+                || props.iter().any(|p| format!("{p}Changed") == natural)
+                || signals.contains(&natural);
+            let name = if clash {
+                let p = names::prefixed(&self.spec.name, &natural);
+                self.diag(
+                    Severity::Info,
+                    subject.clone(),
+                    format!("is the signal {p}: {natural} is taken on the root ({root_type})"),
+                );
+                p
+            } else {
+                natural
+            };
+            signals.push(name.clone());
+            match probe {
+                Some((event, _)) if !targets.is_empty() => {
+                    for t in targets {
+                        self.wiring
+                            .entry(t)
+                            .or_default()
+                            .push((event.clone(), name.clone()));
+                    }
+                }
+                Some((event, node)) => self.diag(
+                    Severity::Warning,
+                    subject,
+                    format!(
+                        "fired on {event} at {node}, which no merged object comes from; signal \
+                         {name} is declared but not connected"
+                    ),
+                ),
+                None => self.diag(
+                    Severity::Warning,
+                    subject,
+                    format!("was never seen to fire; signal {name} is declared but not connected"),
+                ),
+            }
+        }
+        self.signals = signals;
+    }
+
+    // ---- emitting ----
+
+    fn emit_root(&mut self, root: &Root<'a>) -> Object {
+        match root {
+            Root::One(node) => {
+                let all = vec![true; self.n()];
+                self.emit(node, &all)
+            }
+            Root::Shapes(shapes) => {
+                let all = vec![true; self.n()];
+                let mut item = Object::new("Item").with_id(self.root_id.clone());
+                item.set("implicitWidth", Value::expr("shapeLoader.implicitWidth"));
+                item.set("implicitHeight", Value::expr("shapeLoader.implicitHeight"));
+                let mut loader = self.emit_shapes(shapes, &all, &self.spec.name.clone());
+                loader.id = Some("shapeLoader".to_owned());
+                loader.set("anchors.fill", Value::expr("parent"));
+                item.push_child(loader);
+                item
+            }
+        }
+    }
+
+    fn present(node: &Node<'_>) -> Vec<bool> {
+        node.objs.iter().map(Option::is_some).collect()
+    }
+
+    /// `visible:` for an object present in `present` of the `parent`
+    /// renderings, or `None` when it is in all of them.
+    fn presence(&mut self, present: &[bool], parent: &[bool], path: &str) -> Option<String> {
+        let values: Vec<(usize, Lit)> = (0..self.n())
+            .filter(|r| parent[*r])
+            .map(|r| (r, Lit::Bool(present[r])))
+            .collect();
+        match self.bind(&values, path) {
+            Bound::Same(_) => None,
+            Bound::Expr { js, .. } => Some(js),
+        }
+    }
+
+    fn bind(&mut self, values: &[(usize, Lit)], path: &str) -> Bound {
+        let binder = Binder {
+            args: &self.args,
+            variations: &self.variations,
+        };
+        let mut notes: Vec<Note> = Vec::new();
+        let bound = binder.bind(values, &mut notes);
+        for (severity, message) in notes {
+            self.diag(severity, path, message);
+        }
+        if let Bound::Expr { args, .. } = &bound {
+            self.used_args.extend(args.iter().copied());
+            for (i, &a) in args.iter().enumerate() {
+                for &b in &args[i + 1..] {
+                    self.conflict(a, b, path);
+                }
+            }
+        }
+        bound
+    }
+
+    fn conflict(&mut self, a: usize, b: usize, path: &str) {
+        let (an, bn) = (self.args[a].name.clone(), self.args[b].name.clone());
+        self.diag(
+            Severity::Warning,
+            path,
+            format!("depends on {an} and {bn}; their combination was not sampled, so {bn} decides"),
+        );
+        let pair = [an, bn];
+        match self.requests.iter_mut().find(|r| r.args == pair) {
+            Some(req) => {
+                if !req.properties.iter().any(|p| p == path) {
+                    req.properties.push(path.to_owned());
+                }
+            }
+            None => self.requests.push(CaptureRequest {
+                component: self.spec.name.clone(),
+                args: pair,
+                properties: vec![path.to_owned()],
+            }),
+        }
+    }
+
+    fn emit(&mut self, node: &Node<'a>, _parent: &[bool]) -> Object {
+        let n = self.n();
+        let present = Self::present(node);
+        let mut obj = Object::new(node.type_name.clone());
+        obj.id = node.id.clone();
+
+        // Member keys, in the first rendering's order, then any others'.
+        let mut keys: Vec<MemberKey> = Vec::new();
+        for o in node.objs.iter().flatten() {
+            for m in &o.members {
+                if let Some(k) = member_key(m)
+                    && !keys.contains(&k)
+                {
+                    keys.push(k);
+                }
+            }
+        }
+        for key in keys {
+            let mut found: Vec<(usize, Member)> = Vec::new();
+            let mut missing: Vec<usize> = Vec::new();
+            for r in 0..n {
+                let Some(o) = node.objs[r] else { continue };
+                match find_member(o, &key) {
+                    Some(m) => found.push((r, self.rename_member(m, r))),
+                    None => missing.push(r),
+                }
+            }
+            if let Some(member) = self.merge_member(node, &key, found, &missing) {
+                obj.members.push(member);
+            }
+        }
+
+        // Children.
+        let mut free_comments: Vec<String> = Vec::new();
+        if let Some(rep) = node.objs.iter().flatten().next() {
+            // Comments after the last child stay at the end.
+            let mut trailing = Vec::new();
+            for m in &rep.members {
+                match m {
+                    Member::Comment(c) => trailing.push(c.clone()),
+                    Member::Child(_) => trailing.clear(),
+                    _ => {}
+                }
+            }
+            free_comments = trailing;
+        }
+        for slot in &node.children {
+            match slot {
+                Slot::One(child) => {
+                    let mut c = self.emit(child, &present);
+                    let child_present = Self::present(child);
+                    if let Some(cond) = self.presence(&child_present, &present, &child.path) {
+                        and_visible(&mut c, &cond);
+                    }
+                    for comment in &child.comments {
+                        obj.members.push(Member::Comment(comment.clone()));
+                    }
+                    obj.members.push(Member::Child(c));
+                }
+                Slot::Shapes(shapes) => {
+                    let path = format!("{}.{}", node.path, shapes[0].type_name);
+                    let loader = self.emit_shapes(shapes, &present, &path);
+                    for comment in &shapes[0].comments {
+                        obj.members.push(Member::Comment(comment.clone()));
+                    }
+                    obj.members.push(Member::Child(loader));
+                }
+            }
+        }
+        for c in free_comments {
+            obj.members.push(Member::Comment(c));
+        }
+        if let Some(wires) = self.wiring.get(&node.index).cloned() {
+            for (event, signal) in wires {
+                self.wire(&mut obj, &node.path, &event, &signal);
+            }
+        }
+        obj
+    }
+
+    fn rename_member(&self, m: &Member, r: usize) -> Member {
+        let renamed = Self::rename_with(m, &self.renames[r]);
+        if self.scope.is_empty() {
+            return renamed;
+        }
+        let scope: BTreeMap<String, String> = self.scope.iter().cloned().collect();
+        Self::rename_with(&renamed, &scope)
+    }
+
+    fn rename_with(m: &Member, renames: &BTreeMap<String, String>) -> Member {
+        match m {
+            Member::PropertyDecl {
+                ty,
+                name,
+                value,
+                readonly,
+                required,
+            } => Member::PropertyDecl {
+                ty: ty.clone(),
+                name: name.clone(),
+                value: value.as_ref().map(|v| rename_value(v, renames)),
+                readonly: *readonly,
+                required: *required,
+            },
+            Member::Property { name, value } => Member::Property {
+                name: name.clone(),
+                value: rename_value(value, renames),
+            },
+            Member::Function { name, params, body } => Member::Function {
+                name: name.clone(),
+                params: params.clone(),
+                body: body.iter().map(|l| rename_ids(l, renames)).collect(),
+            },
+            Member::Handler { name, params, body } => Member::Handler {
+                name: name.clone(),
+                params: params.clone(),
+                body: body.iter().map(|l| rename_ids(l, renames)).collect(),
+            },
+            Member::Behavior {
+                property,
+                animation,
+            } => Member::Behavior {
+                property: property.clone(),
+                animation: rename_object(animation, renames),
+            },
+            other => other.clone(),
+        }
+    }
+
+    fn merge_member(
+        &mut self,
+        node: &Node<'a>,
+        key: &MemberKey,
+        found: Vec<(usize, Member)>,
+        missing: &[usize],
+    ) -> Option<Member> {
+        let first = found.first()?.1.clone();
+        match key {
+            MemberKey::Prop(name) => {
+                let path = format!("{}.{name}", node.path);
+                if let Some((_, slot)) = node.values.iter().find(|(n, _)| n == name) {
+                    let value = match slot {
+                        Slot::One(sub) => {
+                            let sub_present = Self::present(sub);
+                            self.emit(sub, &sub_present)
+                        }
+                        Slot::Shapes(shapes) => {
+                            let present = Self::present(node);
+                            self.emit_shapes(shapes, &present, &path)
+                        }
+                    };
+                    return Some(Member::Property {
+                        name: name.clone(),
+                        value: Value::Object(Box::new(value)),
+                    });
+                }
+                let mut values: Vec<(usize, Value)> = found
+                    .into_iter()
+                    .filter_map(|(r, m)| match m {
+                        Member::Property { value, .. } => Some((r, value)),
+                        _ => None,
+                    })
+                    .collect();
+                self.fill_missing(&mut values, missing, name, &path);
+                let value = self.merge_values(&path, values);
+                Some(Member::Property {
+                    name: name.clone(),
+                    value,
+                })
+            }
+            MemberKey::Decl(name) => {
+                let path = format!("{}.{name}", node.path);
+                let Member::PropertyDecl {
+                    ty,
+                    readonly,
+                    required,
+                    ..
+                } = first
+                else {
+                    return Some(first);
+                };
+                let mut values: Vec<(usize, Value)> = found
+                    .into_iter()
+                    .filter_map(|(r, m)| match m {
+                        Member::PropertyDecl { value: Some(v), .. } => Some((r, v)),
+                        _ => None,
+                    })
+                    .collect();
+                let value = if values.is_empty() {
+                    None
+                } else {
+                    self.fill_missing(&mut values, missing, name, &path);
+                    Some(self.merge_values(&path, values))
+                };
+                Some(Member::PropertyDecl {
+                    ty,
+                    name: name.clone(),
+                    value,
+                    readonly,
+                    required,
+                })
+            }
+            MemberKey::Signal(_) => Some(first),
+            MemberKey::Function(name) | MemberKey::Handler(name) | MemberKey::Behavior(name) => {
+                if found.iter().any(|(_, m)| *m != first) {
+                    self.diag(
+                        Severity::Warning,
+                        format!("{}.{name}", node.path),
+                        "differs between renderings and cannot be bound; the first rendering's \
+                         is kept",
+                    );
+                }
+                Some(first)
+            }
+        }
+    }
+
+    /// A property set in some renderings only: its Qt default in the others
+    /// when known, else those renderings are left out of the binding.
+    fn fill_missing(
+        &mut self,
+        values: &mut Vec<(usize, Value)>,
+        missing: &[usize],
+        name: &str,
+        path: &str,
+    ) {
+        if missing.is_empty() || values.is_empty() {
+            return;
+        }
+        match known_default(name) {
+            Some(default) => {
+                for &r in missing {
+                    values.push((r, default.clone()));
+                }
+                values.sort_by_key(|(r, _)| *r);
+            }
+            None => {
+                if self.reported_partial.insert(path.to_owned()) {
+                    self.diag(
+                        Severity::Warning,
+                        path,
+                        "is set in some renderings only and its default is not known; the \
+                         renderings without it take the bound value",
+                    );
+                }
+            }
+        }
+    }
+
+    fn merge_values(&mut self, path: &str, values: Vec<(usize, Value)>) -> Value {
+        let rep = values[0].1.clone();
+        if values.iter().all(|(_, v)| *v == rep) {
+            return rep;
+        }
+        let toks: Option<Vec<(usize, Vec<Token>)>> = values
+            .iter()
+            .map(|(r, v)| value_tokens(v).map(|t| (*r, t)))
+            .collect();
+        if let Some(toks) = toks
+            && same_skeleton(&toks)
+        {
+            let len = toks[0].1.len();
+            let mut parts: Vec<String> = Vec::new();
+            let mut changed = false;
+            for k in 0..len {
+                match &toks[0].1[k] {
+                    Token::Text(t) => parts.push(t.clone()),
+                    Token::Lit(_) => {
+                        let hole: Vec<(usize, Lit)> = toks
+                            .iter()
+                            .map(|(r, t)| match &t[k] {
+                                Token::Lit(l) => (*r, l.clone()),
+                                Token::Text(_) => unreachable!("same skeleton"),
+                            })
+                            .collect();
+                        match self.bind(&hole, path) {
+                            Bound::Same(l) => parts.push(l.to_js()),
+                            Bound::Expr { js, .. } => {
+                                changed = true;
+                                parts.push(if len == 1 { js } else { paren(&js) });
+                            }
+                        }
+                    }
+                }
+            }
+            return if changed {
+                Value::Expr(parts.concat())
+            } else {
+                rep
+            };
+        }
+        let lits: Option<Vec<(usize, Lit)>> = values
+            .iter()
+            .map(|(r, v)| value_lit(v).map(|l| (*r, l)))
+            .collect();
+        match lits {
+            Some(lits) => match self.bind(&lits, path) {
+                Bound::Same(_) => rep,
+                Bound::Expr { js, .. } => Value::Expr(js),
+            },
+            None => {
+                self.diag(
+                    Severity::Warning,
+                    path,
+                    "differs between renderings in a way that cannot be bound; the first \
+                     rendering's value is kept",
+                );
+                rep
+            }
+        }
+    }
+
+    /// A `Loader` over one `Component` per shape; the components are
+    /// declared on the component's root.
+    fn emit_shapes(&mut self, shapes: &[Node<'a>], parent: &[bool], path: &str) -> Object {
+        let n = self.n();
+        let mut loader = Object::new("Loader");
+        loader.id = self.slot_loaders.get(&shapes[0].index).cloned();
+        let mut emitted = Vec::new();
+        let mut info = Vec::new();
+        for shape in shapes {
+            let present = Self::present(shape);
+            let scoped = self.shape_scopes.get(&shape.index).cloned();
+            if let Some(s) = &scoped {
+                self.scope.push(s.clone());
+            }
+            let obj = self.emit(shape, &present);
+            if scoped.is_some() {
+                self.scope.pop();
+            }
+            let decls = obj
+                .members
+                .iter()
+                .filter_map(|m| match m {
+                    Member::PropertyDecl { ty, name, .. } => Some((name.clone(), ty.clone())),
+                    _ => None,
+                })
+                .collect();
+            if let Some(id) = &obj.id {
+                info.push((id.clone(), obj.type_name.clone(), decls));
+            }
+            emitted.push((shape, obj));
+        }
+        if let Some(id) = &loader.id {
+            self.loaders.push(LoaderInfo {
+                id: id.clone(),
+                shapes: info,
+            });
+        }
+        self.had_components = true;
+        // Where the slot sits in its parent's layout is the Loader's now.
+        let attached = |name: &str| name.starts_with("Layout.") || name.starts_with("anchors.");
+        for m in &emitted[0].1.members {
+            if let Member::Property { name, value } = m
+                && attached(name)
+            {
+                loader.set(name, value.clone());
+            }
+        }
+        let mut selector: Vec<(usize, Lit)> = Vec::new();
+        let mut union = vec![false; n];
+        let moved: Vec<String> = loader
+            .members
+            .iter()
+            .filter_map(|m| match m {
+                Member::Property { name, .. } if name.starts_with("Layout.") => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        for (shape, mut obj) in emitted {
+            obj.members
+                .retain(|m| !matches!(m, Member::Property { name, .. } if attached(name)));
+            // A shape that read its own `Layout.topMargin` (the converter's
+            // carry does) reads the Loader's, which holds it now.
+            if let Some(id) = &loader.id {
+                for name in &moved {
+                    replace_own_reference(&mut obj, name, &format!("{id}.{name}"));
+                }
+            }
+            let component_id = self
+                .shape_components
+                .get(&shape.index)
+                .cloned()
+                .unwrap_or_else(|| "shapeComponent".to_owned());
+            for (r, seen) in union.iter_mut().enumerate() {
+                if shape.objs[r].is_some() {
+                    *seen = true;
+                    selector.push((r, Lit::Js(component_id.clone())));
+                }
+            }
+            let mut component = Object::new("Component").with_id(component_id);
+            component.push_child(obj);
+            self.components.push(component);
+        }
+        selector.sort_by_key(|(r, _)| *r);
+        let source = match self.bind(&selector, path) {
+            Bound::Same(l) => l.to_js(),
+            Bound::Expr { js, .. } => js,
+        };
+        loader.set("sourceComponent", Value::Expr(source));
+        if let Some(cond) = self.presence(&union, parent, path) {
+            and_visible(&mut loader, &cond);
+        }
+        if parent.iter().filter(|p| **p).count() > 0 && shapes.len() > 1 && path != self.spec.name {
+            let types: Vec<&str> = shapes.iter().map(|s| s.type_name.as_str()).collect();
+            // The slot is named by its Loader's id, the element's, rather than
+            // by whichever shape was seen first.
+            let subject = match (&loader.id, path.rsplit_once('.')) {
+                (Some(id), Some((parent, _))) => format!("{parent}.{id}"),
+                _ => path.to_owned(),
+            };
+            self.diag(
+                Severity::Warning,
+                subject,
+                format!(
+                    "is {} depending on its args; each is a Component and a Loader picks one",
+                    one_of(&types)
+                ),
+            );
+        }
+        loader
+    }
+
+    /// What refers to a slot's element from outside refers to its `Loader`:
+    /// a member the `Loader` does not have (`email.eldurCarry`) is declared
+    /// on it and kept up to date by a `Binding` in each shape that has it,
+    /// which `qmllint` can check where `email.item.eldurCarry` it cannot.
+    fn mirror(&mut self, object: &mut Object) {
+        let mut text = String::new();
+        collect_code(object, &mut text);
+        for info in std::mem::take(&mut self.loaders) {
+            let members = member_reads(&text, &info.id);
+            for m in members {
+                // `email.Layout.topMargin` is an attached property, which the
+                // Loader has as it is.
+                if names::has_property("Loader", &m) || m.starts_with(char::is_uppercase) {
+                    continue;
+                }
+                let types: BTreeSet<&String> = info
+                    .shapes
+                    .iter()
+                    .filter_map(|(_, _, d)| d.get(&m))
+                    .collect();
+                let ty = match types.iter().next() {
+                    Some(t) if types.len() == 1 => (*t).clone(),
+                    _ => "var".to_owned(),
+                };
+                if let Some(loader) = find_by_id(object, &info.id) {
+                    loader.members.insert(
+                        0,
+                        Member::PropertyDecl {
+                            ty,
+                            name: m.clone(),
+                            value: None,
+                            readonly: false,
+                            required: false,
+                        },
+                    );
+                }
+                let mut fed = false;
+                for (shape_id, type_name, decls) in &info.shapes {
+                    if !decls.contains_key(&m) && !names::has_property(type_name, &m) {
+                        continue;
+                    }
+                    if let Some(shape) = find_by_id(object, shape_id) {
+                        let binding = Object::new("Binding")
+                            .prop("target", Value::expr(info.id.clone()))
+                            .prop("property", Value::string(m.clone()))
+                            .prop("value", Value::expr(format!("{shape_id}.{m}")));
+                        shape.push_child(binding);
+                        fed = true;
+                    }
+                }
+                if !fed {
+                    self.diag(
+                        Severity::Warning,
+                        format!("{}.{m}", info.id),
+                        "is read from outside its Loader, and no shape has it",
+                    );
+                }
+            }
+        }
+    }
+
+    /// Emits `signal` from the object's handler for `event`.
+    fn wire(&mut self, obj: &mut Object, path: &str, event: &str, signal: &str) {
+        let call = format!("{}.{signal}()", self.root_id);
+        if let Some(handler) = handler_for(&obj.type_name, event) {
+            add_handler(obj, &handler, &call);
+            return;
+        }
+        if matches!(event, "click" | "pointerup" | "mouseup") {
+            // An object with no click of its own gets one from a TapHandler;
+            // the converter's own TapHandler, when it wrote one, is reused.
+            let existing = obj.members.iter_mut().find_map(|m| match m {
+                Member::Child(c) if c.type_name == "TapHandler" => Some(c),
+                _ => None,
+            });
+            match existing {
+                Some(tap) => add_handler(tap, "onTapped", &call),
+                None => {
+                    let mut tap = Object::new("TapHandler");
+                    add_handler(&mut tap, "onTapped", &call);
+                    obj.push_child(tap);
+                }
+            }
+            return;
+        }
+        self.diag(
+            Severity::Warning,
+            path,
+            format!(
+                "has no handler for {event} as a {}; signal {signal} is declared but not \
+                 connected",
+                obj.type_name
+            ),
+        );
+    }
+
+    /// Argument declarations, signals, and `enabled` for `disabled`.
+    fn finish_root(&mut self, object: &mut Object, root: &Root<'a>) {
+        let root_type = Self::root_type(root);
+        let mut decls: Vec<Member> = Vec::new();
+        let mut native: Vec<(usize, String)> = Vec::new();
+        for a in 0..self.args.len() {
+            let name = self.prop_name(a).to_owned();
+            let arg = &self.args[a];
+            // A prefixed arg whose only effect on the root's own property of
+            // the plain name is to be it (`text: root.buttonText`) is that
+            // property.
+            let natural = names::natural_property(&arg.name, arg.kind == ArgKind::String);
+            if name != natural
+                && matches!(object.get(&natural), Some(Value::Expr(e)) if *e == arg.reference)
+                && names::has_property(&root_type, &natural)
+            {
+                native.push((a, natural));
+                continue;
+            }
+            let (ty, value) = self.decl_type(a);
+            decls.push(Member::PropertyDecl {
+                ty,
+                name,
+                value: Some(value),
+                readonly: false,
+                required: false,
+            });
+        }
+        for (a, natural) in native {
+            let old = self.args[a].reference.clone();
+            let new = format!("{}.{natural}", self.root_id);
+            let base = lit_value(&self.args[a].base);
+            object.set(&natural, base);
+            replace_reference(object, &old, &new);
+            self.diag(
+                Severity::Info,
+                format!("{}.{}", self.spec.name, self.args[a].name),
+                format!("is the root {root_type}'s own {natural}"),
+            );
+            self.args[a].reference = new;
+        }
+        if let Some(&a) = self.arg_index.get("disabled")
+            && self.args[a].kind == ArgKind::Boolean
+            && names::is_control(&root_type)
+        {
+            object.set(
+                "enabled",
+                Value::Expr(format!("!{}", self.args[a].reference)),
+            );
+        }
+        let signals: Vec<Member> = self
+            .signals
+            .iter()
+            .map(|s| Member::Signal {
+                name: s.clone(),
+                params: Vec::new(),
+            })
+            .collect();
+        let mut members = decls;
+        members.extend(signals);
+        members.append(&mut object.members);
+        object.members = members;
+        for c in std::mem::take(&mut self.components) {
+            object.push_child(c);
+        }
+        for (name, ty) in &self.spec.arg_types {
+            if ty.kind == ArgKind::Unsupported {
+                self.diag(
+                    Severity::Info,
+                    format!("{}.{name}", self.spec.name),
+                    "is of a kind the capture does not explore (object, array, colour, date or \
+                     node), so it is not exposed",
+                );
+            }
+        }
+    }
+
+    fn decl_type(&self, a: usize) -> (String, Value) {
+        let arg = &self.args[a];
+        let value = lit_value(&arg.base);
+        let ty = match arg.kind {
+            ArgKind::Boolean => "bool",
+            ArgKind::String => "string",
+            ArgKind::Number => "real",
+            _ => {
+                let options = self
+                    .spec
+                    .arg_types
+                    .iter()
+                    .find(|(n, _)| *n == arg.name)
+                    .and_then(|(_, t)| t.options.clone())
+                    .unwrap_or_default();
+                if options.iter().all(serde_json::Value::is_string) {
+                    "string"
+                } else if options.iter().all(serde_json::Value::is_number) {
+                    "real"
+                } else {
+                    "var"
+                }
+            }
+        };
+        (ty.to_owned(), value)
+    }
+
+    fn report_unused_args(&mut self) {
+        for a in 0..self.args.len() {
+            if self.used_args.contains(&a) {
+                continue;
+            }
+            let sampled = self.variations.iter().flatten().any(|v| v.arg == a);
+            let message = if sampled {
+                "changes nothing in its samples; its property is declared and nothing reads it"
+            } else {
+                "was not sampled; its property is declared and nothing reads it"
+            };
+            let subject = format!("{}.{}", self.spec.name, self.args[a].name);
+            self.diag(Severity::Info, subject, message);
+        }
+    }
+}
+
+fn lit_value(l: &Lit) -> Value {
+    match l {
+        Lit::Num(n) => Value::Number(*n),
+        Lit::Str(s) => Value::String(s.clone()),
+        Lit::Bool(b) => Value::Bool(*b),
+        Lit::Js(s) => Value::Expr(s.clone()),
+    }
+}
+
+/// `visible: cond`, and-ed with a `visible` the object already has.
+/// `Item or a Rectangle` → `an Item or a Rectangle`.
+fn one_of(types: &[&str]) -> String {
+    types
+        .iter()
+        .map(|t| {
+            let article = if t.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{article} {t}")
+        })
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+fn and_visible(obj: &mut Object, cond: &str) {
+    let value = match obj.get("visible") {
+        None | Some(Value::Bool(true)) => Value::Expr(cond.to_owned()),
+        Some(Value::Bool(false)) => Value::Bool(false),
+        Some(v) => Value::Expr(format!("{} && {}", paren(cond), paren(&value_js(v)))),
+    };
+    obj.set("visible", value);
+}
+
+/// The handler on a Qt type that fires for a DOM event, when it has one.
+fn handler_for(type_name: &str, event: &str) -> Option<String> {
+    let candidates: &[&str] = match event {
+        "click" | "pointerup" | "mouseup" => &["clicked"],
+        "change" => &[
+            "toggled",
+            "activated",
+            "editingFinished",
+            "moved",
+            "valueModified",
+        ],
+        "input" => &["textEdited", "moved", "valueModified"],
+        "dblclick" => &["doubleClicked"],
+        _ => &[],
+    };
+    candidates
+        .iter()
+        .find(|s| names::has_signal(type_name, s))
+        .map(|s| {
+            let mut h = String::from("on");
+            let mut chars = s.chars();
+            if let Some(c) = chars.next() {
+                h.extend(c.to_uppercase());
+            }
+            h.push_str(chars.as_str());
+            h
+        })
+}
+
+fn add_handler(obj: &mut Object, name: &str, call: &str) {
+    for m in &mut obj.members {
+        if let Member::Handler { name: n, body, .. } = m
+            && n == name
+        {
+            body.push(call.to_owned());
+            return;
+        }
+    }
+    obj.members.push(Member::Handler {
+        name: name.to_owned(),
+        params: Vec::new(),
+        body: vec![call.to_owned()],
+    });
+}
+
+/// Replaces `old` (`root.buttonText`) with `new` in every expression, as a
+/// whole reference.
+fn replace_reference(obj: &mut Object, old: &str, new: &str) {
+    replace_in(obj, old, new, true);
+}
+
+/// As [`replace_reference`], in the object's own members only: its
+/// children's `Layout.*` are their own.
+fn replace_own_reference(obj: &mut Object, old: &str, new: &str) {
+    replace_in(obj, old, new, false);
+}
+
+fn replace_in(obj: &mut Object, old: &str, new: &str, deep: bool) {
+    fn fix(s: &str, old: &str, new: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(at) = rest.find(old) {
+            let before_ok = !rest[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            let after = &rest[at + old.len()..];
+            let after_ok = !after
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            out.push_str(&rest[..at]);
+            out.push_str(if before_ok && after_ok { new } else { old });
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+    fn value(v: &mut Value, old: &str, new: &str) {
+        match v {
+            Value::Expr(e) => *e = fix(e, old, new),
+            Value::Block(lines) => {
+                for l in lines {
+                    *l = fix(l, old, new);
+                }
+            }
+            Value::List(items) => {
+                for i in items {
+                    value(i, old, new);
+                }
+            }
+            Value::Object(o) => replace_reference(o, old, new),
+            _ => {}
+        }
+    }
+    for m in &mut obj.members {
+        match m {
+            Member::Property { value: v, .. } | Member::PropertyDecl { value: Some(v), .. } => {
+                value(v, old, new);
+            }
+            Member::Function { body, .. } | Member::Handler { body, .. } => {
+                for l in body {
+                    *l = fix(l, old, new);
+                }
+            }
+            Member::Child(c) if deep => replace_reference(c, old, new),
+            Member::Behavior { animation, .. } => replace_reference(animation, old, new),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// The text of every expression, handler and function in the tree.
+fn collect_code(obj: &Object, out: &mut String) {
+    fn value(v: &Value, out: &mut String) {
+        match v {
+            Value::Expr(e) => {
+                out.push_str(e);
+                out.push('\n');
+            }
+            Value::Block(lines) => {
+                for l in lines {
+                    out.push_str(l);
+                    out.push('\n');
+                }
+            }
+            Value::List(items) => items.iter().for_each(|i| value(i, out)),
+            Value::Object(o) => collect_code(o, out),
+            _ => {}
+        }
+    }
+    for m in &obj.members {
+        match m {
+            Member::Property { value: v, .. } | Member::PropertyDecl { value: Some(v), .. } => {
+                value(v, out);
+            }
+            Member::Function { body, .. } | Member::Handler { body, .. } => {
+                for l in body {
+                    out.push_str(l);
+                    out.push('\n');
+                }
+            }
+            Member::Child(c) => collect_code(c, out),
+            Member::Behavior { animation, .. } => collect_code(animation, out),
+            _ => {}
+        }
+    }
+}
+
+/// Members read as `id.member` (not called) in `code`, outside strings.
+fn member_reads(code: &str, id: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for token in tokenize(code) {
+        let Token::Text(text) = token else { continue };
+        let mut rest = text.as_str();
+        let mut before: Option<char> = None;
+        while let Some(at) = rest.find(id) {
+            let prev = rest[..at].chars().next_back().or(before);
+            let after = &rest[at + id.len()..];
+            let boundary =
+                !prev.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '$');
+            if boundary && let Some(tail) = after.strip_prefix('.') {
+                let name: String = tail
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let called = tail[name.len()..].trim_start().starts_with('(');
+                if !name.is_empty() && !called {
+                    out.insert(name);
+                }
+            }
+            before = rest[..at + id.len()].chars().next_back();
+            rest = after;
+        }
+    }
+    out
+}
+
+fn find_by_id<'o>(obj: &'o mut Object, id: &str) -> Option<&'o mut Object> {
+    if obj.id.as_deref() == Some(id) {
+        return Some(obj);
+    }
+    for m in &mut obj.members {
+        let found = match m {
+            Member::Child(c) => find_by_id(c, id),
+            Member::Property {
+                value: Value::Object(o),
+                ..
+            } => find_by_id(o, id),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
