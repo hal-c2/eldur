@@ -562,8 +562,10 @@ Where the implementation departs from, or settles, the text above.
 - Carbon registers its own action handlers, so actions are recorded by key
   and parameters as the page reports them.
 - `--pairs <json>` renders the args story with two args changed, for the
-  capture requests of §3. Those samples carry both arg names. The merge
-  does not use them yet.
+  capture requests of §3. Those samples carry both arg names. The CLI
+  re-captures with the requested pairs up to twice.
+- The story stage is placed away from the cursor, so that no sample
+  renders hovered.
 - The sample cap counts samples, not stories. `--components` ignores case.
 
 **CLI** (`eldur storybook`, `crates/eldur_cli/src/storybook_cmd/`):
@@ -585,27 +587,62 @@ Where the implementation departs from, or settles, the text above.
 - A reserved or taken name gets a numeric suffix, and an empty name
   becomes `Unnamed`.
 
+**Merge** (`eldur_storybook::merge`):
+
+- A shape `Loader` takes the place, size and ids of the object it
+  replaces. A read through a `Loader` falls back to the member's default
+  when the shape is not loaded, and an id inside a list value is made
+  unique.
+- A two-arg sample is merged as an override around the one-arg binding:
+  `({ "a|b": v })[a + "|" + b] ?? <one-arg binding>`. A combination of
+  more than two args is left out, with a note.
+- A property set in only some renderings keeps Qt's default in the others
+  rather than the value of one of them. An unset enum arg is `null`.
+  Identical samples are merged once.
+- A condition on an arg is the shortest that holds over its sampled
+  values: a threshold (`count > 0`), `!= null`, or the shorter of an
+  in-set or not-in-set test. On Primer's Button this cut the `===` tests
+  from 314 to 48 and the longest condition from 726 to 314 characters.
+
+**Verification** (`--verify auto|always|never`): each rendering is
+reproduced by instantiating the merged component in qml6 with the
+rendering's args and comparing the item tree with the rendering's own
+conversion. A rendering is named by the args it changes from the arg
+types' defaults. A gallery instance that does not reproduce its story
+falls back to the story's own rendering, with a note.
+
 **Trials (Button only):**
 
-- **Carbon:** 9 of 11 stories match the browser within about 3 px.
-  - Radius comes out with square corners: the CSS rounds them with
-    `--cds-button-radius: max`.
-  - Skeleton renders 0×0: it is an empty element sized only by CSS.
-- **Primer:** Default, Danger, Disabled, Expanded, Inactive and Block
-  match.
-  - Playground, the one instance of the merged Button, is empty: the
-    shape `Loader` has no size.
-  - It loads with 9 warnings. Ids are referenced across `Component`
-    boundaries, and the Loading stories have grid cell collisions.
+| Storybook | `--verify` instances | `--verify` renderings | `ljos check` | `ljos migrate` lowers |
+|---|---|---|---|---|
+| Primer | 1 of 1 | 118 of 119 | 0 errors, 83 warnings | 1 of 41 files |
+| Carbon | 7 of 7 | 51 of 51 | 0 errors | 11 of 14 files |
+| fixture | 3 of 3 | 11 of 11 | | |
 
-**Open problems found:**
+- qmllint is clean and qml6 loads both galleries without warnings.
+- Primer's Playground, the instance of the merged Button, renders at the
+  browser's size in ljos.
+- Carbon's Radius has square corners, which is right: Chromium computes
+  `--cds-button-radius: max` as 0.
 
-- **Merge:** a shape `Loader` must size itself to its item, and ids must
-  not be referenced across `Component` boundaries.
+**Open problems:**
+
+- **Merge:** Primer's `loading=true` rendering is the one that does not
+  reproduce. Inline SVG files are named by a hash of their markup, which
+  includes React's generated ids (`:r5e:`, `:r5b:`), so the same spinner
+  gets a different file in each rendering. The name should come from the
+  markup without its generated ids (`eldur_dom`).
 - **Converter:**
-  - an `<img src="../x">` in a story is written to `assets/assets/…`;
-  - an empty element sized only by CSS gets no size;
-  - Carbon's output keeps an unused `QtQuick.Shapes` import.
-- **ljos:** `ljos migrate` lowers `Stories.qml` but keeps the stories and
-  `EldurBackgroundLayer` as `.qml`. `ljos check` reports that the
-  `TapHandler`s have no `Accessible.name`.
+  - `ljos migrate` cannot lower bound `Layout.*` sizes, `Layout.row` in a
+    `GridLayout` or nested layouts. Most of Primer's files stay `.qml`.
+  - The cascade has no `fill` or `stroke`, so an SVG that inherits
+    `currentColor` from them paints in its default colour (Carbon's
+    `IconButtonWithBadge`).
+  - An element with `tabindex="-1"` is still a tab stop on pages laid out
+    by path.
+- **ljos:**
+  - A `Window`'s `color` is not painted.
+  - "Property 'Accessible.name' does not exist on Button" for a binding
+    on a `Button`.
+  - `EldurLines`'s `Component.onCompleted` takes about 47 ms on Primer's
+    gallery, over the 32 ms soft budget.
