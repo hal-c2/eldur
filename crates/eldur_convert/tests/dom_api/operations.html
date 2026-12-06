@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><title>Operations</title></head>
+<body>
+<div id="a" class="k">text<p id="p">para</p></div>
+<script>
+// The DOM's operations are on the interface that has them (WebIDL): a node's
+// methods on Node.prototype, an element's on Element.prototype, the
+// document's on Document.prototype. A page that changes one there changes it
+// for every object of that interface, and only for those.
+var a = document.getElementById('a');
+var text = a.firstChild;
+var own = function (proto, name) { return Object.prototype.hasOwnProperty.call(proto, name); };
+console.log('T node ' + own(Node.prototype, 'appendChild') + ' ' + own(Node.prototype, 'insertBefore') + ' ' +
+  own(Node.prototype, 'removeChild') + ' ' + own(Node.prototype, 'cloneNode') + ' ' + own(Element.prototype, 'appendChild') +
+  ' ' + own(HTMLElement.prototype, 'appendChild'));
+console.log('T element ' + own(Element.prototype, 'getAttribute') + ' ' + own(Element.prototype, 'setAttribute') + ' ' +
+  own(Element.prototype, 'querySelector') + ' ' + own(Element.prototype, 'remove') + ' ' + own(Node.prototype, 'getAttribute') +
+  ' ' + own(HTMLElement.prototype, 'click') + ' ' + own(Element.prototype, 'click'));
+console.log('T document ' + own(Document.prototype, 'createElement') + ' ' + own(Document.prototype, 'createTextNode') + ' ' +
+  own(Document.prototype, 'getElementById') + ' ' + own(Document.prototype, 'querySelector') + ' ' +
+  own(Node.prototype, 'createElement'));
+console.log('T text ' + own(CharacterData.prototype, 'appendData') + ' ' + own(Text.prototype, 'splitText') + ' ' +
+  own(CharacterData.prototype, 'remove') + ' ' + typeof text.appendData + ' ' + typeof text.getAttribute + ' ' +
+  typeof a.appendData + ' ' + typeof a.createElement);
+console.log('T same ' + (a.appendChild === Node.prototype.appendChild) + ' ' + (text.appendChild === a.appendChild) + ' ' +
+  (document.createElement === Document.prototype.createElement) + ' ' + (a.getAttribute === Element.prototype.getAttribute) +
+  ' ' + (Object.keys(Node.prototype).indexOf('appendChild') >= 0) + ' ' + (Object.keys(Element.prototype).indexOf('getAttribute') >= 0));
+
+var calls = [];
+var insertBefore = Node.prototype.insertBefore;
+Node.prototype.insertBefore = function (n, ref) { calls.push(this.nodeName); return insertBefore.call(this, n, ref); };
+var b = document.createElement('b');
+a.insertBefore(b, a.firstChild);
+document.body.insertBefore(document.createTextNode(''), null);
+console.log('T patched ' + calls.join(',') + ' ' + (a.firstChild === b) + ' ' + own(Element.prototype, 'insertBefore'));
+Node.prototype.insertBefore = insertBefore;
+a.insertBefore(document.createElement('i'), b);
+console.log('T restored ' + calls.length + ' ' + a.firstChild.nodeName);
+
+var createElement = Document.prototype.createElement;
+Document.prototype.createElement = function (name) { return createElement.call(this, name + '-x'); };
+console.log('T document patched ' + document.createElement('q').localName);
+delete Document.prototype.createElement;
+console.log('T deleted ' + typeof document.createElement);
+Document.prototype.createElement = createElement;
+console.log('T back ' + document.createElement('q').localName);
+
+a.appendChild = function () { return 'own'; };
+console.log('T expando ' + a.appendChild() + ' ' + own(a, 'appendChild') + ' ' + (document.getElementById('p').appendChild === Node.prototype.appendChild));
+delete a.appendChild;
+console.log('T unshadowed ' + (a.appendChild === Node.prototype.appendChild));
+console.log('T done');
+</script></body></html>

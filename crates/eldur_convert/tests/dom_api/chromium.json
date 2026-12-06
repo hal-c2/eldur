@@ -272,6 +272,21 @@
     "T cleared el null null",
     "T done"
   ],
+  "operations": [
+    "T node true true true true false false",
+    "T element true true true true false true false",
+    "T document true true true true false",
+    "T text true true true function undefined undefined undefined",
+    "T same true true true true true true",
+    "T patched DIV,BODY true false",
+    "T restored 2 I",
+    "T document patched q-x",
+    "T deleted undefined",
+    "T back q",
+    "T expando own true true",
+    "T unshadowed true",
+    "T done"
+  ],
   "reflected_attributes": [
     "T input hidden HIDDEN text text",
     "T static button reset submit",

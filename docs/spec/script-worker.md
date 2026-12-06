@@ -453,6 +453,24 @@ A get on a shell finds, in order:
    "Illegal invocation"; called bare, a window's operation is the
    window's, as WebIDL has it, and a frame's view has its own, `_viewMethod`).
 
+**Operations and attributes are on the interface prototypes.** The DOM's
+operations and attributes that the host has (`Host.portNames`) are put on
+the prototype WebIDL puts them on (`_OPERATIONS`, `_ATTRIBUTES`):
+`appendChild` on `Node.prototype`, `getAttribute` on `Element.prototype`,
+`createElement` on `Document.prototype`, `appendData` on
+`CharacterData.prototype`, `nodeType` and `parentNode` as accessors on
+`Node.prototype`. A page that replaces one there replaces it for every
+node of that interface and only for those, as Acid3 does with
+`Node.prototype.insertBefore`; `a.appendChild === Node.prototype.appendChild`
+holds; and a read of one never reaches the Proxy, which is the slowest
+step. An operation of an interface a node lacks (a text node's
+`getAttribute`, an element's `getElementById`), or one a page deleted from
+its prototype, is `undefined` on a node, though the host's node object has
+it. HTMLElement's are left to the Proxy: an SVG element has `focus` and
+`blur` too. So is `close` on an element: the document's `close` is also
+HTMLDialogElement's, an interface the realm does not model. Tests:
+`operations` (`dom_api_e2e`), `app_dialogdetails` (`apps_e2e`).
+
 A set of a name the host has (not a method) sets the host's, converted
 below; any other is an expando on the shell. A live collection, a `style`,
 a `dataset` and an element's attribute map are host Proxies already: their
@@ -525,7 +543,7 @@ elements) and the converter's shaking of the runtime would make wrong; and
 one Proxy serves every interface. Acid3's time to score, which shows the
 whole cost, is still to be measured with the membrane in place.
 
-**Decided: two V4 faults are worked around.**
+**Decided: three V4 faults are worked around.**
 
 - V4's `instanceof` walks each object's stored prototype, and a Proxy's
   is not its target's: past the window's Proxy it never reaches
@@ -536,8 +554,14 @@ whole cost, is still to be measured with the membrane in place.
   `Function.prototype` without asking the Proxy: an input's `name` read
   "", a select's `length` 0. `_FWD` and `Window.prototype` have an accessor
   for each name of `Function.prototype` and `Object.prototype` that asks
-  the Proxy (`_askProxy`). QuickJS has neither fault; the work-arounds are
-  correct there too.
+  the Proxy (`_askProxy`).
+- V4's `Object.keys` reads every enumerable property's value, so
+  `Object.keys(Node.prototype)` called the attributes' getters on the
+  prototype, which throw "Illegal invocation". Where `Object.keys` reads
+  values (probed when the realm loads), a getter answers `undefined` on an
+  interface prototype; a browser's would throw, and still does in QuickJS.
+
+QuickJS has none of these faults; the work-arounds are correct there too.
 
 **ljos asks `a.b` whether it is a QML value type.** ljos compiles
 `a.b.c = v` to a write through `__ljos_vt(a, "b")`, which takes `a.b` for a

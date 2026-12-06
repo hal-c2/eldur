@@ -2183,6 +2183,49 @@ Object.defineProperty(_DRAWN_NODE_PROTO, "ownerDocument", {
     configurable: true
 });
 
+// CharacterData's and Text's operations on a drawn or created text node, as
+// `_JCharacterData`'s are on a detached one, through the node's `data`. An
+// element has them too here; the realm shows them on CharacterData only.
+function _drawnReplaceData(node, offset, count, s) {
+    var data = node.data;
+    var o = _jUnsigned(offset);
+    if (o > data.length) {
+        throw _domError("IndexSizeError", "offset is past the end");
+    }
+    node.data = data.slice(0, o) + s + data.slice(o + _jUnsigned(count));
+}
+
+[
+    ["substringData", function(offset, count) {
+        var data = this.data;
+        var o = _jUnsigned(offset);
+        if (o > data.length) {
+            throw _domError("IndexSizeError", "offset is past the end");
+        }
+        return data.substr(o, _jUnsigned(count));
+    }],
+    ["appendData", function(s) { this.data = this.data + String(s); }],
+    ["insertData", function(offset, s) { _drawnReplaceData(this, offset, 0, String(s)); }],
+    ["deleteData", function(offset, count) { _drawnReplaceData(this, offset, count, ""); }],
+    ["replaceData", function(offset, count, s) { _drawnReplaceData(this, offset, count, String(s)); }],
+    ["splitText", function(offset) {
+        var data = this.data;
+        var o = _jUnsigned(offset);
+        if (o > data.length) {
+            throw _domError("IndexSizeError", "offset is past the end");
+        }
+        var made = document.createTextNode(data.slice(o));
+        var parent = this.parentNode;
+        if (parent) {
+            parent.insertBefore(made, this.nextSibling);
+        }
+        this.data = data.slice(0, o);
+        return made;
+    }]
+].forEach(function(entry) {
+    Object.defineProperty(_DRAWN_NODE_PROTO, entry[0], { value: entry[1], writable: true, configurable: true });
+});
+
 // The page's `<!DOCTYPE>`. The converter keeps no doctype, and a page in no
 // quirks mode has `html`'s.
 var _drawnDoctype = _jInit(new _JDocumentType(), document, 10);

@@ -1665,6 +1665,7 @@ function portNames() {
     };
     add(_DRAWN_NODE_PROTO);
     add(_JNode.prototype);
+    add(_JText.prototype);
     add(document);
     add(event("x", null, null));
     if (_root) {
@@ -18929,6 +18930,14 @@ function _wrapNew(rawItem, m) {
                 return undefined;
             }
             var tag = _inferTagName(rawItem);
+            return tag.charAt(0) === "#" ? undefined : tag;
+        },
+        // A drawn element is an HTML one: its local name is its tag, lower case.
+        get localName() {
+            if (m.isFragment) {
+                return undefined;
+            }
+            var tag = _nodeTag(rawItem);
             return tag.charAt(0) === "#" ? undefined : tag;
         },
         get nodeName() {
