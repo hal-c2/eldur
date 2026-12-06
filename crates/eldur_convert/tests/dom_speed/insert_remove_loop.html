@@ -15,9 +15,12 @@
 // every lookup (on Acid3's page a step up costs tens of microseconds), and
 // it works out the parents it reads (`Eldur._parentsWorkedOut`) once a turn.
 // The page's nodes it hands back name their items' records, which it looks up
-// in no table (`Eldur._recordsLooked`).
+// in no table (`Eldur._recordsLooked`). The link, made, put in, read and taken
+// out within the turn, is the page realm's alone: the host is asked only for
+// the page's own nodes it reads (the body twice, two ids, a parent, a sibling
+// and its parent: `Eldur._crossings`), and never told of the link.
 function L(s) { console.log('T ' + s); }
-var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, climbed = Eldur._itemsClimbed, parents = Eldur._parentsWorkedOut, records = Eldur._recordsLooked, failed = 0;
+var made = Eldur._itemsMade, walked = Eldur._itemsWalked, visited = Eldur._itemsVisited, climbed = Eldur._itemsClimbed, parents = Eldur._parentsWorkedOut, records = Eldur._recordsLooked, crossings = Eldur._crossings, failed = 0;
 for (var i = 0; i < 2000; i += 1) {
   var d = document.createTextNode('iteration ' + i + ' at ' + new Date(0));
   document.createElement('a').appendChild(d);
@@ -41,6 +44,8 @@ var parents = (Eldur._parentsWorkedOut - parents) / 2000;
 L(parents < 1 ? 'a pass works out less than one parent' : 'a pass works out ' + parents + ' parents');
 records = (Eldur._recordsLooked - records) / 2000;
 L(records < 1 ? 'a pass looks up less than one record' : 'a pass looks up ' + records + ' records');
+var crossed = Math.floor((Eldur._crossings - crossings) / 2000);
+L(crossed <= 7 ? 'a pass crosses to the host at most 7 times' : 'a pass crosses to the host ' + crossed + ' times');
 L('result ' + document.querySelector('.buckets').previousSibling.nodeName + ' ' + document.getElementsByTagName('a').length);
 L('done');
 </script></body></html>
