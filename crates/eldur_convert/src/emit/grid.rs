@@ -1507,6 +1507,9 @@ impl Emitter<'_, '_> {
         if let Some(slots) = &row_slots {
             spread_rows(&mut grid, slots);
         }
+        // Last: everything above pairs the grid's first children with the
+        // items.
+        self.stack_shared_areas(&mut grid, &placement.items, (&cols, &rows), b, line);
         // One column of content-high rows is a column: each row is as high as
         // its one item, so stretching it means nothing and the sub-pixel
         // positions can be kept as in a block column. Only when nothing gives
@@ -1718,6 +1721,180 @@ impl Emitter<'_, '_> {
             });
         }
         true
+    }
+
+    /// Items whose areas overlap are painted over each other there (CSS
+    /// Grid 2 §9.1), but a `GridLayout` holds one item in a cell and leaves
+    /// the others out, at its origin. They share one holder in the grid
+    /// instead, each in a one-cell layout that fills it: that places the
+    /// item in the holder as the grid would in the cell, by its own
+    /// alignment, fill and margins. The holder is as large as the largest.
+    fn stack_shared_areas(
+        &mut self,
+        grid: &mut Object,
+        placed: &[Placed],
+        plans: (&AxisPlan, &AxisPlan),
+        b: &LayoutBox<'_>,
+        line: Option<u32>,
+    ) {
+        let groups = overlapping_groups(placed);
+        if groups.iter().all(|g| g.len() < 2) {
+            return;
+        }
+        let mut group_of = vec![usize::MAX; placed.len()];
+        for (g, members) in groups.iter().enumerate() {
+            for &i in members {
+                group_of[i] = g;
+            }
+        }
+        // Take the items out, with the source comment before each.
+        let mut taken: Vec<(Vec<Member>, Object)> = Vec::new();
+        let mut rest = Vec::new();
+        let mut comments = Vec::new();
+        for m in std::mem::take(&mut grid.members) {
+            match m {
+                Member::Comment(_) if taken.len() < placed.len() => comments.push(m),
+                Member::Child(obj) if taken.len() < placed.len() => {
+                    taken.push((std::mem::take(&mut comments), obj));
+                }
+                m => {
+                    rest.append(&mut comments);
+                    rest.push(m);
+                }
+            }
+        }
+        rest.append(&mut comments);
+        let mut taken: Vec<Option<(Vec<Member>, Object)>> = taken.into_iter().map(Some).collect();
+        let mut partial = false;
+        let mut members = Vec::new();
+        for i in 0..taken.len() {
+            let group = &groups[group_of[i]];
+            if group.len() < 2 {
+                if let Some((comments, obj)) = taken[i].take() {
+                    members.extend(comments);
+                    members.push(Member::Child(obj));
+                }
+                continue;
+            }
+            // The holder takes the place of the group's first item.
+            if group[0] != i {
+                continue;
+            }
+            let ps: Vec<&Placed> = group.iter().map(|&k| &placed[k]).collect();
+            partial |= ps.windows(2).any(|w| w[0] != w[1]);
+            let objs: Vec<(Vec<Member>, Object)> =
+                group.iter().filter_map(|&k| taken[k].take()).collect();
+            members.push(Member::Child(self.area_holder(&ps, plans, objs)));
+        }
+        members.extend(rest);
+        grid.members = members;
+        if partial {
+            self.diags.info(
+                "qml",
+                line,
+                format!(
+                    "grid items of {} whose areas overlap without being the same are each \
+                     placed in the area that holds them all",
+                    self.what(b)
+                ),
+            );
+        }
+    }
+
+    fn area_holder(
+        &mut self,
+        placed: &[&Placed],
+        (cols, rows): (&AxisPlan, &AxisPlan),
+        objs: Vec<(Vec<Member>, Object)>,
+    ) -> Object {
+        let row = placed.iter().map(|p| p.row).min().unwrap_or(0);
+        let col = placed.iter().map(|p| p.col).min().unwrap_or(0);
+        let row_end = placed.iter().map(|p| p.row + p.row_span).max().unwrap_or(1);
+        let col_end = placed.iter().map(|p| p.col + p.col_span).max().unwrap_or(1);
+        let mut holder = Object::new("Item");
+        holder.set("Layout.row", Value::Number(row as f64));
+        holder.set("Layout.column", Value::Number(col as f64));
+        if row_end - row > 1 {
+            holder.set("Layout.rowSpan", Value::Number((row_end - row) as f64));
+        }
+        if col_end - col > 1 {
+            holder.set("Layout.columnSpan", Value::Number((col_end - col) as f64));
+        }
+        let items: Vec<&Object> = objs.iter().map(|(_, o)| o).collect();
+        // The holder is the area: it fills the cell where the tracks
+        // stretch or an item makes them, and the items align in it. What
+        // every item says of the area holds for it.
+        for (dim, plan, start, span) in [
+            ("Width", cols, col, col_end - col),
+            ("Height", rows, row, row_end - row),
+        ] {
+            let fill = format!("Layout.fill{dim}");
+            let stretches = plan
+                .props(start, span, false)
+                .iter()
+                .any(|(k, v)| *k == fill && *v == Value::Bool(true));
+            if stretches
+                || items
+                    .iter()
+                    .any(|o| matches!(o.get(&fill), Some(Value::Bool(true))))
+            {
+                holder.set(&fill, true);
+            }
+            for name in [
+                format!("Layout.preferred{dim}"),
+                format!("Layout.maximum{dim}"),
+            ] {
+                if let Some(v) = common(&items, &name) {
+                    holder.set(&name, v);
+                }
+            }
+            let min = format!("Layout.minimum{dim}");
+            if let Some(v) = common(&items, &min) {
+                holder.set(&min, v);
+            } else if let Some(m) = items.iter().try_fold(0.0_f64, |m, o| match o.get(&min) {
+                Some(Value::Number(n)) => Some(m.max(*n)),
+                None => Some(m),
+                _ => None,
+            }) {
+                holder.set(&min, Value::Number(m));
+            }
+        }
+        if let Some(v) = common(&items, "Layout.alignment") {
+            holder.set("Layout.alignment", v);
+        }
+        let mut widths = Vec::new();
+        let mut heights = Vec::new();
+        for (comments, mut obj) in objs {
+            obj.members.retain(|m| {
+                !matches!(m, Member::Property { name, .. }
+                    if matches!(name.as_str(), "Layout.row" | "Layout.column" | "Layout.rowSpan" | "Layout.columnSpan"))
+            });
+            // `parent` was the grid; the item is two levels further down.
+            for m in &mut obj.members {
+                if let Member::Property { name, value } = m
+                    && name.starts_with("Layout.")
+                {
+                    *value = reparented(value.clone(), 2);
+                }
+            }
+            let id = self.ids.claim("gridStack");
+            widths.push(format!("{id}.implicitWidth"));
+            heights.push(format!("{id}.implicitHeight"));
+            let mut cell = Object::new("GridLayout").with_id(id);
+            cell.set("anchors.fill", Value::expr("parent"));
+            cell.members.extend(comments);
+            cell.push_child(obj);
+            holder.push_child(cell);
+        }
+        holder.set(
+            "implicitWidth",
+            Value::expr(format!("Math.max({})", widths.join(", "))),
+        );
+        holder.set(
+            "implicitHeight",
+            Value::expr(format!("Math.max({})", heights.join(", "))),
+        );
+        holder
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2114,6 +2291,79 @@ fn repeat_min_cell(tracks: &[Track]) -> Option<f32> {
 
 /// A pinned track's `Layout.*` less the item's margins along it: Qt adds an
 /// item's margins to its cell. A track the item fills is left alone.
+/// The items, by index, in groups whose areas overlap one another,
+/// directly or through others, each in item order.
+fn overlapping_groups(placed: &[Placed]) -> Vec<Vec<usize>> {
+    let overlap = |a: &Placed, b: &Placed| {
+        a.row < b.row + b.row_span
+            && b.row < a.row + a.row_span
+            && a.col < b.col + b.col_span
+            && b.col < a.col + a.col_span
+    };
+    let mut group: Vec<usize> = (0..placed.len()).collect();
+    fn find(group: &mut [usize], mut i: usize) -> usize {
+        while group[i] != i {
+            group[i] = group[group[i]];
+            i = group[i];
+        }
+        i
+    }
+    for i in 0..placed.len() {
+        for j in 0..i {
+            if overlap(&placed[i], &placed[j]) {
+                let (a, b) = (find(&mut group, i), find(&mut group, j));
+                group[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut out: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..placed.len() {
+        let root = find(&mut group, i);
+        out.entry(root).or_default().push(i);
+    }
+    out.into_values().collect()
+}
+
+/// `name` when every item sets it, to the same value.
+fn common(items: &[&Object], name: &str) -> Option<Value> {
+    let first = items.first()?.get(name)?;
+    items
+        .iter()
+        .all(|o| o.get(name) == Some(first))
+        .then(|| first.clone())
+}
+
+/// `value` read from an object `levels` further down: each `parent` it
+/// names is that many `parent`s up.
+fn reparented(value: Value, levels: usize) -> Value {
+    let Value::Expr(e) = value else {
+        return value;
+    };
+    let up = vec!["parent"; levels + 1].join(".");
+    let mut out = String::with_capacity(e.len());
+    let mut rest = e.as_str();
+    while let Some(at) = rest.find("parent") {
+        let before = if at > 0 {
+            rest[..at].chars().last()
+        } else {
+            out.chars().last()
+        };
+        let after = rest[at + "parent".len()..].chars().next();
+        let ident =
+            |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$');
+        out.push_str(&rest[..at]);
+        // `x.parent` is some other object's parent, already relative to it.
+        if ident(before) || ident(after) || before == Some('.') {
+            out.push_str("parent");
+        } else {
+            out.push_str(&up);
+        }
+        rest = &rest[at + "parent".len()..];
+    }
+    out.push_str(rest);
+    Value::Expr(out)
+}
+
 fn less_margin(props: Vec<(String, Value)>, margin: f32) -> Vec<(String, Value)> {
     if margin == 0.0 || props.iter().any(|(k, _)| k.starts_with("Layout.fill")) {
         return props;
