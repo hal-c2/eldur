@@ -14,11 +14,26 @@ JavaScript in HTML documents is transformed into two QML-compatible artifacts:
    - `fetch()` polyfill backed by QML's built-in `XMLHttpRequest`.
    - Dynamic DOM tree walk, CSS selector matching (`tag`, `#id`, `.class1.class2`, `[attr]`, `[attr=val]`, `[attr^=val]`, `[attr$=val]`, `[attr*=val]`, `[attr~=val]`, `[attr|=val]`, descendant `A B`, child `A > B`, and comma-separated selector lists), `classList`, `dataset`, `style`, `getComputedStyle`, dynamic `addEventListener` / `removeEventListener` / `dispatchEvent`, `EventTarget`, typed `Event` constructors, and `Element` wrapper (`Eldur.wrap(item)`).
 
-Rewriting uses **Static Resolution First, Runtime Fallback Second**:
-- If a DOM query (`document.getElementById('save-btn')`) can be statically resolved to a unique `QmlTarget` at compile time, property accesses and event registrations on that reference are rewritten directly to the QML item `id` (`save_btn.text`, `save_btn.visible`, etc.) or `Eldur.wrap(save_btn)` for structural/DOM-specific operations.
-- Static resolution is kept only where it is provably equivalent to asking the live DOM. `Analysis::live_queries` lists the literal lookups a script on the page could change the answer of (id writes, removals, parsed markup, clones, moves of page elements, writes to a class the selector names, text writes that can empty an element); those go to `Eldur.document.*` at runtime. The check is flow-insensitive, because a handler can run at any time.
-- A resolved element is the same object to scripts as a looked-up one: wherever it escapes as a value (argument, `this`, object property, comparison, returned value) it is `Eldur.wrap(<qml_id>)`. Direct property accesses stay on the QML item, where nothing can observe the difference.
-- If a query is dynamic (`document.getElementById(dynamicId)`), returns multiple elements (`querySelectorAll`), or cannot be statically resolved, it falls back to `Eldur.document.*` and `Eldur.wrap(item)` at runtime.
+`page.js` imports the page realm, `eldur_realm.js`, as `Eldur`; the realm
+forwards to the runtime (`docs/spec/script-worker.md`). Page code never
+names a QML item:
+- Every DOM query on a page with scripts goes to the runtime
+  (`Analysis::send_all_queries_to_runtime`): a literal
+  `document.getElementById('save-btn')` is `Eldur.document.getElementById('save-btn')`,
+  never `save_btn` or `Eldur.wrap(save_btn)`. No query is answered by a
+  handle the converter computed (`script-worker.md` § No precomputed handles).
+- `this` in a handler attribute is the node the runtime's dispatch calls
+  the handler with (`DomResolver::names_items`).
+- The converter's analysis decides only what each element carries for the
+  runtime. `Analysis::live_queries` and `runtime_dom` say which lookups and
+  selectors scripts make: an element looked up by id carries its
+  `objectName`; a selector query, or a listener that can hear another
+  element, gives every element its tag, classes and slot.
+
+The static lowerings below (§4.1, the static event fast path in §7.3) are
+those of the resolver API (`DomResolver`, passed to `eldur_js::rewrite`) for a
+resolver that answers a query with a `QmlTarget`. The converter's resolver
+does not, so its output has none of them.
 
 ---
 
@@ -273,7 +288,7 @@ Reading geometry (`getBoundingClientRect`, `offset*`, `client*`, `scroll*`,
 
 ---
 
-4. **Dispatch by path**: if a listener could hear another element (a bubbling listener on an element with element children, a listener on `document`, `window`, `body` or an unresolved element) or a script wants an inline node, the page is `dispatch_by_path`. Every listener, property and attribute handler of that page then goes through `Eldur.listen`/`Eldur.setOn`, in Chromium's order (a property or attribute keeps the place where it was first set). A handler attribute on an inline node has a root property `eldurNode<key>`, set from `Eldur.inlineNode(key)` at start. Other pages keep the static bindings above: nothing above the target listens, so nothing needs a path.
+4. **Dispatch by path**: every page with scripts is `dispatch_by_path` (the realm mode above), so items 1–3 describe the resolver API, not the converter's output. Before realm mode, if a listener could hear another element (a bubbling listener on an element with element children, a listener on `document`, `window`, `body` or an unresolved element) or a script wants an inline node, the page is `dispatch_by_path`. Every listener, property and attribute handler of that page then goes through `Eldur.listen`/`Eldur.setOn`, in Chromium's order (a property or attribute keeps the place where it was first set). A handler attribute on an inline node has a root property `eldurNode<key>`, set from `Eldur.inlineNode(key)` at start. Other pages keep the static bindings above: nothing above the target listens, so nothing needs a path.
 
 ### 7.4 Unhandled Promise Rejections
 
