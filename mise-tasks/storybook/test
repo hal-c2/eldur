@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="The Storybook capture's own tests (tools/storybook/test_capture.mjs), offline against a fake preview; the browser tests skip without Playwright's Chromium, and say so (fail instead with ELDUR_REQUIRE_PLAYWRIGHT=1)"
+#USAGE arg "[args]..." var=#true help="Passed to node --test, e.g. --test-name-pattern=serialization"
+set -euo pipefail
+task_name="storybook:test"
+# shellcheck source=mise-tasks/_lib/common.sh
+. "$(dirname "$0")/../_lib/common.sh"
+command -v node >/dev/null 2>&1 || die "node not found on PATH: install Node.js"
+exec node --test "$@" "$root/tools/storybook/test_capture.mjs"

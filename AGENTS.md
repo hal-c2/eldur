@@ -44,6 +44,8 @@ mapping specifications are in `docs/spec/`.
 | Validate QML (qmllint + qml6 off-screen; default: what `mise run corpus` wrote) | `mise run qml:check [dir]` |
 | Visual parity harness (Chromium vs qml6; needs Playwright's Chromium, and sway unless `--backend software`) | `mise run visual [-- run.py args]` |
 | The visual harness's own tests | `mise run visual:test` |
+| Capture a Storybook's components for conversion (Playwright's Chromium; see `tools/storybook/README.md`) | `node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>` |
+| The Storybook capture's own tests, offline (the browser ones skip without Playwright's Chromium) | `mise run storybook:test` |
 | Run every task quickly, as CI does | `mise run tasks:smoke [--list] [--only task]` |
 | The tasks' own tests, with stand-in tools (setup's Qt pin) | `mise run tasks:test` |
 
