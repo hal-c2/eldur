@@ -264,3 +264,18 @@ fn a_block_level_flow_root_is_wrapped_to_carry_its_width() {
     assert!(inner.get("implicitWidth").is_none(), "{qml}");
     assert_eq!(root.id.as_deref(), Some("root"), "{qml}");
 }
+
+/// A box whose containing block is the initial one is placed against the
+/// component (`a_block_level_root…`'s fixed-position warning says so), and
+/// its static position too: a component has no page `flickable` to read it
+/// from. Primer's buttons hold such a visually hidden span.
+#[test]
+fn a_static_position_is_read_against_the_component_not_a_page() {
+    let out = inline_case(
+        "<div data-eldur-root style=\"padding:4px\">Save\
+         <span style=\"position:absolute;width:1px;height:1px;overflow:hidden\">busy</span></div>",
+    );
+    let qml = out.document.to_qml();
+    assert!(qml.contains("root.staticY("), "{qml}");
+    assert!(!qml.contains("flickable"), "{qml}");
+}
