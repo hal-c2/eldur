@@ -1,9 +1,11 @@
 # Page scripts in a worker (ljos)
 
-Status: stage 1 in progress. Built: the page realm module and the
-rewriter's realm mode (§ Stage 1: what is built). Not built yet: the
-membrane, and the move into the realm of the algorithms that call page code
-(§ Host→page call sites lists each, with what it becomes).
+Status: stage 1 in progress. Built: the page realm module, the
+rewriter's realm mode, the port, and the realm's own promises, microtask,
+timer and animation-frame queues and helpers (§ Stage 1: what is built). Not built yet: the membrane,
+and the move into the realm of the rest of the algorithms that call page
+code (§ Host→page call sites lists each, with what it becomes and whether it
+moved).
 
 ## Why
 
@@ -107,6 +109,87 @@ its input layer (installed at init when an element has one, and when a
 script sets one), and the Tab/Backtab focus reason, which a button's
 `:focus-visible` (`visualFocus`) follows.
 
+### The port
+
+The realm and the host talk through one narrow interface, so that stage 2
+swaps only what carries it:
+
+- **Messages, host to realm.** `_portPost(message)` hands the realm a plain
+  object with a `kind`. The host never waits for, or uses, what the realm
+  does with it. In one thread the realm handles it before `_portPost`
+  returns; in a worker it will handle it when it comes. Built: `microtasks`
+  (a checkpoint: the realm drains its queue), `timer` (a turn of the event
+  loop: the realm runs the first timer due), `frame` (with its
+  `timestamp`: the realm runs the frame callbacks queued before it) and
+  `reset` (a new page: the last page's jobs, timers and frame callbacks are
+  dropped).
+- **Calls, realm to host.** Everything else page code does is a call on
+  `Host` that returns its answer: the forwarded names now, requests in a
+  worker later.
+- **Pages by number.** One engine holds every page shown, a covered page
+  under the one on top, and one realm serves them all in one thread. The
+  realm names a page by the number `Host.portPage()` gives (0: no page in
+  particular), never by its root item, which a realm in a worker cannot
+  hold. A job keeps the number of the page that queued it, and runs between
+  `Host.portEnter(page)` and `Host.portLeave()`, the two halves of the
+  host's `_asPage`, so a covered page's job runs in its own document and a
+  gone page's job not at all.
+- **Connecting.** The realm module, at load, calls
+  `Host.portConnect(receive, intrinsics)`: its message handler, and what
+  the host's own page code still needs of it (below).
+
+**Microtasks and promises are the realm's.** `Promise` (with `finally`,
+`allSettled`, `any`), the microtask queue, `queueMicrotask` and the async
+function driver (`asyncRun`) are the realm's own, moved whole, with the
+order browsers give (`Promise.then` jobs, `queueMicrotask` and `await`
+interleave in queue order; checked against Chromium). The host keeps its
+checkpoints, the places a browser performs one (after each listener, timer,
+frame callback), and each is now a `microtasks` message (`_microCheckpoint`).
+
+Decided: until the rows of § Host→page call sites that still run in the
+host move, the host makes the page's promises (fetch, the clipboard,
+`customElements.whenDefined`, an animation's `ready`/`finished`), queues
+MutationObserver delivery and tracks its cause with what the realm hands at
+connect (`Promise`, `enqueue(job, page)`, `cause()`, `setCause(cause)`). A
+second `Promise` in the host would make `instanceof Promise` false across
+the two and run its jobs out of order with the page's. Each of those uses
+goes when its row moves, and with the last one the realm stops handing
+them. `window.Promise`, `window.queueMicrotask` and `window.structuredClone`
+are set from the same hand-over, so `window.Promise === Promise`.
+
+**The host-free helpers are the realm's.** `sort`, `objectRest`,
+`structuredClone`, `consoleTable`, `queueListener`/`fireListeners`,
+`setOnload` (with `getOnload`, `deleteOnload`, `onloadRef`),
+`importModule`/`importEager`/`dynamicImport` and `reportError` moved whole.
+What they still need of the host they call by name: `queueListener` reads
+listener options and makes its event with the host's `event`, `reportError`
+reports through the host's `_ceReport` (the window's `error` event, which
+is dispatch), and `importModule` waits on the host's `setTimeout`. Each of
+those goes when its row moves.
+
+**Timers and frame callbacks are the realm's queues.** `setTimeout`,
+`setInterval`, their clears, `requestAnimationFrame` and
+`cancelAnimationFrame` keep their queues in the realm; the host keeps the
+clock. The realm says when it next needs waking: `Host.timerWake(due)` (the
+first due time, a `Date.now()`, or -1 for none), `Host.timerTurn()` (another
+timer is due now: a turn of its own) and `Host.frameWanted(wanted)`. The
+host's one QML Timer and its FrameAnimation then post `timer` and `frame`.
+The frame keeps its order: the frame's scroll events, then the `frame`
+message, then the observers' step. Decided: the host keeps the clock, not
+the realm, because ljos's worker has no timers yet (§ What ljos needs to
+add, 2) and a Qt `Timer` needs an item to live under; when the worker has
+timers, the realm can keep its own and the two calls go. A timer keeps the
+number of the page that set it; one whose page has gone (`Host.portLive`)
+is not run and an interval of it is not put back. The host's own task that
+runs page code, a frame's scripts (`_frameLoad`), is queued with the page's
+timers through the realm's `setTimeout` (handed at connect), so it keeps its
+place among them as before.
+
+A test checks that the realm needs nothing else: it runs page code against
+a host that is only the port (`qml6_realm_helpers_run_against_a_host_that_is_only_the_port`,
+and `qml6_realm_timers_and_frames_run_when_the_host_wakes_them` with the
+clock's calls added).
+
 ### No precomputed handles
 
 No element maps to a handle the converter computed. The realm asks the host
@@ -157,26 +240,26 @@ sees its own method win over the host's. The realm's intrinsics (`Object`,
 `Array`, `Promise`, `Error`) are the realm's own. The helpers that call page
 functions (`sort`, `objectRest`, `asyncRun`, `structuredClone`,
 `consoleTable`, `queueListener`/`fireListeners`, `setOnload`,
-`importModule`/`importEager`, `queueMicrotask`) move into the realm whole,
-since they need no host.
+`importModule`/`importEager`, `queueMicrotask`) moved into the realm whole,
+since they need no host (§ The port).
 
 ## Host→page call sites
 
 Every place the runtime calls page code, as of stage 1. "Becomes" is the
-design. Until a row is moved, its function still crosses from the realm to
-the host and is called there.
+design; "Now" says where it runs today. Until a row is moved, its function
+still crosses from the realm to the host and is called there.
 
 | Call site (runtime function) | What it calls | Now | Becomes |
 |---|---|---|---|
-| `_microDrain` | queued microtasks (`queueMicrotask`, promise reactions) | host | realm's microtask queue, drained at the end of each realm task |
-| `Promise` (`schedule`, `takesNoScript`, thenable `then.call`) | `then` handlers, a thenable's `then` | host | realm `Promise`, the realm's own intrinsic |
-| `asyncRun` | an async function's generator (`next`/`throw`) | host | realm helper |
-| `_timerRunOne` | `setTimeout`/`setInterval` callbacks | host | realm timer queue. The host's Timer wakes it ("timer" event), or ljos's worker timers once they exist |
-| `_ensureRafAnim` (frame) | `requestAnimationFrame` callbacks | host | realm queue. The host sends "frame" with the timestamp, after the frame's scroll events |
+| `_microDrain` | queued microtasks (`queueMicrotask`, promise reactions) | **realm** (built); the host's checkpoints post `microtasks` | realm's microtask queue, drained at the end of each realm task |
+| `Promise` (`schedule`, `takesNoScript`, thenable `then.call`) | `then` handlers, a thenable's `then` | **realm** (built) | realm `Promise`, the realm's own intrinsic |
+| `asyncRun` | an async function's generator (`next`/`throw`) | **realm** (built) | realm helper |
+| `_timerRunOne` | `setTimeout`/`setInterval` callbacks | **realm** (built), woken by `timer` | realm timer queue. The host's Timer wakes it ("timer" event), or ljos's worker timers once they exist |
+| `_ensureRafAnim` (frame) | `requestAnimationFrame` callbacks | **realm** (built), woken by `frame` | realm queue. The host sends "frame" with the timestamp, after the frame's scroll events |
 | `_dispatchDynamic` → `_dispatchOnPage`, `fire`, `fireSubmit` | listeners for native events (input, focus, load, scroll, resize, and the rest) | host | the host sends the realm an "event" (type, target handle, native data). The realm builds the path and calls listeners. It answers with the default actions not prevented, which the host carries out |
 | `_addListener` dispatch (`fn.call(target, ev)`, `handleEvent`) | `addEventListener` listeners, script `dispatchEvent` | host | realm listener lists and dispatch, keyed by node handle |
 | `_setOnSlot` | `on*` properties and handler attributes | host | realm. Main.qml registers a handler attribute by its function's name, and the realm looks the name up in page.js's table when the event first reaches it; no function crosses |
-| `queueListener` / `fireListeners` / `setOnload` | `DOMContentLoaded` and `load` listeners, `window.onload` | host | realm helpers (they need no host) |
+| `queueListener` / `fireListeners` / `setOnload` | `DOMContentLoaded` and `load` listeners, `window.onload` | **realm** (built) | realm helpers (they need no host) |
 | `_jInvoke` (eldur_dom.js) | listeners on nodes with no item (created, not yet drawn) | host | realm dispatch, as above |
 | `_jFilterNode` (eldur_dom.js) | `NodeIterator`/`TreeWalker` filters (function or `acceptNode`) | host | realm traversal over host reads (`firstChild`, `nextSibling`, ...), so the filter runs in the realm |
 | `_moNotify` | `MutationObserver` callbacks | host | the host queues records. The realm's observer receives them as copies with node handles and calls back at its microtask checkpoint |
@@ -186,13 +269,13 @@ the host and is called there.
 | `_aFire` | animation and transition events, `onfinish` | host | an "event" to the realm |
 | `_inFlushLaterCovered` | listeners queued while another page covered this one | host | realm task queue |
 | `_frameLoad` (eldur_dom.js) | a frame's scripts | host | a realm per frame document |
-| `sort` | `Array.prototype.sort` comparators | host helper | realm helper |
-| `objectRest` | getters of the source object | host helper | realm helper |
-| `structuredClone` | `toJSON` | host helper | realm helper |
-| `consoleTable` | getters of the data | host helper | realm helper |
-| `importModule`, `importEager`, `dynamicImport` | module bodies | host helper | realm helper |
+| `sort` | `Array.prototype.sort` comparators | **realm** (built) | realm helper |
+| `objectRest` | getters of the source object | **realm** (built) | realm helper |
+| `structuredClone` | `toJSON` | **realm** (built) | realm helper |
+| `consoleTable` | getters of the data | **realm** (built) | realm helper |
+| `importModule`, `importEager`, `dynamicImport` | module bodies | **realm** (built) | realm helper |
 | `FormData.forEach`, `URLSearchParams.forEach`, the `Map`/`Set` stand-in `forEach` | callbacks | host | realm: the values are copied, so the iteration runs in the realm |
-| `reportError` | an error's `toString` / `stack` getter | host | realm |
+| `reportError` | an error's `toString` / `stack` getter | **realm** (built); the report itself is the host's `_ceReport` until dispatch moves | realm |
 | `matchMedia` `addListener` | (none: a no-op) | — | realm listener, fed "change" by the host |
 | Arguments the host turns into strings (`String(v)` in setters) | a page object's `toString`/`valueOf` | host | the realm converts before the value crosses (primitives only cross) |
 

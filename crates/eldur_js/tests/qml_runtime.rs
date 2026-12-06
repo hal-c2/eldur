@@ -9267,3 +9267,228 @@ Item {
         "{output}"
     );
 }
+
+/// A host that is only the port (docs/spec/script-worker.md, § The port): the
+/// realm's helpers, its promises and its microtask queue run against it, as
+/// they will in a worker, where the host's code is not there to call.
+const PORT_ONLY_HOST: &str = r#".pragma library
+var _receive = null;
+var said = [];
+function portConnect(receive) { _receive = receive; }
+function portPage() { return 0; }
+function portEnter(page) { said.push("enter " + page); return true; }
+function portLeave() { said.push("leave"); }
+function init(rootItem) {}
+function post(message) { _receive(message); }
+"#;
+
+// Expected values recorded from headless Chromium (Playwright) running the
+// same script in a page: the order of promise reactions, microtasks and an
+// async function's steps, a stable sort with undefined last, an object rest's
+// own enumerable keys, and a structured clone's deep copy.
+#[test]
+fn qml6_realm_helpers_run_against_a_host_that_is_only_the_port() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm");
+    let scripts = [ScriptInput {
+        source: r#"
+var log = [];
+function start() {
+    Promise.resolve().then(function() { log.push("p1"); }).then(function() { log.push("p3"); });
+    queueMicrotask(function() { log.push("q2"); });
+    (async function() { log.push("a0"); await null; log.push("a1"); })();
+    log.push("sync");
+    console.log("S before=" + log.join());
+    var rows = [{ k: 2, n: "a" }, { k: 1, n: "b" }, { k: 2, n: "c" }, { k: 1, n: "d" }];
+    rows.sort(function(x, y) { return x.k - y.k; });
+    console.log("S sorted=" + rows.map(function(r) { return r.n; }).join());
+    console.log("S undefinedLast=" + [3, undefined, 1].sort().map(String).join());
+    const { a, ...rest } = { a: 1, b: 2, c: 3 };
+    console.log("S rest=" + a + ":" + Object.keys(rest).join());
+    var src = { list: [1, { deep: 2 }] };
+    var copy = structuredClone(src);
+    console.log("S clone=" + (copy !== src) + ":" + (copy.list[1] !== src.list[1]) + ":" + copy.list[1].deep);
+    console.log("S promise=" + (Promise.resolve(1) instanceof Promise) + ":" + typeof Promise.allSettled + ":" + typeof Promise.any);
+}
+function after() {
+    console.log("S after=" + log.join());
+}
+"#
+        .to_string(),
+        name: "inline script #1".to_string(),
+        kind: ScriptKind::Classic,
+        line_offset: 1,
+        imports: Vec::new(),
+    }];
+    let analysis = analyze(&scripts);
+    let out = rewrite(&scripts, &analysis, &FakeResolver::default());
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    dir.write_file("eldur_runtime.js", PORT_ONLY_HOST);
+    dir.write_file("page.js", &out.page_js);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_runtime.js" as Host
+
+Item {
+    id: root
+    Component.onCompleted: {
+        try {
+            if (Page.__eldur_init) {
+                Page.__eldur_init(root);
+            }
+            Page.start();
+            // The host's checkpoint: a message, which the realm drains its queue for.
+            Host.post({ kind: "microtasks" });
+            Page.after();
+            console.log("S host=" + Host.said.join());
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    for line in [
+        "S before=a0,sync",
+        "S sorted=b,d,a,c",
+        "S undefinedLast=1,3,undefined",
+        "S rest=1:b,c",
+        "S clone=true:true:2",
+        "S promise=true:function:function",
+        "S after=a0,sync,p1,q2,a1,p3",
+        // A job no page asked for runs where it is.
+        "S host=",
+    ] {
+        assert!(output.contains(line), "{line} missing:\n{output}");
+    }
+    assert!(!output.contains("Error"), "{output}");
+}
+
+// A host that is only the port and the timer and frame wake-ups: it records
+// when the realm asks to be woken, and the test wakes it.
+const PORT_AND_CLOCK_HOST: &str = r#".pragma library
+var _receive = null;
+var said = [];
+function portConnect(receive) { _receive = receive; }
+function portPage() { return 0; }
+function portLive(page) { return true; }
+function portEnter(page) { said.push("enter " + page); return true; }
+function portLeave() { said.push("leave"); }
+function timerWake(due) { said.push(due < 0 ? "wake none" : "wake"); }
+function timerTurn() { said.push("turn"); }
+function frameWanted(wanted) { said.push("frame " + wanted); }
+function init(rootItem) {}
+function post(message) { _receive(message); }
+"#;
+
+// Expected values recorded from headless Chromium (Playwright) running the
+// same script: timers in the order they are due and were set, with the
+// microtasks each queues run before the next; an interval's turns; frame
+// callbacks of one frame sharing its timestamp, and one requested in a frame
+// called in the next.
+#[test]
+fn qml6_realm_timers_and_frames_run_when_the_host_wakes_them() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm-clock");
+    let scripts = [ScriptInput {
+        source: r#"
+var tlog = [];
+var flog = [];
+var stamps = [];
+function start() {
+    setTimeout(function(x) {
+        tlog.push("t1:" + x);
+        Promise.resolve().then(function() { tlog.push("t1-micro"); });
+    }, 0, "arg");
+    var gone = setTimeout(function() { tlog.push("cleared"); }, 0);
+    setTimeout(function() { tlog.push("t2"); }, 0);
+    clearTimeout(gone);
+    var n = 0;
+    var iv = setInterval(function() {
+        tlog.push("i" + (++n));
+        if (n === 2) {
+            clearInterval(iv);
+        }
+    }, 0);
+    requestAnimationFrame(function(ts) {
+        flog.push("f1");
+        stamps.push(ts);
+        requestAnimationFrame(function(ts2) { flog.push("f3"); stamps.push(ts2); });
+        Promise.resolve().then(function() { flog.push("f1-micro"); });
+    });
+    var dropped = requestAnimationFrame(function() { flog.push("dropped"); });
+    requestAnimationFrame(function(ts) { flog.push("f2"); stamps.push(ts); });
+    cancelAnimationFrame(dropped);
+}
+function show() {
+    console.log("S timers=" + tlog.join());
+    console.log("S frames=" + flog.join());
+    console.log("S sameStamp=" + (stamps[0] === stamps[1]) + " later=" + (stamps[2] > stamps[0]));
+}
+"#
+        .to_string(),
+        name: "inline script #1".to_string(),
+        kind: ScriptKind::Classic,
+        line_offset: 1,
+        imports: Vec::new(),
+    }];
+    let analysis = analyze(&scripts);
+    let out = rewrite(&scripts, &analysis, &FakeResolver::default());
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    dir.write_file("eldur_runtime.js", PORT_AND_CLOCK_HOST);
+    dir.write_file("page.js", &out.page_js);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_runtime.js" as Host
+
+Item {
+    id: root
+    Component.onCompleted: {
+        try {
+            if (Page.__eldur_init) {
+                Page.__eldur_init(root);
+            }
+            Page.start();
+            for (var i = 0; i < 5; ++i) {
+                Host.post({ kind: "timer" });
+            }
+            console.log("S lastWake=" + Host.said.filter(function(s) { return s.indexOf("wake") === 0; }).pop());
+            Host.post({ kind: "frame", timestamp: 5 });
+            Host.post({ kind: "frame", timestamp: 21 });
+            Page.show();
+            console.log("S frameAsks=" + Host.said.filter(function(s) { return s.indexOf("frame") === 0; }).join());
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    for line in [
+        "S timers=t1:arg,t1-micro,t2,i1,i2",
+        "S frames=f1,f1-micro,f2,f3",
+        "S sameStamp=true later=true",
+        // Every timer has run: nothing left to wake the realm for.
+        "S lastWake=wake none",
+        // Asked for a frame each time a callback is queued, and no more once
+        // the last queued is cancelled or run.
+        "S frameAsks=frame true,frame true,frame true,frame true",
+    ] {
+        assert!(output.contains(line), "{line} missing:\n{output}");
+    }
+    assert!(!output.contains("Error"), "{output}");
+}

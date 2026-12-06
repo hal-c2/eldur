@@ -15,8 +15,9 @@ var _treeGen = 0;
 // Responsibilities:
 // 1. Polyfills for ES2019–ES2022 standard library methods missing from Qt 6.11's
 //    V4 JavaScript engine (Array.prototype.at/flat/flatMap, String.prototype.at/
-//    replaceAll/trimStart/trimEnd, Object.fromEntries/hasOwn, Promise.prototype.finally,
-//    Promise.allSettled, Promise.any), plus a generator driver for lowered async/await.
+//    replaceAll/trimStart/trimEnd, Object.fromEntries/hasOwn). The page's
+//    promises, its microtask queue and the driver for lowered async/await are
+//    the page realm's (eldur_realm.js).
 // 2. Browser globals absent in QML: setTimeout/setInterval/clearTimeout/clearInterval,
 //    requestAnimationFrame/cancelAnimationFrame, localStorage (QtQuick.LocalStorage),
 //    sessionStorage, fetch (XMLHttpRequest + Promise), alert, performance, window,
@@ -37,105 +38,20 @@ var _treeGen = 0;
 // ---------------------------------------------------------------------------
 
 
-// A page tells when its promises run: after each listener a browser runs them,
-// while the engine's own wait for the event loop, past all of a press's events.
-// Nothing reaches the engine's queue from a script, so promises are made here.
-var _micro = { queue: [], draining: false, native: false, cause: null };
+// The page realm (eldur_realm.js) runs the page's microtasks and makes its
+// promises. A browser runs them after each listener; the host says when
+// (`_microCheckpoint`), while the engine's own wait for the event loop, past
+// all of a press's events. `native` is the host's alone.
+var _micro = { native: false };
 // Counts the resets: work begun before one (a request in flight) belongs to a
 // page that is gone, and is dropped when it ends.
 var _pageGen = 0;
 
-// A job keeps the cause of the code that queued it, so a promise begun inside
-// an observer's callback is still that callback's work when it runs, and the
-// page it is for: a covered page's job runs in that page's document.
-function _microEnqueue(job, page) {
-    _micro.queue.push({ run: job, cause: _micro.cause, page: page === undefined ? _root : page });
-    Qt.callLater(_microDrain);
-}
-
-function _microDrain() {
-    if (_micro.draining) {
-        return;
-    }
-    _micro.draining = true;
-    while (_micro.queue.length > 0) {
-        var job = _micro.queue.shift();
-        var run = job.run;
-        _micro.cause = job.cause;
-        try {
-            // Called bare, as a browser calls a microtask, with no `this`.
-            _asPage(job.page, run);
-        } catch (err) {
-            console.error(err && err.stack ? err.stack : err);
-        }
-    }
-    _micro.cause = null;
-    _micro.draining = false;
-    _rejCheckpoint();
-}
-
-// HTML's "notify about rejected promises": a promise rejected with no handler
-// is remembered, and at the end of the microtask checkpoint those still
-// unhandled are told of, in a task of their own, as an `unhandledrejection`
-// event at their page's window and, unless a listener prevents it, a console
-// report. One handled after it was told of gets a `rejectionhandled`.
-var _rej = { soon: [] };
-
-function _rejTrack(p) {
-    _rej.soon.push(p);
-    // A rejection outside any of the runtime's tasks (a QML signal's handler)
-    // still reaches a checkpoint.
-    Qt.callLater(_microDrain);
-}
-
-function _rejCheckpoint() {
-    if (_rej.soon.length === 0) {
-        return;
-    }
-    var batch = _rej.soon;
-    _rej.soon = [];
-    _rejQueueTask(function() { batch.forEach(_rejNotify); });
-}
-
-// A task after those already queued, as Chromium's, so a timer set before the
-// rejection runs before the page hears of it. Its id is no number a page can
-// pass to `clearTimeout`.
-function _rejQueueTask(run) {
-    _timerInsert({
-        id: _rej, ms: 0, due: Date.now(), seq: _timerSeq++,
-        repeat: false, callback: run, args: [], page: null
-    });
-    _wakeForTimers();
-}
-
-function _rejNotify(p) {
-    if (p._handled) {
-        return;
-    }
-    // Dropped with its page when that has gone.
-    _asPage(p._page, function() {
-        if (_rejFire("unhandledrejection", p, true)) {
-            _reportUncaught("Uncaught (in promise)", p._value);
-        }
-        // A listener may have handled it: then there is nothing to take back.
-        if (!p._handled) {
-            p._rejTold = true;
-        }
-    });
-}
-
-function _rejHandled(p) {
-    if (!p._rejTold) {
-        return;
-    }
-    p._rejTold = false;
-    _rejQueueTask(function() {
-        _asPage(p._page, function() { _rejFire("rejectionhandled", p, false); });
-    });
-}
-
-// Whether nothing prevented the event. A listener's exception is reported as
-// any callback's is, and the rejection is still told of.
+// Fires a promise rejection event, `unhandledrejection` or
+// `rejectionhandled`, for the realm's promise `p` at the window of the page
+// running now (the realm enters it): whether nothing prevented it. A
+// listener's exception is reported as any callback's is, and the rejection is
+// still told of.
 function _rejFire(type, p, cancelable) {
     var ev = PromiseRejectionEvent(type, { promise: p, reason: p._value, cancelable: cancelable });
     ev.isTrusted = true;
@@ -152,232 +68,6 @@ function _rejFire(type, p, cancelable) {
         _micro.native = native;
     }
 }
-
-var Promise = (function() {
-    var PENDING = 0, FULFILLED = 1, REJECTED = 2;
-    // The runtime's own `then`, set once the prototype has it.
-    var ownThen = null;
-
-    function settle(p, state, value) {
-        if (p._state !== PENDING) {
-            return;
-        }
-        p._state = state;
-        p._value = value;
-        if (state === REJECTED && !p._handled) {
-            _rejTrack(p);
-        }
-        var waiting = p._waiting;
-        p._waiting = [];
-        waiting.forEach(function(w) { schedule(p, w); });
-    }
-
-    // Whether taking on `value` runs no script: it has no `then` a getter
-    // gives, and none to call but this runtime's own on its own promise. Looked
-    // up by descriptor, so no getter runs to find out. A proxy's trap that
-    // throws while it is looked up is a script's, so the value is too, and
-    // the other reactions still get queued.
-    function takesNoScript(value) {
-        if (!value || typeof value !== "object" && typeof value !== "function") {
-            return true;
-        }
-        try {
-            for (var at = value; at; at = Object.getPrototypeOf(at)) {
-                var d = Object.getOwnPropertyDescriptor(at, "then");
-                if (d) {
-                    return !("get" in d) && !("set" in d)
-                        && (typeof d.value !== "function" || d.value === ownThen && value instanceof Promise);
-                }
-            }
-        } catch (err) {
-            return false;
-        }
-        return true;
-    }
-
-    function schedule(p, w) {
-        // A reaction is for the page that asked for it, whoever settles the
-        // promise. One with no handler that passes on what runs no script, a
-        // reason or a value with no `then` of a script's, settles the promise
-        // `then` made, which a page still up may hold, so it runs even when the
-        // page that asked has gone. Taking on a value whose `then` is a
-        // script's runs it, so that stays the page's.
-        var passes = typeof (p._state === FULFILLED ? w.onFulfilled : w.onRejected) !== "function"
-            && (p._state === REJECTED || takesNoScript(p._value));
-        _microEnqueue(function() {
-            var handler = p._state === FULFILLED ? w.onFulfilled : w.onRejected;
-            if (typeof handler !== "function") {
-                (p._state === FULFILLED ? w.resolve : w.reject)(p._value);
-                return;
-            }
-            var result;
-            try {
-                result = handler(p._value);
-            } catch (err) {
-                w.reject(err);
-                return;
-            }
-            w.resolve(result);
-        }, passes ? null : w.page);
-    }
-
-    // A reaction on `p` handles it (ECMA-262 PerformPromiseThen); one told of
-    // as unhandled is taken back.
-    function handle(p) {
-        if (!p._handled) {
-            p._handled = true;
-            if (p._state === REJECTED) {
-                _rejHandled(p);
-            }
-        }
-    }
-
-    function resolver(p) {
-        var called = false;
-        function reject(reason) {
-            if (!called) {
-                called = true;
-                settle(p, REJECTED, reason);
-            }
-        }
-        function resolve(value) {
-            if (called) {
-                return;
-            }
-            called = true;
-            if (value === p) {
-                settle(p, REJECTED, new TypeError("Chaining cycle detected for promise"));
-                return;
-            }
-            if (value && (typeof value === "object" || typeof value === "function")) {
-                var then;
-                try {
-                    then = value.then;
-                } catch (err) {
-                    settle(p, REJECTED, err);
-                    return;
-                }
-                if (typeof then === "function") {
-                    // Taking on one of these promises' outcome through the
-                    // runtime's own `then` runs no script once `then` is read:
-                    // the promise it settles may be held by a page still up.
-                    var own = value instanceof Promise && then === ownThen;
-                    _microEnqueue(function() {
-                        var inner = resolver(p);
-                        if (own) {
-                            // Its rejection goes on to `p`, which is told of
-                            // instead, as one chain reports once.
-                            handle(value);
-                            var w = { onFulfilled: inner.resolve, onRejected: inner.reject,
-                                resolve: function() {}, reject: function() {}, page: null };
-                            if (value._state === PENDING) {
-                                value._waiting.push(w);
-                            } else {
-                                schedule(value, w);
-                            }
-                            return;
-                        }
-                        try {
-                            then.call(value, inner.resolve, inner.reject);
-                        } catch (err) {
-                            inner.reject(err);
-                        }
-                    }, own ? null : undefined);
-                    return;
-                }
-            }
-            settle(p, FULFILLED, value);
-        }
-        return { resolve: resolve, reject: reject };
-    }
-
-    function Promise(executor) {
-        if (typeof executor !== "function") {
-            throw new TypeError("Promise resolver " + executor + " is not a function");
-        }
-        this._state = PENDING;
-        this._value = undefined;
-        this._waiting = [];
-        this._handled = false;
-        // The page whose window hears of it if it is rejected and unhandled.
-        this._page = _root;
-        var r = resolver(this);
-        try {
-            executor(r.resolve, r.reject);
-        } catch (err) {
-            r.reject(err);
-        }
-    }
-
-    Promise.prototype.then = function(onFulfilled, onRejected) {
-        var self = this;
-        handle(self);
-        return new Promise(function(resolve, reject) {
-            var w = { onFulfilled: onFulfilled, onRejected: onRejected, resolve: resolve, reject: reject, page: _root };
-            if (self._state === PENDING) {
-                self._waiting.push(w);
-            } else {
-                schedule(self, w);
-            }
-        });
-    };
-    // What a script puts on the prototype later is a script's `then`.
-    ownThen = Promise.prototype.then;
-    Promise.prototype["catch"] = function(onRejected) {
-        return this.then(undefined, onRejected);
-    };
-    Promise.prototype["finally"] = function(run) {
-        if (typeof run !== "function") {
-            return this.then(run, run);
-        }
-        return this.then(function(value) {
-            return Promise.resolve(run()).then(function() { return value; });
-        }, function(reason) {
-            return Promise.resolve(run()).then(function() { throw reason; });
-        });
-    };
-    Object.defineProperty(Promise.prototype, Symbol.toStringTag, { value: "Promise" });
-
-    Promise.resolve = function(value) {
-        return value instanceof Promise ? value : new Promise(function(resolve) { resolve(value); });
-    };
-    Promise.reject = function(reason) {
-        return new Promise(function(_resolve, reject) { reject(reason); });
-    };
-    Promise.all = function(iterable) {
-        var items = Array.from(iterable);
-        return new Promise(function(resolve, reject) {
-            var left = items.length;
-            var out = new Array(left);
-            if (left === 0) {
-                resolve(out);
-            }
-            items.forEach(function(item, i) {
-                Promise.resolve(item).then(function(value) {
-                    out[i] = value;
-                    if (--left === 0) {
-                        resolve(out);
-                    }
-                }, reject);
-            });
-        });
-    };
-    Promise.race = function(iterable) {
-        var items = Array.from(iterable);
-        return new Promise(function(resolve, reject) {
-            items.forEach(function(item) { Promise.resolve(item).then(resolve, reject); });
-        });
-    };
-    Promise.withResolvers = function() {
-        var out = {};
-        out.promise = new Promise(function(resolve, reject) {
-            out.resolve = resolve;
-            out.reject = reject;
-        });
-        return out;
-    };
-    return Promise;
-})();
 
 (function installPolyfills() {
     if (!Array.prototype.at) {
@@ -528,320 +218,7 @@ var Promise = (function() {
             return Object.prototype.hasOwnProperty.call(Object(obj), prop);
         };
     }
-
-    if (typeof Promise !== "undefined") {
-        if (!Promise.prototype.finally) {
-            Object.defineProperty(Promise.prototype, "finally", {
-                configurable: true,
-                writable: true,
-                value: function(onFinally) {
-                    var P = this.constructor || Promise;
-                    return this.then(
-                        function(value) {
-                            return P.resolve(typeof onFinally === "function" ? onFinally() : undefined)
-                                .then(function() { return value; });
-                        },
-                        function(reason) {
-                            return P.resolve(typeof onFinally === "function" ? onFinally() : undefined)
-                                .then(function() { throw reason; });
-                        }
-                    );
-                }
-            });
-        }
-
-        if (!Promise.allSettled) {
-            // Settles a tick after its last input, as a browser's does (not
-            // through `all`, a tick later), so what waits on it runs in order
-            // with what waits on another combinator.
-            Promise.allSettled = function(iterable) {
-                var items = Array.from(iterable);
-                return new Promise(function(resolve) {
-                    var left = items.length;
-                    var out = new Array(left);
-                    if (left === 0) {
-                        resolve(out);
-                    }
-                    items.forEach(function(item, i) {
-                        function done(result) {
-                            out[i] = result;
-                            if (--left === 0) {
-                                resolve(out);
-                            }
-                        }
-                        Promise.resolve(item).then(
-                            function(value) { done({ status: "fulfilled", value: value }); },
-                            function(reason) { done({ status: "rejected", reason: reason }); }
-                        );
-                    });
-                });
-            };
-        }
-
-        if (!Promise.any) {
-            Promise.any = function(iterable) {
-                var items = Array.from(iterable);
-                return new Promise(function(resolve, reject) {
-                    if (items.length === 0) {
-                        reject(new Error("All promises were rejected"));
-                        return;
-                    }
-                    var errors = new Array(items.length);
-                    var remaining = items.length;
-                    items.forEach(function(p, index) {
-                        Promise.resolve(p).then(resolve, function(err) {
-                            errors[index] = err;
-                            remaining -= 1;
-                            if (remaining === 0) {
-                                var agg = new Error("All promises were rejected");
-                                agg.errors = errors;
-                                reject(agg);
-                            }
-                        });
-                    });
-                });
-            };
-        }
-    }
 })();
-
-// Drives a generator function lowered from an ES2017 `async` function.
-function asyncRun(thisArg, genFn) {
-    return new Promise(function(resolve, reject) {
-        var gen = genFn.call(thisArg);
-        function step(nextMethod, arg) {
-            var result;
-            try {
-                result = nextMethod.call(gen, arg);
-            } catch (err) {
-                reject(err);
-                return;
-            }
-            if (result.done) {
-                resolve(result.value);
-            } else {
-                Promise.resolve(result.value).then(
-                    function(val) { step(gen.next, val); },
-                    function(err) { step(gen["throw"], err); }
-                );
-            }
-        }
-        step(gen.next, undefined);
-    });
-}
-
-// `import(specifier)` of a module the converter did not inline. QML's JS engine
-// has no module loader and rejects the whole file at `import(`, so the call is
-// lowered to this: it rejects as a browser's does when the module is missing,
-// and the rest of the page keeps running.
-function dynamicImport(specifier) {
-    var spec;
-    try {
-        spec = String(specifier);
-    } catch (err) {
-        return Promise.reject(err);
-    }
-    if (!/^(\.{0,2}\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(spec)) {
-        return Promise.reject(new TypeError("Failed to resolve module specifier \"" + spec
-            + "\". Relative references must start with either \"/\", \"./\", or \"../\"."));
-    }
-    return Promise.reject(new TypeError("Failed to fetch dynamically imported module: " + spec));
-}
-
-// `import()` of a module the page inlines but has not run: `namespace` runs it
-// on its first call and returns its namespace, or throws what it threw. It runs
-// in a task of its own, after the importing code and its microtasks, as a
-// browser loads a module; one already run resolves to its namespace.
-function importModule(namespace) {
-    if (namespace.value) {
-        return Promise.resolve(namespace.value);
-    }
-    return new Promise(function(resolve, reject) {
-        setTimeout(function() {
-            try {
-                resolve(namespace());
-            } catch (err) {
-                reject(err);
-            }
-        }, 0);
-    });
-}
-
-// `import()` of a module that runs at load. `run` runs it once and records on
-// itself whether it ran (1) or what it threw (2); it is null for a module with
-// no code to run. A module of a cycle that ran while the rest of its cycle
-// still runs (4) is not done: the cycle shares one result. One that has run
-// resolves to its namespace; otherwise the promise settles once every script of
-// the page has run, as a browser's settles after the module's own script and
-// its cycle: `namespace` runs a module nothing has run yet and throws what one
-// threw.
-function importEager(run, namespace) {
-    if (run === null || run.state === 1) {
-        return Promise.resolve(namespace());
-    }
-    return Promise.resolve().then(function() {
-        return namespace();
-    });
-}
-
-// What a script threw at its top level: reported as a browser reports it, and
-// the page goes on.
-function reportError(err) {
-    _ceReport(err);
-}
-
-// `window.onload = value` where it runs. As a browser's event handler
-// attribute, a handler takes its place among the `load` listeners when it is
-// set, keeps that place while it is replaced, and loses it when set to anything
-// that is not an object, which then reads as `null`; an object that is not a
-// function is kept and never called. One set again is a new listener: it is
-// heard after the listeners added in between, and not at all if `load` is
-// being dispatched when it is set. `call` is the page's function that calls
-// the handler kept in `call.handler`; the value assigned is returned, as an
-// assignment's value.
-function setOnload(listeners, call, value) {
-    if (call.deleted) {
-        call.plain = value;
-        return value;
-    }
-    var handler = value !== null && (typeof value === "object" || typeof value === "function");
-    call.handler = handler ? value : null;
-    var entry = call.entry || null;
-    var at = entry ? listeners.indexOf(entry) : -1;
-    if (handler && at < 0) {
-        entry = function() {
-            return call();
-        };
-        call.entry = entry;
-        listeners.push(entry);
-    } else if (!handler && at >= 0) {
-        listeners.splice(at, 1);
-        call.entry = null;
-    }
-    return value;
-}
-
-// `window.onload` read where it runs: the handler `setOnload` kept, or `null`.
-function getOnload(call) {
-    return call.deleted ? call.plain : call.handler || null;
-}
-
-// `delete window.onload`, which in a browser deletes the window's own
-// accessor: the handler set before stays a `load` listener, a read gives
-// `undefined`, and what is assigned after is a plain value, never called.
-function deleteOnload(call) {
-    call.deleted = true;
-    call.plain = undefined;
-    return true;
-}
-
-// `window.onload` as a place a pattern, a `for` head or `++` assigns to.
-function onloadRef(listeners, call) {
-    return {
-        get value() {
-            return getOnload(call);
-        },
-        set value(value) {
-            setOnload(listeners, call, value);
-        }
-    };
-}
-
-// A top-level `DOMContentLoaded` or `load` listener, added where the
-// `addEventListener` call runs. The callback is the value it had there, as a
-// browser takes it: a function is called on `target`, an object has its
-// `handleEvent` called, and `null` adds nothing. The options are read first,
-// for any callback. As in a browser, a callback already added with the same
-// target and capture is not added again, one whose `signal` has aborted is
-// not added and one whose `signal` aborts later is taken out, and a `load`
-// listener on `document` is never called, since `load` is dispatched at
-// `window` alone.
-function queueListener(listeners, target, type, callback, options) {
-    var said = _listenerOptions(options);
-    if (callback === null || callback === undefined) {
-        return;
-    }
-    var capture = said.capture;
-    for (var i = 0; i < listeners.length; ++i) {
-        var added = listeners[i];
-        if (added.target === target && added.callback === callback && added.capture === capture) {
-            return;
-        }
-    }
-    if (said.signal && said.signal.aborted) {
-        return;
-    }
-    if (type === "load" && target !== window) {
-        return;
-    }
-    var call = function() {
-        var e = event(type, target, null);
-        if (typeof callback === "function") {
-            callback.call(target, e);
-        } else {
-            callback.handleEvent(e);
-        }
-    };
-    call.target = target;
-    call.callback = callback;
-    call.capture = capture;
-    // `DOMContentLoaded` goes from `window` down to `document` and back up:
-    // window's capture listeners, then document's (capture first, as at a
-    // target), then window's others. `load` is heard at `window` alone, in the
-    // order added.
-    call.phase = type === "load" ? 0 : target === window ? (capture ? 0 : 3) : (capture ? 1 : 2);
-    listeners.push(call);
-    if (said.signal) {
-        said.signal.addEventListener("abort", function() {
-            var at = listeners.indexOf(call);
-            if (at >= 0) {
-                listeners.splice(at, 1);
-            }
-        });
-    }
-}
-
-// The page's `DOMContentLoaded` or `load` listeners, by phase and then in the
-// order they were added. As a browser dispatches, the listeners are the ones
-// added when the event fires, one taken out before its turn (its `signal`
-// aborted, or `window.onload = null`) is skipped, and one that throws is
-// reported and the next is still called.
-function fireListeners(listeners) {
-    var order = [];
-    for (var i = 0; i < listeners.length; ++i) {
-        order.push({ call: listeners[i], at: i });
-    }
-    order.sort(function(a, b) {
-        return ((a.call.phase || 0) - (b.call.phase || 0)) || (a.at - b.at);
-    });
-    for (var k = 0; k < order.length; ++k) {
-        if (listeners.indexOf(order[k].call) < 0) {
-            continue;
-        }
-        try {
-            order[k].call();
-        } catch (err) {
-            reportError(err);
-        }
-    }
-}
-
-// Helper for lowered object rest destructuring: `const { a, ...rest } = src`.
-function objectRest(source, excludedKeys) {
-    var target = {};
-    if (source === null || source === undefined) {
-        return target;
-    }
-    var obj = Object(source);
-    var keys = Object.keys(obj);
-    for (var i = 0; i < keys.length; ++i) {
-        var key = keys[i];
-        if (excludedKeys.indexOf(key) === -1) {
-            target[key] = obj[key];
-        }
-    }
-    return target;
-}
 
 // ---------------------------------------------------------------------------
 // 2. Root context and lifecycle
@@ -1269,22 +646,20 @@ function _resetPageState() {
     _dropHelper(_gMarginHelper);
     _dropHelper(_gLayoutReader);
     _timerWake = null;
+    _timerDue = -1;
     _rafAnim = null;
+    _rafWanted = false;
     _aTicker = null;
     _tableMetrics = null;
     _gGrave = null;
     _gMarginHelper = null;
     _gLayoutReader = null;
-    _timers = [];
     _timerTurnQueued = false;
     // A job the last page queued would run in this one's document.
-    _micro.queue = [];
-    _micro.cause = null;
-    _rej.soon = [];
+    _portPost({ kind: "reset" });
     _mo = _moFresh();
     _obs = _obsFresh();
     _pageGen += 1;
-    _rafQueue = [];
     _scrollEvents = [];
     _documentListeners = _freshListeners();
     _windowListeners = _freshListeners();
@@ -1997,18 +1372,39 @@ function _detachDeadRoots() {
 var _asPageOn = [];
 
 function _asPage(page, fn, self, args) {
-    if (!page || page === _root && _live(page)) {
+    var entered = _pageEnter(page);
+    if (entered === null) {
+        return undefined;
+    }
+    if (entered === _PAGE_IS_DOCUMENT) {
         return fn.apply(self, args);
+    }
+    try {
+        return fn.apply(self, args);
+    } finally {
+        _pageLeave(entered);
+    }
+}
+
+// What `_pageEnter` gives when the page is the document already.
+var _PAGE_IS_DOCUMENT = {};
+
+// The first half of `_asPage`: makes `page` the document, and gives what
+// `_pageLeave` needs to give it back, `_PAGE_IS_DOCUMENT` when there is
+// nothing to give back, or null when the page has gone.
+function _pageEnter(page) {
+    if (!page || page === _root && _live(page)) {
+        return _PAGE_IS_DOCUMENT;
     }
     // The page on top may have gone with nothing ticking since: the one under
     // it is the document then, and may be this one.
     _pageGone();
     if (page === _root) {
-        return fn.apply(self, args);
+        return _PAGE_IS_DOCUMENT;
     }
     var kept = _live(page) ? _pageCaches.get(page) : undefined;
     if (!kept || _roots.indexOf(page) === -1) {
-        return undefined;
+        return null;
     }
     var top = _root;
     // The cascade's pending work is each page's own: what the page on top
@@ -2026,47 +1422,132 @@ function _asPage(page, fn, self, args) {
     _pageCacheLoad(kept, true);
     _root = page;
     _in = _inLayers.get(page) || null;
-    // The entry the history is on: whether the callback moved it.
-    var entryWas = _historyEntries[_historyIndex];
     _asPageOn.push(page);
-    try {
-        return fn.apply(self, args);
-    } finally {
-        _asPageOn.pop();
-        // A page the callback made over this one is the document now, and
-        // `init` kept this page's state.
-        if (_root === page) {
-            _asPageSettle();
-            var mine = _pageCacheSave();
-            // The history is the pages' one and stays out of the swap. This
-            // page is still on its own entry, unless its callback moved the
-            // history: then it is on the entry it moved to.
-            if (_historyEntries[_historyIndex] === entryWas) {
-                mine.entryIndex = kept.entryIndex;
-                mine.entryUrl = kept.entryUrl;
-                mine.entryPage = kept.entryPage;
-            }
-            _pageCaches.set(page, mine);
-            var back = _pageCaches.get(top);
-            if (back) {
-                // Where the callback left the history, the page on top is.
-                _pageCacheLoad(back, true);
-                _pageCaches.delete(top);
-            } else {
-                // The top page went, and its kept state with it: what `_pageGone`
-                // lets go of must not be this page's listeners.
-                _documentListeners = _freshListeners();
-                _windowListeners = _freshListeners();
-            }
-            _root = top;
-            _gDirty = topDirty || _gDirty;
-            // Its layer as it is now: an event on it during the callback may
-            // have made its first.
-            _in = _inLayers.get(top) || null;
-            // Gone meanwhile, it gives the document to the page under it.
-            _pageGone();
-        }
+    // The entry the history is on: whether the callback moved it.
+    return { page: page, top: top, kept: kept, topDirty: topDirty,
+        entryWas: _historyEntries[_historyIndex] };
+}
+
+// The second half of `_asPage`, run however the callback ended.
+function _pageLeave(entered) {
+    if (entered === _PAGE_IS_DOCUMENT) {
+        return;
     }
+    var page = entered.page;
+    var top = entered.top;
+    var kept = entered.kept;
+    _asPageOn.pop();
+    // A page the callback made over this one is the document now, and
+    // `init` kept this page's state.
+    if (_root !== page) {
+        return;
+    }
+    _asPageSettle();
+    var mine = _pageCacheSave();
+    // The history is the pages' one and stays out of the swap. This
+    // page is still on its own entry, unless its callback moved the
+    // history: then it is on the entry it moved to.
+    if (_historyEntries[_historyIndex] === entered.entryWas) {
+        mine.entryIndex = kept.entryIndex;
+        mine.entryUrl = kept.entryUrl;
+        mine.entryPage = kept.entryPage;
+    }
+    _pageCaches.set(page, mine);
+    var back = _pageCaches.get(top);
+    if (back) {
+        // Where the callback left the history, the page on top is.
+        _pageCacheLoad(back, true);
+        _pageCaches.delete(top);
+    } else {
+        // The top page went, and its kept state with it: what `_pageGone`
+        // lets go of must not be this page's listeners.
+        _documentListeners = _freshListeners();
+        _windowListeners = _freshListeners();
+    }
+    _root = top;
+    _gDirty = entered.topDirty || _gDirty;
+    // Its layer as it is now: an event on it during the callback may
+    // have made its first.
+    _in = _inLayers.get(top) || null;
+    // Gone meanwhile, it gives the document to the page under it.
+    _pageGone();
+}
+
+// ---------------------------------------------------------------------------
+// The port to the page realm (docs/spec/script-worker.md, The port). The realm
+// says what it is at load (`portConnect`); the host posts it messages and
+// never waits for an answer.
+// ---------------------------------------------------------------------------
+
+// What the realm handed at load: `receive`, its message handler, and the
+// intrinsics the host's own page code still needs (`Promise`, `enqueue(job,
+// page)`, `cause()`, `setCause(cause)`, `setTimeout`), and `window`, the
+// window's names for the realm's own. Null on a host with no page script.
+var _realm = null;
+var _portReceive = null;
+
+function portConnect(receive, intrinsics) {
+    _portReceive = receive;
+    _realm = intrinsics;
+    // The window's names for the realm's own are the realm's.
+    for (var name in intrinsics.window) {
+        window[name] = intrinsics.window[name];
+    }
+}
+
+// In one thread the realm handles the message before this returns; the host
+// uses nothing it does.
+function _portPost(message) {
+    if (_portReceive) {
+        _portReceive(message);
+    }
+}
+
+// The host's microtask checkpoint: the realm runs the page's jobs.
+function _microCheckpoint() {
+    _portPost({ kind: "microtasks" });
+}
+
+// The pages by number, the first 1: the realm names a page by number, as a
+// realm in a worker cannot hold the host's items. Never let go of: a destroyed
+// root is `===` every other destroyed object, so a gone page's number may
+// name another gone page, which runs nothing either.
+var _portPages = [];
+// What `portEnter` entered, innermost last.
+var _portEntered = [];
+
+// The page the code running now is for, by number; 0 when there is none.
+function portPage() {
+    if (!_root) {
+        return 0;
+    }
+    var at = _portPages.indexOf(_root);
+    if (at < 0) {
+        _portPages.push(_root);
+        at = _portPages.length - 1;
+    }
+    return at + 1;
+}
+
+// Makes page `id` the document for the realm's code, as `_asPage` does;
+// false when the page has gone, and the code is not run. Each true is ended
+// by one `portLeave`.
+function portEnter(id) {
+    var entered = _pageEnter(_portPages[id - 1] || null);
+    if (entered === null) {
+        return false;
+    }
+    _portEntered.push(entered);
+    return true;
+}
+
+function portLeave() {
+    _pageLeave(_portEntered.pop());
+}
+
+// Whether page `id` is still up (0, no page in particular, always is).
+function portLive(id) {
+    return !id || _live(_portPages[id - 1]);
 }
 
 // Settles a covered page's pending cascade work in that page, and an error in
@@ -2125,16 +1606,18 @@ function _pageGone() {
 // 3. Timers and animation frames
 // ---------------------------------------------------------------------------
 
-var _nextTimerId = 1;
-var _timers = [];
-var _timerSeq = 0;
+// The page's timers and frame callbacks are the realm's queues. The host
+// keeps the clock: a QML Timer the realm sets (`timerWake`) wakes it with a
+// "timer" message, and a FrameAnimation with a "frame" message.
 var _timerWake = null;
 var _timerTurnQueued = false;
+var _timerDue = -1;
 
-// A QML Timer fires on the animation clock's tick, and those due on one tick in the
-// order they were made, whatever they were set for; so one wake-up, and a queue that
-// knows when each is due.
-function _wakeForTimers() {
+// A QML Timer fires on the animation clock's tick, and those due on one tick
+// in the order they were made, whatever they were set for; so one wake-up, at
+// the first the realm's queue has due (`due`, a `Date.now()`; -1 for none).
+function timerWake(due) {
+    _timerDue = due;
     if (!_live(_timerWake)) {
         _timerWake = Qt.createQmlObject(
             "import QtQuick; Timer { running: false }",
@@ -2144,11 +1627,16 @@ function _wakeForTimers() {
         _timerWake.triggered.connect(_timerTurn);
     }
     _timerWake.stop();
-    if (_timers.length === 0 || _timerTurnQueued) {
+    if (due < 0 || _timerTurnQueued) {
         return;
     }
-    _timerWake.interval = Math.max(0, Math.ceil(_timers[0].due - Date.now()));
+    _timerWake.interval = Math.max(0, Math.ceil(due - Date.now()));
     _timerWake.start();
+}
+
+// The realm has another timer due now: it runs on a turn of its own.
+function timerTurn() {
+    _timerTurn();
 }
 
 // One callback a turn of the event loop, with what it queued run before the next.
@@ -2165,85 +1653,33 @@ function _timerRunOne() {
     if (_pageGone()) {
         return;
     }
-    _microDrain();
-    var t = _timers[0];
-    if (!t || t.due > Date.now()) {
-        _wakeForTimers();
-        return;
-    }
-    _timers.shift();
-    // A gone page's timer has nothing to run for: an interval put back would
-    // wake the engine on its beat for as long as another page is up.
-    var gone = !!t.page && !_live(t.page);
-    if (t.repeat && !gone) {
-        // Late intervals keep their beat against other timers, without a burst to catch up.
-        t.due = Math.max(t.due + t.ms, Date.now());
-        t.seq = _timerSeq++;
-        _timerInsert(t);
-    }
-    try {
-        if (!gone) {
-            _asPage(t.page, t.callback, null, t.args);
-        }
-    } finally {
-        _microDrain();
-        if (_timers.length > 0 && _timers[0].due <= Date.now()) {
-            _timerTurn();
-        } else {
-            _wakeForTimers();
-        }
+    _portPost({ kind: "timer" });
+}
+
+// A task of the host's own that runs page code (a frame's scripts), queued
+// with the page's timers, as a browser queues both on the event loop.
+function _queueHostTask(fn) {
+    if (_realm) {
+        _realm.setTimeout(fn, 0);
+    } else {
+        Qt.callLater(fn);
     }
 }
 
-function _timerInsert(t) {
-    var at = _timers.length;
-    while (at > 0 && (_timers[at - 1].due > t.due
-        || (_timers[at - 1].due === t.due && _timers[at - 1].seq > t.seq))) {
-        --at;
-    }
-    _timers.splice(at, 0, t);
-}
-
-function _scheduleTimer(callback, delay, repeat, extraArgs) {
-    if (typeof callback !== "function") {
-        return 0;
-    }
-    var id = _nextTimerId++;
-    var ms = Math.max(0, Number(delay) || 0);
-    _timerInsert({
-        id: id, ms: ms, due: Date.now() + ms, seq: _timerSeq++,
-        repeat: Boolean(repeat), callback: callback, args: extraArgs, page: _root
-    });
-    _wakeForTimers();
-    return id;
-}
-
-function setTimeout(callback, delay) {
-    var extra = Array.prototype.slice.call(arguments, 2);
-    return _scheduleTimer(callback, delay, false, extra);
-}
-
-function setInterval(callback, delay) {
-    var extra = Array.prototype.slice.call(arguments, 2);
-    return _scheduleTimer(callback, delay, true, extra);
-}
-
-function clearTimeout(id) {
-    for (var i = 0; i < _timers.length; ++i) {
-        if (_timers[i].id === id) {
-            _timers.splice(i, 1);
-            return;
-        }
-    }
-}
-
-function clearInterval(id) {
-    clearTimeout(id);
-}
-
-var _nextRafId = 1;
-var _rafQueue = [];
 var _rafAnim = null;
+// Whether the realm has frame callbacks queued.
+var _rafWanted = false;
+
+// The realm queued a frame callback (true), or cancelled its last (false).
+function frameWanted(wanted) {
+    _rafWanted = wanted;
+    if (wanted) {
+        _ensureRafAnim().running = true;
+    } else if (!_obs.dirty && _live(_rafAnim)) {
+        // Observers measure in the same frames: one they wait for stays.
+        _rafAnim.running = false;
+    }
+}
 
 function _ensureRafAnim() {
     if (_live(_rafAnim)) {
@@ -2268,18 +1704,13 @@ function _ensureRafAnim() {
                 _dispatchDynamic(moved[at], "scroll", null);
             }
         }
-        var batch = _rafQueue.slice();
-        _rafQueue.length = 0;
-        if (_rafQueue.length === 0) {
-            _rafAnim.running = false;
-        }
-        var timestamp = Date.now() - _startTime;
-        for (var i = 0; i < batch.length; ++i) {
-            _asPage(batch[i].page, batch[i].cb, null, [timestamp]);
-            _microDrain();
-        }
+        // The callbacks queued until now run; one they queue waits for the
+        // next frame, which asks again.
+        _rafAnim.running = false;
+        _rafWanted = false;
+        _portPost({ kind: "frame", timestamp: Date.now() - _startTime });
         _obsStep();
-        if (_rafQueue.length > 0 || _obs.dirty) {
+        if (_rafWanted || _obs.dirty) {
             _rafAnim.running = true;
         }
     });
@@ -2337,41 +1768,6 @@ function _queueScrollEvent(raw) {
         _scrollEvents.push(raw);
     }
     _ensureRafAnim().running = true;
-}
-
-function requestAnimationFrame(callback) {
-    if (typeof callback !== "function") {
-        return 0;
-    }
-    var id = _nextRafId++;
-    _rafQueue.push({ id: id, cb: callback, page: _root });
-    var anim = _ensureRafAnim();
-    anim.running = true;
-    return id;
-}
-
-function cancelAnimationFrame(id) {
-    for (var i = 0; i < _rafQueue.length; ++i) {
-        if (_rafQueue[i].id === id) {
-            _rafQueue.splice(i, 1);
-            break;
-        }
-    }
-    // Observers measure in the same frames: one they wait for stays.
-    if (_rafQueue.length === 0 && !_obs.dirty && _live(_rafAnim)) {
-        _rafAnim.running = false;
-    }
-}
-
-function queueMicrotask(callback) {
-    _microEnqueue(callback);
-}
-
-function structuredClone(value) {
-    if (value === undefined) {
-        return undefined;
-    }
-    return JSON.parse(JSON.stringify(value));
 }
 
 var performance = {
@@ -2625,20 +2021,20 @@ function _fetchResponse(url, status, statusText, header, bytes, textOf) {
             get: function(name) { return header(String(name)); }
         },
         text: function() {
-            return Promise.resolve(text());
+            return _realm.Promise.resolve(text());
         },
         json: function() {
-            return new Promise(function(res) { res(JSON.parse(text())); });
+            return new _realm.Promise(function(res) { res(JSON.parse(text())); });
         },
         blob: function() {
             var type = header("content-type");
-            return Promise.resolve(_blobMake(bytes, type === null || type === undefined ? "" : type));
+            return _realm.Promise.resolve(_blobMake(bytes, type === null || type === undefined ? "" : type));
         },
         arrayBuffer: function() {
-            return Promise.resolve(new Uint8Array(bytes).buffer);
+            return _realm.Promise.resolve(new Uint8Array(bytes).buffer);
         },
         bytes: function() {
-            return Promise.resolve(new Uint8Array(bytes));
+            return _realm.Promise.resolve(new Uint8Array(bytes));
         }
     };
 }
@@ -2649,8 +2045,8 @@ function _fetchBlob(url, method) {
     var gen = _pageGen;
     var page = _root;
     var blob = method === "GET" ? _blobAt(url) : null;
-    return new Promise(function(resolve, reject) {
-        setTimeout(function() {
+    return new _realm.Promise(function(resolve, reject) {
+        _realm.setTimeout(function() {
             if (gen !== _pageGen) {
                 return;
             }
@@ -2678,7 +2074,7 @@ function fetch(input, initOpts) {
         return _fetchBlob(url, method);
     }
 
-    return new Promise(function(resolve, reject) {
+    return new _realm.Promise(function(resolve, reject) {
         var gen = _pageGen;
         var page = _root;
         var xhr = new XMLHttpRequest();
@@ -2789,10 +2185,6 @@ function getTitle() {
         return _root.title;
     }
     return _fallbackTitle;
-}
-
-function consoleTable(data) {
-    console.log(JSON.stringify(data));
 }
 
 function unsupported(feature) {
@@ -3151,10 +2543,10 @@ var navigator = {
     clipboard: {
         writeText: function(text) {
             _clipboardText = String(text === undefined ? "" : text);
-            return Promise.resolve();
+            return _realm.Promise.resolve();
         },
         readText: function() {
-            return Promise.resolve(_clipboardText);
+            return _realm.Promise.resolve(_clipboardText);
         }
     }
 };
@@ -3675,8 +3067,8 @@ function _blobOf(obj, method) {
 // bytes are read on another thread in a browser).
 function _blobRead(blob, method, fn) {
     var bytes = _blobOf(blob, method).bytes;
-    return new Promise(function(resolve) {
-        setTimeout(function() { resolve(fn(bytes)); }, 0);
+    return new _realm.Promise(function(resolve) {
+        _realm.setTimeout(function() { resolve(fn(bytes)); }, 0);
     });
 }
 
@@ -3921,7 +3313,7 @@ function _fileModified(raw, url, folder, done) {
     model.statusChanged.connect(look);
     model.countChanged.connect(look);
     look();
-    setTimeout(finish, 1000);
+    _realm.setTimeout(finish, 1000);
 }
 
 function _fileRead(raw, url, done) {
@@ -4120,7 +3512,7 @@ function _frRead(fr, blob, method, result) {
     st.result = null;
     st.error = null;
     var step = function(fn) {
-        setTimeout(function() {
+        _realm.setTimeout(function() {
             if (st.read === read) {
                 fn();
             }
@@ -4330,7 +3722,7 @@ function _mdDevices() {
         }
         if (_mdQml) {
             var changed = function() {
-                _microEnqueue(function() {
+                _realm.enqueue(function() {
                     _mtDispatch(_mediaDevices(), Event("devicechange"));
                 });
             };
@@ -4467,7 +3859,7 @@ MediaStreamTrack.prototype.getConstraints = function() {
 };
 MediaStreamTrack.prototype.applyConstraints = function(constraints) {
     this._constraints = constraints;
-    return Promise.resolve();
+    return _realm.Promise.resolve();
 };
 MediaStreamTrack.prototype.clone = function() {
     var copy = _track(this.kind, this._device, this._qml, this._constraints);
@@ -4609,7 +4001,7 @@ function _openMicrophone(device) {
 }
 
 function _getUserMedia(constraints) {
-    return new Promise(function(resolve, reject) {
+    return new _realm.Promise(function(resolve, reject) {
         var c = constraints === undefined ? {} : constraints;
         if (c === null || typeof c !== "object") {
             reject(new TypeError("Failed to execute 'getUserMedia' on 'MediaDevices': The provided value is not of type 'MediaStreamConstraints'."));
@@ -4663,7 +4055,7 @@ function MediaDevices() {
 }
 Object.defineProperties(MediaDevices.prototype, _mtMethods);
 MediaDevices.prototype.enumerateDevices = function() {
-    return new Promise(function(resolve) {
+    return new _realm.Promise(function(resolve) {
         var infos = [];
         ["audioinput", "videoinput", "audiooutput"].forEach(function(kind) {
             _mdList(kind).forEach(function(d) { infos.push(_mdInfo(kind, d)); });
@@ -4679,7 +4071,7 @@ MediaDevices.prototype.getSupportedConstraints = function() {
 };
 MediaDevices.prototype.getDisplayMedia = function() {
     console.warn("eldur: unsupported browser API: navigator.mediaDevices.getDisplayMedia");
-    return Promise.reject(_domError("NotSupportedError", "getDisplayMedia is not supported"));
+    return _realm.Promise.reject(_domError("NotSupportedError", "getDisplayMedia is not supported"));
 };
 
 var _mediaDevicesMade = null;
@@ -4723,7 +4115,7 @@ function _isMedia(raw) {
 // An event of the element, as a media element task: after the script that
 // caused it.
 function _mediaFire(raw, type) {
-    setTimeout(function() {
+    _realm.setTimeout(function() {
         _dispatchDynamic(raw, type, null);
     }, 0);
 }
@@ -4733,7 +4125,7 @@ function _mediaFire(raw, type) {
 function _mediaPlaying(raw, st) {
     var pending = st.pending;
     st.pending = [];
-    setTimeout(function() {
+    _realm.setTimeout(function() {
         _dispatchDynamic(raw, "playing", null);
         pending.forEach(function(p) {
             p.resolve(undefined);
@@ -4998,7 +4390,7 @@ var _MEDIA_MEMBERS = {
         var raw = this._item;
         var st = _mediaState(raw);
         var player = raw.eldurPlayer;
-        return new Promise(function(resolve, reject) {
+        return new _realm.Promise(function(resolve, reject) {
             if (st.error) {
                 reject(_domError("NotSupportedError", "The element has no supported sources."));
                 return;
@@ -5028,14 +4420,14 @@ var _MEDIA_MEMBERS = {
                     st.pending.push({ resolve: resolve, reject: reject });
                     _mediaPlaying(raw, st);
                 } else if (_streamReady(raw, st)) {
-                    _microEnqueue(function() { resolve(undefined); });
+                    _realm.enqueue(function() { resolve(undefined); });
                 } else {
                     st.pending.push({ resolve: resolve, reject: reject });
                 }
                 return;
             }
             if (player.playbackState === _MP.PlayingState) {
-                _microEnqueue(function() { resolve(undefined); });
+                _realm.enqueue(function() { resolve(undefined); });
                 return;
             }
             st.pending.push({ resolve: resolve, reject: reject });
@@ -5081,7 +4473,7 @@ var _MEDIA_MEMBERS = {
         var raw = this._item;
         var st = _mediaState(raw);
         var id = String(sinkId === undefined ? "" : sinkId);
-        return new Promise(function(resolve, reject) {
+        return new _realm.Promise(function(resolve, reject) {
             var device = null;
             var outputs = _mdList("audiooutput");
             for (var i = 0; i < outputs.length; ++i) {
@@ -5585,7 +4977,7 @@ function PromiseRejectionEvent(type, init) {
     }
     var e = Event(type, init);
     // The IDL's `Promise<any>` takes a value as `Promise.resolve` does.
-    e.promise = Promise.resolve(init.promise);
+    e.promise = _realm.Promise.resolve(init.promise);
     e.reason = init.reason;
     if (Object.getPrototypeOf(PromiseRejectionEvent.prototype) !== Event.prototype) {
         Object.setPrototypeOf(PromiseRejectionEvent.prototype, Event.prototype);
@@ -5731,7 +5123,7 @@ Object.defineProperties(RTCDataChannel.prototype, {
             d.pending += size;
             if (!d.pendingQueued) {
                 d.pendingQueued = true;
-                setTimeout(function() {
+                _realm.setTimeout(function() {
                     d.pending = 0;
                     d.pendingQueued = false;
                 }, 0);
@@ -5779,7 +5171,7 @@ function _rtcChannel(pc, qc, announced) {
     Object.defineProperty(ch, "_dc", { value: d });
     st.channels.push(ch);
     var task = function(fn) {
-        setTimeout(function() {
+        _realm.setTimeout(function() {
             if (!st.closed) {
                 fn();
             }
@@ -5935,7 +5327,7 @@ Object.defineProperties(RTCRtpSender.prototype, {
     dtmf: { configurable: true, enumerable: true, get: function() { return null; } },
     replaceTrack: {
         configurable: true, writable: true,
-        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.replaceTrack")); }
+        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.replaceTrack")); }
     },
     setStreams: {
         configurable: true, writable: true,
@@ -5947,11 +5339,11 @@ Object.defineProperties(RTCRtpSender.prototype, {
     },
     setParameters: {
         configurable: true, writable: true,
-        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.setParameters")); }
+        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.setParameters")); }
     },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpSender.getStats")); }
+        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpSender.getStats")); }
     }
 });
 RTCRtpSender.getCapabilities = function(kind) {
@@ -5966,7 +5358,7 @@ Object.defineProperties(RTCRtpReceiver.prototype, {
     getSynchronizationSources: { configurable: true, writable: true, value: function() { return []; } },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return Promise.reject(_rtcMediaNotSupported("RTCRtpReceiver.getStats")); }
+        value: function() { return _realm.Promise.reject(_rtcMediaNotSupported("RTCRtpReceiver.getStats")); }
     }
 });
 RTCRtpReceiver.getCapabilities = function(kind) {
@@ -6292,7 +5684,7 @@ function RTCPeerConnection(config) {
     };
     Object.defineProperty(this, "_rtc", { value: st });
     var task = function(fn) {
-        setTimeout(function() {
+        _realm.setTimeout(function() {
             if (!st.closed) {
                 fn();
             }
@@ -6414,7 +5806,7 @@ function _rtcClosedError(method) {
 // the description Ljós gives.
 function _rtcOp(pc, method, arg, answer) {
     var st = pc._rtc;
-    return new Promise(function(resolve, reject) {
+    return new _realm.Promise(function(resolve, reject) {
         if (st.closed) {
             reject(_rtcClosedError(method));
             return;
@@ -6483,7 +5875,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
             if (!this._rtc.closed) {
                 var refused = _rtcOfferToReceive(this._rtc, options);
                 if (refused) {
-                    return _rtcLegacy(Promise.reject(refused), legacy ? a : null, b);
+                    return _rtcLegacy(_realm.Promise.reject(refused), legacy ? a : null, b);
                 }
             }
             return _rtcLegacy(_rtcOp(this, "createOffer", options === undefined ? null : options, true), legacy ? a : null, b);
@@ -6507,7 +5899,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
         configurable: true, writable: true,
         value: function(desc, ok, fail) {
             if (!desc || desc.type === undefined || desc.type === null) {
-                return _rtcLegacy(Promise.reject(new TypeError("Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined.")), ok, fail);
+                return _rtcLegacy(_realm.Promise.reject(new TypeError("Failed to execute 'setRemoteDescription' on 'RTCPeerConnection': Failed to read the 'type' property from 'RTCSessionDescriptionInit': Required member is undefined.")), ok, fail);
             }
             return _rtcLegacy(_rtcOp(this, "setRemoteDescription", _rtcDescInit(desc), false), ok, fail);
         }
@@ -6521,7 +5913,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
                 var mid = _rtcNullable(cand.sdpMid);
                 var index = _rtcNullable(cand.sdpMLineIndex);
                 if (line !== "" && mid === null && index === null) {
-                    return _rtcLegacy(Promise.reject(new TypeError("Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Candidate missing values for both sdpMid and sdpMLineIndex")), ok, fail);
+                    return _rtcLegacy(_realm.Promise.reject(new TypeError("Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Candidate missing values for both sdpMid and sdpMLineIndex")), ok, fail);
                 }
                 init = {
                     candidate: line, sdpMid: mid === null ? null : String(mid),
@@ -6622,7 +6014,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
             // disconnected. Chromium closes the channel made last first, and
             // fires `closing` only on an open one this side made.
             var channels = st.channels.slice();
-            setTimeout(function() {
+            _realm.setTimeout(function() {
                 for (var i = channels.length - 1; i >= 0; --i) {
                     var ch = channels[i];
                     var d = ch._dc;
@@ -6636,7 +6028,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
                     _rtcChannelClosed(ch);
                 }
             }, 0);
-            setTimeout(function() {
+            _realm.setTimeout(function() {
                 received.forEach(_rtcTrackEnded);
             }, 0);
             try {
@@ -6648,7 +6040,7 @@ Object.defineProperties(RTCPeerConnection.prototype, {
     },
     getStats: {
         configurable: true, writable: true,
-        value: function() { return Promise.reject(_rtcNotSupported("getStats")); }
+        value: function() { return _realm.Promise.reject(_rtcNotSupported("getStats")); }
     },
     getSenders: { configurable: true, writable: true, value: function() { return _rtcList(this, "getSenders"); } },
     getReceivers: { configurable: true, writable: true, value: function() { return _rtcList(this, "getReceivers"); } },
@@ -11319,76 +10711,6 @@ function _markupMakesElements(raw) {
     return false;
 }
 
-// `sort` as the language has it, stable and undefined last, which a page's table
-// sorted on one column and then another depends on.
-function sort(list, compare) {
-    var typed = ArrayBuffer.isView(list) && !(list instanceof DataView);
-    if (!Array.isArray(list) && !typed) {
-        return list.sort(compare);
-    }
-    if (compare !== undefined && typeof compare !== "function") {
-        throw new TypeError("The comparison function must be either a function or undefined");
-    }
-    if (typed) {
-        // V4's typed arrays have no `sort`; the default order is numeric here.
-        var values = _mergeSort(Array.from(list), compare || _numericOrder);
-        for (var t = 0; t < values.length; ++t) {
-            list[t] = values[t];
-        }
-        return list;
-    }
-    var order = compare || function(a, b) {
-        var x = String(a), y = String(b);
-        return x < y ? -1 : x > y ? 1 : 0;
-    };
-    var kept = [];
-    var missing = 0;
-    for (var i = 0; i < list.length; ++i) {
-        if (list[i] === undefined) {
-            missing++;
-        } else {
-            kept.push(list[i]);
-        }
-    }
-    var merged = _mergeSort(kept, order);
-    for (var j = 0; j < merged.length; ++j) {
-        list[j] = merged[j];
-    }
-    for (var u = merged.length; u < merged.length + missing; ++u) {
-        list[u] = undefined;
-    }
-    return list;
-}
-
-// %TypedArray%.prototype.sort's default: NaN last, -0 before +0.
-function _numericOrder(a, b) {
-    if (a !== a) {
-        return b !== b ? 0 : 1;
-    }
-    if (b !== b) {
-        return -1;
-    }
-    if (a === 0 && b === 0) {
-        return 1 / a === 1 / b ? 0 : 1 / a < 1 / b ? -1 : 1;
-    }
-    return a - b;
-}
-
-function _mergeSort(items, order) {
-    if (items.length < 2) {
-        return items;
-    }
-    var mid = items.length >> 1;
-    var left = _mergeSort(items.slice(0, mid), order);
-    var right = _mergeSort(items.slice(mid), order);
-    var out = [];
-    var l = 0, r = 0;
-    while (l < left.length && r < right.length) {
-        out.push(order(left[l], right[r]) <= 0 ? left[l++] : right[r++]);
-    }
-    return out.concat(left.slice(l), right.slice(r));
-}
-
 // `innerHTML = markup` on a box: its children are replaced by the markup's
 // nodes, made by `createElement`, so connecting them looks their templates
 // up (§6.7) as for any created element.
@@ -14864,7 +14186,7 @@ function _scriptPrepare(raw, m) {
             + (src !== null ? " (" + _resolveUrl(src) + "): it fails to load" : ""));
     }
     if (src !== null) {
-        setTimeout(function() { _dispatchDynamic(raw, "error", null); }, 0);
+        _realm.setTimeout(function() { _dispatchDynamic(raw, "error", null); }, 0);
     }
 }
 
@@ -14994,14 +14316,14 @@ var customElements = {
     whenDefined: function(name) {
         name = String(name);
         if (!_ceValidName(name)) {
-            return Promise.reject(_ceError("SyntaxError", "Failed to execute 'whenDefined' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name"));
+            return _realm.Promise.reject(_ceError("SyntaxError", "Failed to execute 'whenDefined' on 'CustomElementRegistry': \"" + name + "\" is not a valid custom element name"));
         }
         if (_ce.defs[name]) {
-            return Promise.resolve(_ce.defs[name].ctor);
+            return _realm.Promise.resolve(_ce.defs[name].ctor);
         }
         if (!_ce.waiting[name]) {
             var entry = {};
-            entry.promise = new Promise(function(resolve) { entry.resolve = resolve; });
+            entry.promise = new _realm.Promise(function(resolve) { entry.resolve = resolve; });
             _ce.waiting[name] = entry;
         }
         return _ce.waiting[name].promise;
@@ -15206,13 +14528,13 @@ function _moDeliver(hits, raw, type, name, oldValue, added, removed, prev, next)
     // directly or through promises they began. A chain an older callback
     // began is not: it goes on outside the loop the guard is for. Any one
     // such record counts, whoever queued the notification first.
-    var chained = _mo.cause !== null && _micro.cause === _mo.cause;
+    var chained = _mo.cause !== null && _realm.cause() === _mo.cause;
     if (!_mo.queued) {
         _mo.queued = true;
         _mo.chained = chained;
         // Every page's observers are in it: the page that mutated first may go
         // before it runs, and each callback is bound to its own page in it.
-        _microEnqueue(_moNotify, null);
+        _realm.enqueue(_moNotify, null);
     } else if (chained) {
         _mo.chained = true;
     }
@@ -15241,11 +14563,11 @@ function _moNotify() {
         list.forEach(function(obs) { obs._records = []; });
         return;
     }
-    var cause = _micro.cause;
+    var cause = _realm.cause();
     // Each notification's callbacks, and every job they queue, run under a
     // cause of its own.
     _mo.cause = {};
-    _micro.cause = _mo.cause;
+    _realm.setCause(_mo.cause);
     try {
         for (var i = 0; i < list.length; ++i) {
             var records = list[i].takeRecords();
@@ -15259,7 +14581,7 @@ function _moNotify() {
             }
         }
     } finally {
-        _micro.cause = cause;
+        _realm.setCause(cause);
     }
 }
 
@@ -15613,7 +14935,7 @@ function _obsStep() {
             } catch (err) {
                 console.error(err && err.stack ? err.stack : err);
             }
-            _microDrain();
+            _microCheckpoint();
         }
     }
     var crossed = false;
@@ -15661,7 +14983,7 @@ function _ioDeliver() {
         } catch (err) {
             console.error(err && err.stack ? err.stack : err);
         }
-        _microDrain();
+        _microCheckpoint();
     }
 }
 
@@ -16082,7 +15404,7 @@ function _runListeners(raw, key, type, domEv, phase, gen) {
         fn.call(target, domEv);
         _micro.native = native;
         if (native) {
-            _microDrain();
+            _microCheckpoint();
         }
         domEv._passive = false;
         if (domEv._immediateStopped) {
@@ -27416,7 +26738,7 @@ function _inKeyed(qtEv, down) {
         var gen = _docGen;
         _inFlushLater();
         // The click's task ends with its promises, before the key's begins.
-        _microDrain();
+        _microCheckpoint();
         // A click listener or its promise that made another page ended the key.
         if (_in !== layer || _docGen !== gen) {
             qtEv.accepted = true;
@@ -31291,15 +30613,6 @@ var window = {
     history: history,
     navigator: navigator,
     performance: performance,
-    setTimeout: setTimeout,
-    clearTimeout: clearTimeout,
-    setInterval: setInterval,
-    clearInterval: clearInterval,
-    requestAnimationFrame: requestAnimationFrame,
-    cancelAnimationFrame: cancelAnimationFrame,
-    queueMicrotask: queueMicrotask,
-    Promise: Promise,
-    structuredClone: structuredClone,
     fetch: fetch,
     alert: alert,
     confirm: confirm,
@@ -35354,7 +34667,7 @@ Object.defineProperties(EldurAnimation.prototype, {
     pending: { get: function() { return false; } },
     replaceState: { get: function() { return "active"; } },
     finished: { get: function() { return _aPromise(this, "_finished"); } },
-    ready: { get: function() { return Promise.resolve(this); } },
+    ready: { get: function() { return _realm.Promise.resolve(this); } },
     animationName: { get: function() { return this._kind === "css" ? this._name : undefined; } },
     transitionProperty: { get: function() { return this._kind === "transition" ? this._prop : undefined; } }
 });
@@ -35441,7 +34754,7 @@ EldurAnimation.prototype.removeEventListener = function() {};
 function _aPromise(animation, slot) {
     if (!animation[slot]) {
         var holder = {};
-        holder.promise = new Promise(function(resolve, reject) {
+        holder.promise = new _realm.Promise(function(resolve, reject) {
             holder.resolve = resolve;
             holder.reject = reject;
         });
