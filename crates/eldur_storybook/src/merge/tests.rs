@@ -482,6 +482,40 @@ fn a_known_default_fills_a_property_set_in_some_renderings_only() {
 }
 
 #[test]
+fn an_anchor_margin_set_in_some_renderings_only_falls_back_to_the_margins() {
+    // Qt's `anchors.topMargin` is `anchors.margins` until it is set.
+    let s = spec("Label", &[("wrap", boolean())], &[]);
+    let page = |margins: &str| {
+        qml(&format!(
+            "Item {{\n    id: root\n\n    // <span class=\"inner\">\n    Item {{\n        id: inner\n        anchors.fill: parent\n{margins}    }}\n}}\n"
+        ))
+    };
+    let base = rendering(json!({"wrap": false}), &page(""));
+    let wrap = rendering(
+        json!({"wrap": true}),
+        &page("        anchors.topMargin: 4\n        anchors.verticalCenterOffset: 2\n"),
+    );
+    let m = merge(&s, &base, &[wrap]);
+    let text = m.document.to_qml();
+    let inner = find_id(&m.document.root, "inner").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        inner.get("anchors.topMargin"),
+        Some(&Value::expr("root.wrap ? 4 : anchors.margins")),
+        "{text}"
+    );
+    assert_eq!(
+        inner.get("anchors.verticalCenterOffset"),
+        Some(&Value::expr("root.wrap ? 2 : 0")),
+        "{text}"
+    );
+    assert!(
+        !has(&m, "is set in some renderings only"),
+        "{:?}",
+        messages(&m)
+    );
+}
+
+#[test]
 fn unsampled_and_unsupported_args_are_reported() {
     let s = spec(
         "Box",
