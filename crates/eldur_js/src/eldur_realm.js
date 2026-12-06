@@ -5024,8 +5024,17 @@ function _travIterators(doc) {
 
 function _travRemoving(doc, node) {
     var list = doc[_ITERATORS];
+    // A node only the realm has holds none the host has, so an iterator whose
+    // pointers are both the host's is not moved by its removal: a loop that
+    // puts such a node in and out would otherwise run the steps for each
+    // iterator the page ever made.
+    var mine = _mr(node) !== null;
     for (var i = 0; list && i < list.length; ++i) {
-        _travPreRemove(list[i], node);
+        var it = list[i];
+        if (mine && _mr(it.referenceNode) === null && (!it._candidate || _mr(it._candidate.node) === null)) {
+            continue;
+        }
+        _travPreRemove(it, node);
     }
 }
 
