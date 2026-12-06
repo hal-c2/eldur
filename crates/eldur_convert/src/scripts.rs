@@ -1114,7 +1114,13 @@ pub(crate) fn wire(
                 };
                 add_handler(obj, "onActiveFocusChanged", &[], vec![body]);
             }
-            // A file input's come from the runtime, once it has read the files.
+            // A file input's come from the runtime, once it has read the
+            // files. A slot that hands the event on is no listener: the
+            // script added the listeners with `Eldur.listen` itself, and the
+            // slot would hand the event to itself again.
+            ("input" | "change", _)
+                if binding.target.kind == TargetKind::File
+                    && js.redispatching_slots.contains(&binding.function) => {}
             ("input" | "change", _) if binding.target.kind == TargetKind::File => add_handler(
                 obj,
                 "Component.onCompleted",
