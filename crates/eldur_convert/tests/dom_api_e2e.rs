@@ -451,3 +451,8 @@ fn data_clone() {
 fn on_computed() {
     check("on_computed");
 }
+
+#[test]
+fn operations() {
+    check("operations");
+}

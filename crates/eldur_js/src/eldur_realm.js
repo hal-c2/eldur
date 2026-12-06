@@ -530,8 +530,17 @@ var _FWD_HANDLER = {
         if (v === undefined && !(name in h)) {
             return Reflect.get(t, name, recv);
         }
-        if (typeof v === "function" && _hasOwn.call(recv, _VIEW)) {
-            return _viewMethod(recv, name, _read(h, name, v));
+        if (typeof v === "function") {
+            // An operation of an interface this node lacks, or one a page
+            // deleted from its prototype: a browser's node has no such member.
+            var op = _opNames[name];
+            if (op !== undefined && _NodeProto.isPrototypeOf(recv)
+                && (op === true || !_ElementProto.isPrototypeOf(recv))) {
+                return Reflect.get(t, name, recv);
+            }
+            if (_hasOwn.call(recv, _VIEW)) {
+                return _viewMethod(recv, name, _read(h, name, v));
+            }
         }
         return _read(h, name, v);
     },
@@ -1004,6 +1013,154 @@ var WheelEvent = _iface("WheelEvent", MouseEvent, function() {
 var FocusEvent = _eventIface("FocusEvent", Host.FocusEvent);
 var InputEvent = _eventIface("InputEvent", Host.InputEvent);
 
+// The host's operations on the interfaces that have them, as WebIDL puts
+// them (DOM, HTML, CSSOM View): a read of one is a prototype's, not the
+// Proxy's (docs/spec/script-worker.md, The membrane). Each is the realm's
+// one function of its name (`_method`). Only what the host has: a name it
+// lacks stays undefined, as a page's feature test expects; a name the realm
+// has itself is the realm's.
+var _PARENT_OPS = "append prepend replaceChildren querySelector querySelectorAll";
+var _CHILD_OPS = "before after replaceWith remove";
+var _OPERATIONS = [
+    [Node, "getRootNode hasChildNodes normalize cloneNode isEqualNode isSameNode compareDocumentPosition "
+        + "contains lookupPrefix lookupNamespaceURI isDefaultNamespace insertBefore appendChild replaceChild "
+        + "removeChild"],
+    [Element, _PARENT_OPS + " " + _CHILD_OPS + " hasAttributes getAttributeNames getAttribute getAttributeNS "
+        + "setAttribute setAttributeNS removeAttribute removeAttributeNS toggleAttribute hasAttribute "
+        + "hasAttributeNS getAttributeNode getAttributeNodeNS setAttributeNode setAttributeNodeNS "
+        + "removeAttributeNode attachShadow closest matches webkitMatchesSelector getElementsByTagName "
+        + "getElementsByTagNameNS getElementsByClassName insertAdjacentElement insertAdjacentText "
+        + "insertAdjacentHTML getClientRects getBoundingClientRect scrollIntoView scroll scrollTo scrollBy "
+        + "animate getAnimations requestFullscreen"],
+    [HTMLElement, "click focus blur attachInternals"],
+    [CharacterData, _CHILD_OPS + " substringData appendData insertData deleteData replaceData"],
+    [Text, "splitText"],
+    [DocumentType, _CHILD_OPS],
+    [Document, _PARENT_OPS + " getElementById getElementsByTagName getElementsByTagNameNS "
+        + "getElementsByClassName getElementsByName createElement createElementNS createDocumentFragment "
+        + "createTextNode createCDATASection createComment createProcessingInstruction importNode adoptNode "
+        + "createAttribute createAttributeNS createEvent createRange createNodeIterator createTreeWalker "
+        + "elementFromPoint elementsFromPoint getSelection hasFocus open close write writeln execCommand"],
+    [DocumentFragment, _PARENT_OPS + " getElementById"],
+    [Event, "composedPath stopPropagation stopImmediatePropagation preventDefault initEvent"]
+];
+
+var _CHILDREN_ATTRS = "children firstElementChild lastElementChild childElementCount";
+var _SIBLING_ATTRS = "previousElementSibling nextElementSibling";
+var _ATTRIBUTES = [
+    [Node, "nodeType nodeName baseURI isConnected ownerDocument parentNode parentElement childNodes "
+        + "firstChild lastChild previousSibling nextSibling nodeValue textContent"],
+    [Element, _CHILDREN_ATTRS + " " + _SIBLING_ATTRS + " namespaceURI prefix localName tagName id "
+        + "className classList slot attributes shadowRoot innerHTML outerHTML scrollTop scrollLeft "
+        + "scrollWidth scrollHeight clientTop clientLeft clientWidth clientHeight"],
+    [HTMLElement, "title lang dir hidden accessKey draggable spellcheck innerText outerText offsetParent "
+        + "offsetTop offsetLeft offsetWidth offsetHeight style dataset tabIndex contentEditable "
+        + "isContentEditable"],
+    [CharacterData, _SIBLING_ATTRS + " data length"],
+    [Text, "wholeText"],
+    [DocumentType, "name publicId systemId"],
+    [Document, _CHILDREN_ATTRS + " URL documentURI compatMode characterSet charset inputEncoding "
+        + "contentType doctype documentElement body head title dir images embeds plugins links forms "
+        + "scripts activeElement readyState defaultView cookie referrer domain lastModified "
+        + "implementation styleSheets visibilityState hidden designMode"],
+    [DocumentFragment, _CHILDREN_ATTRS],
+    [Event, "type target srcElement currentTarget eventPhase cancelBubble bubbles cancelable returnValue "
+        + "defaultPrevented composed isTrusted timeStamp"]
+];
+
+// One accessor pair per name, as the trap reads and sets it.
+var _attributes = Object.create(null);
+
+function _attribute(name) {
+    var d = _attributes[name];
+    if (d !== undefined) {
+        return d;
+    }
+    d = {
+        get: function() {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                if (_keysReadValues && _hasOwn.call(this, "constructor")) {
+                    return undefined;
+                }
+                throw new TypeError("Illegal invocation");
+            }
+            return _read(h, name, h[name]);
+        },
+        set: function(value) {
+            var h = _illegalThis(this);
+            if (name in h) {
+                h[name] = _setterValue(h, name, value);
+            } else {
+                Object.defineProperty(this, name, { value: value, writable: true, enumerable: true, configurable: true });
+            }
+        },
+        enumerable: true,
+        configurable: true
+    };
+    _attributes[name] = d;
+    return d;
+}
+
+function _realmHas(proto, name) {
+    for (var o = proto; o !== null && o !== _FWD; o = Object.getPrototypeOf(o)) {
+        if (_hasOwn.call(o, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// V4's Object.keys reads each enumerable property's value, and so calls an
+// attribute's getter on the prototype itself (`Object.keys(Node.prototype)`),
+// which a browser's would answer with a TypeError.
+var _keysReadValues = (function() {
+    var read = false;
+    var probe = {};
+    Object.defineProperty(probe, "x", { get: function() { read = true; }, enumerable: true });
+    Object.keys(probe);
+    return read;
+})();
+
+var _NodeProto = Node.prototype;
+var _ElementProto = Element.prototype;
+
+// The operations put on a prototype, except HTMLElement's, which an SVG
+// element also has (HTMLOrSVGElement) and finds through the trap. A name
+// that an element interface the realm does not model also has is hidden
+// from other nodes only: HTMLDialogElement's close, which the host's
+// element has.
+var _opNames = Object.create(null);
+var _ELEMENT_KIND_OPS = { close: true };
+
+function _installOperations() {
+    // A host that is only the port names nothing to put there.
+    if (typeof Host.portNames !== "function") {
+        return;
+    }
+    var host = Host.portNames();
+    _OPERATIONS.forEach(function(entry) {
+        var proto = entry[0].prototype;
+        entry[1].split(" ").forEach(function(name) {
+            if (host[name] === "m" && !_realmHas(proto, name)) {
+                Object.defineProperty(proto, name, { value: _method(name), writable: true, enumerable: true, configurable: true });
+                if (entry[0] !== HTMLElement) {
+                    _opNames[name] = _ELEMENT_KIND_OPS[name] === true ? "other" : true;
+                }
+            }
+        });
+    });
+    _ATTRIBUTES.forEach(function(entry) {
+        var proto = entry[0].prototype;
+        entry[1].split(" ").forEach(function(name) {
+            if (host[name] === true && !_realmHas(proto, name)) {
+                Object.defineProperty(proto, name, _attribute(name));
+            }
+        });
+    });
+}
+
+
 // What page.js names is found by name: the converter keeps in the runtime
 // what page.js names (`Eldur.<name>`) and what the realm itself calls
 // (`Host.<name>`), and a name page.js does not use may be gone. Each is the
@@ -1211,6 +1368,8 @@ function init(rootItem) {
     }
     Host.init(rootItem);
     _names = null;
+    // A drawn node's names are the host's once the page is up.
+    _installOperations();
 }
 
 // ---------------------------------------------------------------------------
@@ -3921,3 +4080,5 @@ function AbortController() {
         Object.defineProperty(window, name, { value: own[name], writable: true, configurable: true });
     });
 })();
+
+_installOperations();
