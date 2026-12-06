@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use eldur_cli::{
-    FileFate, LjosArg, MessageFormat, StorybookArgs, StorybookOutcome, StorybookTools,
+    FileFate, LjosArg, MessageFormat, StorybookArgs, StorybookOutcome, StorybookTools, VerifyArg,
     run_storybook_with_io,
 };
 use eldur_convert::Severity;
@@ -52,6 +52,9 @@ fn no_tools() -> StorybookTools {
 fn args(input: &Path, out: &Path) -> StorybookArgs {
     let mut args = StorybookArgs::new(input.to_string_lossy(), out);
     args.ljos = LjosArg::Never;
+    // What these check does not hang on whether Qt is installed;
+    // `storybook_e2e` checks --verify.
+    args.verify = VerifyArg::Never;
     args
 }
 
