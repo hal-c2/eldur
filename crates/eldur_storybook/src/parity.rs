@@ -447,11 +447,14 @@ pub fn run(
     Ok(read(&text, cases))
 }
 
+/// One side's measure, or why it has none.
+type Side = Result<Measure, String>;
+
 /// The outcomes in `qml6`'s output of the harness of `cases`.
 #[must_use]
 pub fn read(output: &str, cases: &[Case]) -> Report {
-    let mut results: BTreeMap<usize, (Result<Measure, String>, Result<Measure, String>)> =
-        BTreeMap::new();
+    // Each case's merged and reference sides, by case.
+    let mut results: BTreeMap<usize, (Side, Side)> = BTreeMap::new();
     let mut log = Vec::new();
     let mut done = false;
     for line in output.lines() {

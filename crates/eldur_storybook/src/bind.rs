@@ -1353,13 +1353,15 @@ mod tests {
         ]
     }
 
+    type Split<'a> = (Vec<(usize, &'a Lit)>, Vec<(usize, &'a Lit)>);
+
     #[test]
     fn every_condition_holds_at_every_sampled_point() {
         // Every subset of every domain: the condition written is true at
         // each value in it and false at each other value of the domain.
         for (arg, domain) in domains() {
             for mask in 0..(1u32 << domain.len()) {
-                let (yes, no): (Vec<(usize, &Lit)>, Vec<(usize, &Lit)>) = domain
+                let (yes, no): Split<'_> = domain
                     .iter()
                     .enumerate()
                     .partition(|(i, _)| mask & (1 << i) != 0);
@@ -1402,11 +1404,11 @@ mod tests {
         let icon = arg("leadingVisual", ArgKind::Enum);
         let icons = [s("EyeIcon"), s("XIcon"), s("HeartIcon")];
         assert_eq!(
-            cond(&icon, &icons, &[null.clone()]),
+            cond(&icon, &icons, std::slice::from_ref(&null)),
             "root.leadingVisual != null"
         );
         assert_eq!(
-            cond(&icon, &[null.clone()], &icons),
+            cond(&icon, std::slice::from_ref(&null), &icons),
             "root.leadingVisual == null"
         );
         let variant = arg("variant", ArgKind::Enum);
