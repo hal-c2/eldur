@@ -61,6 +61,10 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
+          # <video>, <audio> and getUserMedia become QtMultimedia types
+          # (corpus 77, 83; media_e2e), an add-on module aqt installs only
+          # when asked.
+          modules: qtmultimedia
           aqtversion: "==3.3.0"
           cache: true
       # Qt's installer ships its tools unsuffixed; the tests and tasks look
