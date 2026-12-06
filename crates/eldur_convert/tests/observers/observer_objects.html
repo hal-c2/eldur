@@ -1,0 +1,41 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>observer objects</title></head><body>
+<div id="box" style="width: 100px; height: 40px; background: teal"></div>
+<script>
+// The observer a page holds: its callback is called with the observer as
+// `this` and as the second argument; the target is checked before the
+// options; the records an intersection observer delivers are its own queue,
+// not what a page made its `takeRecords`; its options read back as given.
+function L(k){console.log("OB "+k)}
+var box = document.getElementById("box");
+
+var mo = new MutationObserver(function(rs, o) {
+  L("mo this " + (this === mo) + " arg " + (o === mo) + " " + rs.length + " " + rs[0].attributeName);
+});
+try { mo.observe(null, {}); L("mo no throw"); } catch (e) { L("mo " + e.name + ": " + e.message); }
+try { mo.observe(box, {}); L("mo no throw"); } catch (e) { L("mo options " + e.name); }
+mo.observe(box, { attributes: true });
+box.setAttribute("data-x", "1");
+
+var ro = new ResizeObserver(function(entries, o) {
+  L("ro this " + (this === ro) + " arg " + (o === ro) + " " + entries.length + " " + entries[0].target.id
+    + " " + entries[0].contentRect.width);
+  ro.disconnect();
+});
+ro.observe(box);
+
+var io = new IntersectionObserver(function(entries, o) {
+  L("io this " + (this === io) + " arg " + (o === io) + " " + entries.length + " " + entries[0].target.id
+    + " " + entries[0].isIntersecting);
+  io.disconnect();
+  setTimeout(function() {
+    L("done");
+    var d = document.createElement("div"); d.id = "obdone"; document.body.appendChild(d);
+  }, 50);
+}, { threshold: [0.5, 0] });
+io.takeRecords = function() { L("io page takeRecords called"); return []; };
+io.observe(box);
+L("io root " + io.root + " margin " + io.rootMargin + " thresholds " + io.thresholds.join(",")
+  + " frozen " + Object.isFrozen(io.thresholds));
+try { new IntersectionObserver(5); L("io no throw"); } catch (e) { L("io " + e.name); }
+try { new ResizeObserver(); L("ro no throw"); } catch (e) { L("ro " + e.name); }
+</script></body></html>

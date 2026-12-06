@@ -146,6 +146,17 @@
   "OB text second",
   "OB done"
  ],
+ "observer_objects": [
+  "OB mo TypeError: Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.",
+  "OB mo options TypeError",
+  "OB io root null margin 0px 0px 0px 0px thresholds 0,0.5 frozen true",
+  "OB io TypeError",
+  "OB ro TypeError",
+  "OB mo this true arg true 1 data-x",
+  "OB ro this true arg true 1 box 100",
+  "OB io this true arg true 1 box true",
+  "OB done"
+ ],
  "repro": [
   "OB sync waiting 0",
   "OB order ro,mo1:data-w,mo1:data-m,mo1:data-m,io",

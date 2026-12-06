@@ -39,6 +39,18 @@
   "LC replaceChildSelf disconnected:s1,connected:p1:true:1",
   "LC replaceWithSelf disconnected:s1,connected:p1:true:1"
  ],
+ "registry": [
+  "LC get=true name=x-foo none=undefined",
+  "LC again=NotSupportedError",
+  "LC ctorAgain=NotSupportedError",
+  "LC bad=SyntaxError",
+  "LC notFn=TypeError",
+  "LC call=TypeError",
+  "LC undefined=TypeError",
+  "LC made=true:true:class:true:X-FOO",
+  "LC log=ctor X-FOO,defined true,whenBad SyntaxError,later true",
+  "LC done"
+ ],
  "upgrade": [
   "LC before undefined",
   "LC order ctor:first,attr:first:mode:null:dark,connected:first:dark:true,ctor:second,connected:second:system:true",

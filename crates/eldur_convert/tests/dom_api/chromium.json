@@ -348,6 +348,19 @@
     "T form javascript: POST post",
     "T done"
   ],
+  "traversal_filters": [
+    "T function filter P P B this=undefined calls=4",
+    "T filter kept function root=drawn show=1",
+    "T object filter P P calls=4 same=true",
+    "T reject skips the subtree P SPAN",
+    "T thrown boom current=drawn",
+    "T nested InvalidStateError current=p1",
+    "T iterator text three,four ref=four before=false",
+    "T iterator back four three",
+    "T made X Z [X Y Z]",
+    "T made iterator after removal X false next=Z",
+    "T done"
+  ],
   "window_declarations": [
     "T calls a,b 2",
     "T types function true undefined undefined undefined",
