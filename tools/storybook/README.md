@@ -376,8 +376,11 @@ are included. `@import`ed sheets are inlined in place, wrapped in their
 - Such a rule is rebuilt from the sheet's source text instead. The capture
   keeps the text passed to `insertRule` and `replace`/`replaceSync`. It
   also reads a `<style>`'s text, and the fetched text of a linked sheet.
-- A rule that cannot be recovered is left out, and counted in
-  `stats.lostCssRules`. On Primer and Carbon the count is 0.
+- A rule that cannot be recovered is written as Chromium serializes it,
+  blanked longhands included, and counted in `stats.lostCssRules`. On
+  Primer and Carbon the count is 0.
+- An empty custom property (`--x: ;`, the space-toggle idiom) is a valid
+  value, not a blanked one, and is kept as it is.
 
 **URLs.** `url()`s in sheets and `style` attributes, and image and poster
 URLs, are resolved against the document and copied into
