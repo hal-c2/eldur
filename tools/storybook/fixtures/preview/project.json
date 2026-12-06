@@ -1,0 +1,1 @@
+{ "storybookVersion": "10.0.0-fixture", "renderer": "@storybook/html", "framework": { "name": "fixture" } }

@@ -1,0 +1,8 @@
+/* The fake Storybook's component sheet. */
+@font-face { font-family: "Fixture"; src: url("font.woff2") format("woff2"); }
+.btn { font: 14px sans-serif; padding: 4px 8px; border: 1px solid #888; background: white url("pic.svg") no-repeat right; }
+.btn.primary { background-color: var(--accent); color: white; }
+.btn-small { font-size: 12px; }
+.btn-large { font-size: 18px; }
+.card { border: 1px solid #ccc; padding: 8px; width: 200px; }
+.card.raised { box-shadow: 0 2px 4px #0004; }
