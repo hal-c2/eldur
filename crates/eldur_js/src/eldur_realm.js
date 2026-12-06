@@ -1531,13 +1531,28 @@ var _MIRROR_TAGS = (function() {
 var _MIRROR_ATTR = /^(?!on)(?!style$)[a-z][a-z0-9_-]*$/;
 var _MIRROR_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
 
+// What `createElement` and `setAttribute` make of a name, worked out once a
+// name: the tag a mirrored element of that name has, "" for none; the
+// attribute's name as a mirrored element keeps it, "" for one the host sets.
+var _mirrorTagOf = Object.create(null);
+var _mirrorAttrOf = Object.create(null);
+
 // The number a record is made with: what the host would know a node the
 // realm made by in a worker, where it cannot hold the realm's objects.
 var _mirrorCount = 0;
 // The page a node is made for, 0 for none. The drawn document is an HTML
 // one: its `createElement` lowercases, as the realm's does.
+// Kept as the host's answers are (`_seenOf`): the host's page changes only
+// while it runs, and a loop that makes nodes asks for each.
+var _pageAt = -1;
+var _page = 0;
+
 function _mirrorPage() {
-    return Host.portPage();
+    if (_pageAt !== _hostMoved) {
+        _page = Host.portPage();
+        _pageAt = _hostMoved;
+    }
+    return _page;
 }
 
 function _mirrorMake(type, name, data, proto, page) {
@@ -1601,7 +1616,7 @@ function _mirrorHandle(m) {
 
 function _mirrorApply(page, ops) {
     ++_hostMoved;
-    return Host.portPage() === page ? Host.portApply(ops) : _inPage(page, Host.portApply, Host, [ops]);
+    return _mirrorPage() === page ? Host.portApply(ops) : _inPage(page, Host.portApply, Host, [ops]);
 }
 
 // `nm`'s subtree put in the host's `parent`, before its child `before` or
@@ -1628,7 +1643,7 @@ function _mirrorPlace(parent, nm, before) {
 // Whether a realm-only `nm` goes into the host's `parent` by `_mirrorPlace`.
 // A comment stays out, as it stays out of the mirror's own parents.
 function _mirrorPlaces(parent, nm) {
-    return parent[_H] !== undefined && nm.t !== 8 && nm.pg === Host.portPage();
+    return parent[_H] !== undefined && nm.t !== 8 && nm.pg === _mirrorPage();
 }
 
 // Parents of the host's that the realm holds nodes in while the page writes
@@ -2006,9 +2021,13 @@ function _mirrorAttribute(name, get, set, mode) {
 
 _mirrorMethod("createElement", function(raw) {
     return function createElement(name, options) {
-        if (this === document && typeof name === "string" && options === undefined && _MIRROR_NAME.test(name)) {
-            var local = name.toLowerCase();
-            var page = _MIRROR_TAGS[local] === true ? _mirrorPage() : 0;
+        if (this === document && typeof name === "string" && options === undefined) {
+            var local = _mirrorTagOf[name];
+            if (local === undefined) {
+                local = _mirrorTagOf[name] = _MIRROR_NAME.test(name) && _MIRROR_TAGS[name.toLowerCase()] === true
+                    ? name.toLowerCase() : "";
+            }
+            var page = local !== "" ? _mirrorPage() : 0;
             if (page !== 0) {
                 return _mirrorMake(1, local, null, HTMLElement.prototype, page);
             }
@@ -2230,8 +2249,12 @@ _mirrorMethod("setAttribute", function(raw) {
     return function setAttribute(name, value) {
         var m = _mr(this);
         if (m !== null && m.t === 1 && typeof name === "string" && arguments.length >= 2) {
-            var local = _asciiLower(name);
-            var text = _MIRROR_ATTR.test(local) ? _mirrorString(value, "null") : undefined;
+            var local = _mirrorAttrOf[name];
+            if (local === undefined) {
+                local = _asciiLower(name);
+                local = _mirrorAttrOf[name] = _MIRROR_ATTR.test(local) ? local : "";
+            }
+            var text = local !== "" ? _mirrorString(value, "null") : undefined;
             if (text !== undefined) {
                 _mirrorSetAttr(m, local, text);
                 return undefined;
@@ -2462,6 +2485,16 @@ function _viaMethod(name, strings) {
             var s = mine || o[_H] !== undefined || !Host.portIsItem(o) ? o : toRealm(o);
             var f = s[name];
             if (typeof f === "function" && (mine || f !== _methods[name])) {
+                // Without a list made for the common counts: a loop's page
+                // code calls these thousands of times a turn.
+                switch (arguments.length) {
+                case 1:
+                    return f.call(s);
+                case 2:
+                    return f.call(s, arguments[1]);
+                case 3:
+                    return f.call(s, arguments[1], arguments[2]);
+                }
                 var rest = [];
                 for (var j = 1; j < arguments.length; ++j) {
                     rest.push(arguments[j]);
