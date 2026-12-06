@@ -500,3 +500,88 @@ fn a_pages_scripts_are_elements_as_in_chromium() {
     }
     page("scripts").unwrap_or_else(|e| panic!("{e}"));
 }
+
+/// What `media/hidden.html` does in Chromium: the `<audio>` without
+/// `controls` (`display: none` by the UA sheet) and the `display: none`
+/// video play as the page loads, as `display` does not stop media.
+const HIDDEN_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaHidden"
+    when: windowShown
+
+    function test_hidden_media_plays() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        for (const name of ["bg", "off"]) {
+            const media = findChild(page, name)
+            verify(media, name + " is kept")
+            verify(!media.visible, name + " is not shown")
+            const player = media.eldurPlayer
+            verify(player, name + " has its player")
+            // The clip is half a second: it is playing, or has played.
+            tryVerify(() => player.position > 0 || player.mediaStatus === 7 /* EndOfMedia */,
+                      10000, name + " plays")
+        }
+    }
+}
+}
+"##;
+
+/// A `display: none` media element with a source still plays: a page without
+/// scripts keeps a player for it, which shows nothing.
+#[test]
+fn hidden_media_plays_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("hidden.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("hidden.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-hidden-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_hidden.qml"), HIDDEN_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_hidden.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}

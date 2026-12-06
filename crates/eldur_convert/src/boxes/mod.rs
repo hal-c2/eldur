@@ -165,9 +165,13 @@ fn stays_in_line(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
 /// A hidden element that would be a box on its parent's line when shown: it
 /// waits there, so that showing it does not need a line made around it. One
 /// that never renders (a `<script>` a script finds) waits in its line too: a
-/// block there would cut the line's text in two.
+/// block there would cut the line's text in two. So does a hidden media
+/// element, kept for its player: shown, it is an inline replaced box.
 fn hidden_in_line(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
-    (is_phrasing(doc, node) || is_atomic_tag(doc, node) || !renders_ever(doc, node))
+    (is_phrasing(doc, node)
+        || is_atomic_tag(doc, node)
+        || is_media(doc, node)
+        || !renders_ever(doc, node))
         && doc.parent(node).is_some_and(|parent| {
             has_line_content(doc, styles, node, parent) || holds_only_inline(doc, styles, parent)
         })
@@ -221,6 +225,11 @@ pub(crate) fn only_phrasing_inside(doc: &Document, styles: &StyleMap, node: Node
                 .is_none_or(|c| matches!(c.style.display, Display::None | Display::Inline))
             && only_phrasing_inside(doc, styles, child)
     })
+}
+
+fn is_media(doc: &Document, node: NodeId) -> bool {
+    doc.element(node)
+        .is_some_and(|e| e.is_html() && matches!(e.local_name(), "audio" | "video"))
 }
 
 fn is_atomic_tag(doc: &Document, node: NodeId) -> bool {
@@ -672,19 +681,19 @@ impl<'a> Builder<'a, '_> {
     /// (`display` computed to `none`), so it is a block, or its control.
     fn hidden_box(&mut self, node: NodeId) -> Option<LayoutBox<'a>> {
         let computed = &self.styles.computed(node)?.style;
-        let kept = if renders_ever(self.doc, node) {
-            "it is kept invisible, as a block when shown"
+        let what = describe(self.doc, node);
+        let said = if is_media(self.doc, node) {
+            // Kept for its player whether a script uses it or not.
+            format!("{what} is `display: none`: it is kept invisible, and plays")
         } else {
-            "it is kept invisible, and never shows"
+            let kept = if renders_ever(self.doc, node) {
+                "it is kept invisible, as a block when shown"
+            } else {
+                "it is kept invisible, and never shows"
+            };
+            format!("{what} is `display: none` and used by a script: {kept}")
         };
-        self.diags.info(
-            "css",
-            node_line(self.doc, node),
-            format!(
-                "{} is `display: none` and used by a script: {kept}",
-                describe(self.doc, node)
-            ),
-        );
+        self.diags.info("css", node_line(self.doc, node), said);
         let kind = if is_replaced(self.doc, node) {
             BoxKind::Replaced
         } else {
