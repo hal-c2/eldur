@@ -53,8 +53,15 @@ impl Emitter<'_, '_> {
         let mut obj = if emitted.collapse_through {
             Object::new("Item")
         } else {
-            emitted.obj
+            let mut obj = emitted.obj;
+            // The sizes its own CSS gives it are set where a parent's flow
+            // places it, as `Layout.*`.
+            self.flow_item(&mut obj, b);
+            obj
         };
+        // Without a parent they are its implicit size. Only lengths: a
+        // percentage or a ratio is of a parent it no longer has.
+        let own = OwnSize::of(&obj);
         // The parent's flow placed it; whoever uses the component does now.
         obj.members.retain(|m| {
             !matches!(m, Member::Property { name, .. }
@@ -62,8 +69,8 @@ impl Emitter<'_, '_> {
         });
         // A layout computes its own implicit size, so a set one would not
         // hold, and a Flow's is read-only, so it would not load: an item
-        // around it carries the width.
-        if root.width.is_some()
+        // around it carries the size.
+        if (root.width.is_some() || !own.is_empty())
             && matches!(
                 obj.type_name.as_str(),
                 "ColumnLayout" | "RowLayout" | "GridLayout" | "Flow"
@@ -72,18 +79,20 @@ impl Emitter<'_, '_> {
             let mut inner = obj;
             inner.set("anchors.fill", Value::expr("parent"));
             let mut item = Object::new("Item");
-            if let Some(id) = &inner.id {
-                item.set(
-                    "implicitHeight",
-                    Value::expr(format!("{id}.implicitHeight")),
-                );
-            } else {
-                inner.id = Some(self.ids.claim("content"));
-                let id = inner.id.as_deref().unwrap_or_default();
-                item.set(
-                    "implicitHeight",
-                    Value::expr(format!("{id}.implicitHeight")),
-                );
+            let id = match &inner.id {
+                Some(id) => id.clone(),
+                None => {
+                    let id = self.ids.claim("content");
+                    inner.id = Some(id.clone());
+                    id
+                }
+            };
+            item.set(
+                "implicitHeight",
+                Value::expr(format!("{id}.implicitHeight")),
+            );
+            if root.width.is_none() {
+                item.set("implicitWidth", Value::expr(format!("{id}.implicitWidth")));
             }
             item.push_child(inner);
             obj = item;
@@ -92,6 +101,11 @@ impl Emitter<'_, '_> {
             && obj.get("width").is_none()
         {
             obj.set("implicitWidth", number(width));
+        } else if root.width.is_none() && obj.get("width").is_none() {
+            own.apply(&mut obj, "implicitWidth", Axis::Width);
+        }
+        if obj.get("height").is_none() {
+            own.apply(&mut obj, "implicitHeight", Axis::Height);
         }
 
         let overlays = std::mem::take(&mut self.abs_block.overlays);
@@ -176,5 +190,72 @@ impl Emitter<'_, '_> {
         if let Some(target) = self.targets.get_mut(&root.node) {
             ROOT_ID.clone_into(&mut target.qml_id);
         }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Axis {
+    Width,
+    Height,
+}
+
+/// The lengths the root's `Layout.*` sizes held, border box, in px.
+#[derive(Default)]
+struct OwnSize {
+    preferred: [Option<f64>; 2],
+    minimum: [Option<f64>; 2],
+    maximum: [Option<f64>; 2],
+}
+
+impl OwnSize {
+    fn of(obj: &Object) -> Self {
+        let px = |name: &str| match obj.get(name) {
+            Some(Value::Number(n)) if n.is_finite() => Some(*n),
+            _ => None,
+        };
+        Self {
+            preferred: [px("Layout.preferredWidth"), px("Layout.preferredHeight")],
+            minimum: [px("Layout.minimumWidth"), px("Layout.minimumHeight")],
+            maximum: [px("Layout.maximumWidth"), px("Layout.maximumHeight")],
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        [self.preferred, self.minimum, self.maximum]
+            .iter()
+            .flatten()
+            .all(Option::is_none)
+    }
+
+    /// `name` (an implicit size) clamped as CSS clamps a size (CSS 2.2
+    /// §10.4, §10.7): the preferred length, else the content's, no larger
+    /// than the maximum and no smaller than the minimum, which wins.
+    fn apply(&self, obj: &mut Object, name: &str, axis: Axis) {
+        let i = axis as usize;
+        let (preferred, min, max) = (self.preferred[i], self.minimum[i], self.maximum[i]);
+        if preferred.is_none() && min.is_none() && max.is_none() {
+            return;
+        }
+        let base = match preferred {
+            Some(n) => Value::Number(n),
+            None => obj.get(name).cloned().unwrap_or(Value::Number(0.0)),
+        };
+        let value = match base {
+            Value::Number(n) => {
+                let n = max.map_or(n, |m| n.min(m));
+                Value::Number(min.map_or(n, |m| n.max(m)))
+            }
+            Value::Expr(mut e) => {
+                if let Some(m) = max {
+                    e = format!("Math.min({}, {e})", super::units::fmt_number(m));
+                }
+                if let Some(m) = min {
+                    e = format!("Math.max({}, {e})", super::units::fmt_number(m));
+                }
+                Value::Expr(e)
+            }
+            other => other,
+        };
+        obj.set(name, value);
     }
 }
