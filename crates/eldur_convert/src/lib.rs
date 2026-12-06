@@ -105,6 +105,19 @@ pub trait Resources {
     fn fetches_web(&self) -> bool {
         false
     }
+
+    /// Where Qt's player may stream `url` from: an absolute URL (not
+    /// `data:`) a `<video>` or `<audio>` plays, which is not downloaded, as
+    /// a browser does not download a stream whole. `None` when this resolver
+    /// refuses it: the element then has no source. A resolver that fetches
+    /// the web checks it under its own policy (what it may reach, where
+    /// its redirects lead) and returns the URL to hand Qt, the one it
+    /// checked. By default, a resolver that does not fetch the web leaves
+    /// `url` to Qt as it is, and one that does ([`Resources::fetches_web`])
+    /// refuses it, since Qt would load it under none of its rules.
+    fn stream(&mut self, url: &str) -> Option<String> {
+        (!self.fetches_web()).then(|| url.to_owned())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

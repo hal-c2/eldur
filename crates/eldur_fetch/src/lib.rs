@@ -133,6 +133,9 @@ pub struct HttpResources {
     total_bytes: u64,
     /// By request URL: the resource, or why it was not served.
     answers: HashMap<String, Result<Resource, String>>,
+    /// By stream URL (without its fragment): where its redirects end, or
+    /// why it was refused.
+    streams: HashMap<String, Result<Url, String>>,
     failures: Vec<Failure>,
     fetched: Vec<String>,
     /// The page's origin and the user name and password its URL gave.
@@ -232,6 +235,7 @@ impl HttpResources {
             fetches: 0,
             total_bytes: 0,
             answers: HashMap::new(),
+            streams: HashMap::new(),
             failures: Vec::new(),
             fetched: Vec::new(),
             credentials: None,
@@ -269,6 +273,7 @@ impl HttpResources {
         target.set_fragment(None);
         self.credentials = None;
         self.answers.clear();
+        self.streams.clear();
         self.fetches = 0;
         self.total_bytes = 0;
         self.failures.clear();
@@ -462,6 +467,61 @@ impl HttpResources {
                 resolved: at.to_string(),
                 bytes,
             });
+        }
+        Err(format!("refused: more than {MAX_REDIRECTS} redirects"))
+    }
+
+    /// Where a stream at `target` is played from: its redirects followed,
+    /// each hop checked as [`HttpResources::fetch`] checks it, and counted
+    /// as a request; the body is not read, since the player streams it.
+    /// The first byte is asked for, so a server that honours `Range` sends
+    /// no more; one that sends the whole stream is hung up on.
+    fn probe(&mut self, target: &Url) -> Result<Url, String> {
+        let mut at = target.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            if self.reach == Reach::Public {
+                refuse_written_host(&at, self.public)?;
+            }
+            // A request, but no bytes: what the player reads is not the
+            // page's to meter.
+            if self.fetches >= self.limits.max_fetches {
+                return Err(format!(
+                    "refused: the page has made {} requests, the most allowed",
+                    self.limits.max_fetches
+                ));
+            }
+            self.fetches += 1;
+            let response = self
+                .agent
+                .get(self.request_url(&at).as_str())
+                .header(ureq::http::header::RANGE, "bytes=0-0")
+                .call()
+                .map_err(|err| describe(&err))?;
+            let location = response
+                .status()
+                .is_redirection()
+                .then(|| response.headers().get(ureq::http::header::LOCATION))
+                .flatten();
+            let Some(location) = location else {
+                return Ok(at);
+            };
+            let location = location
+                .to_str()
+                .map_err(|_| "a redirect whose Location is not text".to_owned())?;
+            let mut next = at.join(location).map_err(|err| {
+                format!(
+                    "a redirect to `{}`: {err}",
+                    eldur_convert::quoted_reference(location)
+                )
+            })?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(format!(
+                    "refused: a redirect to {}:, not http or https",
+                    next.scheme()
+                ));
+            }
+            next.set_fragment(None);
+            at = next;
         }
         Err(format!("refused: more than {MAX_REDIRECTS} redirects"))
     }
@@ -792,6 +852,58 @@ impl Resources for HttpResources {
     fn fetches_web(&self) -> bool {
         true
     }
+
+    /// Under [`Reach::Public`], the stream's URL is checked as a reference
+    /// is, before Qt's player is handed it, and so is every redirect it
+    /// gives (by a request that reads none of the body): the player then
+    /// opens where they end, the address that was checked. A name could
+    /// still resolve elsewhere when the player looks it up again; what this
+    /// refuses is what the page's URLs lead to now. Under [`Reach::Any`],
+    /// the URL is the player's as it is, unrequested.
+    fn stream(&mut self, url: &str) -> Option<String> {
+        let written = url.trim();
+        let mut target = match Url::parse(written) {
+            Ok(target) => target,
+            Err(err) => {
+                self.fail(written.to_owned(), format!("not a URL: {err}"));
+                return None;
+            }
+        };
+        let fragment = target.fragment().map(str::to_owned);
+        target.set_fragment(None);
+        let key = target.to_string();
+        if !matches!(target.scheme(), "http" | "https") {
+            let reason = format!(
+                "refused: a fetched page streams only http and https URLs, not {}:",
+                target.scheme()
+            );
+            self.fail(key, reason);
+            return None;
+        }
+        if self.reach == Reach::Any {
+            return Some(written.to_owned());
+        }
+        let answer = match self.streams.get(&key) {
+            Some(answer) => answer.clone(),
+            None => {
+                let answer = self.probe(&target);
+                self.streams.insert(key.clone(), answer.clone());
+                answer
+            }
+        };
+        match answer {
+            Ok(mut at) => {
+                // The player reads a media fragment (`#t=10`); redirects
+                // carry none of their own.
+                at.set_fragment(fragment.as_deref());
+                Some(at.to_string())
+            }
+            Err(reason) => {
+                self.fail(key, reason);
+                None
+            }
+        }
+    }
 }
 
 /// A local page's resolver `L` with [`HttpResources`] beside it:
@@ -853,6 +965,14 @@ impl<L: Resources> Resources for MixedResources<L> {
 
     fn fetches_web(&self) -> bool {
         true
+    }
+
+    fn stream(&mut self, url: &str) -> Option<String> {
+        if is_web_url(url) {
+            self.remote.stream(url)
+        } else {
+            self.local.stream(url)
+        }
     }
 }
 

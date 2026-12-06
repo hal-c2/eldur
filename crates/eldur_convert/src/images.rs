@@ -136,7 +136,7 @@ struct CopyCx<'a, 'r> {
 
 /// The file `src` names, copied under `assets/` when the resolver serves it.
 fn copy(
-    cx: CopyCx<'_, '_>,
+    mut cx: CopyCx<'_, '_>,
     src: &str,
     kind: File,
     images: &mut Images,
@@ -147,8 +147,6 @@ fn copy(
     // height attributes. A remote one is copied when the resolver serves it
     // (a fetched page's does); one a resolver that fetches refused is not
     // handed to Qt, which would load it under none of the resolver's rules.
-    // A remote media file is streamed as a browser streams it: it may be
-    // long, or live.
     // A `data:` image's size is read from the URL: Qt loads it itself, but
     // the layout wants the size first.
     let pass_through = || ImageAsset {
@@ -159,25 +157,29 @@ fn copy(
         },
     };
     let remote = resolved.contains("://");
-    if resolved.starts_with("data:") || (remote && kind == File::Media) {
+    if resolved.starts_with("data:") {
         return Some(pass_through());
+    }
+    // A remote media file is streamed as a browser streams it (it may be
+    // long, or live), where the resolver lets Qt reach it. A relative one
+    // is remote when the document is: what it is resolved against decides.
+    if kind == File::Media
+        && let Some(absolute) = absolute_url(&resolved, cx.base)
+    {
+        if let Some(source) = cx.resources.stream(&absolute) {
+            return Some(ImageAsset {
+                source,
+                natural: None,
+            });
+        }
+        not_found(&mut cx, src, kind);
+        return None;
     }
     let Some(resource) = cx.resources.read(&resolved, cx.base) else {
         if remote && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
-        let what = match kind {
-            File::Image => "image",
-            File::Media => "media file",
-        };
-        cx.diags.warning(
-            "html",
-            crate::boxes::node_line(cx.doc, cx.node),
-            format!(
-                "{what} `{}` was not found; an empty placeholder keeps its space",
-                eldur_css::quoted_reference(src)
-            ),
-        );
+        not_found(&mut cx, src, kind);
         return None;
     };
     if let Some(asset) = copied.get(&resource.resolved) {
@@ -203,6 +205,42 @@ fn copy(
     images.files.push(OutputFile { path, contents });
     copied.insert(resource.resolved, asset.clone());
     Some(asset)
+}
+
+fn not_found(cx: &mut CopyCx<'_, '_>, src: &str, kind: File) {
+    let what = match kind {
+        File::Image => "image",
+        File::Media => "media file",
+    };
+    cx.diags.warning(
+        "html",
+        crate::boxes::node_line(cx.doc, cx.node),
+        format!(
+            "{what} `{}` was not found; an empty placeholder keeps its space",
+            eldur_css::quoted_reference(src)
+        ),
+    );
+}
+
+/// `reference` as an absolute URL other than `data:`, when it is one or the
+/// document's own URL (`base`) makes it one; `None` for a file path. A
+/// fragment is kept: a media fragment (`#t=10`) is the player's.
+fn absolute_url(reference: &str, base: &str) -> Option<String> {
+    let absolute = match url::Url::parse(reference) {
+        Ok(url) => url,
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            let base = url::Url::parse(base.trim()).ok()?;
+            // A page read from disk names its files by path, which the
+            // resolver reads; only a document on the web makes one remote.
+            if !matches!(base.scheme(), "http" | "https") {
+                return None;
+            }
+            base.join(reference).ok()?
+        }
+        Err(_) => return None,
+    };
+    (absolute.scheme() != "data" && absolute.scheme() != "file" && absolute.has_host())
+        .then(|| absolute.to_string())
 }
 
 /// The resource a `<video>` or `<audio>` plays: its `src`, else its first

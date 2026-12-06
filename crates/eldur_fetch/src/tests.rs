@@ -924,3 +924,108 @@ fn a_remote_image_a_fetching_resolver_refused_is_not_handed_to_qt() {
     assert!(text.contains("not on the public internet"), "{text}");
     assert_eq!(resources.fetch_count(), 0);
 }
+
+#[test]
+fn a_media_stream_reaches_only_what_a_reference_may() {
+    // Refused before any connection, as a reference to the same place is.
+    let to_private_ip = "http://127.0.0.2:9/secret.mp4";
+    let to_private_name = "http://private.test:9/secret.mp4";
+    let mut movie = ok(b"not read");
+    movie.length = Some(1 << 30);
+    let server = Server::start(BTreeMap::from([
+        ("/movie.mp4", movie),
+        ("/moved.mp4", redirect("/movie.mp4")),
+        ("/to-ip.mp4", redirect(to_private_ip)),
+        ("/to-name.mp4", redirect(to_private_name)),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let mut http = HttpResources::with_public(Limits::default(), only_the_server_is_public, Names);
+    let at = |path: &str| format!("http://public.test:{port}{path}");
+    // A public stream is the player's to read: its body is not downloaded,
+    // however large, and the URL handed on is where its redirects end, the
+    // address that was checked, with the media fragment the player reads.
+    assert_eq!(http.stream(&at("/movie.mp4")), Some(at("/movie.mp4")));
+    assert_eq!(
+        http.stream(&at("/moved.mp4#t=10")),
+        Some(at("/movie.mp4#t=10"))
+    );
+    assert_eq!(http.total_bytes(), 0);
+    // A redirect to a private address, one to a name resolving to it, a
+    // name that does, a literal one and this machine's name are refused.
+    for url in [
+        at("/to-ip.mp4"),
+        at("/to-name.mp4"),
+        format!("http://private.test:{port}/movie.mp4"),
+        "http://169.254.169.254/latest/meta-data/".to_owned(),
+        "http://localhost:8080/private".to_owned(),
+    ] {
+        assert_eq!(http.stream(&url), None, "{url}");
+    }
+    // A scheme a fetched page does not read is no stream either.
+    assert_eq!(http.stream("rtsp://10.0.0.1/cam"), None);
+    let diags = messages(&http);
+    assert_eq!(diags.len(), 6, "{diags:#?}");
+    assert!(
+        diags[..5]
+            .iter()
+            .all(|d| d.contains("not on the public internet")),
+        "{diags:#?}"
+    );
+    assert!(diags[5].contains("rtsp"), "{diags:#?}");
+    // Asked again, the answer is the first one, without a request.
+    let asked = server.asked().len();
+    assert_eq!(http.stream(&at("/movie.mp4")), Some(at("/movie.mp4")));
+    assert_eq!(http.stream(&at("/to-ip.mp4")), None);
+    assert_eq!(server.asked().len(), asked);
+    assert_eq!(
+        server.asked(),
+        [
+            "/movie.mp4",
+            "/moved.mp4",
+            "/movie.mp4",
+            "/to-ip.mp4",
+            "/to-name.mp4"
+        ]
+    );
+}
+
+#[test]
+fn with_any_reach_a_media_stream_is_left_to_the_player() {
+    let mut any = local_http();
+    let url = "http://127.0.0.1:9/live.m3u8#t=5";
+    assert_eq!(any.stream(url), Some(url.to_owned()));
+    assert_eq!(any.fetch_count(), 0);
+    assert_eq!(any.stream("ftp://127.0.0.1/x.mp4"), None);
+}
+
+#[test]
+fn a_mixed_resolver_streams_web_media_by_the_web_s_rules() {
+    let mut mixed = MixedResources::new(Local::default());
+    assert_eq!(mixed.stream("http://10.0.0.1/cam.mp4"), None);
+    assert_eq!(mixed.remote.diagnostics().len(), 1);
+    // A local file URL is the local resolver's, which leaves it to Qt.
+    assert_eq!(
+        mixed.stream("file:///home/me/clip.webm"),
+        Some("file:///home/me/clip.webm".to_owned())
+    );
+}
+
+#[test]
+fn a_fetched_page_s_media_on_a_private_address_is_not_handed_to_qt() {
+    let input = Input {
+        html: r#"<video src="http://127.0.0.1:8080/private" autoplay></video>
+            <audio autoplay><source src="http://169.254.169.254/latest/meta-data/"></audio>"#
+            .to_owned(),
+        url: "https://example.com/page.html".to_owned(),
+    };
+    let mut resources = HttpResources::new();
+    let output = eldur_convert::convert(&input, &Options::default(), &mut resources);
+    let qml = output.main_qml().expect("Main.qml");
+    assert!(
+        !qml.contains("127.0.0.1") && !qml.contains("169.254.169.254"),
+        "{qml}"
+    );
+    let text = messages(&resources).join("\n");
+    assert!(text.contains("not on the public internet"), "{text}");
+    assert_eq!(resources.fetch_count(), 0);
+}
