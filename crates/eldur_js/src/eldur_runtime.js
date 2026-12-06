@@ -5318,27 +5318,17 @@ function _rtcError(err) {
     return m[1] === "TypeError" ? new TypeError(m[2]) : _domError(m[1], m[2]);
 }
 
-// The `on<type>` properties of `types`, as descriptors.
+// The `on<type>` properties of `types`, as descriptors: each handler runs
+// in its place among the listeners, as Chromium runs a connection's and a
+// channel's.
 function _rtcOnProperties(types) {
-    var props = {};
-    types.forEach(function(type) {
-        props["on" + type] = {
-            configurable: true,
-            enumerable: true,
-            get: function() {
-                return this._on[type] || null;
-            },
-            set: function(fn) {
-                this._on[type] = typeof fn === "function" || fn !== null && typeof fn === "object" ? fn : null;
-            }
-        };
-    });
-    return props;
+    return _mtHandlerProperties(types);
 }
 
 function _rtcTarget(obj) {
     _mtInit(obj);
     Object.defineProperty(obj, "_on", { value: {} });
+    Object.defineProperty(obj, "_slots", { value: {} });
 }
 
 function _rtcNullable(v) {

@@ -8946,6 +8946,65 @@ steps.reduce(function (p, s) { return p.then(function () { return run(s[0], s[1]
     );
 }
 
+/// A connection's and a channel's `on<type>` handler runs where it was
+/// first set among the listeners, and one set again after `null` runs
+/// after them, as Chromium logged for the same script.
+#[test]
+fn qml6_peer_connection_handlers_run_in_their_place_among_listeners() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace(
+        &FakeResolver::default(),
+        r#"var pc1 = new RTCPeerConnection({}), pc2 = new RTCPeerConnection({});
+var seen = { nn: [], signal: [], track: [], open: [] }, left = 2;
+function L(t, s) { return function (e) { seen[t].push(s + (e && e.track ? " " + e.track.kind : "")); }; }
+function finish() {
+  if (--left > 0) return;
+  log("handler is " + (typeof dc.onopen));
+  ["nn", "signal", "track", "open"].forEach(function (t) { log(t + ": " + seen[t].join(", ")); });
+  pc1.close(); pc2.close();
+}
+pc1.onicecandidate = function (e) { pc2.addIceCandidate(e.candidate); };
+pc2.onicecandidate = function (e) { pc1.addIceCandidate(e.candidate); };
+pc2.addEventListener("track", L("track", "listener"));
+pc2.ontrack = L("track", "handler");
+pc2.onsignalingstatechange = L("signal", "first");
+pc2.addEventListener("signalingstatechange", L("signal", "listener"));
+pc2.onsignalingstatechange = L("signal", "replaced");
+pc1.onnegotiationneeded = L("nn", "handler");
+pc1.onnegotiationneeded = null;
+pc1.addEventListener("negotiationneeded", L("nn", "listener"));
+pc1.onnegotiationneeded = L("nn", "again");
+var dc = pc1.createDataChannel("x");
+dc.addEventListener("open", L("open", "listener"));
+dc.onopen = function (e) { L("open", "handler")(e); finish(); };
+pc1.addTransceiver("video");
+setTimeout(function () {
+  pc1.createOffer().then(function (o) { return pc1.setLocalDescription(o); })
+    .then(function () { return pc2.setRemoteDescription(pc1.localDescription); })
+    .then(function () { return pc2.createAnswer(); })
+    .then(function (a) { return pc2.setLocalDescription(a); })
+    .then(function () { return pc1.setRemoteDescription(pc2.localDescription); })
+    .then(function () { setTimeout(finish, 0); });
+}, 0);"#,
+        "",
+        FAKE_LJOS_WEBRTC,
+    );
+    assert_eq!(
+        said,
+        [
+            "handler is function",
+            "nn: listener, again",
+            "signal: replaced, listener, replaced, listener",
+            "track: listener video, handler video",
+            "open: listener, handler",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A stopped transceiver, and `RTCTrackEvent` made by a script.
 ///
 /// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
