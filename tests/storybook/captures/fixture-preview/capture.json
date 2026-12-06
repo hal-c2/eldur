@@ -1,0 +1,402 @@
+{
+  "version": 1,
+  "storybook": {
+    "version": "10.0.0-fixture",
+    "renderer": "html",
+    "framework": "fixture"
+  },
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "components": [
+    {
+      "name": "Button",
+      "titles": [
+        "Components/Button",
+        "Components/Button/Features"
+      ],
+      "argsStory": "components-button--playground",
+      "argTypes": {
+        "label": {
+          "kind": "string",
+          "default": "Hello",
+          "control": "text",
+          "type": "string"
+        },
+        "primary": {
+          "kind": "boolean",
+          "default": false,
+          "control": "boolean",
+          "type": "boolean"
+        },
+        "size": {
+          "kind": "enum",
+          "options": [
+            "small",
+            "medium",
+            "large"
+          ],
+          "default": "medium",
+          "control": "radio",
+          "type": "string"
+        },
+        "count": {
+          "kind": "number",
+          "default": 0,
+          "control": "number",
+          "type": "number",
+          "min": 0,
+          "max": 4
+        },
+        "disabled": {
+          "kind": "boolean",
+          "default": false,
+          "control": "boolean",
+          "type": "boolean"
+        },
+        "style": {
+          "kind": "object",
+          "control": "object",
+          "type": "object"
+        },
+        "onClick": {
+          "kind": "action",
+          "type": "function"
+        }
+      },
+      "stories": [
+        {
+          "id": "components-button--gallery",
+          "name": "Gallery",
+          "kind": "render",
+          "args": {
+            "label": "x",
+            "primary": true,
+            "size": "large",
+            "count": 1,
+            "disabled": false,
+            "style": {}
+          },
+          "layout": "padded",
+          "html": "stories/components-button--gallery.html",
+          "png": "stories/components-button--gallery.png",
+          "title": "Components/Button",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        },
+        {
+          "id": "components-button--playground",
+          "name": "Playground",
+          "kind": "args",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "medium",
+            "count": 0
+          },
+          "layout": "padded",
+          "html": "stories/components-button--playground.html",
+          "png": "stories/components-button--playground.png",
+          "title": "Components/Button",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        },
+        {
+          "id": "components-button--label-only",
+          "name": "Label Only",
+          "kind": "args",
+          "args": {
+            "label": "Only"
+          },
+          "layout": "padded",
+          "html": "stories/components-button--label-only.html",
+          "png": "stories/components-button--label-only.png",
+          "title": "Components/Button",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        },
+        {
+          "id": "components-button-features--primary",
+          "name": "Primary",
+          "kind": "render",
+          "args": {},
+          "layout": "padded",
+          "html": "stories/components-button-features--primary.html",
+          "png": "stories/components-button-features--primary.png",
+          "title": "Components/Button/Features",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        }
+      ],
+      "samples": [
+        {
+          "html": "samples/components-button--playground/1.html",
+          "args": {
+            "label": "Eldur·probe·label",
+            "primary": false,
+            "size": "medium",
+            "count": 0,
+            "disabled": false
+          },
+          "varied": "label",
+          "value": "Eldur·probe·label",
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/2.html",
+          "args": {
+            "label": "Hello",
+            "primary": true,
+            "size": "medium",
+            "count": 0,
+            "disabled": false
+          },
+          "varied": "primary",
+          "value": true,
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/3.html",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "small",
+            "count": 0,
+            "disabled": false
+          },
+          "varied": "size",
+          "value": "small",
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/4.html",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "large",
+            "count": 0,
+            "disabled": false
+          },
+          "varied": "size",
+          "value": "large",
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/5.html",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "medium",
+            "count": 1,
+            "disabled": false
+          },
+          "varied": "count",
+          "value": 1,
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/6.html",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "medium",
+            "count": 3,
+            "disabled": false
+          },
+          "varied": "count",
+          "value": 3,
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/components-button--playground/7.html",
+          "args": {
+            "label": "Hello",
+            "primary": false,
+            "size": "medium",
+            "count": 0,
+            "disabled": true
+          },
+          "varied": "disabled",
+          "value": true,
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        }
+      ],
+      "actions": [
+        {
+          "arg": "onClick",
+          "event": "click",
+          "node": "n6",
+          "params": [
+            "event"
+          ]
+        }
+      ],
+      "unexplored": [
+        {
+          "arg": "style",
+          "reason": "kind"
+        }
+      ]
+    },
+    {
+      "name": "ButtonSet",
+      "titles": [
+        "Components/Button/Set"
+      ],
+      "argsStory": null,
+      "argTypes": {},
+      "stories": [
+        {
+          "id": "components-button-set--default",
+          "name": "Default",
+          "kind": "render",
+          "args": {},
+          "layout": "padded",
+          "html": "stories/components-button-set--default.html",
+          "png": "stories/components-button-set--default.png",
+          "title": "Components/Button/Set",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        }
+      ],
+      "samples": [],
+      "actions": [],
+      "unexplored": []
+    },
+    {
+      "name": "Card",
+      "titles": [
+        "Widgets/Card",
+        "Widgets/Card/Features"
+      ],
+      "argsStory": "widgets-card--default",
+      "argTypes": {
+        "heading": {
+          "kind": "string",
+          "default": "Card",
+          "control": "text",
+          "type": "string"
+        },
+        "raised": {
+          "kind": "boolean",
+          "default": false,
+          "control": "boolean",
+          "type": "boolean"
+        },
+        "onHover": {
+          "kind": "action",
+          "type": "function"
+        }
+      },
+      "stories": [
+        {
+          "id": "widgets-card--default",
+          "name": "Default",
+          "kind": "args",
+          "args": {
+            "heading": "Card",
+            "raised": false
+          },
+          "layout": "padded",
+          "html": "stories/widgets-card--default.html",
+          "png": "stories/widgets-card--default.png",
+          "title": "Widgets/Card",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        },
+        {
+          "id": "widgets-card-features--image",
+          "name": "Image",
+          "kind": "render",
+          "args": {},
+          "layout": "padded",
+          "html": "stories/widgets-card-features--image.html",
+          "png": "stories/widgets-card-features--image.png",
+          "title": "Widgets/Card/Features",
+          "root": "n6",
+          "rootVia": "structural",
+          "play": false
+        }
+      ],
+      "samples": [
+        {
+          "html": "samples/widgets-card--default/1.html",
+          "args": {
+            "heading": "Eldur·probe·heading",
+            "raised": false
+          },
+          "varied": "heading",
+          "value": "Eldur·probe·heading",
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        },
+        {
+          "html": "samples/widgets-card--default/2.html",
+          "args": {
+            "heading": "Card",
+            "raised": true
+          },
+          "varied": "raised",
+          "value": true,
+          "changed": true,
+          "root": "n6",
+          "rootVia": "structural"
+        }
+      ],
+      "actions": [
+        {
+          "arg": "onHover",
+          "event": "mouseover",
+          "node": "n8",
+          "params": [
+            "event"
+          ]
+        }
+      ],
+      "unexplored": []
+    }
+  ],
+  "source": "tools/storybook/fixtures/preview",
+  "options": {
+    "components": [],
+    "stories": [],
+    "maxSamplesPerComponent": 64,
+    "sharedSheets": true,
+    "pairs": []
+  },
+  "failures": [
+    {
+      "stage": "render",
+      "story": "components-button-features--broken",
+      "event": "storyThrewException",
+      "message": "this story does not render"
+    }
+  ],
+  "stats": {
+    "seconds": 14.2,
+    "assetBytes": 666,
+    "lostCssRules": 0
+  }
+}
