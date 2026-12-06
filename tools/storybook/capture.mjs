@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { loadPlaywright } from "../visual/playwright.mjs";
-import { AssetStore } from "./assets.mjs";
+import { AssetStore, MAX_ASSET_BYTES } from "./assets.mjs";
 import { serveStatic } from "./serve.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -25,7 +25,8 @@ export const FORMAT_VERSION = 1;
 const USAGE = `usage: node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
          [--components <name,...>] [--stories <id,...>]
          [--max-samples-per-component 64] [--viewport 1280x800]
-         [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000] [--quiet]
+         [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000]
+         [--max-asset-mb 64] [--quiet]
 
 Drives the Storybook's preview in headless Chromium and writes capture.json,
 stories/, samples/ and assets/ to the capture directory (see
@@ -34,7 +35,8 @@ port for the run. Each rebuilt sheet is stored once, in assets/, and linked;
 --no-shared-sheets puts a <style> per sheet in every snapshot instead.
 --pairs takes [{"component": "Button", "args": ["a", "b"]}, ...] (the
 capture-requests.json eldur storybook writes, or a path to it) and adds
-samples of each pair's arg value combinations.`;
+samples of each pair's arg value combinations. An image, font or sheet
+larger than --max-asset-mb is left out, with a failure.`;
 
 // ------------------------------------------------------------- arg kinds
 
@@ -450,6 +452,7 @@ export async function capture(options) {
     timeoutMs = 15000,
     sharedSheets = true,
     pairs = [],
+    maxAssetBytes = MAX_ASSET_BYTES,
     log = () => {},
   } = options;
   const started = Date.now();
@@ -497,7 +500,19 @@ export async function capture(options) {
 
     await rm(out, { recursive: true, force: true });
     await mkdir(path.join(out, "stories"), { recursive: true });
-    const assets = new AssetStore({ request: context.request, assetsDir: path.join(out, "assets"), onFailure: fail });
+    // Assets are fetched as the page would: with its cookies and the
+    // browser's user agent (a font service answers by user agent).
+    const probe = await context.newPage();
+    const userAgent = await probe.evaluate(() => navigator.userAgent);
+    await probe.close();
+    const assets = new AssetStore({
+      request: context.request,
+      assetsDir: path.join(out, "assets"),
+      onFailure: fail,
+      cookies: (url) => context.cookies(url),
+      userAgent,
+      maxAssetBytes,
+    });
     const finish = async (html, node, prefix) => {
       const resolved = await assets.resolve(markRoot(html, node), prefix);
       return sharedSheets ? assets.shareSheets(resolved, prefix) : resolved;
@@ -820,6 +835,7 @@ async function main(argv) {
         "shared-sheets": { type: "boolean", default: false },
         "no-shared-sheets": { type: "boolean", default: false },
         pairs: { type: "string" },
+        "max-asset-mb": { type: "string", default: "64" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -839,6 +855,11 @@ async function main(argv) {
   const list = (s) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : []);
   const maxSamples = Number(values["max-samples-per-component"]);
   const timeoutMs = Number(values["timeout-ms"]);
+  const maxAssetMb = Number(values["max-asset-mb"]);
+  if (!(maxAssetMb > 0)) {
+    console.error("--max-asset-mb takes a positive number");
+    return 2;
+  }
   if (!Number.isInteger(maxSamples) || maxSamples < 0) {
     console.error("--max-samples-per-component takes a whole number");
     return 2;
@@ -863,6 +884,7 @@ async function main(argv) {
     timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000,
     sharedSheets: !values["no-shared-sheets"],
     pairs,
+    maxAssetBytes: Math.round(maxAssetMb * 1024 * 1024),
     log: values.quiet ? () => {} : (m) => console.error(m),
   });
   const n = result.components.reduce((a, c) => a + c.stories.length + c.samples.length, 0);

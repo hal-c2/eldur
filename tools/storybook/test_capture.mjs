@@ -4,7 +4,8 @@
 //   node --test tools/storybook/test_capture.mjs     (or mise run storybook:test)
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -456,6 +457,83 @@ describe("snapshot serialization", { skip: noBrowser }, () => {
     const css = readFileSync(path.join(out, "assets", links[0]), "utf8");
     assert.match(css, /url\("[0-9a-f]{16}\.(svg|woff2)"\)/, "a shared sheet's urls are relative to it");
     await page.close();
+  });
+});
+
+describe("serving and fetching without a browser", () => {
+  test("a file the server cannot read is a 500, and the server goes on serving", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root reads every file");
+    const dir = path.join(tmpRoot, "unreadable");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "locked.txt"), "secret");
+    chmodSync(path.join(dir, "locked.txt"), 0o000);
+    writeFileSync(path.join(dir, "open.txt"), "fine");
+    const served = await serveStatic(dir);
+    try {
+      const locked = await fetch(`${served.url}locked.txt`);
+      assert.equal(locked.status, 500);
+      await locked.arrayBuffer();
+      const open = await fetch(`${served.url}open.txt`);
+      assert.equal(open.status, 200);
+      assert.equal(await open.text(), "fine");
+    } finally {
+      await served.close();
+    }
+  });
+
+  test("an asset over the cap is cut off and left out; cookies and the user agent are sent", async () => {
+    let sent = 0;
+    let seen = {};
+    const big = createServer((req, res) => {
+      if (req.url === "/endless") {
+        // No Content-Length: only reading the body shows how big it is.
+        res.writeHead(200, { "content-type": "image/png" });
+        const chunk = Buffer.alloc(64 * 1024);
+        const pump = () => {
+          while (sent < 64 * 1024 * 1024) {
+            sent += chunk.length;
+            if (!res.write(chunk)) return res.once("drain", pump);
+          }
+          res.end();
+        };
+        res.on("close", () => res.removeAllListeners("drain"));
+        pump();
+      } else if (req.url === "/declared") {
+        res.writeHead(200, { "content-type": "image/png", "content-length": String(1 << 30) });
+        res.write("x");
+      } else {
+        seen = { cookie: req.headers.cookie, agent: req.headers["user-agent"] };
+        res.writeHead(200, { "content-type": "image/svg+xml" }).end("<svg/>");
+      }
+    });
+    await new Promise((resolve) => big.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${big.address().port}`;
+    const failures = [];
+    const store = new AssetStore({
+      assetsDir: path.join(tmpRoot, "capped", "assets"),
+      onFailure: (f) => failures.push(f),
+      maxAssetBytes: 1024 * 1024,
+      cookies: async (url) => (url.startsWith(base) ? [{ name: "session", value: "s1" }, { name: "theme", value: "dark" }] : []),
+      userAgent: "Mozilla/5.0 Chromium-test",
+    });
+    try {
+      assert.equal(await store.copy(`${base}/endless`), null);
+      assert.ok(sent < 16 * 1024 * 1024, `the download was stopped, not read to the end (${sent} bytes sent)`);
+      assert.equal(await store.copy(`${base}/declared`), null);
+      assert.match(await store.copy(`${base}/small.svg`), /^[0-9a-f]{16}\.svg$/);
+      assert.deepEqual(seen, { cookie: "session=s1; theme=dark", agent: "Mozilla/5.0 Chromium-test" });
+      assert.deepEqual(
+        failures.map((f) => [f.stage, f.url.slice(base.length), f.message]),
+        [
+          ["asset", "/endless", "larger than 1 MiB, the cap (--max-asset-mb)"],
+          ["asset", "/declared", "larger than 1 MiB, the cap (--max-asset-mb)"],
+        ],
+      );
+      assert.ok(store.bytes < 1024, "nothing of the cut-off assets was kept");
+    } finally {
+      big.closeAllConnections();
+      await new Promise((resolve) => big.close(resolve));
+    }
   });
 });
 

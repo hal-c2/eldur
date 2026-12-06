@@ -16,7 +16,8 @@ not installed: the capture talks to the preview a Storybook already serves.
 node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
     [--components <name,...>] [--stories <id,...>]
     [--max-samples-per-component 64] [--viewport 1280x800]
-    [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000] [--quiet]
+    [--no-shared-sheets] [--pairs <json-or-file>] [--timeout-ms 15000]
+    [--max-asset-mb 64] [--quiet]
 ```
 
 - **Source.** The source is a Storybook URL (`https://…/`, or its
@@ -39,6 +40,8 @@ node tools/storybook/capture.mjs <storybook-url-or-static-dir> -o <capture-dir>
   default now, is still accepted.
 - **`--pairs`.** See [Pairs](#pairs).
 - **`--timeout-ms`.** It bounds each wait for a story to render.
+- **`--max-asset-mb`.** An image, font or sheet larger than this is left
+  out, with an `asset` failure. The download stops at the cap.
 - **Tests.** `mise run storybook:test` runs `test_capture.mjs`
   (node:test) offline against [`fixtures/preview/`](fixtures/preview), a
   fake preview. The fake implements, in plain DOM, the part of Storybook's
@@ -245,7 +248,7 @@ Each `stage` carries these fields besides `message`:
 | `sample` | Rendering a sample failed. The arg is listed as unexplored with reason `error`. | `story`, `arg`, `value`, `event` |
 | `pair` | Rendering a pair sample failed. The pair is listed as unexplored with reason `error`. | `story`, `arg` (`a,b`), `value` (`[a, b]`), `event` |
 | `actions` | The action probe could not run. | `story`, `event` |
-| `asset` | An asset or sheet could not be fetched. The snapshot keeps its absolute URL. | `url` |
+| `asset` | An asset or sheet could not be fetched, or is larger than `--max-asset-mb`. The snapshot keeps its absolute URL. | `url` |
 
 **Timeouts and reloads.** After a timeout or a dead page, the preview
 page is reloaded and the run goes on with the next story.

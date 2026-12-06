@@ -4,7 +4,8 @@
 //! written. A file whose contents are no longer that hash was edited, and a
 //! file the record does not know is someone else's: neither is overwritten
 //! unless `--force` says so; the new version goes beside it as
-//! `<stem>.eldur.<ext>`.
+//! `<stem>.eldur.<ext>`, or `<stem>.eldur-2.<ext>` and on when that copy
+//! was edited too.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -88,7 +89,7 @@ pub(super) fn write(
                 if ours {
                     Fate::Written
                 } else {
-                    let beside = beside(rel);
+                    let beside = free_beside(out, rel, contents, &old)?;
                     write_if_changed(&out.join(&beside), contents)?;
                     let beside = slash(&beside);
                     new.files.insert(beside.clone(), hash.clone());
@@ -109,12 +110,49 @@ pub(super) fn write(
     Ok(fates)
 }
 
-/// `Button.qml` → `Button.eldur.qml`; `assets/a.svg` → `assets/a.eldur.svg`.
-fn beside(rel: &Path) -> PathBuf {
+/// The copy beside `rel` the new version may go to: the first that is
+/// absent, already has these contents, or is as eldur last wrote it. A copy
+/// a person edited is theirs like any other file, so the next one is tried.
+fn free_beside(out: &Path, rel: &Path, contents: &[u8], old: &Record) -> anyhow::Result<PathBuf> {
+    // Past this many edited copies something other than a person is at work.
+    const MAX: u32 = 100;
+    for n in 1..=MAX {
+        let candidate = beside(rel, n);
+        let bytes = match fs::read(out.join(&candidate)) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Err(err) => {
+                return Err(err)
+                    .with_context(|| format!("failed to read {}", out.join(&candidate).display()));
+            }
+        };
+        let ours = old
+            .files
+            .get(&slash(&candidate))
+            .is_some_and(|h| *h == blake3::hash(&bytes).to_hex().as_str());
+        if bytes == contents || ours {
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!(
+        "{} and {MAX} copies beside it were all changed by hand; --force overwrites {}",
+        rel.display(),
+        rel.display()
+    )
+}
+
+/// `Button.qml` → `Button.eldur.qml` (`Button.eldur-2.qml` for the second);
+/// `assets/a.svg` → `assets/a.eldur.svg`.
+fn beside(rel: &Path, n: u32) -> PathBuf {
     let stem = rel.file_stem().unwrap_or_default().to_string_lossy();
+    let tag = if n <= 1 {
+        "eldur".to_owned()
+    } else {
+        format!("eldur-{n}")
+    };
     let name = match rel.extension() {
-        Some(ext) => format!("{stem}.eldur.{}", ext.to_string_lossy()),
-        None => format!("{stem}.eldur"),
+        Some(ext) => format!("{stem}.{tag}.{}", ext.to_string_lossy()),
+        None => format!("{stem}.{tag}"),
     };
     rel.with_file_name(name)
 }
@@ -133,13 +171,20 @@ mod tests {
     #[test]
     fn the_new_version_goes_beside_the_old_one() {
         assert_eq!(
-            beside(Path::new("Button.qml")),
+            beside(Path::new("Button.qml"), 1),
             PathBuf::from("Button.eldur.qml")
         );
         assert_eq!(
-            beside(Path::new("stories/ButtonPrimary.ljos")),
+            beside(Path::new("stories/ButtonPrimary.ljos"), 1),
             PathBuf::from("stories/ButtonPrimary.eldur.ljos")
         );
-        assert_eq!(beside(Path::new("LICENSE")), PathBuf::from("LICENSE.eldur"));
+        assert_eq!(
+            beside(Path::new("LICENSE"), 1),
+            PathBuf::from("LICENSE.eldur")
+        );
+        assert_eq!(
+            beside(Path::new("Button.qml"), 2),
+            PathBuf::from("Button.eldur-2.qml")
+        );
     }
 }

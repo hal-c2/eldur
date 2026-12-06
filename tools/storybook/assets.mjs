@@ -70,9 +70,23 @@ export function rewriteCssText(text, base) {
  * once. `request` is a Playwright APIRequestContext (the browser context's,
  * so cookies match); `assetsDir` is where copies go.
  */
+/** The default cap on one asset's size (--max-asset-mb). */
+export const MAX_ASSET_BYTES = 64 * 1024 * 1024;
+
+const mib = (bytes) => `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MiB`;
+
 export class AssetStore {
-  constructor({ request, assetsDir, onFailure }) {
+  /**
+   * `cookies(url)` gives the browser context's cookies for a URL and
+   * `userAgent` its user agent, so an http(s) asset is fetched as the page
+   * would have; `request` (a Playwright APIRequestContext) fetches the
+   * other schemes. An asset larger than `maxAssetBytes` is left out.
+   */
+  constructor({ request, assetsDir, onFailure, cookies, userAgent, maxAssetBytes = MAX_ASSET_BYTES }) {
     this.request = request;
+    this.cookies = cookies || (async () => []);
+    this.userAgent = userAgent;
+    this.maxAssetBytes = maxAssetBytes;
     this.assetsDir = assetsDir;
     this.onFailure = onFailure || (() => {});
     this.files = new Map(); // url -> Promise<file name | null>
@@ -82,6 +96,7 @@ export class AssetStore {
   }
 
   async fetch(url) {
+    if (/^https?:/i.test(url)) return this.fetchHttp(url);
     try {
       const res = await this.request.get(url, { timeout: 30000, failOnStatusCode: false });
       if (!res.ok()) {
@@ -92,6 +107,56 @@ export class AssetStore {
     } catch (err) {
       this.onFailure({ stage: "asset", url, message: String(err.message || err).split("\n")[0] });
       return null;
+    }
+  }
+
+  /**
+   * Streams the body, stopping at the cap: Playwright's request reads a
+   * whole response into memory before it returns, however large.
+   */
+  async fetchHttp(url) {
+    const cap = this.maxAssetBytes;
+    const tooLarge = () => {
+      this.onFailure({ stage: "asset", url, message: `larger than ${mib(cap)}, the cap (--max-asset-mb)` });
+      return null;
+    };
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error("timed out after 30 s")), 30000);
+    try {
+      const headers = {};
+      const cookies = await this.cookies(url);
+      if (cookies.length) headers.cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+      if (this.userAgent) headers["user-agent"] = this.userAgent;
+      const res = await fetch(url, { headers, signal: abort.signal, redirect: "follow" });
+      if (!res.ok) {
+        abort.abort();
+        this.onFailure({ stage: "asset", url, message: `HTTP ${res.status}` });
+        return null;
+      }
+      const type = res.headers.get("content-type") || "";
+      if (Number(res.headers.get("content-length")) > cap) {
+        abort.abort();
+        return tooLarge();
+      }
+      const chunks = [];
+      let size = 0;
+      // Leaving the loop cancels the body; aborting inside it would throw.
+      for await (const chunk of res.body) {
+        size += chunk.length;
+        if (size > cap) break;
+        chunks.push(chunk);
+      }
+      if (size > cap) {
+        abort.abort();
+        return tooLarge();
+      }
+      return { body: Buffer.concat(chunks), type };
+    } catch (err) {
+      const cause = abort.signal.reason ?? err.cause ?? err;
+      this.onFailure({ stage: "asset", url, message: String(cause.message || cause).split("\n")[0] });
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
