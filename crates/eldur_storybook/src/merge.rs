@@ -218,6 +218,15 @@ fn known_default(name: &str) -> Option<Value> {
         "clip" | "font.bold" | "font.italic" | "font.underline" | "font.strikeout"
         | "Layout.fillWidth" | "Layout.fillHeight" => Value::Bool(false),
         "text" => Value::String(String::new()),
+        "anchors.margins"
+        | "anchors.horizontalCenterOffset"
+        | "anchors.verticalCenterOffset"
+        | "anchors.baselineOffset" => Value::Number(0.0),
+        // A side's margin is the common one until it is set.
+        "anchors.leftMargin"
+        | "anchors.rightMargin"
+        | "anchors.topMargin"
+        | "anchors.bottomMargin" => Value::expr("anchors.margins"),
         _ => return None,
     })
 }
@@ -2159,11 +2168,6 @@ fn loader_default(name: &str) -> Option<String> {
         "Layout.minimumWidth" | "Layout.minimumHeight" | "Layout.alignment" => "0",
         "Layout.maximumWidth" | "Layout.maximumHeight" => "Number.POSITIVE_INFINITY",
         "Layout.rowSpan" | "Layout.columnSpan" => "1",
-        n if n.starts_with("anchors.")
-            && (n.ends_with("Margin") || n.ends_with("Offset") || n == "anchors.margins") =>
-        {
-            "0"
-        }
         n => return known_default(n).map(|v| value_js(&v)),
     };
     Some(js.to_owned())
