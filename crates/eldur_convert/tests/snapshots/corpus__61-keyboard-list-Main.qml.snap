@@ -172,10 +172,6 @@ ApplicationWindow {
                         Layout.rightMargin: parent instanceof ColumnLayout ? -Layout.preferredWidth : 0
                         Layout.topMargin: -blockFlow.eldurCarry
 
-                        Keys.onPressed: (event) => {
-                            event.accepted = !Eldur.fire(list, "keydown", event);
-                        }
-
                         ColumnLayout {
                             id: listContent
                             spacing: 0

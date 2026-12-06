@@ -280,6 +280,18 @@ impl Analysis {
         self.live_queries.clone_from(&self.queries);
         self.runtime_dom |= !self.live_queries.is_empty();
     }
+
+    /// Every query goes to the runtime, as page code in the realm names no
+    /// item (`docs/spec/script-worker.md`). A lookup by id finds the element by
+    /// its name alone; a selector is matched by the runtime over every
+    /// element, which then needs its tag and classes.
+    pub fn send_all_queries_to_runtime(&mut self) {
+        self.live_queries.clone_from(&self.queries);
+        self.runtime_dom |= self
+            .live_queries
+            .iter()
+            .any(|q| !matches!(q, DomQuery::ById(_)));
+    }
 }
 
 /// A created element (`document.createElement` call site) as analysis predicts it.

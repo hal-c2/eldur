@@ -371,7 +371,12 @@ ApplicationWindow {
                             width: 256
                             renderType: Text.NativeRendering
 
-                            onTextEdited: if (!Eldur.connected(filter, "input")) { Page.__eldur_on_input_filter_0(Eldur.event("input", filter, null)); }
+                            Keys.onPressed: (event) => {
+                                event.accepted = !Eldur.fire(filter, "keydown", event);
+                            }
+                            Keys.onReleased: (event) => {
+                                event.accepted = !Eldur.fire(filter, "keyup", event);
+                            }
                         }
                     }
                 }
