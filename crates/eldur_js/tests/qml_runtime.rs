@@ -10518,3 +10518,75 @@ navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function 
         out.page_js
     );
 }
+
+/// `setAttribute("src")` on a media element loads what it names, as setting
+/// `src` does, and setting `src` writes the attribute; while `srcObject` is
+/// set the stream stays what plays, and the source waits for it to be
+/// cleared (HTML §4.8.11.2, §4.8.11.5).
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`, fake devices)
+/// ran the same steps on two short videos: the attribute write fired
+/// `emptied` and loaded `b.mp4`, `src = "a.mp4"` set the attribute to
+/// `a.mp4`, and with a stream set a `src` attribute left `currentSrc` empty
+/// and the camera playing.
+#[test]
+fn qml6_a_media_elements_src_attribute_loads_its_source() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"function tail(s) { s = String(s); return s.slice(s.lastIndexOf("/") + 1); }
+var v = document.getElementById("v"), w = document.getElementById("w");
+var events = [];
+v.addEventListener("emptied", function () { events.push("emptied"); });
+v.setAttribute("src", "b.mp4");
+log("attr " + tail(v.src) + " " + v.getAttribute("src") + " " + tail(v._item.eldurPlayer.source));
+v.src = "a.mp4";
+log("prop " + v.getAttribute("src") + " " + tail(v.currentSrc));
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  w.srcObject = s;
+  w.setAttribute("src", "b.mp4");
+  var st = Eldur._mediaState(w._item);
+  log("stream [" + w.currentSrc + "] " + (w.srcObject === s) + " " + (st.session.videoOutput === w._item.eldurVideoOutput)
+    + " " + w._item.eldurPlayer.playbackState + " " + w.getAttribute("src"));
+  w.srcObject = null;
+  log("unset " + tail(w.currentSrc) + " " + w._item.eldurPlayer.playbackState);
+  setTimeout(function () { log("events " + events.join(",")); }, 50);
+});"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: vOut }
+        MediaPlayer { id: vPlayer; source: "a.mp4"; videoOutput: vOut }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property var eldurVideoOutput: wOut
+        readonly property bool eldurAutoplay: true
+        VideoOutput { id: wOut }
+        MediaPlayer { id: wPlayer; videoOutput: wOut }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "attr b.mp4 b.mp4 b.mp4",
+            "prop a.mp4 a.mp4",
+            "stream [] true true 0 b.mp4",
+            "unset b.mp4 1",
+            "events emptied,emptied",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

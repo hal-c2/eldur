@@ -4584,10 +4584,13 @@ function _mediaSetStream(raw, stream) {
     st.metadata = false;
     st.ended = false;
     st.error = null;
-    _mediaFire(raw, "emptied");
     if (!stream) {
+        // Setting `srcObject` runs the load algorithm (HTML §4.8.11.2): the
+        // `src` it hid plays now.
+        _MEDIA_MEMBERS.load.call(wrap(raw));
         return;
     }
+    _mediaFire(raw, "emptied");
     player.stop();
     if (raw.eldurPoster) {
         raw.eldurPoster.visible = false;
@@ -4654,6 +4657,21 @@ function _mediaStreamFlow(raw, st) {
     if (st.session && st.sessionAudio) {
         st.session.audioOutput = st.paused ? null : st.sessionAudio;
     }
+}
+
+// A media element's `src` attribute was set: what it names is loaded, unless
+// `srcObject`, which wins while it is set, is (HTML §4.8.11.5); clearing that
+// loads it then.
+function _mediaSetSource(raw, url) {
+    var st = _mediaState(raw);
+    raw.eldurPlayer.source = url;
+    if (st.stream) {
+        return;
+    }
+    if (url.indexOf("blob:") === 0) {
+        _warnOnce("media-blob", "eldur: a media element cannot play a blob: URL: QtMultimedia has no source for an object URL");
+    }
+    _MEDIA_MEMBERS.load.call(wrap(raw));
 }
 
 function _mediaOutputs(raw, st) {
@@ -4899,19 +4917,9 @@ var _MEDIA_ACCESSORS = {
             var source = this._item.eldurPlayer.source;
             return source ? String(source) : "";
         },
+        // It reflects the attribute, whose write loads it.
         set: function(url) {
-            var raw = this._item;
-            var st = _mediaState(raw);
-            if (st.stream) {
-                // `srcObject` wins while it is set (HTML §4.8.11.5).
-                raw.eldurPlayer.source = String(url);
-                return;
-            }
-            if (String(url).indexOf("blob:") === 0) {
-                _warnOnce("media-blob", "eldur: a media element cannot play a blob: URL: QtMultimedia has no source for an object URL");
-            }
-            raw.eldurPlayer.source = String(url);
-            this.load();
+            _setAttributeAt(this._item, "src", url);
         }
     },
     currentSrc: {
@@ -12927,6 +12935,8 @@ function _attributeSet(raw, m, name, val) {
     } else if (name.length > 2 && name.slice(0, 2) === "on") {
         // The realm keeps the functions compiled from such text.
         _portPost({ kind: "attribute", item: raw, type: name.slice(2), source: String(val) });
+    } else if (name === "src" && _isMedia(raw)) {
+        _mediaSetSource(raw, val);
     } else if (name === "src" && _sourceItem(raw)) {
         var shown = _sourceItem(raw);
         shown.source = _imageSource(val);
