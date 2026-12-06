@@ -1697,21 +1697,16 @@ function portApply(ops) {
     var made = [];
     for (var i = 0; i < ops.length; ++i) {
         var op = ops[i];
-        var node = _portBuild(op.node, made);
-        if (!op.parent) {
-            continue;
-        }
-        if (op.before) {
-            op.parent.insertBefore(node, op.before);
-        } else {
-            op.parent.appendChild(node);
-        }
+        _portBuild(op.node, made, op.parent || null, op.before || null);
     }
     return made;
 }
 
 // `text` is what `textContent` gave an element, which has no Text node yet.
-function _portBuild(d, made) {
+// Each node goes into its parent before its children go into it: a span
+// put into an element off the page is inline for good, whatever the page's
+// CSS makes it once the element goes on the page.
+function _portBuild(d, made, parent, before) {
     var node = d.t === 1 ? document.createElement(d.name)
         : d.t === 3 ? document.createTextNode(d.data) : document.createComment(d.data);
     made.push(node);
@@ -1722,21 +1717,18 @@ function _portBuild(d, made) {
     if (d.text !== null && d.text !== undefined) {
         setText(node, d.text);
     }
+    if (parent !== null) {
+        if (before !== null) {
+            parent.insertBefore(node, before);
+        } else {
+            parent.appendChild(node);
+        }
+    }
     var kids = d.kids || [];
     for (var k = 0; k < kids.length; ++k) {
-        node.appendChild(_portBuild(kids[k], made));
+        _portBuild(kids[k], made, node, null);
     }
     return node;
-}
-
-// A node's children, for the realm to place its own among.
-function portKids(node) {
-    var list = node.childNodes;
-    var out = [];
-    for (var i = 0; i < list.length; ++i) {
-        out.push(list[i]);
-    }
-    return out;
 }
 
 // Whether the realm can place nodes it made in `node` itself, telling the

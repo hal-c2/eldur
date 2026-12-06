@@ -254,6 +254,19 @@
     "T converted made string made",
     "T done"
   ],
+  "mirror_held": [
+    "T read a first last a b last b first true true true true #A",
+    "T ids true true true null",
+    "T order a last b null false",
+    "T moved EM s last true false null",
+    "T lists 3 true oneAtwo 3 true s 1",
+    "T gone true null last 3",
+    "T host U a s true 3",
+    "T iterated host,U,a,last,e",
+    "T observed childList:f/:e:null childList:g/:e:f childList:/f:g:null",
+    "T later U g 5 true true",
+    "T done"
+  ],
   "mirror_nodes": [
     "T made 1 A A a 3 #text hello 5 #comment note",
     "T kinds true true true true false false null null",

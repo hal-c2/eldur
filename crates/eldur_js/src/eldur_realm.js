@@ -36,9 +36,31 @@ var _SHELL = Host.PORT_SHELL;
 var _HOME = Host.PORT_HOME;
 var _objectProto = Object.prototype;
 var _hasOwn = Object.prototype.hasOwnProperty;
+// Called as Object.prototype's: a realm prototype's own `isPrototypeOf` is
+// the host's, through the Proxy at the end of its chain (`_askProxy`).
+var _isProtoOf = Object.prototype.isPrototypeOf;
 
 // Shells of host objects that take no new property.
 var _sealedShells = new Map();
+
+// Every call and read the realm makes of the host for the page, counted
+// (`Eldur._crossings`). Each but the reads the mirror's writes cannot change
+// (`_quietGetter`, `_quietMethod`) first tells the host what the realm has
+// put in its nodes and not yet told it (`_mirrorFlush`): the host answers,
+// and does, as if each of the page's calls had gone to it.
+var _crossings = 0;
+// The parents the realm holds nodes in, null when none (see `_mirrorHold`).
+var _dirty = null;
+// While a MutationObserver observes, each write goes to the host when made:
+// its records are the host's, in the order of the writes.
+var _moObserving = false;
+
+function _cross() {
+    ++_crossings;
+    if (_dirty !== null) {
+        _mirrorFlush();
+    }
+}
 
 function _keep(v, s) {
     var home = v[_HOME] || v;
@@ -472,6 +494,7 @@ function _method(name) {
     switch (_ARITY[key]) {
     case 0:
         m = function() {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 h = _methodThis(this, key);
@@ -487,6 +510,7 @@ function _method(name) {
         break;
     case 1:
         m = function(a) {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 h = _methodThis(this, key);
@@ -509,6 +533,7 @@ function _method(name) {
         break;
     case 2:
         m = function(a, b) {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 h = _methodThis(this, key);
@@ -538,6 +563,7 @@ function _method(name) {
         break;
     case 3:
         m = function(a, b, c) {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 h = _methodThis(this, key);
@@ -553,6 +579,7 @@ function _method(name) {
         break;
     default:
         m = function() {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 h = _methodThis(this, key);
@@ -576,6 +603,7 @@ var _CALLABLE_SKIP = { prototype: true, length: true, name: true, arguments: tru
 
 function _callable(f) {
     var c = function() {
+        _cross();
         var r;
         try {
             if (new.target) {
@@ -694,6 +722,7 @@ var _FWD_HANDLER = {
         if (mr !== undefined && mr !== null && mr.h === null && _hostNames()[name] === undefined) {
             return Reflect.get(t, name, recv);
         }
+        _cross();
         var h = recv[_H];
         if (h === undefined) {
             var own = Reflect.get(t, name, recv);
@@ -710,8 +739,8 @@ var _FWD_HANDLER = {
             // An operation of an interface this node lacks, or one a page
             // deleted from its prototype: a browser's node has no such member.
             var op = _opNames[name];
-            if (op !== undefined && _NodeProto.isPrototypeOf(recv)
-                && (op === true || !_ElementProto.isPrototypeOf(recv))) {
+            if (op !== undefined && _isProtoOf.call(_NodeProto, recv)
+                && (op === true || !_isProtoOf.call(_ElementProto, recv))) {
                 return Reflect.get(t, name, recv);
             }
             var m = _methods[name];
@@ -730,6 +759,9 @@ var _FWD_HANDLER = {
         var mr = recv[_M];
         var h = mr !== undefined && mr !== null && mr.h === null && typeof name === "string"
             && _hostNames()[name] === undefined ? undefined : recv[_H];
+        if (h !== undefined) {
+            _cross();
+        }
         // A method put on a node is the node's, as on a browser's, where
         // the interface's is on its prototype.
         if (h !== undefined && typeof name === "string" && name in h && _hostNames()[name] !== "m") {
@@ -789,6 +821,7 @@ function _openShell(h, iface) {
             if (typeof name === "symbol") {
                 return Reflect.get(t, name, recv);
             }
+            _cross();
             var v = h[name];
             if (v === undefined && !(name in t)) {
                 return undefined;
@@ -802,23 +835,34 @@ function _openShell(h, iface) {
             if (typeof name === "symbol") {
                 t[name] = value;
             } else {
+                _cross();
                 h[name] = _setterValue(h, name, value);
             }
             return true;
         },
         has: function(t, name) {
-            return typeof name === "symbol" ? name in t : name in h || name in t;
+            if (typeof name === "symbol") {
+                return name in t;
+            }
+            _cross();
+            return name in h || name in t;
         },
         deleteProperty: function(t, name) {
-            return typeof name === "symbol" ? delete t[name] : delete h[name];
+            if (typeof name === "symbol") {
+                return delete t[name];
+            }
+            _cross();
+            return delete h[name];
         },
         ownKeys: function() {
+            _cross();
             return Reflect.ownKeys(h).filter(function(k) { return typeof k === "string"; });
         },
         getOwnPropertyDescriptor: function(t, name) {
             if (typeof name === "symbol") {
                 return Reflect.getOwnPropertyDescriptor(t, name);
             }
+            _cross();
             var d = Reflect.getOwnPropertyDescriptor(h, name);
             if (!d) {
                 return undefined;
@@ -1001,6 +1045,7 @@ var _WINDOW_HANDLER = {
         if (h === undefined) {
             return Reflect.get(t, name, recv);
         }
+        _cross();
         if (name in _windowDecls && !Host.windowOwns(name)) {
             return _windowDecls[name]();
         }
@@ -1013,6 +1058,7 @@ var _WINDOW_HANDLER = {
     set: function(t, name, value, recv) {
         var h = recv[_H];
         if (h !== undefined && typeof name === "string") {
+            _cross();
             if (name in _windowDecls && !Host.windowOwns(name)) {
                 _windowDecls[name](value);
                 return true;
@@ -1276,6 +1322,7 @@ function _attribute(name) {
     name = _key(name);
     d = {
         get: function() {
+            _cross();
             var h = this === null || this === undefined ? undefined : this[_H];
             if (h === undefined) {
                 if (_keysReadValues && _hasOwn.call(this, "constructor")) {
@@ -1283,14 +1330,10 @@ function _attribute(name) {
                 }
                 throw new TypeError("Illegal invocation");
             }
-            var v = h[name];
-            if (v === null || typeof v !== "object") {
-                return typeof v === "function" ? _read(h, name, v) : v;
-            }
-            var s = v[_SHELL];
-            return s !== undefined && s[_H] === v ? s : toRealm(v);
+            return _hostGet(h, name);
         },
         set: function(value) {
+            _cross();
             var h = _illegalThis(this);
             if (name in h) {
                 h[name] = _setterValue(h, name, value);
@@ -1303,6 +1346,49 @@ function _attribute(name) {
     };
     _attributes[name] = d;
     return d;
+}
+
+function _hostGet(h, name) {
+    var v = h[name];
+    if (v === null || typeof v !== "object") {
+        return typeof v === "function" ? _read(h, name, v) : v;
+    }
+    var s = v[_SHELL];
+    return s !== undefined && s[_H] === v ? s : toRealm(v);
+}
+
+// The host's attribute, read without telling it what the mirror holds: for
+// a name whose value no write the mirror holds back can change.
+function _quietGetter(name) {
+    var loud = _attribute(name).get;
+    name = _key(name);
+    return function() {
+        var h = this === null || this === undefined ? undefined : this[_H];
+        if (h === undefined) {
+            return loud.call(this);
+        }
+        ++_crossings;
+        return _hostGet(h, name);
+    };
+}
+
+// The same of an operation (`raw`, as `_method` makes it).
+function _quietMethod(name, raw) {
+    var key = _key(name);
+    return function() {
+        var h = this === null || this === undefined ? undefined : this[_H];
+        if (h === undefined) {
+            return raw.apply(this, arguments);
+        }
+        ++_crossings;
+        var r;
+        try {
+            r = h[key].apply(h, _argsToHost(arguments));
+        } catch (err) {
+            throw _callThrew(err, h, key);
+        }
+        return _result(r);
+    };
 }
 
 function _realmHas(proto, name) {
@@ -1404,7 +1490,7 @@ function _mirrorPage() {
 function _mirrorMake(type, name, data, proto, page) {
     var rec = {
         o: null, h: null, n: ++_mirrorCount, t: type, nm: name, pg: page, p: null,
-        k: type === 1 ? [] : null, a: type === 1 ? [] : null, d: data, x: null
+        k: type === 1 ? [] : null, a: type === 1 ? [] : null, d: data, x: null, r: null, b: null, bp: null, y: null
     };
     var node = Object.setPrototypeOf({ [_M]: rec }, proto);
     rec.o = node;
@@ -1421,7 +1507,7 @@ function _mr(v) {
 }
 
 function _isNode(v) {
-    return v !== null && typeof v === "object" && _NodeProto.isPrototypeOf(v);
+    return v !== null && typeof v === "object" && _isProtoOf.call(_NodeProto, v);
 }
 
 // The ASCII lowercase HTML gives an attribute's name on an HTML element: a
@@ -1442,7 +1528,13 @@ function _mirrorHandle(m) {
     }
     var root = m;
     while (root.p !== null) {
-        root = root.p[_M];
+        var up = root.p[_M];
+        // In a parent of the host's: the flush makes it, with what it is in.
+        if (up.h !== null) {
+            _mirrorFlush();
+            return m.h === null ? undefined : m.h;
+        }
+        root = up;
     }
     var recs = [];
     var made = _mirrorApply(root.pg, [{ parent: null, before: null, node: _mirrorDesc(root, recs) }]);
@@ -1463,6 +1555,7 @@ function _mirrorApply(page, ops) {
 // the host makes what it would have made had the page's calls gone to it
 // one by one, without the steps between.
 function _mirrorPlace(parent, nm, before) {
+    _mirrorFlush();
     var recs = [];
     var desc = _mirrorDesc(nm, recs);
     var made;
@@ -1482,6 +1575,173 @@ function _mirrorPlace(parent, nm, before) {
 // A comment stays out, as it stays out of the mirror's own parents.
 function _mirrorPlaces(parent, nm) {
     return parent[_H] !== undefined && nm.t !== 8 && nm.pg === Host.portPage();
+}
+
+// Parents of the host's that the realm holds nodes in while the page writes
+// to them, null when none: a node the page made goes in and out of one
+// without the host, which the next flush tells. The realm keeps only its own
+// nodes there, each in a run before one of the host's children (its anchor)
+// or after them all, and lists none of the host's: a parent held again after
+// each flush would list its children each time. The host's nodes do not move
+// while a parent is held, as any other operation on one flushes first, so a
+// read of them is the host's but where a run stands.
+//
+// A held parent's record has its last run (`k`) and the anchors of the
+// others (`y`); an anchor's record its run (`b`) and its parent (`bp`); a
+// node in a run its anchor (`r`, null for the last). `_dirty` is declared
+// with `_crossings`, as the realm crosses while it loads.
+
+// The record the realm keeps of a host node `s` while it holds nodes in it,
+// or before it: none of its own fields but these.
+function _mirrorHostRec(s) {
+    var m = s[_M];
+    if (m === undefined || m === null) {
+        m = { o: s, h: s[_H], n: 0, t: 0, nm: null, pg: 0, p: null, k: null, a: null, d: null, x: null, r: null, b: null, bp: null, y: null };
+        Object.defineProperty(s, _M, { value: m, writable: true, configurable: true });
+    }
+    return m;
+}
+
+// `parent`'s record, held, or null when the host is told each write as made:
+// under an observer, or for a parent whose insertion is more than a drawing
+// (`Host.portMirrorable`).
+function _mirrorHold(parent) {
+    var m = parent[_M];
+    if (m !== undefined && m !== null && m.k !== null) {
+        return m;
+    }
+    if (_moObserving || !Object.isExtensible(parent)) {
+        return null;
+    }
+    ++_crossings;
+    if (!Host.portMirrorable(parent[_H])) {
+        return null;
+    }
+    m = _mirrorHostRec(parent);
+    m.k = [];
+    m.y = [];
+    if (_dirty === null) {
+        _dirty = [];
+        // The end of whatever runs now, when nothing else flushes first
+        // (page.js run straight from QML): before the host draws again.
+        Qt.callLater(_mirrorFlush);
+    }
+    _dirty.push(m);
+    return m;
+}
+
+// The run before `anchor`, a child of the host's in the held `pm`, or null
+// when it is none of `pm`'s.
+function _mirrorRunAt(pm, anchor) {
+    var am = anchor[_M];
+    if (am !== undefined && am !== null && am.bp === pm.o) {
+        return am.b;
+    }
+    if (_quietParent.call(anchor) !== pm.o) {
+        return null;
+    }
+    am = _mirrorHostRec(anchor);
+    am.b = [];
+    am.bp = pm.o;
+    pm.y.push(anchor);
+    return am.b;
+}
+
+// The list `nm` is in among its parent's children: all of them in a parent
+// only the realm has, its run in one of the host's.
+function _mirrorRun(nm) {
+    var pm = nm.p[_M];
+    return pm.h === null || nm.r === null ? pm.k : nm.r[_M].b;
+}
+
+// What the realm holds back, told to the host in one call per page: each
+// node the page made that is in a held parent now, before its anchor, with
+// what it holds. A node that went in and out again is in none, and the host
+// never has it.
+function _mirrorFlush() {
+    var dirty = _dirty;
+    if (dirty === null) {
+        return;
+    }
+    _dirty = null;
+    var pages = [];
+    var add = function(pm, before, run) {
+        for (var n = 0; n < run.length; ++n) {
+            var r = run[n][_M];
+            r.p = null;
+            r.r = null;
+            var group = null;
+            for (var g = 0; g < pages.length; ++g) {
+                if (pages[g].page === r.pg) {
+                    group = pages[g];
+                }
+            }
+            if (group === null) {
+                group = { page: r.pg, ops: [], recs: [] };
+                pages.push(group);
+            }
+            group.ops.push({ parent: pm.h, before: before, node: _mirrorDesc(r, group.recs) });
+        }
+    };
+    for (var i = 0; i < dirty.length; ++i) {
+        var pm = dirty[i];
+        for (var j = 0; j < pm.y.length; ++j) {
+            var am = pm.y[j][_M];
+            add(pm, am.h, am.b);
+            am.b = null;
+            am.bp = null;
+        }
+        add(pm, null, pm.k);
+        pm.k = null;
+        pm.y = null;
+    }
+    for (var q = 0; q < pages.length; ++q) {
+        var made = _mirrorApply(pages[q].page, pages[q].ops);
+        // A page that has gone makes nothing: its nodes stay the realm's.
+        if (made) {
+            _mirrorBind(pages[q].recs, made);
+        }
+    }
+}
+
+// Whether a node the realm holds back has `id`: a lookup by id then needs
+// the host told first.
+function _mirrorHeldId(id) {
+    var inRun = function(run) {
+        for (var n = 0; n < run.length; ++n) {
+            if (_mirrorHasId(run[n][_M], id)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (var i = 0; i < _dirty.length; ++i) {
+        var pm = _dirty[i];
+        if (inRun(pm.k)) {
+            return true;
+        }
+        for (var j = 0; j < pm.y.length; ++j) {
+            if (inRun(pm.y[j][_M].b)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+function _mirrorHasId(m, id) {
+    if (m.t !== 1) {
+        return false;
+    }
+    if (_mirrorAttr(m, "id") === id) {
+        return true;
+    }
+    for (var i = 0; i < m.k.length; ++i) {
+        if (_mirrorHasId(m.k[i][_M], id)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // What the host makes a node from: the realm's record as data, which a
@@ -1586,17 +1846,32 @@ function _mirrorDetach(nm) {
     if (iterators !== undefined && iterators.length !== 0) {
         _travRemoving(document, node);
     }
-    var k = nm.p[_M].k;
+    var k = _mirrorRun(nm);
     k.splice(k.indexOf(node), 1);
     nm.p = null;
+    nm.r = null;
 }
 
+// `before` is null, a child of `pm`'s the realm has, or, in a held parent of
+// the host's, one of the host's that `_mirrorRunAt` found.
 function _mirrorInsert(pm, nm, before) {
     if (nm.p !== null) {
         _mirrorDetach(nm);
     }
-    var k = _mirrorKids(pm);
-    if (before === null) {
+    var bm = before === null ? null : _mr(before);
+    var k;
+    if (pm.h === null) {
+        k = _mirrorKids(pm);
+    } else if (before === null) {
+        k = pm.k;
+    } else if (bm !== null) {
+        nm.r = bm.r;
+        k = _mirrorRun(bm);
+    } else {
+        nm.r = before;
+        k = before[_M].b;
+    }
+    if (bm === null) {
         k.push(nm.o);
     } else {
         k.splice(k.indexOf(before), 0, nm.o);
@@ -1644,13 +1919,26 @@ function _mirrorMethod(name, make) {
     _methods[name] = make(raw);
 }
 
-function _mirrorAttribute(name, get, set) {
+// How an attribute of the host's node is read while the realm holds writes
+// back: told first (`_LOUD`), or not, as no write held back changes it
+// (`_QUIET`); or, for a neighbour (`_HELD`), the host's where no run the
+// realm holds stands in the way (`get` is then also given the host's node and
+// its quiet read).
+var _LOUD = 0, _QUIET = 1, _HELD = 2;
+
+function _mirrorAttribute(name, get, set, mode) {
     var d = _attribute(name);
-    var rawGet = d.get;
+    var rawGet = mode === undefined || mode === _LOUD ? d.get : _quietGetter(name);
     var rawSet = d.set;
     d.get = function() {
         var m = this === null || this === undefined ? undefined : this[_M];
-        return m === undefined || m === null || m.h !== null ? rawGet.call(this) : get(m, this);
+        if (m === undefined || m === null) {
+            return mode === _HELD && _dirty !== null ? get(null, this, rawGet) : rawGet.call(this);
+        }
+        if (m.h === null) {
+            return get(m, this, rawGet);
+        }
+        return mode === _HELD && _dirty !== null ? get(null, this, rawGet) : rawGet.call(this);
     };
     if (set) {
         d.set = function(value) {
@@ -1711,7 +1999,12 @@ _mirrorMethod("appendChild", function(raw) {
         } else if (pm === null && _isNode(this) && _isNode(node)) {
             var mine = _mr(node);
             if (mine !== null && _mirrorPlaces(this, mine)) {
-                _mirrorPlace(this, mine, null);
+                var held = _mirrorHold(this);
+                if (held !== null) {
+                    _mirrorInsert(held, mine, null);
+                } else {
+                    _mirrorPlace(this, mine, null);
+                }
                 return node;
             }
         }
@@ -1746,12 +2039,27 @@ _mirrorMethod("insertBefore", function(raw) {
             }
         } else if (pm === null && _isNode(this) && _isNode(node) && (child === null || _isNode(child))) {
             var mine = _mr(node);
-            if (mine !== null && child !== null && _mr(child) !== null) {
+            var cr = child === null ? null : _mr(child);
+            if (mine !== null && cr !== null && cr.p !== this) {
                 throw _domError("insertBefore", "The node before which the new node is to be inserted is not a child of this node.", "NotFoundError");
             }
-            if (mine !== null && (child === null || child.parentNode === this) && _mirrorPlaces(this, mine)) {
-                _mirrorPlace(this, mine, child);
-                return node;
+            if (mine !== null && _mirrorPlaces(this, mine)) {
+                var held = _mirrorHold(this);
+                if (held !== null && child === node) {
+                    child = node.nextSibling;
+                }
+                // The host's own child: a run before it, if it is this one's.
+                if (held !== null && child !== null && _mr(child) === null && _mirrorRunAt(held, child) === null) {
+                    held = null;
+                }
+                if (held !== null) {
+                    _mirrorInsert(held, mine, child);
+                    return node;
+                }
+                if (child === null || child.parentNode === this) {
+                    _mirrorPlace(this, mine, child);
+                    return node;
+                }
             }
         }
         return raw.apply(this, arguments);
@@ -1762,7 +2070,7 @@ _mirrorMethod("removeChild", function(raw) {
     return function removeChild(child) {
         var cm = _mr(child);
         var pm = _mr(this);
-        if (cm !== null && cm.p === this && pm !== null) {
+        if (cm !== null && cm.p === this) {
             _mirrorDetach(cm);
             return child;
         }
@@ -1789,23 +2097,50 @@ _mirrorMethod("remove", function(raw) {
 });
 
 _mirrorMethod("hasChildNodes", function(raw) {
+    var quiet = _quietMethod("hasChildNodes", raw);
     return function hasChildNodes() {
-        var m = _mr(this);
-        return m === null ? raw.apply(this, arguments) : m.x !== null || (m.k !== null && m.k.length !== 0);
+        var m = this === null || this === undefined ? undefined : this[_M];
+        if (m === undefined || m === null || (m.h !== null && m.k === null)) {
+            return quiet.apply(this, arguments);
+        }
+        if (m.h !== null) {
+            return m.k.length !== 0 || quiet.apply(this, arguments);
+        }
+        return m.x !== null || m.k.length !== 0;
     };
 });
 
+// A host node's attribute is read without a flush: the realm holds back no
+// write of one.
 _mirrorMethod("getAttribute", function(raw) {
+    var quiet = _quietMethod("getAttribute", raw);
     return function getAttribute(name) {
+        if (typeof name !== "string") {
+            return raw.apply(this, arguments);
+        }
         var m = _mr(this);
-        return m !== null && m.t === 1 && typeof name === "string" ? _mirrorAttr(m, _asciiLower(name)) : raw.apply(this, arguments);
+        return m !== null && m.t === 1 ? _mirrorAttr(m, _asciiLower(name)) : quiet.apply(this, arguments);
     };
 });
 
 _mirrorMethod("hasAttribute", function(raw) {
+    var quiet = _quietMethod("hasAttribute", raw);
     return function hasAttribute(name) {
+        if (typeof name !== "string") {
+            return raw.apply(this, arguments);
+        }
         var m = _mr(this);
-        return m !== null && m.t === 1 && typeof name === "string" ? _mirrorAttrAt(m, _asciiLower(name)) !== -1 : raw.apply(this, arguments);
+        return m !== null && m.t === 1 ? _mirrorAttrAt(m, _asciiLower(name)) !== -1 : quiet.apply(this, arguments);
+    };
+});
+
+// What the realm holds back can change what an id finds only when one of its
+// nodes has that id.
+_mirrorMethod("getElementById", function(raw) {
+    var quiet = _quietMethod("getElementById", raw);
+    return function getElementById(id) {
+        return _dirty !== null && typeof id === "string" && !_mirrorHeldId(id)
+            ? quiet.apply(this, arguments) : raw.apply(this, arguments);
     };
 });
 
@@ -1838,37 +2173,81 @@ _mirrorMethod("setAttribute", function(raw) {
     };
 });
 
-_mirrorAttribute("nodeType", function(m) { return m.t; });
+_mirrorAttribute("nodeType", function(m) { return m.t; }, null, _QUIET);
 _mirrorAttribute("nodeName", function(m) {
     return m.t === 1 ? m.nm.toUpperCase() : m.nm;
-});
-_mirrorAttribute("ownerDocument", function() { return document; });
-_mirrorAttribute("parentNode", function(m) { return m.p; });
-_mirrorAttribute("parentElement", function(m) { return m.p; });
-_mirrorAttribute("firstChild", function(m) {
-    var k = m.k === null ? null : _mirrorKids(m);
-    return k !== null && k.length !== 0 ? k[0] : null;
-});
-_mirrorAttribute("lastChild", function(m) {
-    var k = m.k === null ? null : _mirrorKids(m);
-    return k !== null && k.length !== 0 ? k[k.length - 1] : null;
-});
+}, null, _QUIET);
+_mirrorAttribute("ownerDocument", function() { return document; }, null, _QUIET);
+// The host's neighbours of a node, read without a flush; the realm's runs
+// stand among them while it holds a parent.
+var _quietParent = _quietGetter("parentNode");
+var _quietNext = _quietGetter("nextSibling");
+var _quietPrev = _quietGetter("previousSibling");
+var _quietFirst = _quietGetter("firstChild");
+var _quietLast = _quietGetter("lastChild");
+
+// The first of the realm's nodes the host has `h` (a host node, or null for
+// its parent's end) after, else `h`.
+function _mirrorOrRunStart(h, parent) {
+    if (h === null) {
+        var pm = parent === null ? undefined : parent[_M];
+        return pm !== undefined && pm !== null && pm.k !== null && pm.k.length !== 0 ? pm.k[0] : null;
+    }
+    var am = h[_M];
+    return am !== undefined && am !== null && am.b !== null && am.b.length !== 0 ? am.b[0] : h;
+}
+
+_mirrorAttribute("parentNode", function(m) { return m.p; }, null, _QUIET);
+_mirrorAttribute("parentElement", function(m) { return m.p; }, null, _QUIET);
+_mirrorAttribute("firstChild", function(m, node) {
+    if (m === null) {
+        var f = _quietFirst.call(node);
+        return _mirrorOrRunStart(f, f === null ? node : null);
+    }
+    var k = _mirrorKids(m);
+    return k.length !== 0 ? k[0] : null;
+}, null, _HELD);
+_mirrorAttribute("lastChild", function(m, node) {
+    if (m === null) {
+        var pm = node[_M];
+        return pm !== undefined && pm !== null && pm.k !== null && pm.k.length !== 0
+            ? pm.k[pm.k.length - 1] : _quietLast.call(node);
+    }
+    var k = _mirrorKids(m);
+    return k.length !== 0 ? k[k.length - 1] : null;
+}, null, _HELD);
 _mirrorAttribute("previousSibling", function(m, node) {
+    if (m === null) {
+        var am = node[_M];
+        return am !== undefined && am !== null && am.b !== null && am.b.length !== 0
+            ? am.b[am.b.length - 1] : _quietPrev.call(node);
+    }
     if (m.p === null) {
         return null;
     }
-    var k = m.p[_M].k;
+    var k = _mirrorRun(m);
     var at = k.indexOf(node);
-    return at > 0 ? k[at - 1] : null;
-});
+    if (at > 0) {
+        return k[at - 1];
+    }
+    // First in its run: after the host's child before its anchor.
+    if (m.p[_M].h === null) {
+        return null;
+    }
+    return m.r === null ? _quietLast.call(m.p) : _quietPrev.call(m.r);
+}, null, _HELD);
 _mirrorAttribute("nextSibling", function(m, node) {
+    if (m === null) {
+        var n = _quietNext.call(node);
+        return _mirrorOrRunStart(n, n === null ? _quietParent.call(node) : null);
+    }
     if (m.p === null) {
         return null;
     }
-    var k = m.p[_M].k;
+    var k = _mirrorRun(m);
     var at = k.indexOf(node);
-    return at + 1 < k.length ? k[at + 1] : null;
-});
+    return at + 1 < k.length ? k[at + 1] : m.r;
+}, null, _HELD);
 _mirrorAttribute("isConnected", function(m) {
     var root = m;
     while (root.p !== null) {
@@ -1879,7 +2258,7 @@ _mirrorAttribute("isConnected", function(m) {
         root = pm;
     }
     return false;
-});
+}, null, _QUIET);
 _mirrorAttribute("textContent", function(m) { return _mirrorText(m); }, function(m, value) {
     var text = value === undefined ? "" : _mirrorString(value, "");
     if (text === undefined) {
@@ -1897,13 +2276,13 @@ _mirrorAttribute("nodeValue", function(m) { return m.t === 1 ? null : m.d; }, fu
         m.d = text;
     }
     return true;
-});
+}, _QUIET);
 _mirrorAttribute("tagName", function(m, node) {
     return m.t === 1 ? m.nm.toUpperCase() : _attributeRaw("tagName", node);
-});
+}, null, _QUIET);
 _mirrorAttribute("localName", function(m, node) {
     return m.t === 1 ? m.nm : _attributeRaw("localName", node);
-});
+}, null, _QUIET);
 _mirrorAttribute("id", function(m, node) {
     return m.t === 1 ? _mirrorAttr(m, "id") || "" : _attributeRaw("id", node);
 }, function(m, value) {
@@ -1913,7 +2292,7 @@ _mirrorAttribute("id", function(m, node) {
     }
     _mirrorSetAttr(m, "id", text);
     return true;
-});
+}, _QUIET);
 _mirrorAttribute("className", function(m, node) {
     return m.t === 1 ? _mirrorAttr(m, "class") || "" : _attributeRaw("className", node);
 }, function(m, value) {
@@ -1923,7 +2302,7 @@ _mirrorAttribute("className", function(m, node) {
     }
     _mirrorSetAttr(m, "class", text);
     return true;
-});
+}, _QUIET);
 _mirrorAttribute("data", function(m, node) {
     return m.t !== 1 ? m.d : _attributeRaw("data", node);
 }, function(m, value) {
@@ -1933,9 +2312,14 @@ _mirrorAttribute("data", function(m, node) {
     }
     m.d = text;
     return true;
-});
+}, _QUIET);
 _mirrorAttribute("length", function(m, node) {
     return m.t !== 1 ? m.d.length : _attributeRaw("length", node);
+}, null, _QUIET);
+
+// The document's own elements, which no node the realm holds back can be.
+["body", "documentElement", "head"].forEach(function(name) {
+    _attribute(name).get = _quietGetter(name);
 });
 
 // An attribute of an interface the node is not, read as the host's: one read
@@ -1986,6 +2370,7 @@ function _fwd(name) {
 // n)`): the method `x` has, so one the page put on a prototype or on `x`
 // is the one called; the host's own straight to the host.
 function _hostCall(raw, args) {
+    _cross();
     var r;
     try {
         r = raw.apply(undefined, args);
@@ -2018,6 +2403,7 @@ function _viaMethod(name, strings) {
         }
         var n = arguments.length;
         if (n <= 3) {
+            _cross();
             var a0 = n > 0 ? _argToHost(o) : undefined;
             var a1 = n > 1 ? _argToHost(strings >= 1 ? _asText(arguments[1]) : arguments[1]) : undefined;
             var a2 = n > 2 ? _argToHost(strings >= 2 ? _asText(arguments[2]) : arguments[2]) : undefined;
@@ -2215,6 +2601,8 @@ function init(rootItem) {
             Object.defineProperty(ns, name, {
                 configurable: true,
                 get: function() {
+                    // What the host counts includes what the realm holds back.
+                    _mirrorFlush();
                     var v = Host[name];
                     return typeof v === "function" ? _hook(v) : v;
                 },
@@ -2263,6 +2651,8 @@ function _microDrain() {
     }
     _micro.cause = null;
     _micro.draining = false;
+    // A checkpoint ends what the page ran: the host draws what it did.
+    _mirrorFlush();
     _rejCheckpoint();
 }
 
@@ -3906,6 +4296,9 @@ function MutationObserver(callback) {
 }
 
 MutationObserver.prototype.observe = function(target, options) {
+    // Records are the host's, made as it is told each write.
+    _moObserving = true;
+    _cross();
     Host.mutationTarget(toHost(target));
     var o = options || {};
     var opts = {
@@ -4757,6 +5150,13 @@ function _inPage(page, fn, self, args) {
 // it says by calling the host (`eventDone`, `ceUpgraded`), which in a worker
 // is a message of its own. Each kind converts only what it hands the page.
 function _receive(message) {
+    // The host is about to run the page or answer it: it has what the page did.
+    _mirrorFlush();
+    _receiveKind(message);
+    _mirrorFlush();
+}
+
+function _receiveKind(message) {
     switch (message.kind) {
     case "microtasks":
         // A checkpoint: the host has run a callback and the page's jobs run now.

@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><title>Mirror held</title></head>
+<body>
+<div id="host"><p id="first">one</p><p id="last">two</p></div>
+<div id="other"><span id="s">s</span></div>
+<script>
+// Nodes a script makes and puts into the page's own elements, which the
+// realm may tell the host of only later: what the page reads among them and
+// the page's nodes, by id, through the page's lists and text, and what an
+// observer and an iterator see of them.
+var host = document.getElementById('host');
+var first = document.getElementById('first');
+var last = document.getElementById('last');
+function n(x) { return x === null ? 'null' : x.nodeType === 3 ? '#' + x.data : x.id || x.nodeName; }
+
+var a = document.createElement('i');
+a.id = 'a';
+a.appendChild(document.createTextNode('A'));
+host.insertBefore(a, last);
+var b = document.createElement('b');
+b.id = 'b';
+host.appendChild(b);
+console.log('T read ' + n(first.nextSibling) + ' ' + n(a.previousSibling) + ' ' + n(a.nextSibling) + ' ' +
+  n(last.previousSibling) + ' ' + n(last.nextSibling) + ' ' + n(b.previousSibling) + ' ' + n(host.lastChild) + ' ' +
+  n(host.firstChild) + ' ' + (a.parentNode === host) + ' ' + (b.parentElement === host) + ' ' + a.isConnected + ' ' +
+  host.hasChildNodes() + ' ' + n(a.firstChild));
+console.log('T ids ' + (document.getElementById('a') === a) + ' ' + (document.getElementById('b') === b) + ' ' +
+  (document.getElementById('first') === first) + ' ' + document.getElementById('none'));
+
+// Before itself, before a node the realm made, and out again.
+var c = document.createElement('em');
+host.insertBefore(c, a);
+host.insertBefore(a, a);
+host.insertBefore(c, null);
+host.removeChild(c);
+console.log('T order ' + n(first.nextSibling) + ' ' + n(a.nextSibling) + ' ' + n(host.lastChild) + ' ' + c.parentNode + ' ' +
+  c.isConnected);
+
+// Into another of the page's elements, and into a node only the realm has.
+var other = document.getElementById('other');
+other.insertBefore(c, other.firstChild);
+var box = document.createElement('div');
+box.appendChild(b);
+console.log('T moved ' + n(other.firstChild) + ' ' + n(c.nextSibling) + ' ' + n(host.lastChild) + ' ' + (b.parentNode === box) +
+  ' ' + b.isConnected + ' ' + document.getElementById('b'));
+
+// The page's lists and text are the host's, which has what the page did.
+console.log('T lists ' + host.childNodes.length + ' ' + (host.childNodes[1] === a) + ' ' + host.textContent + ' ' +
+  host.children.length + ' ' + (document.querySelector('#host > i') === a) + ' ' + other.textContent + ' ' +
+  document.getElementsByTagName('em').length);
+
+// A node the page made, put in, read and taken out within the script.
+var gone = document.createElement('span');
+gone.id = 'gone';
+host.appendChild(gone);
+var found = document.getElementById('gone') === gone;
+gone.remove();
+console.log('T gone ' + found + ' ' + document.getElementById('gone') + ' ' + n(host.lastChild) + ' ' + host.childNodes.length);
+
+// The host's own node moved among the realm's: it leaves its parent.
+var d = document.createElement('u');
+host.insertBefore(d, first);
+other.appendChild(first);
+console.log('T host ' + n(host.firstChild) + ' ' + n(d.nextSibling) + ' ' + n(first.previousSibling) + ' ' +
+  (first.parentNode === other) + ' ' + host.childNodes.length);
+
+// An iterator over the page sees the nodes the realm holds.
+var it = document.createNodeIterator(host, NodeFilter.SHOW_ELEMENT);
+var e = document.createElement('q');
+e.id = 'e';
+host.appendChild(e);
+var seen = [];
+for (var x = it.nextNode(); x; x = it.nextNode()) { seen.push(n(x)); }
+console.log('T iterated ' + seen.join(','));
+
+// An observer's records, in the order of the writes.
+var records = [];
+var mo = new MutationObserver(function (list) {
+  list.forEach(function (r) {
+    records.push(r.type + ':' + Array.prototype.map.call(r.addedNodes, n).join('+') + '/' +
+      Array.prototype.map.call(r.removedNodes, n).join('+') + ':' + n(r.previousSibling) + ':' + n(r.nextSibling));
+  });
+});
+mo.observe(host, { childList: true });
+var f = document.createElement('s');
+f.id = 'f';
+host.appendChild(f);
+var g = document.createElement('small');
+g.id = 'g';
+host.insertBefore(g, f);
+host.removeChild(f);
+Promise.resolve().then(function () {
+  console.log('T observed ' + records.join(' '));
+  mo.disconnect();
+  setTimeout(function () {
+    console.log('T later ' + n(host.firstChild) + ' ' + n(host.lastChild) + ' ' + host.childNodes.length + ' ' + g.isConnected +
+      ' ' + (document.getElementById('g') === g));
+    console.log('T done');
+  }, 0);
+});
+</script></body></html>

@@ -167,6 +167,14 @@ fn mirror_nodes() {
     check("mirror_nodes");
 }
 
+/// Nodes a script puts into the page's own elements, which the realm holds
+/// before the host has them: reads among them, lookups, lists, an iterator and
+/// an observer see what Chromium's do.
+#[test]
+fn mirror_held() {
+    check("mirror_held");
+}
+
 #[test]
 fn runtime_lookups() {
     check("runtime_lookups");
@@ -302,6 +310,7 @@ fn insert_remove_loop() {
             "T a pass climbs at most 2 items",
             "T a pass works out less than one parent",
             "T a pass looks up less than one record",
+            "T a pass crosses to the host at most 7 times",
             "T result H1 0",
             "T done",
         ],
