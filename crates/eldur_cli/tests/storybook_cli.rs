@@ -296,6 +296,71 @@ fn a_changed_file_is_kept_with_the_new_version_beside_it_until_force() {
 }
 
 #[test]
+fn an_edited_copy_beside_a_kept_file_is_kept_too() {
+    let tmp = TempDir::new("guard-beside");
+    let out = tmp.path.join("out");
+    run(&args(&fixture(), &out), &no_tools());
+    let generated = read(&out.join("Button.qml"));
+    fs::write(out.join("Button.qml"), "// mine\n").expect("edit Button.qml");
+    run(&args(&fixture(), &out), &no_tools());
+    fs::write(out.join("Button.eldur.qml"), "// also mine\n").expect("edit the copy");
+
+    let again = run(&args(&fixture(), &out), &no_tools());
+    assert_eq!(
+        fate(&again.outcome, "Button.qml"),
+        &FileFate::Kept {
+            beside: "Button.eldur-2.qml".to_owned()
+        }
+    );
+    assert_eq!(read(&out.join("Button.qml")), "// mine\n");
+    assert_eq!(read(&out.join("Button.eldur.qml")), "// also mine\n");
+    assert_eq!(read(&out.join("Button.eldur-2.qml")), generated);
+
+    // The new copy is eldur's own, so the next run writes it in place
+    // rather than adding another.
+    let third = run(&args(&fixture(), &out), &no_tools());
+    assert_eq!(
+        fate(&third.outcome, "Button.qml"),
+        &FileFate::Kept {
+            beside: "Button.eldur-2.qml".to_owned()
+        }
+    );
+    assert!(!out.join("Button.eldur-3.qml").exists());
+    assert_eq!(read(&out.join("Button.eldur.qml")), "// also mine\n");
+}
+
+#[test]
+fn a_captured_page_outside_the_capture_is_not_read() {
+    let tmp = TempDir::new("escape");
+    let outside = tmp.path.join("secret.html");
+    fs::write(&outside, "<p>not the capture's</p>").expect("write secret.html");
+    let capture = edited_fixture(&tmp.path, |capture| {
+        let stories = capture["components"][0]["stories"]
+            .as_array_mut()
+            .expect("stories");
+        stories[2]["html"] = Value::from("../secret.html");
+        stories[3]["html"] = Value::from(outside.to_string_lossy().into_owned());
+    });
+    let out = tmp.path.join("out");
+    let run = run(&args(&capture, &out), &no_tools());
+    // One message for both: a message is reported once per component.
+    assert!(
+        run.stderr.contains(
+            "error[storybook]: ../secret.html: Button: the captured page is not inside the capture"
+        ),
+        "{}",
+        run.stderr
+    );
+    // Neither the relative nor the absolute path was read.
+    for file in tree(&out) {
+        assert!(
+            !read(&out.join(&file)).contains("not the capture's"),
+            "{file} has the page from outside the capture"
+        );
+    }
+}
+
+#[test]
 fn a_file_it_did_not_write_is_kept() {
     let tmp = TempDir::new("unrecorded");
     let out = tmp.path.join("out");

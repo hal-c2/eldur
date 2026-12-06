@@ -53,16 +53,28 @@ export async function serveStatic(dir) {
         res.writeHead(404, { "content-type": "text/plain" }).end("not found");
         return;
       }
-      res.writeHead(200, {
+      const headers = {
         "content-type": TYPES[path.extname(file).toLowerCase()] || "application/octet-stream",
         "content-length": info.size,
         "cache-control": "no-store",
-      });
+      };
       if (req.method === "HEAD") {
-        res.end();
+        res.writeHead(200, headers).end();
         return;
       }
-      createReadStream(file).pipe(res);
+      // The file can still fail to open or read after stat: removed,
+      // unreadable, cut short. Headers wait for the open, so that case is a
+      // 500; a later error drops the connection. Unhandled, the stream's
+      // error would end the whole capture.
+      const stream = createReadStream(file);
+      stream.once("error", () => {
+        if (res.headersSent) res.destroy();
+        else res.writeHead(500, { "content-type": "text/plain" }).end("could not read the file");
+      });
+      stream.once("open", () => {
+        res.writeHead(200, headers);
+        stream.pipe(res);
+      });
     } catch {
       res.writeHead(400).end();
     }

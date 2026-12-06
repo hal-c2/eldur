@@ -2,7 +2,7 @@
 //! file of each story, and the gallery that shows them all.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use eldur_convert::Severity;
 use eldur_qml::{Document, Import, Member, Object, Value};
@@ -430,16 +430,23 @@ impl Diags {
 /// component; a file that cannot be read is an empty component and an
 /// error.
 fn convert(source: &Source<'_>, html: &str, diags: &mut Diags) -> eldur_convert::ComponentOutput {
+    // capture.json may come from anywhere; its pages are read only from
+    // inside the capture, as the conversion reads everything else.
+    let inside = !html.is_empty()
+        && Path::new(html)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     let path = source.dir.join(html);
-    let text = match std::fs::read_to_string(&path) {
+    let read = if inside {
+        std::fs::read_to_string(&path)
+            .map_err(|err| format!("could not read the captured page: {err}"))
+    } else {
+        Err("the captured page is not inside the capture".to_owned())
+    };
+    let text = match read {
         Ok(text) => text,
-        Err(err) => {
-            diags.push(
-                Severity::Error,
-                "storybook",
-                html.to_owned(),
-                format!("could not read the captured page: {err}"),
-            );
+        Err(message) => {
+            diags.push(Severity::Error, "storybook", html.to_owned(), message);
             String::new()
         }
     };
