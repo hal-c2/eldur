@@ -952,7 +952,9 @@ fn site_root_resolves_root_relative_stylesheets_and_images() {
     );
     assert!(!diags.contains("failed to load stylesheet"), "{diags}");
     assert!(!diags.contains("was not found"), "{diags}");
-    assert!(rooted_out.join("assets/_assets/dot.svg").exists());
+    // Outside the page's folder, the copy is named by its file name alone.
+    assert!(rooted_out.join("assets/dot.svg").exists());
+    assert!(qml.contains("\"assets/dot.svg\""), "{qml}");
 
     // Same page, same cache directory default, no root: the sheet is missing
     // again, so the root must be part of the cache key.
