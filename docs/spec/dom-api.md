@@ -102,7 +102,7 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
   - The attributes are the state; the `ProgressBar`'s `to`, `value` and `indeterminate` follow every write or removal of either attribute.
   - `max` is the attribute parsed by HTML's rules for floating-point numbers (leading whitespace skipped, trailing text ignored) when that is above 0, otherwise 1. `value` is its attribute parsed the same way, 0 when absent or invalid, clamped to `[0, max]`; the attribute keeps what was written (`value = 2000` with `max` 1000 reads 1000, `getAttribute("value")` is `"2000"`). `position` is -1 without a `value` attribute, otherwise `value / max`.
   - Setting `max` to 0 or less does nothing; setting `value` below 0 writes `"0"`; a non-finite number for either throws Chromium's `TypeError`.
-  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said. `<meter>` keeps the generic number mapping.
+  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not. `<meter>` keeps the generic number mapping.
 
 ### 3.3 Geometry & Layout Read Properties
 
@@ -698,6 +698,20 @@ caused them: `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`,
 `timeupdate`, `volumechange`, `ratechange`, `seeking`, `seeked` and
 `emptied`.
 `on<event>` properties work as `addEventListener`.
+A `src` attribute written by `setAttribute("src")` or `src = url` loads that
+source (`emptied`, then the player's events), unless a `srcObject` is set,
+which wins until it is cleared; setting `srcObject` to null runs the load
+algorithm (§4.8.11.2), so the `src` it hid plays. `currentSrc` changes at
+the write, where a browser changes it in the load's asynchronous part. A
+player that loaded before the page first asked of its element reads as
+ready (`readyState` from the player's status, `duration`), and the events
+of that load are not fired again. An element given a stream shows its
+camera and plays its microphone while it plays; paused, after the first
+frame that gives it its size, it is taken off the session (or a received
+track) and shows and plays nothing of the stream, whose tracks go on, and
+`play()` gives it back. What Qt's `VideoOutput` shows once its source is
+taken off is Qt's, where a browser keeps the last frame; an element paused
+before it ever played keeps its video until its first frame.
 
 **navigator.mediaDevices.** `enumerateDevices()` lists QtMultimedia's
 `MediaDevices` (`audioinput`, `videoinput`, `audiooutput`), as
@@ -721,10 +735,14 @@ Every device is chosen before any is opened, so one missing fails the call.
 **MediaStream, MediaStreamTrack.** `new MediaStream(tracks)`, `id`,
 `active`, `getTracks`/`getVideoTracks`/`getAudioTracks`/`getTrackById`,
 `addTrack`/`removeTrack`, `clone`; a track's `kind`, `id`, `label`,
-`enabled`, `muted`, `readyState`, `stop()` (closes its device),
+`enabled`, `muted`, `readyState`, `stop()`,
 `getSettings()`, `getCapabilities()`, `getConstraints()`,
 `applyConstraints()` and `clone()`; `ended` is fired when its device fails
-(not on `stop()`, Media Capture §4.3.1). Setting a stream as
+(not on `stop()`, Media Capture §4.3.1). A clone shares its original's
+camera or microphone, which runs while any live, enabled track of it does:
+stopping or disabling one leaves it on for the other, and it stops with the
+last. A device belongs to the page that asked for it: it runs on while that
+page is covered, and is closed when the page goes, stopped or not. Setting a stream as
 `srcObject` binds its camera to the element's `VideoOutput` through a
 `CaptureSession` (and its microphone to an `AudioOutput`), replacing the
 player; `videoWidth`/`videoHeight` are the camera's format. A stream an
@@ -748,8 +766,11 @@ selector, as the analytics snippet many pages carry has it), with
 makes and inserts is not run (`eldur` bundles the page's scripts at
 conversion): it warns once, `eldur: a <script> a script makes is not run`,
 and one with a `src` fires `error`, as a file that failed to load does.
-Scripts made by `innerHTML` are not run in a browser either and say
-nothing.
+As HTML §4.12.1.1 has it, a script is started when it goes into the
+document with a `src` or text (its `text` is its child text content), or,
+already in it with neither, when it is given a `src`; a started one, or one
+the markup parser made, ignores a later `src`. Scripts made by `innerHTML`
+are not run in a browser either and say nothing.
 
 Known gaps: the controls are not drawn; only the first `<source>` is tried;
 `<track>` is not shown; `loadstart`, `progress`, `suspend`, `stalled`,
@@ -784,6 +805,9 @@ the operation that changed it, so `signalingstatechange` comes before the
 attribute reads the value its last event was fired for. An `on…` handler of a
 connection, a channel or a transport runs where it was first set among the
 listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
+A connection's tasks are the page's that made it, whichever page is on top
+when Ljós tells of it: a covered page's channel opens in its own document,
+and once that page has gone its connection's tasks are dropped.
 
 **RTCPeerConnection.**
 
@@ -791,7 +815,8 @@ listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
 |---|---|
 | `new RTCPeerConnection(config)` | `PeerConnection { iceServers, iceTransportPolicy, bundlePolicy }`; `config` null or undefined is `{}`; `iceServers` are passed on as given |
 | `createOffer(options)`, `createAnswer(options)` | the method's request id; `resolved(id, {type, sdp})` resolves with an `RTCSessionDescription`, `rejected(id, name, message)` rejects with a `DOMException` |
-| `setLocalDescription(desc)`, `setRemoteDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument is the implicit description (null) |
+| `setLocalDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument, null, or a `desc` whose `type` is missing or null is the implicit description (null) |
+| `setRemoteDescription(desc)` | `desc` as `{type, sdp}`; no argument, null, or a `desc` whose `type` is missing or null rejects with a `TypeError` and nothing is asked of Ljós. Chromium rejects no argument with that `TypeError`, and null or `{}` with an `OperationError` |
 | `addIceCandidate(candidate)` | `{candidate, sdpMid, sdpMLineIndex, usernameFragment}`; null, no argument, or an empty `candidate` is the end of candidates |
 | `createDataChannel(label, init)` | `createDataChannel(label, init)`, wrapped as an `RTCDataChannel`; `InvalidStateError` on a closed connection, `TypeError` for a label or protocol over 65535 bytes |
 | `close()` | `close()`; the states read `closed` at once and no event of the connection is fired, nor operation settled, after it (§4.4.1.6). Its channels close as Chromium's do, where the standard closes them at once without an event: their `readyState` holds, `send` still counts what it is given, and a task fires `closing` and `close` on each open channel this side made, the last made first, and only `close` on the others |
@@ -930,12 +955,14 @@ once.
 
 **Object URLs.** `URL.createObjectURL(blob)` is
 `blob:<location.origin>/<uuid>` (`blob:null/…` for a page from a file), kept
-until `URL.revokeObjectURL`. Where it can be used:
+until `URL.revokeObjectURL` or until the page that made it goes. Another
+page reaches it while that page is alive, covered or not; once it has gone
+the URL names nothing and its bytes are let go. Where it can be used:
 
 | Use | In Eldur |
 |---|---|
 | `fetch(url)` | the Blob's bytes, status 200, `content-type` its type and `content-length` its size, in a task; a revoked URL rejects with `TypeError: Failed to fetch` |
-| `<img src>`, `img.src` | QML's Image knows no `blob:` scheme, so it is shown from a `data:` URL of the Blob's bytes, while `src` and `getAttribute("src")` keep the object URL. A write of a literal URL that is no object URL is still the Image's `source`. A page's `<img>` is an Image inside the item that keeps its CSS size, and a script's `src` reaches that Image |
+| `<img src>`, `img.src` | QML's Image knows no `blob:` scheme, so it is shown from a `data:` URL of the Blob's bytes, while `src` and `getAttribute("src")` keep the object URL. A write of a literal URL that is no object URL is still the Image's `source`. A page's `<img>` is an Image inside the item that keeps its CSS size, and a script's `src` reaches that Image. An `<img>` converted with no `src` (a file preview's) is a box with nothing to draw with: its first `src` gives it an Image filling it, as `object-fit`'s initial `fill` does, and a box nothing sized takes the image's natural size |
 | `<a href>` followed | nothing can open it: says once `cannot open a blob: URL`, rather than handing it to the desktop; `download` is kept as an attribute only. The runtime follows a link a script made on Enter, in a page whose scripts hear input; a press follows only what the converter emitted for the markup's own `href`, and a script's `click()` follows no link |
 | `<video src>`, `<audio src>` | QtMultimedia has no source for one: says so once, and the player reports its error |
 
@@ -949,9 +976,15 @@ opens the dialog. The files chosen are read whole, through Qt's
 `XMLHttpRequest`, into `File`s whose `type` comes from their extension and
 `lastModified` from a `FolderListModel`, to the millisecond. Then, as in
 Chromium, `files` is a `FileList` of them, `value` is `C:\fakepath\` and the
-first name, and `input` (composed) and `change` follow. A form reset forgets
-the files without an event; `value = ""` clears them, and any other value
-throws `InvalidStateError`. Qt reads a local file only when
+first name, and `input` (composed) and `change` follow. A form reset that
+its `reset` listeners do not prevent empties `files`, the `FileList` a
+script kept included, and the names shown, without an event; `value = ""`
+clears them, and any other value throws `InvalidStateError`. A choice still
+being read when the input is cleared, by either, is dropped: it neither
+restores files nor fires `input` and `change`. A `required` input with
+files chosen is valid, and `new FormData(form)` holds the chosen `File`s
+under the input's name, or one empty `File` (no name, type
+`application/octet-stream`) when none is chosen, as Chromium has it. Qt reads a local file only when
 `QML_XHR_ALLOW_FILE_READ=1` is set: without it the page is told once how to
 allow it, and `mise run dev` sets it. The input's `eldurChoose(urls)`, which
 the dialog's `onAccepted` calls, is the hook a headless test chooses files
