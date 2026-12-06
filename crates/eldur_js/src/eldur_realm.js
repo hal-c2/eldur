@@ -38,18 +38,25 @@ var _sealedShells = new Map();
 
 function _keep(v, s) {
     var home = v[_HOME] || v;
+    var kept = false;
     try {
-        Object.defineProperty(home, _SHELL, { value: s, configurable: true, writable: true });
+        kept = Reflect.set(home, _SHELL, s);
     } catch (err) {
+        kept = false;
+    }
+    if (!kept) {
         _sealedShells.set(v, s);
     }
     return s;
 }
 
 function _shell(v, proto) {
-    var s = Object.create(proto);
-    Object.defineProperty(s, _H, { value: v });
-    return _keep(v, s);
+    // Not `{ __proto__: proto }`: Qt's V4 makes that an own property named
+    // `__proto__`. A literal then setPrototypeOf costs QuickJS 0.02 µs more
+    // than the literal and less than Object.create with defineProperty
+    // (docs/spec/script-worker.md, A crossing's cost); a plain `s[_H] = v`
+    // would reach the forwarding Proxy at the end of the chain.
+    return _keep(v, Object.setPrototypeOf({ [_H]: v }, proto));
 }
 
 // A host value as the page holds it.
@@ -61,18 +68,20 @@ function toRealm(v) {
     if (s !== undefined && s[_H] === v) {
         return s;
     }
-    var o = v[_REF_OF];
-    if (o !== undefined) {
-        return o;
-    }
     return _toRealmSlow(v, null);
 }
+
+var _kindProtos = Object.create(null);
 
 function _toRealmSlow(v, memo) {
     // Already the page's: a generated function Main.qml calls converts its
     // event, which the realm may hand it as its own.
     if (v[_H] !== undefined) {
         return v;
+    }
+    var o = v[_REF_OF];
+    if (o !== undefined) {
+        return o;
     }
     if (_sealedShells.size > 0 && _sealedShells.has(v)) {
         return _sealedShells.get(v);
@@ -84,6 +93,10 @@ function _toRealmSlow(v, memo) {
         return _callable(v);
     }
     var kind = Host.portDescribe(v);
+    var proto = _kindProtos[kind];
+    if (proto !== undefined) {
+        return _shell(v, proto);
+    }
     switch (kind) {
     case "function":
         return _callable(v);
@@ -111,7 +124,9 @@ function _toRealmSlow(v, memo) {
     }
     if (kind.indexOf("node:") === 0) {
         var iface = _IFACES[kind.slice(5)];
-        return _shell(v, iface ? iface.prototype : _FWD);
+        proto = iface ? iface.prototype : _FWD;
+        _kindProtos[kind] = proto;
+        return _shell(v, proto);
     }
     if (kind.indexOf("open:") === 0) {
         return _openShell(v, _IFACES[kind.slice(5)]);
@@ -172,10 +187,6 @@ function _toRealmIn(v, memo) {
     var s = v[_SHELL];
     if (s !== undefined && s[_H] === v) {
         return s;
-    }
-    var o = v[_REF_OF];
-    if (o !== undefined) {
-        return o;
     }
     return _toRealmSlow(v, memo);
 }
@@ -357,9 +368,9 @@ function _argToHost(v) {
 }
 
 function _argsToHost(args) {
-    var out = new Array(args.length);
+    var out = [];
     for (var i = 0; i < args.length; ++i) {
-        out[i] = _argToHost(args[i]);
+        out.push(_argToHost(args[i]));
     }
     return out;
 }
@@ -392,33 +403,160 @@ function _viewMethod(view, name, f) {
 // invocation, as in a browser.
 var _methods = Object.create(null);
 
+// The operations that take a set number of arguments (WebIDL, optional ones
+// counted), called with them named: an `arguments` object is a crossing's
+// dearest part in QuickJS (docs/spec/script-worker.md, The membrane, for the
+// measurements). The host's own of these name theirs too, so one given
+// fewer sees `undefined`, as it did. Any other takes what it is given.
+var _ARITY = {
+    hasChildNodes: 0, hasAttributes: 0, normalize: 0, createDocumentFragment: 0,
+    appendChild: 1, removeChild: 1, cloneNode: 1, contains: 1, isEqualNode: 1, isSameNode: 1,
+    compareDocumentPosition: 1, createTextNode: 1, createComment: 1, getElementById: 1,
+    getElementsByTagName: 1, getElementsByClassName: 1, getElementsByName: 1, getAttribute: 1,
+    hasAttribute: 1, removeAttribute: 1, getAttributeNode: 1, querySelector: 1, querySelectorAll: 1,
+    matches: 1, closest: 1, substringData: 2, appendData: 1, splitText: 1,
+    insertBefore: 2, replaceChild: 2, setAttribute: 2, createElement: 2, createElementNS: 2,
+    getAttributeNS: 2, hasAttributeNS: 2, removeAttributeNS: 2, toggleAttribute: 2, insertData: 2,
+    deleteData: 2, setAttributeNS: 3, replaceData: 3
+};
+
+// A name as the engine keeps a property's: a string made at run time (by
+// `split`) is hashed to find its key at each `h[name]`, a key's own is not.
+function _key(name) {
+    return Object.keys({ [name]: 0 })[0];
+}
+
+// `this`'s handle for a host method: a window's operation called bare is the
+// window's (WebIDL); anything else not a shell is an illegal invocation.
+function _methodThis(self, name) {
+    if ((self === null || self === undefined || self === _GLOBAL) && typeof Host.window[name] === "function") {
+        return Host.window;
+    }
+    throw new TypeError("Illegal invocation");
+}
+
+// What the host threw from `h[name](...)`: its error, or the page's
+// TypeError for a name the host has that is no method.
+function _callThrew(err, h, name) {
+    if (typeof h[name] !== "function") {
+        return new TypeError(String(name) + " is not a function");
+    }
+    return _thrown(err);
+}
+
+// A host method's result as the page holds it: a shell found on the host
+// object, else made (`_toRealmSlow`).
+function _result(r) {
+    if (r === null || r === undefined || (typeof r !== "object" && typeof r !== "function")) {
+        return r;
+    }
+    var s = r[_SHELL];
+    return s !== undefined && s[_H] === r ? s : _toRealmSlow(r, null);
+}
+
 function _method(name) {
     var m = _methods[name];
     if (m) {
         return m;
     }
-    m = function() {
-        var h = this === null || this === undefined ? undefined : this[_H];
-        if (h === undefined && (this === null || this === undefined || this === _GLOBAL)
-            && typeof Host.window[name] === "function") {
-            // A window's operation called bare is the window's (WebIDL).
-            h = Host.window;
-        }
-        if (h === undefined) {
-            throw new TypeError("Illegal invocation");
-        }
-        var f = h[name];
-        if (typeof f !== "function") {
-            throw new TypeError(String(name) + " is not a function");
-        }
-        var r;
-        try {
-            r = f.apply(h, _argsToHost(arguments));
-        } catch (err) {
-            throw _thrown(err);
-        }
-        return toRealm(r);
-    };
+    var key = _key(name);
+    switch (_ARITY[key]) {
+    case 0:
+        m = function() {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                h = _methodThis(this, key);
+            }
+            var r;
+            try {
+                r = h[key]();
+            } catch (err) {
+                throw _callThrew(err, h, key);
+            }
+            return _result(r);
+        };
+        break;
+    case 1:
+        m = function(a) {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                h = _methodThis(this, key);
+            }
+            var x = a;
+            if (a !== undefined && a !== null) {
+                x = a[_H];
+                if (x === undefined) {
+                    x = typeof a === "object" || typeof a === "function" ? _argToHost(a) : a;
+                }
+            }
+            var r;
+            try {
+                r = h[key](x);
+            } catch (err) {
+                throw _callThrew(err, h, key);
+            }
+            return _result(r);
+        };
+        break;
+    case 2:
+        m = function(a, b) {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                h = _methodThis(this, key);
+            }
+            var x = a;
+            if (a !== undefined && a !== null) {
+                x = a[_H];
+                if (x === undefined) {
+                    x = typeof a === "object" || typeof a === "function" ? _argToHost(a) : a;
+                }
+            }
+            var y = b;
+            if (b !== undefined && b !== null) {
+                y = b[_H];
+                if (y === undefined) {
+                    y = typeof b === "object" || typeof b === "function" ? _argToHost(b) : b;
+                }
+            }
+            var r;
+            try {
+                r = h[key](x, y);
+            } catch (err) {
+                throw _callThrew(err, h, key);
+            }
+            return _result(r);
+        };
+        break;
+    case 3:
+        m = function(a, b, c) {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                h = _methodThis(this, key);
+            }
+            var r;
+            try {
+                r = h[key](_argToHost(a), _argToHost(b), _argToHost(c));
+            } catch (err) {
+                throw _callThrew(err, h, key);
+            }
+            return _result(r);
+        };
+        break;
+    default:
+        m = function() {
+            var h = this === null || this === undefined ? undefined : this[_H];
+            if (h === undefined) {
+                h = _methodThis(this, key);
+            }
+            var r;
+            try {
+                r = h[key].apply(h, _argsToHost(arguments));
+            } catch (err) {
+                throw _callThrew(err, h, key);
+            }
+            return _result(r);
+        };
+    }
     _methods[name] = m;
     return m;
 }
@@ -435,12 +573,31 @@ function _callable(f) {
                 r = Reflect.construct(f, _argsToHost(arguments));
             } else {
                 var self = this === null || this === undefined ? undefined : this[_H];
-                r = f.apply(self, _argsToHost(arguments));
+                switch (arguments.length) {
+                case 0:
+                    r = f.call(self);
+                    break;
+                case 1:
+                    r = f.call(self, _argToHost(arguments[0]));
+                    break;
+                case 2:
+                    r = f.call(self, _argToHost(arguments[0]), _argToHost(arguments[1]));
+                    break;
+                case 3:
+                    r = f.call(self, _argToHost(arguments[0]), _argToHost(arguments[1]), _argToHost(arguments[2]));
+                    break;
+                default:
+                    r = f.apply(self, _argsToHost(arguments));
+                }
             }
         } catch (err) {
             throw _thrown(err);
         }
-        return toRealm(r);
+        if (r === null || (typeof r !== "object" && typeof r !== "function")) {
+            return r;
+        }
+        var s = r[_SHELL];
+        return s !== undefined && s[_H] === r ? s : toRealm(r);
     };
     Object.defineProperty(c, _H, { value: f });
     Object.getOwnPropertyNames(f).forEach(function(name) {
@@ -505,10 +662,13 @@ function _read(h, name, v) {
 var _FWD_TARGET = Object.create(Object.prototype);
 var _FWD_HANDLER = {
     get: function(t, name, recv) {
-        if (name === _H || name === _SHELL || name === _REF || name === _REF_OF || name === _LIST) {
-            return undefined;
-        }
         if (typeof name === "symbol") {
+            // The membrane's own symbols are never the host's to answer: a
+            // shell that has none of them has none, and asking the host for
+            // one would cross for every read of a shell.
+            if (name === _H || name === _SHELL || name === _REF || name === _REF_OF || name === _LIST) {
+                return undefined;
+            }
             // A host object's class is its own (`[object Blob]`).
             if (name === Symbol.toStringTag) {
                 var th = recv[_H];
@@ -538,11 +698,17 @@ var _FWD_HANDLER = {
                 && (op === true || !_ElementProto.isPrototypeOf(recv))) {
                 return Reflect.get(t, name, recv);
             }
-            if (_hasOwn.call(recv, _VIEW)) {
-                return _viewMethod(recv, name, _read(h, name, v));
+            var m = _methods[name];
+            if (m === undefined || v === _objectProto[name] || _isUpper(name)) {
+                m = _read(h, name, v);
             }
+            return _hasOwn.call(recv, _VIEW) ? _viewMethod(recv, name, m) : m;
         }
-        return _read(h, name, v);
+        if (v === null || typeof v !== "object" || name.charCodeAt(0) === 95) {
+            return v;
+        }
+        var s = v[_SHELL];
+        return s !== undefined && s[_H] === v ? s : toRealm(v);
     },
     set: function(t, name, value, recv) {
         var h = recv[_H];
@@ -1076,6 +1242,7 @@ function _attribute(name) {
     if (d !== undefined) {
         return d;
     }
+    name = _key(name);
     d = {
         get: function() {
             var h = this === null || this === undefined ? undefined : this[_H];
@@ -1085,7 +1252,12 @@ function _attribute(name) {
                 }
                 throw new TypeError("Illegal invocation");
             }
-            return _read(h, name, h[name]);
+            var v = h[name];
+            if (v === null || typeof v !== "object") {
+                return typeof v === "function" ? _read(h, name, v) : v;
+            }
+            var s = v[_SHELL];
+            return s !== undefined && s[_H] === v ? s : toRealm(v);
         },
         set: function(value) {
             var h = _illegalThis(this);
@@ -1172,24 +1344,51 @@ function _fwd(name) {
 // What the translator writes for `x.getAttribute(n)` (`Eldur.getAttribute(x,
 // n)`): the method `x` has, so one the page put on a prototype or on `x`
 // is the one called; the host's own straight to the host.
+function _hostCall(raw, args) {
+    var r;
+    try {
+        r = raw.apply(undefined, args);
+    } catch (err) {
+        throw _thrown(err);
+    }
+    return toRealm(r);
+}
+
 function _viaMethod(name, strings) {
     var host = _fwd(name);
+    // A host that is only the port, or a runtime shaken of the name, has
+    // none: the call fails when made, not when the realm loads.
+    var raw = host === undefined ? undefined : host[_H];
     return function(o) {
         if (o !== null && typeof o === "object") {
             var s = o[_H] === undefined && Host.portIsItem(o) ? toRealm(o) : o;
             var f = s[name];
             if (typeof f === "function" && f !== _methods[name]) {
-                return f.apply(s, Array.prototype.slice.call(arguments, 1));
+                var rest = [];
+                for (var j = 1; j < arguments.length; ++j) {
+                    rest.push(arguments[j]);
+                }
+                return f.apply(s, rest);
             }
         }
-        if (strings === undefined) {
-            return host.apply(undefined, arguments);
+        var n = arguments.length;
+        if (n <= 3) {
+            var a0 = n > 0 ? _argToHost(o) : undefined;
+            var a1 = n > 1 ? _argToHost(strings >= 1 ? _asText(arguments[1]) : arguments[1]) : undefined;
+            var a2 = n > 2 ? _argToHost(strings >= 2 ? _asText(arguments[2]) : arguments[2]) : undefined;
+            var r;
+            try {
+                r = n === 3 ? raw(a0, a1, a2) : n === 2 ? raw(a0, a1) : n === 1 ? raw(a0) : raw();
+            } catch (err) {
+                throw _thrown(err);
+            }
+            return r === null || (typeof r !== "object" && typeof r !== "function") ? r : toRealm(r);
         }
-        var args = Array.prototype.slice.call(arguments);
-        for (var i = 1; i <= strings && i < args.length; ++i) {
-            args[i] = _asText(args[i]);
+        var args = [];
+        for (var i = 0; i < n; ++i) {
+            args.push(_argToHost(strings !== undefined && i >= 1 && i <= strings ? _asText(arguments[i]) : arguments[i]));
         }
-        return host.apply(undefined, args);
+        return _hostCall(raw, args);
     };
 }
 
@@ -1207,12 +1406,14 @@ function _asText(v) {
 // value, last, is text.
 function _settingText(name) {
     var host = _fwd(name);
+    var raw = host === undefined ? undefined : host[_H];
     return function() {
-        var args = Array.prototype.slice.call(arguments);
-        if (args.length > 0) {
-            args[args.length - 1] = _asText(args[args.length - 1]);
+        var args = [];
+        var last = arguments.length - 1;
+        for (var i = 0; i <= last; ++i) {
+            args.push(_argToHost(i === last ? _asText(arguments[i]) : arguments[i]));
         }
-        return host.apply(undefined, args);
+        return _hostCall(raw, args);
     };
 }
 
@@ -1321,6 +1522,8 @@ var toggleAttribute = _viaMethod("toggleAttribute", 1);
 var unsupported = _fwd("unsupported");
 var window = _fwd("window");
 var _hostWrap = _fwd("wrap");
+var _hostWindow = Host.window;
+var _hostDocument = Host.document;
 
 // What the translator writes for a receiver it cannot tell (`Eldur.wrap(obj)
 // .matches(q)`): a node's shell, or a QML item's node, from the host; any
@@ -1330,10 +1533,14 @@ function wrap(v) {
     if (!v) {
         return null;
     }
-    if (typeof v !== "object" || (v[_H] === undefined && !Host.portIsItem(v))) {
+    if (typeof v !== "object") {
         return v;
     }
-    return _hostWrap(v);
+    var h = v[_H];
+    if (h === undefined) {
+        return Host.portIsItem(v) ? _hostWrap(v) : v;
+    }
+    return h === _hostWindow || h === _hostDocument ? _hostWrap(v) : v;
 }
 
 // What tests read of the host through the page (`Eldur._itemsVisited`):
