@@ -438,8 +438,10 @@
   }
   E.rewriteCssUrls = rewriteCssUrls;
 
-  // A declaration list with a blanked value (see "CSS sources" above).
-  const BLANKED = /(?:^|;)\s*[-a-zA-Z]+:\s*;/;
+  // A declaration list with a blanked value (see "CSS sources" above). A
+  // custom property may be empty (`--x: ;`, the space-toggle idiom), so
+  // only a standard property's empty value is a blanked one.
+  const BLANKED = /(?:^|;)\s*(?!--)[-a-zA-Z]+:\s*;/;
   const fetchedText = new Map(); // href -> text | null
   const blockIndexes = new Map(); // source text -> Map(selector key -> [bodies])
 

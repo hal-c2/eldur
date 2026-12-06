@@ -289,6 +289,17 @@ describe("snapshot serialization", { skip: noBrowser }, () => {
     await page.close();
   });
 
+  test("an empty custom property is a value, not a blanked one", async () => {
+    // The "space toggle" idiom (lightningcss, Primer): `--x: ;` is valid CSS.
+    const page = await pageWith(`<!doctype html><html><head>
+      <style>[data-mode="dark"] input { --on: ; --off: initial; color-scheme: dark; }</style>
+      </head><body><div id="storybook-root"><p>x</p></div></body></html>`);
+    const snap = await page.evaluate(() => window.__eldur.snapshot({ component: null, args: {} }));
+    assert.match(snap.html, /\[data-mode="dark"\] input \{ --on: ; --off: initial; color-scheme: dark; \}/);
+    assert.equal(snap.lostRules, 0);
+    await page.close();
+  });
+
   test("form state is written back as attributes", async () => {
     const page = await pageWith(`<!doctype html><html><head></head><body><div id="storybook-root"><form>
       <input id="t" value="authored"><input id="c" type="checkbox" checked><input id="i" type="checkbox">
