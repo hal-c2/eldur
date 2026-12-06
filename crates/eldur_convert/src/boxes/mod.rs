@@ -163,9 +163,11 @@ fn stays_in_line(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
 }
 
 /// A hidden element that would be a box on its parent's line when shown: it
-/// waits there, so that showing it does not need a line made around it.
+/// waits there, so that showing it does not need a line made around it. One
+/// that never renders (a `<script>` a script finds) waits in its line too: a
+/// block there would cut the line's text in two.
 fn hidden_in_line(doc: &Document, styles: &StyleMap, node: NodeId) -> bool {
-    (is_phrasing(doc, node) || is_atomic_tag(doc, node))
+    (is_phrasing(doc, node) || is_atomic_tag(doc, node) || !renders_ever(doc, node))
         && doc.parent(node).is_some_and(|parent| {
             has_line_content(doc, styles, node, parent) || holds_only_inline(doc, styles, parent)
         })
@@ -670,11 +672,16 @@ impl<'a> Builder<'a, '_> {
     /// (`display` computed to `none`), so it is a block, or its control.
     fn hidden_box(&mut self, node: NodeId) -> Option<LayoutBox<'a>> {
         let computed = &self.styles.computed(node)?.style;
+        let kept = if renders_ever(self.doc, node) {
+            "it is kept invisible, as a block when shown"
+        } else {
+            "it is kept invisible, and never shows"
+        };
         self.diags.info(
             "css",
             node_line(self.doc, node),
             format!(
-                "{} is `display: none` and used by a script: it is kept invisible, as a block when shown",
+                "{} is `display: none` and used by a script: {kept}",
                 describe(self.doc, node)
             ),
         );
