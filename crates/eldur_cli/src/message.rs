@@ -229,6 +229,14 @@ pub(crate) fn write_error(
 }
 
 fn write_json(stdout: &mut dyn Write, message: &Message<'_>) -> anyhow::Result<()> {
+    write_json_line(stdout, message)
+}
+
+/// Writes `message` as one line of JSON and flushes it.
+pub(crate) fn write_json_line<T: Serialize>(
+    stdout: &mut dyn Write,
+    message: &T,
+) -> anyhow::Result<()> {
     let line = serde_json::to_string(message).context("failed to serialise a message")?;
     writeln!(stdout, "{line}").context("failed to write message to stdout")?;
     // A program reading a pipe acts on each line as it comes, `watch`'s

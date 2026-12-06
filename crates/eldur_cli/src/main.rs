@@ -3,8 +3,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use eldur_cli::{
-    Cli, Command, ConvertArgs, MessageFormat, QmlTools, RealConverter, check_dir_with_tools,
-    run_convert, run_watch,
+    Cli, Command, ConvertArgs, MessageFormat, QmlTools, RealConverter, StorybookTools,
+    check_dir_with_tools, run_convert, run_storybook, run_watch,
 };
 
 fn main() -> ExitCode {
@@ -30,6 +30,15 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Storybook(args) => match run_storybook(&args, &StorybookTools::from_env()) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(err) => {
+                if args.message_format == MessageFormat::Human {
+                    eprintln!("error: {err:#}");
+                }
+                ExitCode::from(1)
+            }
+        },
     }
 }
 

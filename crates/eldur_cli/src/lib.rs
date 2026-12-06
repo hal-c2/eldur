@@ -8,6 +8,7 @@ mod check_cmd;
 mod convert_cmd;
 mod message;
 mod resources;
+mod storybook_cmd;
 mod watch_cmd;
 
 use std::io::{self, Write};
@@ -23,6 +24,7 @@ pub use convert_cmd::{
 };
 pub use message::{DiagnosticRecord, MessageFormat};
 pub use resources::FsResources;
+pub use storybook_cmd::{FileFate, LjosArg, StorybookArgs, StorybookOutcome, StorybookTools};
 pub use watch_cmd::{WatchChannel, WatchStop};
 
 /// Top-level `eldur` command-line parser.
@@ -47,6 +49,9 @@ pub enum Command {
     Watch(ConvertArgs),
     /// Validate `.qml` files with `qmllint` and run `Main.qml` off-screen in `qml6`.
     Check(CheckArgs),
+    /// Turn a Storybook's components into QML components (and `.ljos` files
+    /// when `ljos` is found), with a gallery of their stories, `Stories.qml`.
+    Storybook(StorybookArgs),
 }
 
 /// Root QML component selection for `--root`.
@@ -304,7 +309,39 @@ pub fn run(cli: Cli, converter: &dyn Converter) -> anyhow::Result<()> {
         }
         Command::Watch(args) => run_watch(&args, converter),
         Command::Check(args) => run_check(&args),
+        Command::Storybook(args) => {
+            run_storybook(&args, &StorybookTools::from_env())?;
+            Ok(())
+        }
     }
+}
+
+/// Executes `eldur storybook` with standard I/O.
+pub fn run_storybook(
+    args: &StorybookArgs,
+    tools: &StorybookTools,
+) -> anyhow::Result<StorybookOutcome> {
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
+    run_storybook_with_io(args, tools, &mut stdout, &mut stderr)
+}
+
+/// Executes `eldur storybook` writing its report to caller-supplied streams.
+/// With `--message-format json` a failure is also an `error` object on
+/// `stdout`.
+pub fn run_storybook_with_io(
+    args: &StorybookArgs,
+    tools: &StorybookTools,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> anyhow::Result<StorybookOutcome> {
+    let result = storybook_cmd::execute(args, tools, stdout, stderr);
+    if let Err(err) = &result
+        && args.message_format == MessageFormat::Json
+    {
+        let _ = message::write_error(MessageFormat::Json, err, stdout, stderr);
+    }
+    result
 }
 
 /// Executes `eldur convert` writing status to stdout and diagnostics to stderr.
