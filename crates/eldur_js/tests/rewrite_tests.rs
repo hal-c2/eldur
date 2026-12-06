@@ -161,7 +161,7 @@ function syncForm() {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function, None);
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function syncForm() {
 
@@ -242,7 +242,7 @@ const chips = document.querySelectorAll(".chip");
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 let panel;
 let col;
@@ -295,7 +295,7 @@ function relabel() {
     let out = run_rewrite(&[s1, s2], &resolver);
     assert!(out.diagnostics.is_empty());
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function relabel() {
     btn.text = "Clicked";
@@ -329,7 +329,7 @@ function updateDynamic(id, node) {
     assert!(out.diagnostics.is_empty());
     assert_eq!(out.init_function, None);
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function updateDynamic(id, node) {
     const el = Eldur.document.getElementById(id);
@@ -379,7 +379,7 @@ function onReady() {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 const APP_NAME = "Demo";
 let counter = 0;
@@ -444,7 +444,7 @@ function version() { return 2; }
     assert!(pure_out.diagnostics.is_empty());
     assert_eq!(pure_out.init_function, None);
     insta::assert_snapshot!(pure_out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 var theme = "dark";
 function version() { return 2; }
@@ -459,7 +459,7 @@ function version() { return 2; }
     assert_eq!(lex_out.diagnostics[0].source, "l2.js");
     assert_eq!(lex_out.init_function, None);
     insta::assert_snapshot!(lex_out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 let limit = 5;
 "###);
@@ -523,7 +523,7 @@ document.getElementById("once").addEventListener("click", () => {
         ]
     );
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function handleGo(e) {
     console.log(e.type);
@@ -578,7 +578,7 @@ function disableClick() {
     assert_eq!(out.bindings.len(), 1);
     assert_eq!(out.bindings[0].event, "click");
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function disableClick() {
     __eldur_prop_click_btn = null;
@@ -621,7 +621,7 @@ function realAccess() {
     let out = run_rewrite_resolved(&[script], &resolver);
     assert!(out.diagnostics.is_empty());
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function isolated(document, window, setTimeout, localStorage, fetch, hdr) {
     setTimeout(() => {}, 10);
@@ -664,7 +664,7 @@ function runGlobals() {
     assert_eq!(out.diagnostics[0].severity, Severity::Unsupported);
     assert!(out.diagnostics[0].message.contains("location"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function runGlobals() {
     const id = Eldur.setTimeout(() => Eldur.alert("tick"), 50);
@@ -705,7 +705,7 @@ function kinds(e) {
     let out = run_rewrite(&[script], &resolver);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function kinds(e) {
     return [e instanceof Eldur.DOMException, Eldur.Node.ELEMENT_NODE, Eldur.NodeFilter.SHOW_ALL, new Eldur.Range()];
@@ -760,7 +760,7 @@ async function loadGreeting(raw) {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function, None);
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 class Base {
     constructor() { this.kind = "base"; }
@@ -839,7 +839,7 @@ document.getElementById("out").textContent = fmt(mul2(3)) + ":" + MathNs.UNIT;
     );
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 const UNIT = "px";
 function double(n) {
@@ -902,7 +902,7 @@ console.log(stage, current());
     assert!(out.diagnostics.is_empty());
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 var stage = 1;
 var current = function current() { return "one"; };
@@ -930,7 +930,7 @@ const { mode, ...extra } = getSettings();
     let out = run_rewrite(&[script], &resolver);
     assert!(out.diagnostics.is_empty());
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 let mode, extra;
 
@@ -962,7 +962,7 @@ function setup(cb) {
     assert_eq!(out.bindings.len(), 1);
     assert_eq!(out.bindings[0].function, "__eldur_on_click_boxItem_0");
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function setup(cb) {
     Eldur.listen(boxItem, "click", cb);
@@ -1006,7 +1006,7 @@ function bindAndExercise(cb) {
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     assert!(!out.page_js.contains("__eldur_listeners_"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function bindAndExercise(cb) {
     Eldur.listen(boxItem, "click", cb);
@@ -1044,7 +1044,7 @@ function setState(v) { state = v; }
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function.as_deref(), Some("__eldur_init"));
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 let state;
 function setState(v) { state = v; }
@@ -1080,7 +1080,7 @@ document.documentElement.dataset.theme = "night";
     let out = run_rewrite(&[script], &resolver);
     assert!(out.diagnostics.is_empty());
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function __eldur_init(rootItem) {
     Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
@@ -1117,7 +1117,7 @@ fn empty_scripts_slice_produces_minimal_valid_header_with_no_init() {
     assert!(out.diagnostics.is_empty());
     assert!(out.bindings.is_empty());
     assert_eq!(out.init_function, None);
-    assert_eq!(out.page_js, ".import \"eldur_runtime.js\" as Eldur\n");
+    assert_eq!(out.page_js, ".import \"eldur_realm.js\" as Eldur\n");
 }
 
 #[test]
@@ -1211,7 +1211,7 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
         out.page_js
     );
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
 
@@ -1305,7 +1305,7 @@ function captureAssigned(rhs, pickNode) {
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     assert_eq!(out.init_function, None);
     insta::assert_snapshot!(out.page_js, @r###"
-.import "eldur_runtime.js" as Eldur
+.import "eldur_realm.js" as Eldur
 
 function captureAssigned(rhs, pickNode) {
 
@@ -1334,7 +1334,7 @@ fn rejects_cross_script_block_nested_var_conflict_with_lexical_binding() {
     assert_eq!(out1.init_function, None);
     assert_eq!(
         out1.page_js,
-        ".import \"eldur_runtime.js\" as Eldur\n\nlet x = 1;\n"
+        ".import \"eldur_realm.js\" as Eldur\n\nlet x = 1;\n"
     );
 
     let s3 = classic("s3.js", "if (true) { var y = 1; }");

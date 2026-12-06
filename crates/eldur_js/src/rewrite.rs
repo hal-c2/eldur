@@ -1339,7 +1339,7 @@ impl<'a> PageBuilder<'a> {
 
     fn finish(mut self) -> JsOutput {
         let mut sections: Vec<String> = Vec::new();
-        sections.push(".import \"eldur_runtime.js\" as Eldur".to_string());
+        sections.push(".import \"eldur_realm.js\" as Eldur".to_string());
 
         // Those named only by code in a function or a block.
         self.out.top_decls.append(&mut self.shared.lifecycle.decls);

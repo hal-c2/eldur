@@ -450,7 +450,13 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
             path: PathBuf::from("page.js"),
             contents: js.page_js.into_bytes(),
         });
-        // Shaken once Main.qml is written, against what it and page.js reach.
+        // page.js reaches the runtime through the realm, which goes whole.
+        files.push(OutputFile {
+            path: PathBuf::from("eldur_realm.js"),
+            contents: eldur_js::REALM_JS.as_bytes().to_vec(),
+        });
+        // Shaken once Main.qml is written, against what it, page.js and the
+        // realm reach.
         files.push(OutputFile {
             path: PathBuf::from("eldur_runtime.js"),
             contents: Vec::new(),
@@ -518,6 +524,9 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
                     );
                 }
             }
+            // What the realm itself calls of the host by name. What it
+            // forwards for page.js is named there as `Eldur.<name>`.
+            eldur_js::library_names(eldur_js::REALM_JS, "Host", &mut used);
             eldur_js::shake_library(eldur_js::RUNTIME_JS, used.iter().map(String::as_str))
         };
         files[at].contents = text.clone().into_bytes();

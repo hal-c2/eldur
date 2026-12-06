@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eldur_js::{
-    DomQuery, DomResolver, ElementKey, FONTS_JS, JsOutput, QmlTarget, RUNTIME_JS, ScriptInput,
-    ScriptKind, TargetKind, analyze, rewrite,
+    DomQuery, DomResolver, ElementKey, FONTS_JS, JsOutput, QmlTarget, REALM_JS, RUNTIME_JS,
+    ScriptInput, ScriptKind, TargetKind, analyze, rewrite,
 };
 
 #[derive(Default)]
@@ -99,6 +99,11 @@ impl TempQmlDir {
     fn write_file(&self, name: &str, contents: &str) -> PathBuf {
         let file_path = self.path.join(name);
         fs::write(&file_path, contents).expect("failed to write test file");
+        // page.js reaches the runtime through the realm, which goes with it.
+        if name == "eldur_runtime.js" {
+            fs::write(self.path.join("eldur_realm.js"), REALM_JS)
+                .expect("failed to write test file");
+        }
         file_path
     }
 }
