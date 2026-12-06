@@ -415,13 +415,16 @@ fn a_child_whose_type_changes_is_loaded() {
         )),
         "{text}"
     );
-    let components: Vec<&Object> = m
-        .document
-        .root
+    // Declared in the Loader, the Components see the ids around it.
+    let components: Vec<&Object> = loader
         .children()
         .filter(|c| c.type_name == "Component")
         .collect();
     assert_eq!(components.len(), 2, "{text}");
+    assert!(
+        !m.document.root.children().any(|c| c.type_name == "Component"),
+        "{text}"
+    );
     assert!(
         !text.contains("Layout.fillWidth: true\n            placeholderText"),
         "{text}"
@@ -622,5 +625,245 @@ fn a_handler_present_in_some_renderings_only_is_enabled_by_the_arg() {
         Some(&Value::expr("!root.inactive")),
         "{}",
         m.document.to_qml()
+    );
+}
+
+/// Every object with `type_name` in the tree, values included.
+fn find_all<'o>(obj: &'o Object, type_name: &str, out: &mut Vec<&'o Object>) {
+    if obj.type_name == type_name {
+        out.push(obj);
+    }
+    for m in &obj.members {
+        match m {
+            Member::Child(c) => find_all(c, type_name, out),
+            Member::Property {
+                value: Value::Object(o),
+                ..
+            } => find_all(o, type_name, out),
+            _ => {}
+        }
+    }
+}
+
+fn find_id<'o>(obj: &'o Object, id: &str) -> Option<&'o Object> {
+    if obj.id.as_deref() == Some(id) {
+        return Some(obj);
+    }
+    obj.members.iter().find_map(|m| match m {
+        Member::Child(c) => find_id(c, id),
+        Member::Property {
+            value: Value::Object(o),
+            ..
+        } => find_id(o, id),
+        _ => None,
+    })
+}
+
+fn decl_type<'o>(obj: &'o Object, name: &str) -> Option<&'o str> {
+    obj.members.iter().find_map(|m| match m {
+        Member::PropertyDecl { ty, name: n, .. } if n == name => Some(ty.as_str()),
+        _ => None,
+    })
+}
+
+/// The `Binding` objects of `obj` itself, as (target, property, value).
+fn bindings(obj: &Object) -> Vec<(String, String, String)> {
+    obj.children()
+        .filter(|c| c.type_name == "Binding")
+        .map(|b| {
+            let text = |n: &str| match b.get(n) {
+                Some(Value::Expr(e)) => e.clone(),
+                Some(Value::String(s)) => s.clone(),
+                other => format!("{other:?}"),
+            };
+            (text("target"), text("property"), text("value"))
+        })
+        .collect()
+}
+
+#[test]
+fn a_loader_takes_the_size_its_shapes_took_from_their_parent() {
+    // A `contentItem` the converter sized from its parent: the Loader is what
+    // sits in that parent now, and the shape it loads fills the Loader.
+    let s = spec("Chip", &[("outlined", boolean())], &[]);
+    let base = rendering(
+        json!({"outlined": false}),
+        &qml(
+            "Button {\n    id: control\n    contentItem: Item {\n        implicitWidth: Math.ceil(face.implicitWidth)\n\n        // <span node=\"n3\">\n        Rectangle {\n            id: face\n            width: parent.width\n            height: parent.height\n            implicitWidth: 80\n            color: control.hovered ? \"#cccccc\" : \"#bbbbbb\"\n        }\n    }\n}\n",
+        ),
+    );
+    let outlined = rendering(
+        json!({"outlined": true}),
+        &qml(
+            "Button {\n    id: control\n    contentItem: Item {\n        implicitWidth: Math.ceil(face.implicitWidth)\n\n        // <span node=\"n3\">\n        RowLayout {\n            id: face\n            width: parent.width\n            height: parent.height\n            spacing: 2\n        }\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[outlined]);
+    let text = m.document.to_qml();
+    let loader = find_id(&m.document.root, "face").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(loader.type_name, "Loader", "{text}");
+    assert_eq!(loader.get("width"), Some(&Value::expr("parent.width")), "{text}");
+    assert_eq!(loader.get("height"), Some(&Value::expr("parent.height")), "{text}");
+    for id in ["faceRectangle", "faceRowLayout"] {
+        let shape = find_id(&m.document.root, id).unwrap_or_else(|| panic!("{id}: {text}"));
+        assert_eq!(shape.get("width"), None, "{text}");
+        assert_eq!(shape.get("height"), None, "{text}");
+    }
+    // The shapes read `control`, which only a Component declared inside the
+    // Button can see.
+    let components: Vec<&Object> = loader
+        .children()
+        .filter(|c| c.type_name == "Component")
+        .collect();
+    assert_eq!(components.len(), 2, "{text}");
+}
+
+#[test]
+fn where_shapes_sit_differently_the_loader_asks_which_one_it_loaded() {
+    let s = spec("Chip", &[("outlined", boolean())], &[]);
+    let base = rendering(
+        json!({"outlined": false}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <p node=\"n5\">\n    Text {\n        text: \"Chip\"\n        Layout.fillWidth: true\n    }\n\n    // <ul node=\"n6\">\n    Flow {\n        Layout.fillWidth: true\n\n        // <li node=\"n7\">\n        Rectangle {\n            width: 30\n            height: 12\n        }\n    }\n}\n",
+        ),
+    );
+    let outlined = rendering(
+        json!({"outlined": true}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <p node=\"n5\">\n    Rectangle {\n        Layout.fillWidth: true\n        Layout.preferredHeight: 6\n    }\n\n    // <ul node=\"n6\">\n    Flow {\n        Layout.fillWidth: true\n\n        // <li node=\"n7\">\n        Text {\n            text: \"tag\"\n        }\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[outlined]);
+    let text = m.document.to_qml();
+    let mut loaders = Vec::new();
+    find_all(&m.document.root, "Loader", &mut loaders);
+    assert_eq!(loaders.len(), 2, "{text}");
+    let (note, tag) = (loaders[0], loaders[1]);
+    // The same in both shapes, so as it is; set in one only, so the other's
+    // default where that one is not loaded.
+    assert_eq!(note.get("Layout.fillWidth"), Some(&Value::Bool(true)), "{text}");
+    assert_eq!(
+        note.get("Layout.preferredHeight"),
+        Some(&Value::expr("sourceComponent === rectangleComponent ? 6 : -1")),
+        "{text}"
+    );
+    // In a Flow, which does not size its children, a shape without a size
+    // has the Loader take its implicit one.
+    assert_eq!(
+        tag.get("width"),
+        Some(&Value::expr(
+            "sourceComponent === rectangleComponent2 ? 30 : implicitWidth"
+        )),
+        "{text}"
+    );
+    assert_eq!(
+        tag.get("height"),
+        Some(&Value::expr(
+            "sourceComponent === rectangleComponent2 ? 12 : implicitHeight"
+        )),
+        "{text}"
+    );
+    let mut shapes = Vec::new();
+    find_all(&m.document.root, "Component", &mut shapes);
+    for c in shapes {
+        let shape = c.children().next().unwrap_or_else(|| panic!("{text}"));
+        for name in ["width", "height", "Layout.fillWidth", "Layout.preferredHeight"] {
+            assert_eq!(shape.get(name), None, "{name}: {text}");
+        }
+    }
+}
+
+#[test]
+fn an_id_inside_a_shape_is_read_through_its_loader() {
+    // The base positions a text from a mark inside the slot; an id inside a
+    // Component cannot be seen from outside it, so the Loader passes it on.
+    let s = spec("Chip", &[("outlined", boolean())], &[]);
+    let base = rendering(
+        json!({"outlined": false}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <span node=\"n3\">\n    Rectangle {\n        id: face\n\n        // <i node=\"n4\">\n        Item {\n            id: mark\n            x: 4\n        }\n    }\n\n    // <p node=\"n8\">\n    Text {\n        text: \"at \" + mark.x\n        visible: mark.visible\n        property Item target: mark\n    }\n}\n",
+        ),
+    );
+    let outlined = rendering(
+        json!({"outlined": true}),
+        &qml(
+            "ColumnLayout {\n    id: root\n\n    // <span node=\"n3\">\n    RowLayout {\n        id: face\n    }\n}\n",
+        ),
+    );
+    let m = merge(&s, &base, &[outlined]);
+    let text = m.document.to_qml();
+    let loader = find_id(&m.document.root, "face").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(decl_type(loader, "mark"), Some("Item"), "{text}");
+    let shape = find_id(&m.document.root, "faceRectangle").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        bindings(shape),
+        vec![("face".to_owned(), "mark".to_owned(), "mark".to_owned())],
+        "{text}"
+    );
+    let label = m
+        .document
+        .root
+        .children()
+        .find(|c| c.type_name == "Text")
+        .unwrap_or_else(|| panic!("{text}"));
+    // Before the Loader has loaded, or with the other shape, there is no
+    // mark: reads of its members are optional.
+    assert_eq!(
+        label.get("text"),
+        Some(&Value::expr("\"at \" + face.mark?.x")),
+        "{text}"
+    );
+    assert!(
+        matches!(label.get("visible"), Some(Value::Expr(e)) if e.contains("face.mark?.visible")),
+        "{text}"
+    );
+    assert!(text.contains("property Item target: face.mark\n"), "{text}");
+}
+
+#[test]
+fn an_id_two_loaders_deep_is_passed_up_through_both() {
+    let s = spec(
+        "Chip",
+        &[("outer", boolean()), ("inner", boolean())],
+        &[],
+    );
+    let page = |outer: &str, inner: &str, label: &str| {
+        qml(&format!(
+            "ColumnLayout {{\n    id: root\n\n    // <div node=\"n2\">\n    {outer} {{\n        id: box\n\n        // <span node=\"n3\">\n        {inner} {{\n            id: face\n\n            // <i node=\"n4\">\n            Item {{\n                id: deep\n            }}\n        }}\n    }}\n{label}}}\n"
+        ))
+    };
+    let label = "\n    // <p node=\"n8\">\n    Text {\n        text: \"at \" + deep.x\n    }\n";
+    let base = rendering(
+        json!({"outer": false, "inner": false}),
+        &page("Rectangle", "Rectangle", label),
+    );
+    let outer = rendering(
+        json!({"outer": true, "inner": false}),
+        &page("RowLayout", "Rectangle", ""),
+    );
+    let inner = rendering(
+        json!({"outer": false, "inner": true}),
+        &page("Rectangle", "RowLayout", ""),
+    );
+    let m = merge(&s, &base, &[outer, inner]);
+    let text = m.document.to_qml();
+    assert!(text.contains("text: \"at \" + box.deep?.x"), "{text}");
+    let outer_loader = find_id(&m.document.root, "box").unwrap_or_else(|| panic!("{text}"));
+    let inner_loader = find_id(&m.document.root, "face").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(outer_loader.type_name, "Loader", "{text}");
+    assert_eq!(inner_loader.type_name, "Loader", "{text}");
+    assert_eq!(decl_type(outer_loader, "deep"), Some("Item"), "{text}");
+    assert_eq!(decl_type(inner_loader, "deep"), Some("Item"), "{text}");
+    let outer_shape = find_id(&m.document.root, "boxRectangle").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        bindings(outer_shape),
+        vec![("box".to_owned(), "deep".to_owned(), "face.deep".to_owned())],
+        "{text}"
+    );
+    let inner_shape = find_id(&m.document.root, "faceRectangle").unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(
+        bindings(inner_shape),
+        vec![("face".to_owned(), "deep".to_owned(), "deep".to_owned())],
+        "{text}"
     );
 }

@@ -109,7 +109,17 @@ fn write(name: &str, instances: &[&str]) -> PathBuf {
         }
         main.push_str("        }\n");
     }
-    main.push_str("    }\n}\n");
+    // A Loader that loaded its item but has no size shows nothing: the
+    // shapes' geometry must reach it (§4.5).
+    main.push_str(
+        "    }\n\n    Timer {\n        interval: 200\n        running: true\n        \
+         onTriggered: {\n            const walk = item => {\n                \
+         if (String(item).startsWith(\"QQuickLoader\") && item.item && item.visible\n                    \
+         && (item.width <= 0 || item.height <= 0))\n                    \
+         console.warn(\"a loaded Loader has no size: \" + item.item + \" \" + item.width + \"x\" + item.height)\n                \
+         for (let i = 0; i < item.children.length; ++i)\n                    walk(item.children[i])\n            \
+         }\n            walk(contentItem)\n        }\n    }\n}\n",
+    );
     std::fs::write(dir.join("Main.qml"), main).expect("write Main.qml");
     dir
 }
@@ -214,4 +224,9 @@ fn field_lints_and_loads() {
             "isValid: true\ndisabled: true",
         ],
     ));
+}
+
+#[test]
+fn chip_lints_and_loads() {
+    check(&write("chip", &["", "outlined: true"]));
 }

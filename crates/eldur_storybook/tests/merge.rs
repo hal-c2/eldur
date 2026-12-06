@@ -31,3 +31,11 @@ fn alert() {
 fn field() {
     snapshot("field");
 }
+
+/// Our own chip: `outlined` changes the type of a `contentItem` that fills
+/// its parent, of a `background`, of a Layout child and of a Flow child, and
+/// a text outside the content reads an id inside it.
+#[test]
+fn chip() {
+    snapshot("chip");
+}

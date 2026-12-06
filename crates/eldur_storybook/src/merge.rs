@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use eldur_qml::{Document, Import, Member, Object, Value};
 
 use crate::bind::{ArgInfo, Binder, Bound, Note, Variation};
-use crate::expr::{Lit, Token, paren, rename_ids, rename_object, rename_value, tokenize};
+use crate::expr::{
+    Lit, Token, assigns_member, free_names, map_names, paren, rename_ids, rename_object, rename_value,
+    tokenize,
+};
 use crate::names;
 use crate::{
     ArgKind, ArgProperty, ArgSignal, ArgType, CaptureRequest, ComponentSpec, Diagnostic, Merged,
@@ -305,8 +308,9 @@ struct Merger<'a> {
     root_id: String,
     /// Component ids of shapes, by node index.
     shape_components: BTreeMap<usize, String>,
-    /// Hoisted `Component { }` objects for shapes.
-    components: Vec<Object>,
+    /// Ids given to `Loader`s whose element had none, so that what is
+    /// inside a shape can be reached; dropped again where nothing uses them.
+    given_loader_ids: BTreeSet<String>,
     /// (event, signal) to wire, by node index.
     wiring: BTreeMap<usize, Vec<(String, String)>>,
     /// Args some binding depends on.
@@ -349,7 +353,7 @@ impl<'a> Merger<'a> {
             renames: Vec::new(),
             root_id: "root".to_owned(),
             shape_components: BTreeMap::new(),
-            components: Vec::new(),
+            given_loader_ids: BTreeSet::new(),
             wiring: BTreeMap::new(),
             used_args: BTreeSet::new(),
             reported_partial: BTreeSet::new(),
@@ -489,6 +493,8 @@ impl<'a> Merger<'a> {
         let mut object = self.emit_root(&root);
         self.finish_root(&mut object, &root);
         self.mirror(&mut object);
+        self.reach_across(&mut object);
+        self.drop_unused_loader_ids(&mut object);
         self.report_unused_args();
 
         let mut doc = Document::new(object);
@@ -777,8 +783,10 @@ impl<'a> Merger<'a> {
 
     /// Children between two matched ones: one on each side made from the same
     /// tag, or with the same first class, is one element (a changed class,
-    /// or a changed tag or QML type: shapes); anything else is present in
-    /// some renderings only.
+    /// or a changed tag or QML type: shapes), when nothing else in the gap
+    /// could be it; anything else is present in some renderings only. So an
+    /// element that changes shape next to one that only some renderings
+    /// have is still one element.
     fn fill_gap(
         out: &mut Vec<PSlot<'a>>,
         gap_slots: Vec<PSlot<'a>>,
@@ -786,12 +794,41 @@ impl<'a> Merger<'a> {
         r: usize,
         n: usize,
     ) {
-        if gap_slots.len() == 1 && gap_entries.len() == 1 {
-            let mut slot = gap_slots.into_iter().next().expect("one");
-            let entry = gap_entries.into_iter().next().expect("one");
-            let (_, tag, class) = key_of(entry.obj, &entry.comments);
-            let (slot_tag, slot_class) = Self::slot_element(&slot);
-            if slot_tag == tag || (class.is_some() && slot_class == class) {
+        let slot_keys: Vec<_> = gap_slots.iter().map(Self::slot_element).collect();
+        let entry_keys: Vec<_> = gap_entries
+            .iter()
+            .map(|e| {
+                let (_, tag, class) = key_of(e.obj, &e.comments);
+                (tag, class)
+            })
+            .collect();
+        let same = |i: usize, j: usize| {
+            let ((st, sc), (et, ec)) = (&slot_keys[i], &entry_keys[j]);
+            st == et || (ec.is_some() && sc == ec)
+        };
+        let unique = |i: usize, j: usize| {
+            same(i, j)
+                && (0..gap_entries.len()).filter(|&k| same(i, k)).count() == 1
+                && (0..gap_slots.len()).filter(|&k| same(k, j)).count() == 1
+        };
+        let pairs = lcs(gap_slots.len(), gap_entries.len(), unique);
+        let mut slots: Vec<Option<PSlot<'a>>> = gap_slots.into_iter().map(Some).collect();
+        let mut entries: Vec<Option<Entry<'a>>> = gap_entries.into_iter().map(Some).collect();
+        let (mut si, mut ei) = (0, 0);
+        let ends = pairs
+            .iter()
+            .copied()
+            .chain(std::iter::once((slots.len(), entries.len())));
+        for (pi, pj) in ends {
+            out.extend((si..pi).filter_map(|i| slots[i].take()));
+            out.extend(
+                (ei..pj)
+                    .filter_map(|j| entries[j].take())
+                    .map(|e| PSlot::One(Self::proto_from(e, r, n))),
+            );
+            if pi < slots.len() {
+                let mut slot = slots[pi].take().expect("each slot once");
+                let entry = entries[pj].take().expect("each entry once");
                 match &mut slot {
                     PSlot::One(p) if proto_key(p).0 == entry.obj.type_name => {
                         Self::attach(p, entry, r);
@@ -811,18 +848,10 @@ impl<'a> Merger<'a> {
                     }
                 }
                 out.push(slot);
-            } else {
-                out.push(slot);
-                out.push(PSlot::One(Self::proto_from(entry, r, n)));
             }
-            return;
+            si = pi + 1;
+            ei = pj + 1;
         }
-        out.extend(gap_slots);
-        out.extend(
-            gap_entries
-                .into_iter()
-                .map(|e| PSlot::One(Self::proto_from(e, r, n))),
-        );
     }
 
     // ---- ids ----
@@ -1155,7 +1184,12 @@ impl<'a> Merger<'a> {
                 let mut item = Object::new("Item").with_id(self.root_id.clone());
                 item.set("implicitWidth", Value::expr("shapeLoader.implicitWidth"));
                 item.set("implicitHeight", Value::expr("shapeLoader.implicitHeight"));
-                let mut loader = self.emit_shapes(shapes, &all, &self.spec.name.clone());
+                let mut loader = self.emit_shapes(shapes, &all, &self.spec.name.clone(), false);
+                if let Some(given) = loader.id.take() {
+                    self.given_loader_ids.remove(&given);
+                    // What reads the given id reads `shapeLoader`.
+                    replace_reference(&mut loader, &given, "shapeLoader");
+                }
                 loader.id = Some("shapeLoader".to_owned());
                 loader.set("anchors.fill", Value::expr("parent"));
                 item.push_child(loader);
@@ -1285,7 +1319,7 @@ impl<'a> Merger<'a> {
                 }
                 Slot::Shapes(shapes) => {
                     let path = format!("{}.{}", node.path, shapes[0].type_name);
-                    let loader = self.emit_shapes(shapes, &present, &path);
+                    let loader = self.emit_shapes(shapes, &present, &path, true);
                     for comment in &shapes[0].comments {
                         obj.members.push(Member::Comment(comment.clone()));
                     }
@@ -1372,7 +1406,7 @@ impl<'a> Merger<'a> {
                         }
                         Slot::Shapes(shapes) => {
                             let present = Self::present(node);
-                            self.emit_shapes(shapes, &present, &path)
+                            self.emit_shapes(shapes, &present, &path, true)
                         }
                     };
                     return Some(Member::Property {
@@ -1536,12 +1570,29 @@ impl<'a> Merger<'a> {
         }
     }
 
-    /// A `Loader` over one `Component` per shape; the components are
-    /// declared on the component's root.
-    fn emit_shapes(&mut self, shapes: &[Node<'a>], parent: &[bool], path: &str) -> Object {
+    /// A `Loader` over one `Component` per shape. The Components are
+    /// declared inside the Loader, so that a shape sees the ids around the
+    /// slot (the control whose `contentItem` it is), as it did before it was
+    /// a Component. Where the slot sits and how big it is (`Layout.*`,
+    /// `anchors.*`, and with `move_size` its geometry) is the Loader's: the
+    /// Loader is what sits in the parent now, and it sizes what it loads.
+    fn emit_shapes(
+        &mut self,
+        shapes: &[Node<'a>],
+        parent: &[bool],
+        path: &str,
+        move_size: bool,
+    ) -> Object {
         let n = self.n();
         let mut loader = Object::new("Loader");
         loader.id = self.slot_loaders.get(&shapes[0].index).cloned();
+        if loader.id.is_none() {
+            // A shape's ids are reached through its Loader's (`reach_across`).
+            let base = names::lower_camel(&shapes[0].type_name);
+            let id = self.unique(&format!("{base}Loader"));
+            self.given_loader_ids.insert(id.clone());
+            loader.id = Some(id);
+        }
         let mut emitted = Vec::new();
         let mut info = Vec::new();
         for shape in shapes {
@@ -1574,40 +1625,30 @@ impl<'a> Merger<'a> {
             });
         }
         self.had_components = true;
-        // Where the slot sits in its parent's layout is the Loader's now.
-        let attached = |name: &str| name.starts_with("Layout.") || name.starts_with("anchors.");
-        for m in &emitted[0].1.members {
-            if let Member::Property { name, value } = m
-                && attached(name)
-            {
-                loader.set(name, value.clone());
-            }
-        }
-        let mut selector: Vec<(usize, Lit)> = Vec::new();
-        let mut union = vec![false; n];
-        let moved: Vec<String> = loader
-            .members
+        let component_ids: Vec<String> = emitted
             .iter()
-            .filter_map(|m| match m {
-                Member::Property { name, .. } if name.starts_with("Layout.") => Some(name.clone()),
-                _ => None,
+            .map(|(shape, _)| {
+                self.shape_components
+                    .get(&shape.index)
+                    .cloned()
+                    .unwrap_or_else(|| "shapeComponent".to_owned())
             })
             .collect();
-        for (shape, mut obj) in emitted {
+        let moved = self.place_loader(&mut loader, &mut emitted, &component_ids, move_size, path);
+        let mut selector: Vec<(usize, Lit)> = Vec::new();
+        let mut union = vec![false; n];
+        let mut components = Vec::new();
+        for ((shape, mut obj), component_id) in emitted.into_iter().zip(component_ids) {
             obj.members
-                .retain(|m| !matches!(m, Member::Property { name, .. } if attached(name)));
+                .retain(|m| !matches!(m, Member::Property { name, .. } if moved.contains(name)));
             // A shape that read its own `Layout.topMargin` (the converter's
-            // carry does) reads the Loader's, which holds it now.
+            // carry does) reads the Loader's, which holds it now. Its own
+            // `width` is still its own: the Loader gives it its size.
             if let Some(id) = &loader.id {
-                for name in &moved {
+                for name in moved.iter().filter(|m| m.starts_with("Layout.")) {
                     replace_own_reference(&mut obj, name, &format!("{id}.{name}"));
                 }
             }
-            let component_id = self
-                .shape_components
-                .get(&shape.index)
-                .cloned()
-                .unwrap_or_else(|| "shapeComponent".to_owned());
             for (r, seen) in union.iter_mut().enumerate() {
                 if shape.objs[r].is_some() {
                     *seen = true;
@@ -1616,7 +1657,7 @@ impl<'a> Merger<'a> {
             }
             let mut component = Object::new("Component").with_id(component_id);
             component.push_child(obj);
-            self.components.push(component);
+            components.push(component);
         }
         selector.sort_by_key(|(r, _)| *r);
         let source = match self.bind(&selector, path) {
@@ -1624,6 +1665,9 @@ impl<'a> Merger<'a> {
             Bound::Expr { js, .. } => js,
         };
         loader.set("sourceComponent", Value::Expr(source));
+        for c in components {
+            loader.push_child(c);
+        }
         if let Some(cond) = self.presence(&union, parent, path) {
             and_visible(&mut loader, &cond);
         }
@@ -1631,7 +1675,9 @@ impl<'a> Merger<'a> {
             let types: Vec<&str> = shapes.iter().map(|s| s.type_name.as_str()).collect();
             // The slot is named by its Loader's id, the element's, rather than
             // by whichever shape was seen first.
-            let subject = match (&loader.id, path.rsplit_once('.')) {
+            // An id `emit_shapes` made up names nothing the reader knows.
+            let own = loader.id.as_ref().filter(|id| !self.given_loader_ids.contains(*id));
+            let subject = match (own, path.rsplit_once('.')) {
                 (Some(id), Some((parent, _))) => format!("{parent}.{id}"),
                 _ => path.to_owned(),
             };
@@ -1645,6 +1691,214 @@ impl<'a> Merger<'a> {
             );
         }
         loader
+    }
+
+    /// Moves where the shapes sit and how big they are onto the Loader, and
+    /// gives the names moved. A property the shapes set alike is set as it
+    /// is; one they set differently, or some of them only, asks which shape
+    /// is loaded, a shape without it taking its default (for a size, its
+    /// implicit one). A property that reads what only the shape has stays
+    /// with the shape.
+    fn place_loader(
+        &mut self,
+        loader: &mut Object,
+        emitted: &mut [(&Node<'a>, Object)],
+        component_ids: &[String],
+        move_size: bool,
+        path: &str,
+    ) -> Vec<String> {
+        let placed = |name: &str| {
+            name.starts_with("Layout.")
+                || name.starts_with("anchors.")
+                || (move_size && matches!(name, "x" | "y" | "z" | "width" | "height"))
+        };
+        let mut names: Vec<String> = Vec::new();
+        for (_, obj) in emitted.iter() {
+            for m in &obj.members {
+                if let Member::Property { name, .. } = m
+                    && placed(name)
+                    && !names.contains(name)
+                {
+                    names.push(name.clone());
+                }
+            }
+        }
+        let mut moved = Vec::new();
+        for name in names {
+            let values: Vec<Option<Value>> =
+                emitted.iter().map(|(_, o)| o.get(&name).cloned()).collect();
+            let present: Vec<&Value> = values.iter().flatten().collect();
+            if !present.iter().all(|v| self.placeable(v)) {
+                if matches!(name.as_str(), "width" | "height")
+                    && present.iter().any(|v| matches!(v, Value::Expr(e) if free_names(e).contains("parent")))
+                {
+                    self.diag(
+                        Severity::Warning,
+                        format!("{path}.{name}"),
+                        "comes from the shape's parent, which inside a Loader is the Loader, \
+                         but reads what only the shape has, so it stays with the shape and the \
+                         Loader may have no size",
+                    );
+                }
+                continue;
+            }
+            let first = present[0].clone();
+            let value = if values.iter().all(|v| v.as_ref() == Some(&first)) {
+                first
+            } else {
+                let per: Option<Vec<String>> = values
+                    .iter()
+                    .map(|v| match v {
+                        Some(v) => Some(value_js(v)),
+                        None => loader_default(&name),
+                    })
+                    .collect();
+                match per {
+                    Some(per) if per.iter().all(|js| *js == per[0]) => Value::Expr(per[0].clone()),
+                    Some(per) => {
+                        // The shapes that set it are asked for, those that
+                        // take the default are what is left.
+                        let mut order: Vec<usize> = (0..per.len()).collect();
+                        order.sort_by_key(|&k| values[k].is_none());
+                        let last = order[order.len() - 1];
+                        let mut js = per[last].clone();
+                        for &k in order[..order.len() - 1].iter().rev() {
+                            let branch = |v: &str| {
+                                if v.contains('?') {
+                                    format!("({v})")
+                                } else {
+                                    v.to_owned()
+                                }
+                            };
+                            js = format!(
+                                "sourceComponent === {} ? {} : {}",
+                                component_ids[k],
+                                branch(&per[k]),
+                                branch(&js)
+                            );
+                        }
+                        Value::Expr(js)
+                    }
+                    None => {
+                        self.diag(
+                            Severity::Warning,
+                            format!("{path}.{name}"),
+                            "is set by some of the shapes only and its default is not known; \
+                             the first shape's is kept for all",
+                        );
+                        first
+                    }
+                }
+            };
+            loader.set(&name, value);
+            moved.push(name);
+        }
+        moved
+    }
+
+    /// Whether a shape's value means the same on its Loader: it reads only
+    /// ids, `parent` (the Loader's is the shape's was) and sizes (the
+    /// Loader's are its item's).
+    fn placeable(&self, v: &Value) -> bool {
+        match v {
+            Value::Number(_) | Value::Bool(_) | Value::String(_) => true,
+            Value::Expr(e) => free_names(e).iter().all(|name| {
+                matches!(
+                    name.as_str(),
+                    "parent"
+                        | "Math"
+                        | "Number"
+                        | "Qt"
+                        | "Infinity"
+                        | "NaN"
+                        | "undefined"
+                        | "null"
+                        | "true"
+                        | "false"
+                        | "implicitWidth"
+                        | "implicitHeight"
+                        | "width"
+                        | "height"
+                ) || self.used_ids.contains(name)
+            }),
+            _ => false,
+        }
+    }
+
+    /// An id is not seen outside the `Component` it is declared in, so a
+    /// read of one from outside its shape goes through the shape's Loader:
+    /// `mark.x` becomes `face.mark?.x`, `face` declares `property Item
+    /// mark`, and the shape keeps it up to date with a `Binding`. Through
+    /// nested Loaders each passes it up from the one inside it. The read is
+    /// optional, as the shape is there only once loaded and only while it
+    /// is the one loaded.
+    fn reach_across(&mut self, root: &mut Object) {
+        let ours: BTreeSet<String> = self.shape_components.values().cloned().collect();
+        let mut ids: BTreeMap<String, Scoped> = BTreeMap::new();
+        let mut loader_of: BTreeMap<String, String> = BTreeMap::new();
+        index_scopes(root, &mut Vec::new(), &ours, &mut ids, &mut loader_of);
+        let mut code = String::new();
+        collect_code(root, &mut code);
+        let mut needs: BTreeSet<(Vec<String>, String)> = BTreeSet::new();
+        qualify_tree(root, &mut Vec::new(), &ours, &ids, &loader_of, &mut needs);
+        let mut fed: BTreeSet<(String, String)> = BTreeSet::new();
+        for (chain, id) in needs {
+            let Some(scoped) = ids.get(&id) else { continue };
+            let reads = member_reads(&code, &id);
+            let ty = if names::is_known(&scoped.type_name)
+                && reads.iter().all(|m| names::has_property(&scoped.type_name, m))
+            {
+                scoped.type_name.clone()
+            } else {
+                "var".to_owned()
+            };
+            for (j, component) in chain.iter().enumerate() {
+                if !fed.insert((component.clone(), id.clone())) {
+                    continue;
+                }
+                let Some(loader_id) = loader_of.get(component).cloned() else {
+                    continue;
+                };
+                let value = match chain.get(j + 1).and_then(|next| loader_of.get(next)) {
+                    Some(inner) => format!("{inner}.{id}"),
+                    None => id.clone(),
+                };
+                if let Some(loader) = find_by_id(root, &loader_id) {
+                    loader.members.insert(
+                        0,
+                        Member::PropertyDecl {
+                            ty: ty.clone(),
+                            name: id.clone(),
+                            value: None,
+                            readonly: false,
+                            required: false,
+                        },
+                    );
+                }
+                if let Some(shape) = find_by_id(root, component).and_then(|c| c.children_mut().next()) {
+                    shape.push_child(
+                        Object::new("Binding")
+                            .prop("target", Value::expr(loader_id.clone()))
+                            .prop("property", Value::string(id.clone()))
+                            .prop("value", Value::expr(value)),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The ids `emit_shapes` gave Loaders that nothing reads.
+    fn drop_unused_loader_ids(&mut self, root: &mut Object) {
+        let mut code = String::new();
+        collect_code(root, &mut code);
+        let read: BTreeSet<String> = code.lines().flat_map(free_names).collect();
+        for id in std::mem::take(&mut self.given_loader_ids) {
+            if !read.contains(&id)
+                && let Some(loader) = find_by_id(root, &id)
+            {
+                loader.id = None;
+            }
+        }
     }
 
     /// What refers to a slot's element from outside refers to its `Loader`:
@@ -1805,9 +2059,6 @@ impl<'a> Merger<'a> {
         members.extend(signals);
         members.append(&mut object.members);
         object.members = members;
-        for c in std::mem::take(&mut self.components) {
-            object.push_child(c);
-        }
         for (name, ty) in &self.spec.arg_types {
             if ty.kind == ArgKind::Unsupported {
                 self.diag(
@@ -1875,6 +2126,176 @@ fn lit_value(l: &Lit) -> Value {
         Lit::Str(s) => Value::String(s.clone()),
         Lit::Bool(b) => Value::Bool(*b),
         Lit::Js(s) => Value::Expr(s.clone()),
+    }
+}
+
+/// What a Loader's property is where the shape loaded does not set it.
+fn loader_default(name: &str) -> Option<String> {
+    let js = match name {
+        "width" => "implicitWidth",
+        "height" => "implicitHeight",
+        "anchors.fill" | "anchors.centerIn" | "anchors.left" | "anchors.right" | "anchors.top"
+        | "anchors.bottom" | "anchors.horizontalCenter" | "anchors.verticalCenter"
+        | "anchors.baseline" => "undefined",
+        "Layout.preferredWidth"
+        | "Layout.preferredHeight"
+        | "Layout.horizontalStretchFactor"
+        | "Layout.verticalStretchFactor" => "-1",
+        "Layout.minimumWidth" | "Layout.minimumHeight" | "Layout.alignment" => "0",
+        "Layout.maximumWidth" | "Layout.maximumHeight" => "Number.POSITIVE_INFINITY",
+        "Layout.rowSpan" | "Layout.columnSpan" => "1",
+        n if n.starts_with("anchors.") && (n.ends_with("Margin") || n.ends_with("Offset") || n == "anchors.margins") => "0",
+        n => return known_default(n).map(|v| value_js(&v)),
+    };
+    Some(js.to_owned())
+}
+
+/// Where an id is declared: inside which of the merge's Components,
+/// outermost first.
+struct Scoped {
+    chain: Vec<String>,
+    type_name: String,
+}
+
+/// The merge's own Components (`ours`) are a `Loader`'s children; others
+/// (a converter's delegate) are left as they are.
+fn our_component<'o>(c: &'o Object, ours: &BTreeSet<String>) -> Option<&'o str> {
+    (c.type_name == "Component")
+        .then_some(c.id.as_deref())
+        .flatten()
+        .filter(|id| ours.contains(*id))
+}
+
+fn index_scopes(
+    obj: &Object,
+    chain: &mut Vec<String>,
+    ours: &BTreeSet<String>,
+    ids: &mut BTreeMap<String, Scoped>,
+    loader_of: &mut BTreeMap<String, String>,
+) {
+    if let Some(id) = &obj.id {
+        ids.insert(
+            id.clone(),
+            Scoped {
+                chain: chain.clone(),
+                type_name: obj.type_name.clone(),
+            },
+        );
+    }
+    for m in &obj.members {
+        match m {
+            Member::Child(c) => match our_component(c, ours) {
+                Some(cid) => {
+                    if let Some(l) = &obj.id {
+                        loader_of.insert(cid.to_owned(), l.clone());
+                    }
+                    ids.insert(
+                        cid.to_owned(),
+                        Scoped {
+                            chain: chain.clone(),
+                            type_name: "Component".to_owned(),
+                        },
+                    );
+                    chain.push(cid.to_owned());
+                    for inner in c.children() {
+                        index_scopes(inner, chain, ours, ids, loader_of);
+                    }
+                    chain.pop();
+                }
+                None => index_scopes(c, chain, ours, ids, loader_of),
+            },
+            Member::Property {
+                value: Value::Object(o),
+                ..
+            } => index_scopes(o, chain, ours, ids, loader_of),
+            Member::Behavior { animation, .. } => {
+                index_scopes(animation, chain, ours, ids, loader_of);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Rewrites, in the code of `obj` and below, each read of an id declared in
+/// a Component the reader is not inside, and records what must be passed
+/// up: the Components from the outermost the reader is outside of to the
+/// id's own, and the id.
+fn qualify_tree(
+    obj: &mut Object,
+    chain: &mut Vec<String>,
+    ours: &BTreeSet<String>,
+    ids: &BTreeMap<String, Scoped>,
+    loader_of: &BTreeMap<String, String>,
+    needs: &mut BTreeSet<(Vec<String>, String)>,
+) {
+    let mut fix = |src: &str, chain: &[String]| -> String {
+        map_names(src, |word, after| {
+            let scoped = ids.get(word)?;
+            let common = scoped
+                .chain
+                .iter()
+                .zip(chain)
+                .take_while(|(a, b)| a == b)
+                .count();
+            if common == scoped.chain.len() {
+                return None;
+            }
+            let loader = loader_of.get(&scoped.chain[common])?;
+            needs.insert((scoped.chain[common..].to_vec(), word.to_owned()));
+            let optional = after.first() == Some(&'.') && !assigns_member(after);
+            Some(format!("{loader}.{word}{}", if optional { "?" } else { "" }))
+        })
+    };
+    fn fix_value(v: &mut Value, chain: &[String], fix: &mut impl FnMut(&str, &[String]) -> String) {
+        match v {
+            Value::Expr(e) => *e = fix(e, chain),
+            Value::Block(lines) => {
+                for l in lines {
+                    *l = fix(l, chain);
+                }
+            }
+            Value::List(items) => {
+                for i in items {
+                    fix_value(i, chain, fix);
+                }
+            }
+            _ => {}
+        }
+    }
+    for m in &mut obj.members {
+        match m {
+            Member::Property { value: v, .. } | Member::PropertyDecl { value: Some(v), .. } => {
+                fix_value(v, chain, &mut fix);
+            }
+            Member::Function { body, .. } | Member::Handler { body, .. } => {
+                for l in body {
+                    *l = fix(l, chain);
+                }
+            }
+            _ => {}
+        }
+    }
+    for m in &mut obj.members {
+        match m {
+            Member::Child(c) => match our_component(c, ours).map(str::to_owned) {
+                Some(cid) => {
+                    chain.push(cid);
+                    for inner in c.children_mut() {
+                        qualify_tree(inner, chain, ours, ids, loader_of, needs);
+                    }
+                    chain.pop();
+                }
+                None => qualify_tree(c, chain, ours, ids, loader_of, needs),
+            },
+            Member::Property {
+                value: Value::Object(o),
+                ..
+            } => qualify_tree(o, chain, ours, ids, loader_of, needs),
+            Member::Behavior { animation, .. } => {
+                qualify_tree(animation, chain, ours, ids, loader_of, needs);
+            }
+            _ => {}
+        }
     }
 }
 
