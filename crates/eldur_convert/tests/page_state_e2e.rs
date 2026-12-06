@@ -1096,6 +1096,7 @@ const COVERED_TEST: &str = r##"
 import QtQuick
 import QtTest
 import "eldur_runtime.js" as R
+import "eldur_realm.js" as Realm
 
 Item {
     id: host
@@ -1144,7 +1145,8 @@ TestCase {
         wait(600)
         send(over, "over", "after")
         wait(100)
-        console.log("CD intervals " + R._timers.filter(t => t.repeat).length)
+        // The timers are the realm's (docs/spec/script-worker.md, § The port).
+        console.log("CD intervals " + Realm._timers.filter(t => t.repeat).length)
     }
 }
 }

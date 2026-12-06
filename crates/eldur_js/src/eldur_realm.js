@@ -12,32 +12,24 @@ function _host(name) {
 
 var AbortController = _host("AbortController");
 var alert = _host("alert");
-var asyncRun = _host("asyncRun");
 var atob = _host("atob");
 var blur = _host("blur");
 var btoa = _host("btoa");
-var cancelAnimationFrame = _host("cancelAnimationFrame");
 var classList = _host("classList");
-var clearInterval = _host("clearInterval");
-var clearTimeout = _host("clearTimeout");
 var confirm = _host("confirm");
 var connected = _host("connected");
-var consoleTable = _host("consoleTable");
 var customElements = _host("customElements");
 var CustomEvent = _host("CustomEvent");
 var dataset = _host("dataset");
 var declareWindowNames = _host("declareWindowNames");
-var deleteOnload = _host("deleteOnload");
 var dispatchEvent = _host("dispatchEvent");
 var document = _host("document");
 var DOMException = _host("DOMException");
-var dynamicImport = _host("dynamicImport");
 var event = _host("event");
 var Event = _host("Event");
 var EventTarget = _host("EventTarget");
 var fetch = _host("fetch");
 var fire = _host("fire");
-var fireListeners = _host("fireListeners");
 var fireSubmit = _host("fireSubmit");
 var focus = _host("focus");
 var FocusEvent = _host("FocusEvent");
@@ -49,7 +41,6 @@ var getClassName = _host("getClassName");
 var getComputedStyle = _host("getComputedStyle");
 var getInnerHTML = _host("getInnerHTML");
 var getInnerText = _host("getInnerText");
-var getOnload = _host("getOnload");
 var getStyle = _host("getStyle");
 var getText = _host("getText");
 var getTitle = _host("getTitle");
@@ -58,8 +49,6 @@ var hasAttribute = _host("hasAttribute");
 var hiddenAttribute = _host("hiddenAttribute");
 var history = _host("history");
 var HTMLElement = _host("HTMLElement");
-var importEager = _host("importEager");
-var importModule = _host("importModule");
 var inlineNode = _host("inlineNode");
 var InputEvent = _host("InputEvent");
 var IntersectionObserver = _host("IntersectionObserver");
@@ -75,19 +64,12 @@ var navigateFrames = _host("navigateFrames");
 var navigator = _host("navigator");
 var Node = _host("Node");
 var NodeFilter = _host("NodeFilter");
-var objectRest = _host("objectRest");
-var onloadRef = _host("onloadRef");
 var Option = _host("Option");
 var performance = _host("performance");
 var PointerEvent = _host("PointerEvent");
-var Promise = _host("Promise");
 var prompt = _host("prompt");
-var queueListener = _host("queueListener");
-var queueMicrotask = _host("queueMicrotask");
 var Range = _host("Range");
 var removeAttribute = _host("removeAttribute");
-var reportError = _host("reportError");
-var requestAnimationFrame = _host("requestAnimationFrame");
 var ResizeObserver = _host("ResizeObserver");
 var scroll = _host("scroll");
 var scrollBy = _host("scrollBy");
@@ -96,18 +78,13 @@ var sessionStorage = _host("sessionStorage");
 var setAttribute = _host("setAttribute");
 var setClassName = _host("setClassName");
 var setInnerHTML = _host("setInnerHTML");
-var setInterval = _host("setInterval");
 var setOn = _host("setOn");
 var setOnBound = _host("setOnBound");
-var setOnload = _host("setOnload");
 var setStyle = _host("setStyle");
 var setText = _host("setText");
-var setTimeout = _host("setTimeout");
 var setTitle = _host("setTitle");
-var sort = _host("sort");
 var staticCollection = _host("staticCollection");
 var staticNodeList = _host("staticNodeList");
-var structuredClone = _host("structuredClone");
 var SVGLength = _host("SVGLength");
 var toggleAttribute = _host("toggleAttribute");
 var unlisten = _host("unlisten");
@@ -139,3 +116,937 @@ function init(rootItem) {
     }
     return Host.init(rootItem);
 }
+
+// ---------------------------------------------------------------------------
+// Microtasks and promises: the page's own, run at the host's checkpoints.
+// ---------------------------------------------------------------------------
+
+// A page tells when its promises run: after each listener a browser runs them,
+// while the engine's own wait for the event loop, past all of a press's events.
+// Nothing reaches the engine's queue from a script, so promises are made here.
+var _micro = { queue: [], draining: false, cause: null };
+
+// A job keeps the cause of the code that queued it, so a promise begun inside
+// an observer's callback is still that callback's work when it runs, and the
+// page it is for: a covered page's job runs in that page's document.
+function _microEnqueue(job, page) {
+    _micro.queue.push({ run: job, cause: _micro.cause, page: page === undefined ? Host.portPage() : page });
+    Qt.callLater(_microDrain);
+}
+
+function _microDrain() {
+    if (_micro.draining) {
+        return;
+    }
+    _micro.draining = true;
+    while (_micro.queue.length > 0) {
+        var job = _micro.queue.shift();
+        var run = job.run;
+        _micro.cause = job.cause;
+        try {
+            // Called bare, as a browser calls a microtask, with no `this`.
+            _inPage(job.page, run);
+        } catch (err) {
+            console.error(err && err.stack ? err.stack : err);
+        }
+    }
+    _micro.cause = null;
+    _micro.draining = false;
+    _rejCheckpoint();
+}
+
+// HTML's "notify about rejected promises": a promise rejected with no handler
+// is remembered, and at the end of the microtask checkpoint those still
+// unhandled are told of, in a task of their own, as an `unhandledrejection`
+// event at their page's window (`Host._rejFire`) and, unless a listener
+// prevents it, a console report. One handled after it was told of gets a
+// `rejectionhandled`.
+var _rej = { soon: [] };
+
+function _rejTrack(p) {
+    _rej.soon.push(p);
+    // A rejection outside any of the runtime's tasks (a QML signal's handler)
+    // still reaches a checkpoint.
+    Qt.callLater(_microDrain);
+}
+
+function _rejCheckpoint() {
+    if (_rej.soon.length === 0) {
+        return;
+    }
+    var batch = _rej.soon;
+    _rej.soon = [];
+    _rejQueueTask(function() { batch.forEach(_rejNotify); });
+}
+
+// A task after those already queued, as Chromium's, so a timer set before the
+// rejection runs before the page hears of it. Its id is no number a page can
+// pass to `clearTimeout`.
+function _rejQueueTask(run) {
+    _timerInsert({
+        id: _rej, ms: 0, due: Date.now(), seq: _timerSeq++,
+        repeat: false, callback: run, args: [], page: 0
+    });
+    _wakeForTimers();
+}
+
+function _rejNotify(p) {
+    if (p._handled) {
+        return;
+    }
+    // Dropped with its page when that has gone.
+    _inPage(p._page, function() {
+        if (Host._rejFire("unhandledrejection", p, true)) {
+            Host._reportUncaught("Uncaught (in promise)", p._value);
+        }
+        // A listener may have handled it: then there is nothing to take back.
+        if (!p._handled) {
+            p._rejTold = true;
+        }
+    });
+}
+
+function _rejHandled(p) {
+    if (!p._rejTold) {
+        return;
+    }
+    p._rejTold = false;
+    _rejQueueTask(function() {
+        _inPage(p._page, function() { Host._rejFire("rejectionhandled", p, false); });
+    });
+}
+
+var Promise = (function() {
+    var PENDING = 0, FULFILLED = 1, REJECTED = 2;
+    // The runtime's own `then`, set once the prototype has it.
+    var ownThen = null;
+
+    function settle(p, state, value) {
+        if (p._state !== PENDING) {
+            return;
+        }
+        p._state = state;
+        p._value = value;
+        if (state === REJECTED && !p._handled) {
+            _rejTrack(p);
+        }
+        var waiting = p._waiting;
+        p._waiting = [];
+        waiting.forEach(function(w) { schedule(p, w); });
+    }
+
+    // Whether taking on `value` runs no script: it has no `then` a getter
+    // gives, and none to call but this runtime's own on its own promise. Looked
+    // up by descriptor, so no getter runs to find out. A proxy's trap that
+    // throws while it is looked up is a script's, so the value is too, and
+    // the other reactions still get queued.
+    function takesNoScript(value) {
+        if (!value || typeof value !== "object" && typeof value !== "function") {
+            return true;
+        }
+        try {
+            for (var at = value; at; at = Object.getPrototypeOf(at)) {
+                var d = Object.getOwnPropertyDescriptor(at, "then");
+                if (d) {
+                    return !("get" in d) && !("set" in d)
+                        && (typeof d.value !== "function" || d.value === ownThen && value instanceof Promise);
+                }
+            }
+        } catch (err) {
+            return false;
+        }
+        return true;
+    }
+
+    function schedule(p, w) {
+        // A reaction is for the page that asked for it, whoever settles the
+        // promise. One with no handler that passes on what runs no script, a
+        // reason or a value with no `then` of a script's, settles the promise
+        // `then` made, which a page still up may hold, so it runs even when the
+        // page that asked has gone. Taking on a value whose `then` is a
+        // script's runs it, so that stays the page's.
+        var passes = typeof (p._state === FULFILLED ? w.onFulfilled : w.onRejected) !== "function"
+            && (p._state === REJECTED || takesNoScript(p._value));
+        _microEnqueue(function() {
+            var handler = p._state === FULFILLED ? w.onFulfilled : w.onRejected;
+            if (typeof handler !== "function") {
+                (p._state === FULFILLED ? w.resolve : w.reject)(p._value);
+                return;
+            }
+            var result;
+            try {
+                result = handler(p._value);
+            } catch (err) {
+                w.reject(err);
+                return;
+            }
+            w.resolve(result);
+        }, passes ? null : w.page);
+    }
+
+    // A reaction on `p` handles it (ECMA-262 PerformPromiseThen); one told of
+    // as unhandled is taken back.
+    function handle(p) {
+        if (!p._handled) {
+            p._handled = true;
+            if (p._state === REJECTED) {
+                _rejHandled(p);
+            }
+        }
+    }
+
+    function resolver(p) {
+        var called = false;
+        function reject(reason) {
+            if (!called) {
+                called = true;
+                settle(p, REJECTED, reason);
+            }
+        }
+        function resolve(value) {
+            if (called) {
+                return;
+            }
+            called = true;
+            if (value === p) {
+                settle(p, REJECTED, new TypeError("Chaining cycle detected for promise"));
+                return;
+            }
+            if (value && (typeof value === "object" || typeof value === "function")) {
+                var then;
+                try {
+                    then = value.then;
+                } catch (err) {
+                    settle(p, REJECTED, err);
+                    return;
+                }
+                if (typeof then === "function") {
+                    // Taking on one of these promises' outcome through the
+                    // runtime's own `then` runs no script once `then` is read:
+                    // the promise it settles may be held by a page still up.
+                    var own = value instanceof Promise && then === ownThen;
+                    _microEnqueue(function() {
+                        var inner = resolver(p);
+                        if (own) {
+                            // Its rejection goes on to `p`, which is told of
+                            // instead, as one chain reports once.
+                            handle(value);
+                            var w = { onFulfilled: inner.resolve, onRejected: inner.reject,
+                                resolve: function() {}, reject: function() {}, page: null };
+                            if (value._state === PENDING) {
+                                value._waiting.push(w);
+                            } else {
+                                schedule(value, w);
+                            }
+                            return;
+                        }
+                        try {
+                            then.call(value, inner.resolve, inner.reject);
+                        } catch (err) {
+                            inner.reject(err);
+                        }
+                    }, own ? null : undefined);
+                    return;
+                }
+            }
+            settle(p, FULFILLED, value);
+        }
+        return { resolve: resolve, reject: reject };
+    }
+
+    function Promise(executor) {
+        if (typeof executor !== "function") {
+            throw new TypeError("Promise resolver " + executor + " is not a function");
+        }
+        this._state = PENDING;
+        this._value = undefined;
+        this._waiting = [];
+        this._handled = false;
+        // The page whose window hears of it if it is rejected and unhandled.
+        this._page = Host.portPage();
+        var r = resolver(this);
+        try {
+            executor(r.resolve, r.reject);
+        } catch (err) {
+            r.reject(err);
+        }
+    }
+
+    Promise.prototype.then = function(onFulfilled, onRejected) {
+        var self = this;
+        handle(self);
+        return new Promise(function(resolve, reject) {
+            var w = { onFulfilled: onFulfilled, onRejected: onRejected, resolve: resolve, reject: reject, page: Host.portPage() };
+            if (self._state === PENDING) {
+                self._waiting.push(w);
+            } else {
+                schedule(self, w);
+            }
+        });
+    };
+    // What a script puts on the prototype later is a script's `then`.
+    ownThen = Promise.prototype.then;
+    Promise.prototype["catch"] = function(onRejected) {
+        return this.then(undefined, onRejected);
+    };
+    Promise.prototype["finally"] = function(run) {
+        if (typeof run !== "function") {
+            return this.then(run, run);
+        }
+        return this.then(function(value) {
+            return Promise.resolve(run()).then(function() { return value; });
+        }, function(reason) {
+            return Promise.resolve(run()).then(function() { throw reason; });
+        });
+    };
+    Object.defineProperty(Promise.prototype, Symbol.toStringTag, { value: "Promise" });
+
+    Promise.resolve = function(value) {
+        return value instanceof Promise ? value : new Promise(function(resolve) { resolve(value); });
+    };
+    Promise.reject = function(reason) {
+        return new Promise(function(_resolve, reject) { reject(reason); });
+    };
+    Promise.all = function(iterable) {
+        var items = Array.from(iterable);
+        return new Promise(function(resolve, reject) {
+            var left = items.length;
+            var out = new Array(left);
+            if (left === 0) {
+                resolve(out);
+            }
+            items.forEach(function(item, i) {
+                Promise.resolve(item).then(function(value) {
+                    out[i] = value;
+                    if (--left === 0) {
+                        resolve(out);
+                    }
+                }, reject);
+            });
+        });
+    };
+    Promise.race = function(iterable) {
+        var items = Array.from(iterable);
+        return new Promise(function(resolve, reject) {
+            items.forEach(function(item) { Promise.resolve(item).then(resolve, reject); });
+        });
+    };
+    Promise.withResolvers = function() {
+        var out = {};
+        out.promise = new Promise(function(resolve, reject) {
+            out.resolve = resolve;
+            out.reject = reject;
+        });
+        return out;
+    };
+    return Promise;
+})();
+
+(function installPromisePolyfills() {
+if (typeof Promise !== "undefined") {
+    if (!Promise.prototype.finally) {
+        Object.defineProperty(Promise.prototype, "finally", {
+            configurable: true,
+            writable: true,
+            value: function(onFinally) {
+                var P = this.constructor || Promise;
+                return this.then(
+                    function(value) {
+                        return P.resolve(typeof onFinally === "function" ? onFinally() : undefined)
+                            .then(function() { return value; });
+                    },
+                    function(reason) {
+                        return P.resolve(typeof onFinally === "function" ? onFinally() : undefined)
+                            .then(function() { throw reason; });
+                    }
+                );
+            }
+        });
+    }
+
+    if (!Promise.allSettled) {
+        // Settles a tick after its last input, as a browser's does (not
+        // through `all`, a tick later), so what waits on it runs in order
+        // with what waits on another combinator.
+        Promise.allSettled = function(iterable) {
+            var items = Array.from(iterable);
+            return new Promise(function(resolve) {
+                var left = items.length;
+                var out = new Array(left);
+                if (left === 0) {
+                    resolve(out);
+                }
+                items.forEach(function(item, i) {
+                    function done(result) {
+                        out[i] = result;
+                        if (--left === 0) {
+                            resolve(out);
+                        }
+                    }
+                    Promise.resolve(item).then(
+                        function(value) { done({ status: "fulfilled", value: value }); },
+                        function(reason) { done({ status: "rejected", reason: reason }); }
+                    );
+                });
+            });
+        };
+    }
+
+    if (!Promise.any) {
+        Promise.any = function(iterable) {
+            var items = Array.from(iterable);
+            return new Promise(function(resolve, reject) {
+                if (items.length === 0) {
+                    reject(new Error("All promises were rejected"));
+                    return;
+                }
+                var errors = new Array(items.length);
+                var remaining = items.length;
+                items.forEach(function(p, index) {
+                    Promise.resolve(p).then(resolve, function(err) {
+                        errors[index] = err;
+                        remaining -= 1;
+                        if (remaining === 0) {
+                            var agg = new Error("All promises were rejected");
+                            agg.errors = errors;
+                            reject(agg);
+                        }
+                    });
+                });
+            });
+        };
+    }
+}
+})();
+
+// ---------------------------------------------------------------------------
+// What lowered page code calls that needs nothing of the host's but its
+// forwarded names.
+// ---------------------------------------------------------------------------
+
+// Drives a generator function lowered from an ES2017 `async` function.
+function asyncRun(thisArg, genFn) {
+    return new Promise(function(resolve, reject) {
+        var gen = genFn.call(thisArg);
+        function step(nextMethod, arg) {
+            var result;
+            try {
+                result = nextMethod.call(gen, arg);
+            } catch (err) {
+                reject(err);
+                return;
+            }
+            if (result.done) {
+                resolve(result.value);
+            } else {
+                Promise.resolve(result.value).then(
+                    function(val) { step(gen.next, val); },
+                    function(err) { step(gen["throw"], err); }
+                );
+            }
+        }
+        step(gen.next, undefined);
+    });
+}
+
+// `import(specifier)` of a module the converter did not inline. QML's JS engine
+// has no module loader and rejects the whole file at `import(`, so the call is
+// lowered to this: it rejects as a browser's does when the module is missing,
+// and the rest of the page keeps running.
+function dynamicImport(specifier) {
+    var spec;
+    try {
+        spec = String(specifier);
+    } catch (err) {
+        return Promise.reject(err);
+    }
+    if (!/^(\.{0,2}\/|[a-zA-Z][a-zA-Z0-9+.-]*:)/.test(spec)) {
+        return Promise.reject(new TypeError("Failed to resolve module specifier \"" + spec
+            + "\". Relative references must start with either \"/\", \"./\", or \"../\"."));
+    }
+    return Promise.reject(new TypeError("Failed to fetch dynamically imported module: " + spec));
+}
+
+// `import()` of a module the page inlines but has not run: `namespace` runs it
+// on its first call and returns its namespace, or throws what it threw. It runs
+// in a task of its own, after the importing code and its microtasks, as a
+// browser loads a module; one already run resolves to its namespace.
+function importModule(namespace) {
+    if (namespace.value) {
+        return Promise.resolve(namespace.value);
+    }
+    return new Promise(function(resolve, reject) {
+        setTimeout(function() {
+            try {
+                resolve(namespace());
+            } catch (err) {
+                reject(err);
+            }
+        }, 0);
+    });
+}
+
+// `import()` of a module that runs at load. `run` runs it once and records on
+// itself whether it ran (1) or what it threw (2); it is null for a module with
+// no code to run. A module of a cycle that ran while the rest of its cycle
+// still runs (4) is not done: the cycle shares one result. One that has run
+// resolves to its namespace; otherwise the promise settles once every script of
+// the page has run, as a browser's settles after the module's own script and
+// its cycle: `namespace` runs a module nothing has run yet and throws what one
+// threw.
+function importEager(run, namespace) {
+    if (run === null || run.state === 1) {
+        return Promise.resolve(namespace());
+    }
+    return Promise.resolve().then(function() {
+        return namespace();
+    });
+}
+
+// What a script threw at its top level: reported as a browser reports it, and
+// the page goes on.
+function reportError(err) {
+    Host._ceReport(err);
+}
+
+// `window.onload = value` where it runs. As a browser's event handler
+// attribute, a handler takes its place among the `load` listeners when it is
+// set, keeps that place while it is replaced, and loses it when set to anything
+// that is not an object, which then reads as `null`; an object that is not a
+// function is kept and never called. One set again is a new listener: it is
+// heard after the listeners added in between, and not at all if `load` is
+// being dispatched when it is set. `call` is the page's function that calls
+// the handler kept in `call.handler`; the value assigned is returned, as an
+// assignment's value.
+function setOnload(listeners, call, value) {
+    if (call.deleted) {
+        call.plain = value;
+        return value;
+    }
+    var handler = value !== null && (typeof value === "object" || typeof value === "function");
+    call.handler = handler ? value : null;
+    var entry = call.entry || null;
+    var at = entry ? listeners.indexOf(entry) : -1;
+    if (handler && at < 0) {
+        entry = function() {
+            return call();
+        };
+        call.entry = entry;
+        listeners.push(entry);
+    } else if (!handler && at >= 0) {
+        listeners.splice(at, 1);
+        call.entry = null;
+    }
+    return value;
+}
+
+// `window.onload` read where it runs: the handler `setOnload` kept, or `null`.
+function getOnload(call) {
+    return call.deleted ? call.plain : call.handler || null;
+}
+
+// `delete window.onload`, which in a browser deletes the window's own
+// accessor: the handler set before stays a `load` listener, a read gives
+// `undefined`, and what is assigned after is a plain value, never called.
+function deleteOnload(call) {
+    call.deleted = true;
+    call.plain = undefined;
+    return true;
+}
+
+// `window.onload` as a place a pattern, a `for` head or `++` assigns to.
+function onloadRef(listeners, call) {
+    return {
+        get value() {
+            return getOnload(call);
+        },
+        set value(value) {
+            setOnload(listeners, call, value);
+        }
+    };
+}
+
+// A top-level `DOMContentLoaded` or `load` listener, added where the
+// `addEventListener` call runs. The callback is the value it had there, as a
+// browser takes it: a function is called on `target`, an object has its
+// `handleEvent` called, and `null` adds nothing. The options are read first,
+// for any callback. As in a browser, a callback already added with the same
+// target and capture is not added again, one whose `signal` has aborted is
+// not added and one whose `signal` aborts later is taken out, and a `load`
+// listener on `document` is never called, since `load` is dispatched at
+// `window` alone.
+function queueListener(listeners, target, type, callback, options) {
+    var said = Host._listenerOptions(options);
+    if (callback === null || callback === undefined) {
+        return;
+    }
+    var capture = said.capture;
+    for (var i = 0; i < listeners.length; ++i) {
+        var added = listeners[i];
+        if (added.target === target && added.callback === callback && added.capture === capture) {
+            return;
+        }
+    }
+    if (said.signal && said.signal.aborted) {
+        return;
+    }
+    if (type === "load" && target !== window) {
+        return;
+    }
+    var call = function() {
+        var e = event(type, target, null);
+        if (typeof callback === "function") {
+            callback.call(target, e);
+        } else {
+            callback.handleEvent(e);
+        }
+    };
+    call.target = target;
+    call.callback = callback;
+    call.capture = capture;
+    // `DOMContentLoaded` goes from `window` down to `document` and back up:
+    // window's capture listeners, then document's (capture first, as at a
+    // target), then window's others. `load` is heard at `window` alone, in the
+    // order added.
+    call.phase = type === "load" ? 0 : target === window ? (capture ? 0 : 3) : (capture ? 1 : 2);
+    listeners.push(call);
+    if (said.signal) {
+        said.signal.addEventListener("abort", function() {
+            var at = listeners.indexOf(call);
+            if (at >= 0) {
+                listeners.splice(at, 1);
+            }
+        });
+    }
+}
+
+// The page's `DOMContentLoaded` or `load` listeners, by phase and then in the
+// order they were added. As a browser dispatches, the listeners are the ones
+// added when the event fires, one taken out before its turn (its `signal`
+// aborted, or `window.onload = null`) is skipped, and one that throws is
+// reported and the next is still called.
+function fireListeners(listeners) {
+    var order = [];
+    for (var i = 0; i < listeners.length; ++i) {
+        order.push({ call: listeners[i], at: i });
+    }
+    order.sort(function(a, b) {
+        return ((a.call.phase || 0) - (b.call.phase || 0)) || (a.at - b.at);
+    });
+    for (var k = 0; k < order.length; ++k) {
+        if (listeners.indexOf(order[k].call) < 0) {
+            continue;
+        }
+        try {
+            order[k].call();
+        } catch (err) {
+            reportError(err);
+        }
+    }
+}
+
+// Helper for lowered object rest destructuring: `const { a, ...rest } = src`.
+function objectRest(source, excludedKeys) {
+    var target = {};
+    if (source === null || source === undefined) {
+        return target;
+    }
+    var obj = Object(source);
+    var keys = Object.keys(obj);
+    for (var i = 0; i < keys.length; ++i) {
+        var key = keys[i];
+        if (excludedKeys.indexOf(key) === -1) {
+            target[key] = obj[key];
+        }
+    }
+    return target;
+}
+
+function queueMicrotask(callback) {
+    _microEnqueue(callback);
+}
+
+function structuredClone(value) {
+    if (value === undefined) {
+        return undefined;
+    }
+    return JSON.parse(JSON.stringify(value));
+}
+
+function consoleTable(data) {
+    console.log(JSON.stringify(data));
+}
+
+// `sort` as the language has it, stable and undefined last, which a page's table
+// sorted on one column and then another depends on.
+function sort(list, compare) {
+    var typed = ArrayBuffer.isView(list) && !(list instanceof DataView);
+    if (!Array.isArray(list) && !typed) {
+        return list.sort(compare);
+    }
+    if (compare !== undefined && typeof compare !== "function") {
+        throw new TypeError("The comparison function must be either a function or undefined");
+    }
+    if (typed) {
+        // V4's typed arrays have no `sort`; the default order is numeric here.
+        var values = _mergeSort(Array.from(list), compare || _numericOrder);
+        for (var t = 0; t < values.length; ++t) {
+            list[t] = values[t];
+        }
+        return list;
+    }
+    var order = compare || function(a, b) {
+        var x = String(a), y = String(b);
+        return x < y ? -1 : x > y ? 1 : 0;
+    };
+    var kept = [];
+    var missing = 0;
+    for (var i = 0; i < list.length; ++i) {
+        if (list[i] === undefined) {
+            missing++;
+        } else {
+            kept.push(list[i]);
+        }
+    }
+    var merged = _mergeSort(kept, order);
+    for (var j = 0; j < merged.length; ++j) {
+        list[j] = merged[j];
+    }
+    for (var u = merged.length; u < merged.length + missing; ++u) {
+        list[u] = undefined;
+    }
+    return list;
+}
+
+// %TypedArray%.prototype.sort's default: NaN last, -0 before +0.
+function _numericOrder(a, b) {
+    if (a !== a) {
+        return b !== b ? 0 : 1;
+    }
+    if (b !== b) {
+        return -1;
+    }
+    if (a === 0 && b === 0) {
+        return 1 / a === 1 / b ? 0 : 1 / a < 1 / b ? -1 : 1;
+    }
+    return a - b;
+}
+
+function _mergeSort(items, order) {
+    if (items.length < 2) {
+        return items;
+    }
+    var mid = items.length >> 1;
+    var left = _mergeSort(items.slice(0, mid), order);
+    var right = _mergeSort(items.slice(mid), order);
+    var out = [];
+    var l = 0, r = 0;
+    while (l < left.length && r < right.length) {
+        out.push(order(left[l], right[r]) <= 0 ? left[l++] : right[r++]);
+    }
+    return out.concat(left.slice(l), right.slice(r));
+}
+
+// ---------------------------------------------------------------------------
+// Timers and animation frames: the page's queues. The host keeps the clock:
+// the realm says when it next needs waking (`Host.timerWake`,
+// `Host.frameWanted`), and the host wakes it with "timer" and "frame".
+// ---------------------------------------------------------------------------
+
+var _nextTimerId = 1;
+var _timers = [];
+var _timerSeq = 0;
+
+// The host's QML Timer fires on the animation clock's tick, and those due on
+// one tick in the order they were made, whatever they were set for; so one
+// wake-up, and a queue that knows when each is due.
+function _wakeForTimers() {
+    Host.timerWake(_timers.length > 0 ? _timers[0].due : -1);
+}
+
+// "timer": one callback a turn of the event loop, with what it queued run
+// before the next.
+function _timerRunOne() {
+    _microDrain();
+    var t = _timers[0];
+    if (!t || t.due > Date.now()) {
+        _wakeForTimers();
+        return;
+    }
+    _timers.shift();
+    // A gone page's timer has nothing to run for: an interval put back would
+    // wake the engine on its beat for as long as another page is up.
+    var gone = !Host.portLive(t.page);
+    if (t.repeat && !gone) {
+        // Late intervals keep their beat against other timers, without a burst to catch up.
+        t.due = Math.max(t.due + t.ms, Date.now());
+        t.seq = _timerSeq++;
+        _timerInsert(t);
+    }
+    try {
+        if (!gone) {
+            _inPage(t.page, t.callback, null, t.args);
+        }
+    } finally {
+        _microDrain();
+        if (_timers.length > 0 && _timers[0].due <= Date.now()) {
+            Host.timerTurn();
+        } else {
+            _wakeForTimers();
+        }
+    }
+}
+
+function _timerInsert(t) {
+    var at = _timers.length;
+    while (at > 0 && (_timers[at - 1].due > t.due
+        || (_timers[at - 1].due === t.due && _timers[at - 1].seq > t.seq))) {
+        --at;
+    }
+    _timers.splice(at, 0, t);
+}
+
+function _scheduleTimer(callback, delay, repeat, extraArgs) {
+    if (typeof callback !== "function") {
+        return 0;
+    }
+    var id = _nextTimerId++;
+    var ms = Math.max(0, Number(delay) || 0);
+    _timerInsert({
+        id: id, ms: ms, due: Date.now() + ms, seq: _timerSeq++,
+        repeat: Boolean(repeat), callback: callback, args: extraArgs, page: Host.portPage()
+    });
+    _wakeForTimers();
+    return id;
+}
+
+function setTimeout(callback, delay) {
+    var extra = Array.prototype.slice.call(arguments, 2);
+    return _scheduleTimer(callback, delay, false, extra);
+}
+
+function setInterval(callback, delay) {
+    var extra = Array.prototype.slice.call(arguments, 2);
+    return _scheduleTimer(callback, delay, true, extra);
+}
+
+function clearTimeout(id) {
+    for (var i = 0; i < _timers.length; ++i) {
+        if (_timers[i].id === id) {
+            _timers.splice(i, 1);
+            return;
+        }
+    }
+}
+
+function clearInterval(id) {
+    clearTimeout(id);
+}
+
+var _nextRafId = 1;
+var _rafQueue = [];
+
+function requestAnimationFrame(callback) {
+    if (typeof callback !== "function") {
+        return 0;
+    }
+    var id = _nextRafId++;
+    _rafQueue.push({ id: id, cb: callback, page: Host.portPage() });
+    Host.frameWanted(true);
+    return id;
+}
+
+function cancelAnimationFrame(id) {
+    for (var i = 0; i < _rafQueue.length; ++i) {
+        if (_rafQueue[i].id === id) {
+            _rafQueue.splice(i, 1);
+            break;
+        }
+    }
+    if (_rafQueue.length === 0) {
+        Host.frameWanted(false);
+    }
+}
+
+// "frame": the callbacks queued before it, each followed by its microtasks.
+// One they queue waits for the next frame.
+function _frameRun(timestamp) {
+    var batch = _rafQueue.slice();
+    _rafQueue.length = 0;
+    for (var i = 0; i < batch.length; ++i) {
+        _inPage(batch[i].page, batch[i].cb, null, [timestamp]);
+        _microDrain();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The port: what the host says to the realm, and what the realm hands it.
+// ---------------------------------------------------------------------------
+
+// Runs `fn` in page `page` (a number `Host.portPage()` gave; 0 for no page in
+// particular), as a covered page's own code runs in its own document. A page
+// that has gone runs nothing.
+function _inPage(page, fn, self, args) {
+    if (!page) {
+        return fn.apply(self, args);
+    }
+    if (!Host.portEnter(page)) {
+        return undefined;
+    }
+    try {
+        return fn.apply(self, args);
+    } finally {
+        Host.portLeave();
+    }
+}
+
+// A message from the host. The host never waits for an answer: in one
+// thread this runs before `post` returns, in a worker it runs when it comes.
+function _receive(message) {
+    switch (message.kind) {
+    case "microtasks":
+        // A checkpoint: the host has run a callback and the page's jobs run now.
+        _microDrain();
+        break;
+    case "timer":
+        _timerRunOne();
+        break;
+    case "frame":
+        _frameRun(message.timestamp);
+        break;
+    case "reset":
+        // A job, timer or frame callback the last page queued would run in
+        // the next one's document.
+        _micro.queue = [];
+        _micro.cause = null;
+        _rej.soon = [];
+        _timers = [];
+        _rafQueue = [];
+        break;
+    default:
+        console.error("eldur: the realm has no message " + message.kind);
+    }
+}
+
+// The host still runs some page code itself (observers, fetch, animations,
+// a frame's scripts; docs/spec/script-worker.md, Host→page call sites): until
+// those move here it makes the page's promises, queues its jobs and its tasks
+// with what the realm hands it.
+Host.portConnect(_receive, {
+    Promise: Promise,
+    enqueue: _microEnqueue,
+    cause: function() { return _micro.cause; },
+    setCause: function(cause) { _micro.cause = cause; },
+    setTimeout: setTimeout,
+    window: {
+        Promise: Promise,
+        queueMicrotask: queueMicrotask,
+        structuredClone: structuredClone,
+        setTimeout: setTimeout,
+        clearTimeout: clearTimeout,
+        setInterval: setInterval,
+        clearInterval: clearInterval,
+        requestAnimationFrame: requestAnimationFrame,
+        cancelAnimationFrame: cancelAnimationFrame
+    }
+});

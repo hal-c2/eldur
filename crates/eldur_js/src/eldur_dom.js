@@ -4809,7 +4809,7 @@ function _queueFrameLoads() {
         return;
     }
     _frameLoadsQueued = true;
-    setTimeout(_runFrameLoads, 0);
+    _queueHostTask(_runFrameLoads);
 }
 
 function _runFrameLoads() {
