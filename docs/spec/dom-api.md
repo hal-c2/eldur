@@ -713,7 +713,9 @@ inside the call that caused it, and microtasks run after each task, as
 W3C WebRTC §4.4.1 queues them. Ljós tells a state change before it settles
 the operation that changed it, so `signalingstatechange` comes before the
 `setLocalDescription()` promise's reaction, as in a browser. A state
-attribute reads the value its last event was fired for.
+attribute reads the value its last event was fired for. An `on…` handler of a
+connection, a channel or a transport runs where it was first set among the
+listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
 
 **RTCPeerConnection.**
 
