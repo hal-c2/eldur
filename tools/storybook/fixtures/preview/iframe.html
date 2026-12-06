@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fake Storybook preview</title>
+<link rel="stylesheet" href="theme.css">
+<style>
+  /* Storybook's own chrome, which a snapshot leaves out. */
+  .sb-wrapper { display: none; }
+</style>
+</head>
+<body class="sb-main-padded sb-show-main" data-theme="light">
+<div class="sb-wrapper">Storybook's error display</div>
+<div id="storybook-root"></div>
+<div id="storybook-docs"></div>
+<script>
+// The surface of Storybook's preview that tools/storybook/capture.mjs uses,
+// in plain DOM: the addons channel, __STORYBOOK_PREVIEW__'s current render
+// and args store, and the lifecycle events. Not Storybook's code.
+(() => {
+  const listeners = new Map();
+  const channel = {
+    on(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    off(type, fn) {
+      const l = listeners.get(type) || [];
+      const i = l.indexOf(fn);
+      if (i >= 0) l.splice(i, 1);
+    },
+    emit(type, payload) {
+      setTimeout(() => (listeners.get(type) || []).slice().forEach((fn) => fn(payload)), 0);
+    },
+  };
+  window.__STORYBOOK_ADDONS_CHANNEL__ = channel;
+
+  const Button = { displayName: "Button" };
+  const ButtonSet = { displayName: "ButtonSet" };
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (v !== false && v !== undefined && v !== null) el.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const k of kids) el.append(k);
+    return el;
+  };
+  // Decorators: two wrappers the theme sets custom properties on.
+  const decorate = (el) => h("div", { class: "theme", style: "--accent: rebeccapurple" }, h("div", { class: "wrap" }, el));
+  const button = (a) =>
+    h(
+      "button",
+      {
+        class: `btn btn-${a.size || "medium"}${a.primary ? " primary" : ""}`,
+        disabled: a.disabled,
+        "data-count": a.count,
+        onClick: (e) => a.onClick && a.onClick(e),
+      },
+      h("span", { class: "label" }, a.label === undefined ? "Button" : a.label),
+    );
+  const buttonArgTypes = {
+    label: { type: { name: "string" }, control: { type: "text" } },
+    primary: { type: { name: "boolean" }, control: { type: "boolean" } },
+    size: { type: { name: "string" }, control: { type: "radio" }, options: ["small", "medium", "large"] },
+    count: { type: { name: "number" }, control: { type: "number", min: 0, max: 4 } },
+    disabled: { type: { name: "boolean" }, control: { type: "boolean" }, table: { defaultValue: { summary: "false" } } },
+    style: { type: { name: "object" }, control: { type: "object" } },
+    onClick: { type: { name: "function" }, action: "onClick" },
+  };
+
+  const stories = {
+    // More args than any other story, but its render ignores them: a
+    // render story, which must not become the args story.
+    "components-button--gallery": {
+      title: "Components/Button", name: "Gallery", component: Button,
+      initialArgs: { label: "x", primary: true, size: "large", count: 1, disabled: false, style: {} },
+      argTypes: buttonArgTypes,
+      render: () => h("div", { class: "row" }, button({ label: "One" }), button({ label: "Two", primary: true })),
+    },
+    "components-button--playground": {
+      title: "Components/Button", name: "Playground", component: Button,
+      initialArgs: { label: "Hello", primary: false, size: "medium", count: 0, onClick: () => {} },
+      argTypes: buttonArgTypes,
+      render: (a) => button(a),
+    },
+    "components-button--label-only": {
+      title: "Components/Button", name: "Label Only", component: Button,
+      initialArgs: { label: "Only" },
+      argTypes: buttonArgTypes,
+      render: (a) => button(a),
+    },
+    "components-button-features--primary": {
+      title: "Components/Button/Features", name: "Primary", component: Button,
+      initialArgs: {},
+      argTypes: buttonArgTypes,
+      render: () => button({ label: "Primary", primary: true }),
+    },
+    "components-button-features--broken": {
+      title: "Components/Button/Features", name: "Broken", component: Button,
+      initialArgs: {},
+      argTypes: buttonArgTypes,
+      render: () => {
+        throw new Error("this story does not render");
+      },
+    },
+    "components-button-set--default": {
+      title: "Components/Button/Set", name: "Default", component: ButtonSet,
+      initialArgs: {},
+      argTypes: {},
+      render: () => h("div", { class: "set" }, button({ label: "A" }), button({ label: "B" })),
+    },
+    // No component: grouped by title, Features under the main title.
+    "widgets-card--default": {
+      title: "Widgets/Card", name: "Default", component: undefined,
+      initialArgs: { heading: "Card", raised: false },
+      argTypes: {
+        heading: { type: { name: "string" }, control: { type: "text" } },
+        raised: { type: { name: "boolean" }, control: { type: "boolean" } },
+        onHover: { type: { name: "function" }, action: "onHover" },
+      },
+      render: (a) =>
+        h(
+          "section",
+          { class: `card${a.raised ? " raised" : ""}` },
+          h("h3", {}, a.heading),
+          // A handler-only element: no role, no tabindex.
+          h("div", { class: "hover-zone", onMouseover: (e) => a.onHover && a.onHover(e) }, "zone"),
+        ),
+    },
+    "widgets-card-features--image": {
+      title: "Widgets/Card/Features", name: "Image", component: undefined,
+      initialArgs: {},
+      argTypes: {},
+      render: () => h("section", { class: "card" }, h("img", { src: "pic.svg", alt: "pic" })),
+    },
+  };
+
+  const argsById = new Map();
+  const preview = {
+    currentRender: null,
+    storyStoreValue: { args: { get: (id) => argsById.get(id) } },
+  };
+  window.__STORYBOOK_PREVIEW__ = preview;
+
+  function render(id) {
+    const s = stories[id];
+    if (!s) {
+      channel.emit("storyMissing", id);
+      return;
+    }
+    if (!argsById.has(id)) argsById.set(id, { ...s.initialArgs });
+    const story = {
+      id, title: s.title, name: s.name, component: s.component, componentId: id.split("--")[0],
+      initialArgs: s.initialArgs, argTypes: s.argTypes, parameters: { layout: s.layout },
+      tags: ["story"],
+    };
+    let phase = "rendering";
+    preview.currentRender = { id, story, isPending: () => phase !== "finished" };
+    const root = document.getElementById("storybook-root");
+    root.replaceChildren();
+    // Rendering finishes a little after storyRendered, as with Storybook's
+    // afterEach phase; switching before then would reload the page.
+    setTimeout(() => {
+      try {
+        root.append(decorate(s.render(argsById.get(id))));
+      } catch (err) {
+        phase = "finished";
+        channel.emit("storyThrewException", { message: err.message, stack: err.stack });
+        return;
+      }
+      channel.emit("storyRendered", id);
+      setTimeout(() => {
+        phase = "finished";
+      }, 30);
+    }, 5);
+  }
+  channel.on("setCurrentStory", ({ storyId }) => render(storyId));
+  channel.on("updateStoryArgs", ({ storyId, updatedArgs }) => {
+    argsById.set(storyId, { ...argsById.get(storyId), ...updatedArgs });
+    render(storyId);
+  });
+  channel.on("resetStoryArgs", ({ storyId, argNames }) => {
+    const initial = stories[storyId].initialArgs;
+    const args = { ...argsById.get(storyId) };
+    for (const k of argNames || Object.keys(args)) {
+      if (k in initial) args[k] = initial[k];
+      else delete args[k];
+    }
+    argsById.set(storyId, args);
+    render(storyId);
+  });
+  render(new URLSearchParams(location.search).get("id"));
+})();
+</script>
+</body>
+</html>
