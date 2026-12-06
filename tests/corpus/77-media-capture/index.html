@@ -47,6 +47,10 @@ function errorMsg(msg, error) {
 function handleSuccess(stream) {
   const track = stream.getVideoTracks()[0];
   console.log(`Using video device: ${track.label}`);
+  // The camera of the stream this one replaces is let go.
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(t => t.stop());
+  }
   video.srcObject = stream;
 }
 
@@ -60,7 +64,10 @@ function handleError(error) {
 
 navigator.mediaDevices.enumerateDevices().then(gotDevices).catch(handleError);
 document.querySelector('#showVideo').addEventListener('click', () => {
-  navigator.mediaDevices.getUserMedia({audio: false, video: true})
+  // The camera picked, or any while there is none to pick.
+  const deviceId = videoSelect.value;
+  const constraints = {audio: false, video: deviceId ? {deviceId: {exact: deviceId}} : true};
+  navigator.mediaDevices.getUserMedia(constraints)
     .then(handleSuccess)
     .catch(handleError);
 });

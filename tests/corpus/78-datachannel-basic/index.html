@@ -106,8 +106,12 @@ function closeDataChannels() {
   console.log('Closing data channels');
   sendChannel.close();
   console.log('Closed data channel with label: ' + sendChannel.label);
-  receiveChannel.close();
-  console.log('Closed data channel with label: ' + receiveChannel.label);
+  // Stop is enabled as negotiation starts, before the receive channel
+  // arrives; a channel of an earlier connection is closed already.
+  if (receiveChannel) {
+    receiveChannel.close();
+    console.log('Closed data channel with label: ' + receiveChannel.label);
+  }
   pc1.close();
   pc2.close();
   pc1 = null;
