@@ -7,12 +7,13 @@ use eldur_css::{
     html_dimension,
 };
 use eldur_dom::{NodeId, collapse_whitespace};
+use eldur_js::TargetKind;
 use eldur_qml::{Object, Value};
 
 use super::accessible;
 use super::flow::{Emitted, MarginSet};
 use super::units::{fmt_number, number, round};
-use super::{Emitter, hint};
+use super::{Emitter, Target, hint};
 use crate::boxes::LayoutBox;
 use crate::images::{ImageAsset, Natural, svg_natural, without_invalid_root};
 
@@ -109,13 +110,25 @@ impl Emitter<'_, '_> {
         if let Some(a) = &asset {
             image.set("source", Value::string(a.source.clone()));
         } else if !inline_svg && element.attr("src").is_none_or(|s| s.trim().is_empty()) {
-            // A missing file was reported when the files were read.
+            // A missing file was reported when the files were read. On a
+            // page with scripts one may give it a source (a file's preview),
+            // which the runtime draws in the box.
             let what = super::describe(self.doc, node);
-            self.diags.warning(
-                "html",
-                line,
-                format!("{what} has no `src`; an empty placeholder keeps its space"),
-            );
+            if self.scripted {
+                self.diags.info(
+                    "html",
+                    line,
+                    format!(
+                        "{what} has no `src`: an empty box keeps its space until a script gives it one"
+                    ),
+                );
+            } else {
+                self.diags.warning(
+                    "html",
+                    line,
+                    format!("{what} has no `src`; an empty placeholder keeps its space"),
+                );
+            }
         }
         let fill_mode = match style.object_fit {
             ObjectFit::Fill => None,
@@ -203,9 +216,18 @@ impl Emitter<'_, '_> {
             obj.set("Layout.preferredHeight", Value::expr(expr));
         }
         if let Some(id) = element.id() {
-            obj.id = Some(self.claim_html_id(id));
+            let qml_id = self.claim_html_id(id);
+            obj.id = Some(qml_id.clone());
             if self.wanted.contains(&node) {
                 obj.set("objectName", Value::String(id.to_owned()));
+                // The object is the box, whatever draws the image inside it.
+                self.targets.insert(
+                    node,
+                    Target {
+                        qml_id,
+                        kind: TargetKind::Box,
+                    },
+                );
             }
         }
         self.visibility(&mut obj, style);

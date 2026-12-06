@@ -4427,6 +4427,35 @@ URL.revokeObjectURL(url);
     "#);
 }
 
+/// An `<img>` is converted to a box that keeps its CSS size, holding the
+/// `Image` that draws it, or nothing when it has no `src`. A box has no
+/// `source`: any `src` written on one goes through the runtime, which gives
+/// the box an `Image` when it has none.
+#[test]
+fn a_boxs_src_goes_to_the_runtime() {
+    let resolver = FakeResolver::default().with_id("preview", 1, "preview", TargetKind::Box);
+    let script = classic(
+        "preview.js",
+        r#"
+const preview = document.getElementById("preview");
+preview.src = "photo.png";
+preview.src += "?v=2";
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.wrap(preview).src = "photo.png";
+        Eldur.wrap(preview).src += "?v=2";
+    }
+    "#);
+}
+
 /// `PromiseRejectionEvent` is the runtime's, as the window's other event
 /// constructors are; `window.onunhandledrejection = f` stays an assignment,
 /// which the runtime's window takes as its handler.

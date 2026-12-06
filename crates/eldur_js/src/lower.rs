@@ -1226,8 +1226,11 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                 "hidden" => {
                     format_inverted_bool_assignment(&format!("{id}.visible"), op, right, &rhs_str)
                 }
-                // A media element's source is its player's, which the runtime loads.
-                "src" if target.kind == TargetKind::Media => {
+                // A media element's source is its player's, which the runtime
+                // loads. A box has no `source`: an `<img>` converted to one is
+                // drawn by an `Image` it holds, or will once the runtime gives
+                // it one.
+                "src" if matches!(target.kind, TargetKind::Media | TargetKind::Box) => {
                     format_assignment(&format!("Eldur.wrap({id}).src"), op, &rhs_str)
                 }
                 // An object URL is no URL QML's Image loads: the runtime
