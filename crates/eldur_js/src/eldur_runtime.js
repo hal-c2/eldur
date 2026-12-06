@@ -1547,19 +1547,22 @@ function _portProxy(target, handler, iface) {
     return new Proxy(target, handler);
 }
 
-var _PORT_NODE_IFACES = { 1: "HTMLElement", 2: "Attr", 3: "Text", 4: "CDATASection", 7: "ProcessingInstruction",
-    8: "Comment", 9: "Document", 10: "DocumentType", 11: "DocumentFragment" };
+// Whole, not joined when asked: the realm looks each kind up by name, and
+// a node is described every time one first crosses.
+var _PORT_NODE_KINDS = { 1: "node:HTMLElement", 2: "node:Attr", 3: "node:Text", 4: "node:CDATASection",
+    7: "node:ProcessingInstruction", 8: "node:Comment", 9: "node:Document", 10: "node:DocumentType",
+    11: "node:DocumentFragment" };
 
-function _portNodeIface(type, node) {
+function _portNodeKind(type, node) {
     if (type === 1 && _isJNode(node) && node._ns !== _HTML_NS) {
-        return "Element";
+        return "node:Element";
     }
     // A node waiting to be drawn is text or an inline element, and reading
     // its item would draw it.
     if (type === 1 && node.__eldurWrapper && !_isLazy(node) && _isMedia(node._item)) {
-        return node._item.eldurTag === "audio" ? "HTMLAudioElement" : "HTMLVideoElement";
+        return node._item.eldurTag === "audio" ? "node:HTMLAudioElement" : "node:HTMLVideoElement";
     }
-    return _PORT_NODE_IFACES[type] || "Node";
+    return _PORT_NODE_KINDS[type] || "node:Node";
 }
 
 // What `v` is to the realm: a function; an array, or a static node list or
@@ -1582,6 +1585,13 @@ function portDescribe(v) {
     if (iface !== undefined) {
         return "open:" + iface;
     }
+    // A created node not yet drawn is told by its record: reading its
+    // nodeType would go through the drawn prototype's accessors, and nodes
+    // made in a loop cross once each.
+    var lz = v.__lz;
+    if (lz) {
+        return lz.tag === "#text" ? "node:Text" : "node:HTMLElement";
+    }
     if (v === window) {
         return "node:Window";
     }
@@ -1589,10 +1599,10 @@ function portDescribe(v) {
         return "node:Document";
     }
     if (v.__eldurWrapper) {
-        return "node:" + _portNodeIface(v.nodeType, v);
+        return _portNodeKind(v.nodeType, v);
     }
     if (_isJNode(v)) {
-        return "node:" + _portNodeIface(v._type, v);
+        return _portNodeKind(v._type, v);
     }
     if (_isQObject(v)) {
         return "item";

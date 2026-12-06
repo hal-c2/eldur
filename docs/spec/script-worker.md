@@ -540,10 +540,10 @@ the realm's own (its prototypes, an expando) never reaches it and is not
 slowed; the host's names need no list, which the host's per-element names
 (an element's own properties, a form's named controls, a window's named
 elements) and the converter's shaking of the runtime would make wrong; and
-one Proxy serves every interface. Acid3's time to score, which shows the
-whole cost, is still to be measured with the membrane in place.
+one Proxy serves every interface. Acid3's whole cost with the membrane is
+measured below (§ A crossing's cost).
 
-**Decided: three V4 faults are worked around.**
+**Decided: four V4 faults are worked around.**
 
 - V4's `instanceof` walks each object's stored prototype, and a Proxy's
   is not its target's: past the window's Proxy it never reaches
@@ -555,6 +555,11 @@ whole cost, is still to be measured with the membrane in place.
   "", a select's `length` 0. `_FWD` and `Window.prototype` have an accessor
   for each name of `Function.prototype` and `Object.prototype` that asks
   the Proxy (`_askProxy`).
+- V4 takes `__proto__` in an object literal for an own property named
+  `__proto__`: a shell made as `{ __proto__: proto, [_H]: v }` had no
+  interface, and every dom_api page failed in qml6 while Acid3 still
+  scored in ljos. A shell is `Object.setPrototypeOf({ [_H]: v }, proto)`
+  (§ A crossing's cost).
 - V4's `Object.keys` reads every enumerable property's value, so
   `Object.keys(Node.prototype)` called the attributes' getters on the
   prototype, which throw "Illegal invocation". Where `Object.keys` reads
@@ -562,6 +567,75 @@ whole cost, is still to be measured with the membrane in place.
   interface prototype; a browser's would throw, and still does in QuickJS.
 
 QuickJS has none of these faults; the work-arounds are correct there too.
+
+**A crossing's cost (measured).** Acid3's test 26 runs its loop 2 642 times
+in one turn: each pass creates a text node and an element, inserts and
+removes them, and reads about ten nodes and attributes. Against ljos's
+100 ms turn cap (deliberate: a turn never blocks the UI) the whole loop
+must stay well under it. Release ljos, the converted Acid3, load 20 to 40
+on 32 cores; µs per pass as the median of 250-pass laps, and the loop's
+whole time:
+
+| | µs/pass | loop |
+|---|---|---|
+| no membrane (`a9145e2a`) | 12–16 | 48–56 ms |
+| the membrane, first cut (`f0593af8`) | Acid3 23/100: the loop was cut at the cap | — |
+| operations and attributes on the prototypes | 24–28 | 77–87 ms |
+| and the fast paths below | 24–28 | 80–84 ms |
+
+Wall time is noisy at that load, so each change was measured by callgrind
+on the same loop in a small page (instructions per pass):
+
+| | Ir/pass |
+|---|---|
+| no membrane | 269 940 |
+| operations on the prototypes | 398 646 |
+| fixed-arity methods, interned names (`v1`) | 383 273 |
+| and the host describing a created node by its record | 379 394 |
+
+Where the 110 000 instructions a pass go, by ablation pages (one thing
+each, the rest equal):
+
+- **Each node created** costs about 13 500 instructions of realm work (the
+  method's wrapper, the miss on `_SHELL`, `portDescribe`, the shell and
+  the link back) and about 5 700 of QuickJS's cycle collector.
+- **The shell↔host link is a cycle** (the host keeps the shell under
+  `PORT_SHELL`, the shell keeps the host under `_H`), which only the cycle
+  collector frees. Without the link (each read makes a new shell, so `===`
+  fails) the collector's share drops by 11 500 a pass, but Acid3's loop
+  takes 44–56 µs a pass and is cut at the cap: the shells a pass then makes
+  cost more than the cycles. Kept: identity needs the link.
+- **Each crossing of an existing node** (a read, an argument) costs about
+  2 000 instructions; the host's own work behind it (15 000 for an
+  attribute read) is unchanged.
+- **`arguments` and rest parameters** cost 0.10–0.14 µs per call in
+  QuickJS against 0.008 µs for named parameters (strict mode does not
+  help); `f.call` 0.06 µs. The host's methods are called with named
+  parameters from a table of their arities (`_ARITY`). `_viaMethod` still
+  uses `arguments`: a page's own method must see the arguments it was
+  given.
+- **Names made at run time** are hashed at each `obj[name]`; `_key`
+  interns each name once.
+- **A shell's making**, extra µs over `new Node()` (0.16 µs): an object
+  literal with `__proto__` 0.10 (not V4: above), `Object.setPrototypeOf` of
+  a literal 0.12, `Object.create` with `defineProperty` 0.22,
+  `Object.create` with a descriptor map 0.31, a class field through
+  `Reflect.construct` 0.21. QuickJS's literal `__proto__` and
+  `setPrototypeOf` both copy the shared shape (`js_shape_prepare_update`),
+  and are still the cheapest.
+- **Suspected, not confirmed**: `WeakMap.set` costs 0.02–0.1 µs, not
+  3–6 µs; three `typeof` comparisons 0.03–0.06 µs. Neither is behind the
+  cost. `===` between strings has no fast path in QuickJS (only int–int),
+  and a host `__lz` record is now described by its tag without reading
+  `nodeType` through the drawn prototype's accessors (3 800 instructions a
+  pass).
+
+What is left of the cost is the membrane's own: a shell and a cycle per
+created node, a lookup per crossing. The loop runs at about twice the time
+without a membrane, 80–90 ms of the 100 ms cap. A worker would not run
+test 26 in one turn at all (every crossing is a round trip), so the
+structural answer belongs to stage 2, and is not designed yet: a node a
+script creates could stay the realm's own until it is put in the page.
 
 **ljos asks `a.b` whether it is a QML value type.** ljos compiles
 `a.b.c = v` to a write through `__ljos_vt(a, "b")`, which takes `a.b` for a
