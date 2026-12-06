@@ -988,3 +988,48 @@ fn an_id_two_loaders_deep_is_passed_up_through_both() {
         "{text}"
     );
 }
+
+/// Two copies of one subtree, from different renderings, each with an id in
+/// a `transform:` list: the second copy's id is renamed, its references with
+/// it, as a child's would be.
+#[test]
+fn an_id_inside_a_list_value_is_made_unique() {
+    let s = spec("Box", &[("busy", boolean())], &[]);
+    let spinner = |tag: &str, node: &str, id: &str| {
+        format!(
+            "\n    // <{tag} class=\"spin-{id}\" node=\"{node}\">\n    Rectangle {{\n        id: {id}\n        \
+             transform: [\n            Rotation {{\n                id: turn\n                angle: 0\n            \
+             }}\n        ]\n        rotation: turn.angle\n    }}\n"
+        )
+    };
+    let base = rendering(
+        json!({"busy": false}),
+        &qml(&format!(
+            "Item {{\n    id: root\n{}}}\n",
+            spinner("span", "n2", "a")
+        )),
+    );
+    let busy = rendering(
+        json!({"busy": true}),
+        &qml(&format!(
+            "Item {{\n    id: root\n{}}}\n",
+            spinner("em", "n3", "b")
+        )),
+    );
+    let m = merge(&s, &base, &[busy]);
+    let text = m.document.to_qml();
+    assert_eq!(text.matches("id: turn\n").count(), 1, "{text}");
+    assert_eq!(text.matches("id: turn2\n").count(), 1, "{text}");
+    let b = find_id(&m.document.root, "b").expect("the second copy");
+    assert_eq!(
+        b.get("rotation"),
+        Some(&Value::expr("turn2.angle")),
+        "{text}"
+    );
+    let a = find_id(&m.document.root, "a").expect("the first copy");
+    assert_eq!(
+        a.get("rotation"),
+        Some(&Value::expr("turn.angle")),
+        "{text}"
+    );
+}

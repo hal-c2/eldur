@@ -953,6 +953,7 @@ impl<'a> Merger<'a> {
     /// Ids for the objects under `node`: the base's first (`base_pass`), so
     /// they are kept as they are, then the others'.
     fn assign_below(&mut self, node: &mut Node<'a>, base_pass: bool) {
+        self.assign_nested(node, base_pass);
         let slots = node
             .values
             .iter_mut()
@@ -968,6 +969,38 @@ impl<'a> Merger<'a> {
                     self.assign_shapes(shapes, base_pass);
                     for shape in shapes.iter_mut() {
                         self.assign_below(shape, base_pass);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ids of the objects a node's values hold whole (`transform:
+    /// [Rotation { id: turn }]`, a `Behavior`'s animation): they are copied
+    /// with the value, so two copies of one subtree would repeat them.
+    fn assign_nested(&mut self, node: &Node<'a>, base_pass: bool) {
+        let slots: BTreeSet<&str> = node.values.iter().map(|(n, _)| n.as_str()).collect();
+        let renderings = if base_pass { 0..1 } else { 0..self.n() };
+        for r in renderings {
+            let Some(obj) = node.objs.get(r).copied().flatten() else {
+                continue;
+            };
+            let mut ids = Vec::new();
+            nested_ids(obj, &slots, &mut ids);
+            for old in ids {
+                if self.renames[r].contains_key(&old) {
+                    continue;
+                }
+                let id = self.unique(&old);
+                // The same object in the renderings that share this node.
+                for k in 0..self.n() {
+                    let Some(other) = node.objs.get(k).copied().flatten() else {
+                        continue;
+                    };
+                    let mut theirs = Vec::new();
+                    nested_ids(other, &slots, &mut theirs);
+                    if theirs.contains(&old) && !self.renames[k].contains_key(&old) {
+                        self.renames[k].insert(old.clone(), id.clone());
                     }
                 }
             }
@@ -2411,6 +2444,47 @@ fn qualify_tree(
             Member::Behavior { animation, .. } => {
                 qualify_tree(animation, chain, ours, ids, loader_of, needs);
             }
+            _ => {}
+        }
+    }
+}
+
+/// The ids in `obj`'s values that are not slots of their own (`slots`):
+/// objects in lists, a value object the merge keeps whole, a `Behavior`'s
+/// animation, and everything inside them.
+fn nested_ids(obj: &Object, slots: &BTreeSet<&str>, out: &mut Vec<String>) {
+    fn all_ids(obj: &Object, out: &mut Vec<String>) {
+        if let Some(id) = &obj.id {
+            out.push(id.clone());
+        }
+        for m in &obj.members {
+            match m {
+                Member::Child(c) => all_ids(c, out),
+                Member::Behavior { animation, .. } => all_ids(animation, out),
+                Member::Property { value, .. }
+                | Member::PropertyDecl {
+                    value: Some(value), ..
+                } => in_value(value, out),
+                _ => {}
+            }
+        }
+    }
+    fn in_value(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::List(items) => items.iter().for_each(|i| in_value(i, out)),
+            Value::Object(o) => all_ids(o, out),
+            _ => {}
+        }
+    }
+    for m in &obj.members {
+        match m {
+            Member::Behavior { animation, .. } => all_ids(animation, out),
+            Member::Property { name, value } if !slots.contains(name.as_str()) => {
+                in_value(value, out);
+            }
+            Member::PropertyDecl {
+                value: Some(value), ..
+            } => in_value(value, out),
             _ => {}
         }
     }
