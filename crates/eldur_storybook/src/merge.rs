@@ -231,6 +231,30 @@ fn known_default(name: &str) -> Option<Value> {
     })
 }
 
+/// A property's default on an object of `type_name`, where the merge knows
+/// it: what [`known_default`] knows for any type, and what depends on the
+/// type or is attached.
+fn typed_default(type_name: &str, name: &str) -> Option<Value> {
+    if let Some(v) = known_default(name) {
+        return Some(v);
+    }
+    match name {
+        // These compute no implicit size of their own; a `Text`, an `Image`
+        // or a control does, which only Qt knows.
+        "implicitWidth" | "implicitHeight"
+            if matches!(type_name, "Item" | "Rectangle" | "MouseArea") =>
+        {
+            Some(Value::Number(0.0))
+        }
+        "Accessible.ignored" => Some(Value::Bool(false)),
+        n if n.starts_with("Layout.") => loader_default(n).map(|js| match js.parse::<f64>() {
+            Ok(v) => Value::Number(v),
+            Err(_) => Value::expr(js),
+        }),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum MemberKey {
     Decl(String),
@@ -338,6 +362,10 @@ struct Merger<'a> {
     scope: Vec<(String, String)>,
     loaders: Vec<LoaderInfo>,
     had_components: bool,
+    /// (property, value, when) of the object being emitted: properties set
+    /// in some renderings only whose default only Qt knows, which a
+    /// `Binding` sets while they are set and gives back otherwise.
+    pending_bindings: Vec<(String, Value, String)>,
 }
 
 /// A `Loader` with an id, for what refers to it from outside (`mirror`).
@@ -373,6 +401,7 @@ impl<'a> Merger<'a> {
             scope: Vec::new(),
             loaders: Vec::new(),
             had_components: false,
+            pending_bindings: Vec::new(),
         };
         for (name, ty) in &spec.arg_types {
             if !explorable(ty.kind) {
@@ -1345,6 +1374,8 @@ impl<'a> Merger<'a> {
         let mut obj = Object::new(node.type_name.clone());
         obj.id = node.id.clone();
 
+        // An object value's emit runs inside this one's member loop.
+        let outer_bindings = std::mem::take(&mut self.pending_bindings);
         // Member keys, in the first rendering's order, then any others'.
         let mut keys: Vec<MemberKey> = Vec::new();
         for o in node.objs.iter().flatten() {
@@ -1370,6 +1401,7 @@ impl<'a> Merger<'a> {
                 obj.members.push(member);
             }
         }
+        let bindings = std::mem::replace(&mut self.pending_bindings, outer_bindings);
 
         // Children.
         let mut free_comments: Vec<String> = Vec::new();
@@ -1410,6 +1442,9 @@ impl<'a> Merger<'a> {
         }
         for c in free_comments {
             obj.members.push(Member::Comment(c));
+        }
+        if !bindings.is_empty() {
+            self.push_bindings(&mut obj, node, bindings);
         }
         if let Some(wires) = self.wiring.get(&node.index).cloned() {
             for (event, signal) in wires {
@@ -1502,7 +1537,20 @@ impl<'a> Merger<'a> {
                         _ => None,
                     })
                     .collect();
-                self.fill_missing(&mut values, missing, name, &path);
+                let set: Vec<bool> = (0..self.n())
+                    .map(|r| values.iter().any(|(k, _)| *k == r))
+                    .collect();
+                if !self.fill_missing(&mut values, missing, &node.type_name, name) {
+                    if names::is_item(&node.type_name) {
+                        let present = Self::present(node);
+                        if let Some(when) = self.presence(&set, &present, &path) {
+                            let value = self.merge_values(&path, values);
+                            self.pending_bindings.push((name.clone(), value, when));
+                            return None;
+                        }
+                    }
+                    self.partial_unknown(&path);
+                }
                 let value = self.merge_values(&path, values);
                 Some(Member::Property {
                     name: name.clone(),
@@ -1520,17 +1568,18 @@ impl<'a> Merger<'a> {
                 else {
                     return Some(first);
                 };
-                let mut values: Vec<(usize, Value)> = found
+                let values: Vec<(usize, Value)> = found
                     .into_iter()
                     .filter_map(|(r, m)| match m {
                         Member::PropertyDecl { value: Some(v), .. } => Some((r, v)),
                         _ => None,
                     })
                     .collect();
+                // Where a property is not declared, nothing reads it: the
+                // renderings without it do not constrain its value.
                 let value = if values.is_empty() {
                     None
                 } else {
-                    self.fill_missing(&mut values, missing, name, &path);
                     Some(self.merge_values(&path, values))
                 };
                 Some(Member::PropertyDecl {
@@ -1556,35 +1605,87 @@ impl<'a> Merger<'a> {
         }
     }
 
-    /// A property set in some renderings only: its Qt default in the others
-    /// when known, else those renderings are left out of the binding.
+    /// A property set in some renderings only takes its Qt default in the
+    /// others where the merge knows it; whether it did (or had nothing to
+    /// fill).
     fn fill_missing(
         &mut self,
         values: &mut Vec<(usize, Value)>,
         missing: &[usize],
+        type_name: &str,
         name: &str,
-        path: &str,
-    ) {
+    ) -> bool {
         if missing.is_empty() || values.is_empty() {
-            return;
+            return true;
         }
-        match known_default(name) {
-            Some(default) => {
-                for &r in missing {
-                    values.push((r, default.clone()));
-                }
-                values.sort_by_key(|(r, _)| *r);
-            }
+        let Some(default) = typed_default(type_name, name) else {
+            return false;
+        };
+        for &r in missing {
+            values.push((r, default.clone()));
+        }
+        values.sort_by_key(|(r, _)| *r);
+        true
+    }
+
+    fn partial_unknown(&mut self, path: &str) {
+        if self.reported_partial.insert(path.to_owned()) {
+            self.diag(
+                Severity::Warning,
+                path,
+                "is set in some renderings only and its default is not known; the \
+                 renderings without it take the bound value",
+            );
+        }
+    }
+
+    /// A `Binding` child per property whose default only Qt knows. Inside a
+    /// `Binding`, a bare name is the Binding's own or the component root's,
+    /// so what the value read of the target's is read through its id, which
+    /// the object is given when it has none.
+    fn push_bindings(
+        &mut self,
+        obj: &mut Object,
+        node: &Node<'a>,
+        bindings: Vec<(String, Value, String)>,
+    ) {
+        let id = match &obj.id {
+            Some(id) => id.clone(),
             None => {
-                if self.reported_partial.insert(path.to_owned()) {
-                    self.diag(
-                        Severity::Warning,
-                        path,
-                        "is set in some renderings only and its default is not known; the \
-                         renderings without it take the bound value",
-                    );
-                }
+                let id = self.unique(&format!("bound{}", node.type_name));
+                obj.id = Some(id.clone());
+                id
             }
+        };
+        let declared: BTreeSet<String> = node
+            .objs
+            .iter()
+            .flatten()
+            .flat_map(|o| o.members.iter())
+            .filter_map(|m| match m {
+                Member::PropertyDecl { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        let qualify = |js: &str| {
+            map_names(js, |word, _| {
+                (!self.used_ids.contains(word)
+                    && (declared.contains(word) || names::has_property(&node.type_name, word)))
+                .then(|| format!("{id}.{word}"))
+            })
+        };
+        for (name, value, when) in bindings {
+            let value = match value {
+                Value::Expr(js) => Value::Expr(qualify(&js)),
+                other => other,
+            };
+            obj.push_child(
+                Object::new("Binding")
+                    .prop("target", Value::expr(id.clone()))
+                    .prop("property", Value::string(name))
+                    .prop("value", value)
+                    .prop("when", Value::expr(when)),
+            );
         }
     }
 

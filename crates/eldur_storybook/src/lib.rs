@@ -63,8 +63,13 @@
 //! [`CaptureRequest`] asks for the pair.
 //!
 //! A property set in some renderings only takes its Qt default in the others
-//! when the merge knows it (`visible`, `opacity`, `font.bold`, …); otherwise
-//! the renderings without it are left out of its binding, with a warning.
+//! when the merge knows it (`visible`, `opacity`, `font.bold`, `Layout.*`, an
+//! `Item`'s `implicitWidth`, …). Otherwise, on an item, a `Binding { target;
+//! property; value; when }` child sets it in the renderings that set it, and
+//! Qt gives its own default back in the others (a `Text`'s `lineHeight`, a
+//! control's `implicitWidth`); elsewhere the renderings without it are left
+//! out of its binding, with a warning. A declared property's value is bound
+//! over the renderings that declare it only, as nothing else reads it.
 //! Functions, handlers and behaviours that differ between renderings keep
 //! the first rendering's, with a warning.
 //!
