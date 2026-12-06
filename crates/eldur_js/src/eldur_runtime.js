@@ -1223,6 +1223,7 @@ function init(rootItem, baseUrl, documentUrl) {
     }
     if (_root) {
         _connectControls(_root);
+        var tabStops = false;
         _walkItems(_root, function(item) {
             if (item.eldurTag === "details") {
                 _setUpDetails(item);
@@ -1230,8 +1231,16 @@ function init(rootItem, baseUrl, documentUrl) {
             if (typeof item.eldurIndex === "number" || typeof item.eldurTypeIndex === "number") {
                 _numberedItems = true;
             }
+            if (item.eldurAttrs && item.eldurAttrs.tabindex !== undefined) {
+                tabStops = true;
+            }
             return false;
         });
+        // A page with scripts leaves focus by `tabindex` to the runtime's
+        // input layer, which no listener may have asked for.
+        if (tabStops) {
+            _inInstallNow();
+        }
         _tableSetUp();
         _pseudoLoad();
     }
@@ -13318,6 +13327,9 @@ function _attributeSet(raw, m, name, val) {
         raw.enabled = false;
     } else if (name === "hidden" && typeof raw.visible === "boolean") {
         _shownByAttribute(raw, true);
+    } else if (name === "tabindex") {
+        // Focus by `tabindex` is the input layer's.
+        _inInstallNow();
     } else if (name === "open") {
         _detailsAttributeWritten(raw, true);
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
@@ -13684,7 +13696,7 @@ function focus(item) {
         if (holder.activeFocus) {
             _inFocusChanged();
         } else {
-            holder.forceActiveFocus();
+            _forceFocus(holder);
         }
         return;
     }
@@ -13702,7 +13714,7 @@ function focus(item) {
     _activeElement = raw;
     var hadFocus = Boolean(raw.activeFocus || raw.focus);
     if (typeof raw.forceActiveFocus === "function") {
-        raw.forceActiveFocus();
+        _forceFocus(raw);
     } else if (typeof raw.focus === "boolean") {
         raw.focus = true;
     }
@@ -27919,6 +27931,18 @@ function _inTabOut() {
     }
 }
 
+// Why the focus moves, for Qt: a Tab step's focus is a keyboard's, which a
+// button's `visualFocus` (`:focus-visible`) follows.
+var _focusReason = null;
+
+function _forceFocus(item) {
+    if (_focusReason === null) {
+        item.forceActiveFocus();
+    } else {
+        item.forceActiveFocus(_focusReason);
+    }
+}
+
 function _inTabStep(back) {
     var stops = _inTabStops();
     if (stops.length === 0) {
@@ -27941,7 +27965,12 @@ function _inTabStep(back) {
         return;
     }
     var raw = stops[next];
-    focus(raw);
+    _focusReason = back ? Qt.BacktabFocusReason : Qt.TabFocusReason;
+    try {
+        focus(raw);
+    } finally {
+        _focusReason = null;
+    }
     // A field reached by Tab starts all selected, so typing replaces it.
     if (_inIsField(raw) && typeof raw.selectAll === "function" && typeof raw.echoMode === "number") {
         raw.selectAll();
