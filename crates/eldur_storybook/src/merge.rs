@@ -51,15 +51,16 @@ fn explorable(kind: ArgKind) -> bool {
     )
 }
 
+/// The value an arg the args story leaves out, and has no default, stands
+/// for in the merged component.
 fn kind_default(ty: &ArgType) -> serde_json::Value {
     match ty.kind {
         ArgKind::Boolean => serde_json::Value::Bool(false),
         ArgKind::Number => serde_json::Value::from(0),
-        ArgKind::Enum => ty
-            .options
-            .as_ref()
-            .and_then(|o| o.first().cloned())
-            .unwrap_or_default(),
+        // Unset is `undefined` in the story, which is none of the options:
+        // the first may draw something the story does not (Carbon's
+        // `renderIcon: Add`).
+        ArgKind::Enum => serde_json::Value::Null,
         _ => serde_json::Value::String(String::new()),
     }
 }

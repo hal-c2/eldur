@@ -746,6 +746,34 @@ fn a_rendering_with_the_args_of_an_earlier_one_is_merged_once() {
 }
 
 #[test]
+fn an_enum_the_args_story_leaves_unset_is_null_not_its_first_option() {
+    // Carbon's `renderIcon` (options Add, None; no default): Default's args
+    // leave it out, so the story renders without an icon, and the sample
+    // that sets the first option draws one.
+    let s = spec("Button", &[("renderIcon", options(&["Add", "None"]))], &[]);
+    let label = "\n    // <span class=\"label\">\n    Text {\n        text: \"Button\"\n    }\n";
+    let icon = "\n    // <svg class=\"icon\">\n    Rectangle {\n        width: 16\n    }\n";
+    let base = rendering(json!({}), &qml(&format!("Row {{\n    id: root\n{label}}}\n")));
+    let add = varied(
+        rendering(
+            json!({"renderIcon": "Add"}),
+            &qml(&format!("Row {{\n    id: root\n{label}{icon}}}\n")),
+        ),
+        "renderIcon",
+    );
+    let merged = merge(&s, &base, &[add]);
+    let text = merged.document.to_qml();
+    assert!(
+        !messages(&merged).iter().any(|m| m.contains("left out")),
+        "{:?}",
+        messages(&merged)
+    );
+    assert!(text.contains("2 renderings merged"), "{text}");
+    assert!(text.contains("property var renderIcon: null"), "{text}");
+    assert!(text.contains("visible: root.renderIcon === \"Add\""), "{text}");
+}
+
+#[test]
 fn the_merged_component_says_which_property_and_signal_each_arg_is() {
     let s = spec(
         "Button",
