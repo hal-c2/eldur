@@ -1342,9 +1342,15 @@ impl Emitter<'_, '_> {
                 for by in [&left_by, &right_by].into_iter().flatten() {
                     limit = format!("{limit} - {by}");
                 }
-                if let Size::Length(max) = &style.max_width {
-                    limit = format!("{}, {limit}", length_plus(max, &base, extra_w));
+                // Margins wider than the line leave it nothing, not a
+                // negative width, which would pull what follows into them.
+                if limit != base {
+                    limit = format!("Math.max(0, {limit})");
                 }
+                let max = match &style.max_width {
+                    Size::Length(max) => Some(length_plus(max, &base, extra_w)),
+                    _ => None,
+                };
                 // A field keeps its width on a line too narrow; only content can shrink.
                 let fixed = matches!(
                     obj.type_name.as_str(),
@@ -1357,10 +1363,13 @@ impl Emitter<'_, '_> {
                     limit = self.wrapping_label(&mut obj, style, limit);
                 }
                 let fixed = fixed || label_fixed;
-                let width = if fixed {
-                    "implicitWidth".to_owned()
-                } else {
-                    format!("Math.min(implicitWidth, {limit})")
+                // `max-width` caps the shrink-to-fit width, after the widest
+                // word a button's label may not shrink below.
+                let width = match (fixed, max) {
+                    (true, None) => "implicitWidth".to_owned(),
+                    (true, Some(max)) => format!("Math.min(implicitWidth, {max})"),
+                    (false, None) => format!("Math.min(implicitWidth, {limit})"),
+                    (false, Some(max)) => format!("Math.min(implicitWidth, {max}, {limit})"),
                 };
                 // `min-width` wins over the line, as over `max-width`.
                 let width = match &style.min_width {

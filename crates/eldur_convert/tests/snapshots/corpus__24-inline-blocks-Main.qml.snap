@@ -242,7 +242,7 @@ ApplicationWindow {
                                 implicitHeight: tagText.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {
@@ -291,7 +291,7 @@ ApplicationWindow {
                                 implicitHeight: tagText2.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {
@@ -340,7 +340,7 @@ ApplicationWindow {
                                 implicitHeight: tagText3.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {
@@ -389,7 +389,7 @@ ApplicationWindow {
                                 implicitHeight: tagText4.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {
@@ -438,7 +438,7 @@ ApplicationWindow {
                                 implicitHeight: tagText5.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {
@@ -487,7 +487,7 @@ ApplicationWindow {
                                 implicitHeight: tagText6.implicitHeight + 10
                                 border.width: 1
                                 border.color: "#94a3b8"
-                                width: Math.min(implicitWidth, narrowFlow.width - 8)
+                                width: Math.min(implicitWidth, Math.max(0, narrowFlow.width - 8))
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 Text {

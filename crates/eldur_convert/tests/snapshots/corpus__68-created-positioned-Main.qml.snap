@@ -436,7 +436,7 @@ ApplicationWindow {
                             }
                             implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
                             objectName: "go"
-                            width: Math.min(implicitWidth, Math.max(blockFlow.width - 12, Math.ceil((goWords.font && (Math.max(...go.text.split(/\s+/).map(w => goWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+                            width: Math.min(implicitWidth, Math.max(Math.max(0, blockFlow.width - 12), Math.ceil((goWords.font && (Math.max(...go.text.split(/\s+/).map(w => goWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
                             x: 6
                             y: 6
 
