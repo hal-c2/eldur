@@ -297,3 +297,19 @@ fn a_block_level_button_root_fits_its_content() {
     let qml = out.document.to_qml();
     assert!(!qml.contains("implicitWidth: 1248"), "{qml}");
 }
+
+/// An intrinsic width keyword sizes a box to its content (CSS Sizing 3
+/// §3.2), so a block-level root with one does not fill the line: Carbon's
+/// `.cds--btn` sets `inline-size: max-content`.
+#[test]
+fn a_root_with_an_intrinsic_width_fits_its_content() {
+    for width in ["max-content", "min-content", "fit-content"] {
+        for tag in ["div", "button"] {
+            let out = inline_case(&format!(
+                "<{tag} data-eldur-root style=\"display:block;width:{width}\">Go</{tag}>"
+            ));
+            let qml = out.document.to_qml();
+            assert_eq!(number(&qml, "implicitWidth"), None, "{tag} {width}: {qml}");
+        }
+    }
+}

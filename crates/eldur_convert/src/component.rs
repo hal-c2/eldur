@@ -45,9 +45,14 @@ pub(crate) fn root(
     let in_flow = style.float == Float::None
         && !matches!(style.position, Position::Absolute | Position::Fixed);
     // A button's `auto` width is fit-content whatever its display (HTML
-    // Rendering, "The button element"), so it does not fill the line.
-    let button_fits = element.local_name() == "button" && matches!(style.width, Size::Auto);
-    let block_level = in_flow && !button_fits && crate::boxes::is_block_level(style.display);
+    // Rendering, "The button element"), and an intrinsic keyword sizes any
+    // box to its content (CSS Sizing 3 §3.2): neither fills the line.
+    let fits = match style.width {
+        Size::Auto => element.local_name() == "button",
+        Size::MinContent | Size::MaxContent | Size::FitContent => true,
+        Size::None | Size::Length(_) => false,
+    };
+    let block_level = in_flow && !fits && crate::boxes::is_block_level(style.display);
     let width = (block_level || fullscreen).then(|| {
         let at = available_width(doc, styles, node, viewport, diags);
         if block_level {
