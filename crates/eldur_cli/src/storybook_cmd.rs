@@ -8,6 +8,7 @@ mod names;
 mod reserved;
 mod support;
 mod tools;
+mod verify;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -23,6 +24,7 @@ use serde::Serialize;
 use crate::message::{self, MessageFormat};
 use crate::{DiagnosticRecord, convert_cmd::write_if_changed};
 pub use tools::StorybookTools;
+pub use verify::VerifySummary;
 
 /// When `--ljos` runs `ljos migrate`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -33,6 +35,18 @@ pub enum LjosArg {
     /// Always; fail when `ljos` is not found.
     Always,
     /// Never: the output stays QML.
+    Never,
+}
+
+/// When `--verify` checks the merged components in `qml6`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum VerifyArg {
+    /// When `qml6` is found (`$QML`, `qml6` on `PATH`, or Qt 6's binaries).
+    #[default]
+    Auto,
+    /// Always; fail when `qml6` is not found or cannot run the check.
+    Always,
+    /// Never.
     Never,
 }
 
@@ -53,6 +67,13 @@ pub struct StorybookArgs {
     /// Lower the output to Ljós's API with `ljos migrate --write`.
     #[arg(long = "ljos", value_enum, default_value_t = LjosArg::Auto)]
     pub ljos: LjosArg,
+
+    /// Lay out, in `qml6`, each instance of a merged component the gallery
+    /// shows beside its story's own file, and the merged component given
+    /// each rendering's args beside that rendering; report every mismatch,
+    /// and show a story whose instance does not match as its own file.
+    #[arg(long = "verify", value_enum, default_value_t = VerifyArg::Auto)]
+    pub verify: VerifyArg,
 
     /// Only these components: a component's name, a title
     /// (`Components/Button`), or a title's last segment.
@@ -93,6 +114,7 @@ impl StorybookArgs {
             input: input.into(),
             output: output.into(),
             ljos: LjosArg::Auto,
+            verify: VerifyArg::Auto,
             components: Vec::new(),
             force: false,
             capture_dir: None,
@@ -127,6 +149,8 @@ pub struct StorybookOutcome {
     pub ljos: Option<String>,
     /// How many captures ran (0 for a capture directory).
     pub captures: usize,
+    /// What `--verify` found, when it ran.
+    pub verify: Option<VerifySummary>,
 }
 
 enum InputKind {
@@ -192,7 +216,7 @@ pub(crate) fn execute(
     let mut captures = 0;
     let mut pairs: Option<PathBuf> = None;
     let mut asked: Option<Vec<eldur_storybook::CaptureRequest>> = None;
-    let (built, hash) = loop {
+    let (mut built, hash) = loop {
         if matches!(kind, InputKind::Storybook) {
             tools::capture(
                 tools,
@@ -248,6 +272,53 @@ pub(crate) fn execute(
 
     let mut diagnostics = built.diagnostics;
     let mut files = built.files;
+    let verified = match (args.verify, eldur_storybook::parity::qml6()) {
+        (VerifyArg::Never, _) | (VerifyArg::Auto, None) => None,
+        (VerifyArg::Always, None) => bail!(
+            "--verify always: no qml6 found ($QML, `qml6` on PATH, or Qt 6's binaries); \
+             --verify never skips the check"
+        ),
+        (mode, Some(qml)) => match built.gallery.as_mut() {
+            None => None,
+            Some(gallery) => {
+                match verify::verify(
+                    &qml,
+                    &files,
+                    &gallery.instances,
+                    &built.samples,
+                    gallery.column_width(),
+                ) {
+                    Ok(found) => {
+                        if !found.fall_back.is_empty() {
+                            for &i in &found.fall_back {
+                                let check = gallery.instances[i].clone();
+                                gallery.fall_back(&check);
+                            }
+                            let text = gallery.finish().into_bytes();
+                            if let Some((_, contents)) =
+                                files.iter_mut().find(|(p, _)| p == Path::new(build::GALLERY))
+                            {
+                                *contents = text;
+                            }
+                        }
+                        diagnostics.extend(found.diagnostics);
+                        Some(found.summary)
+                    }
+                    Err(err) if mode == VerifyArg::Auto => {
+                        diagnostics.push(DiagnosticRecord {
+                            severity: Severity::Warning,
+                            stage: "storybook".to_owned(),
+                            source: build::GALLERY.to_owned(),
+                            line: None,
+                            message: format!("not verified: {err:#}"),
+                        });
+                        None
+                    }
+                    Err(err) => return Err(err.context("--verify always")),
+                }
+            }
+        },
+    };
     let ljos = match (args.ljos, &tools.ljos) {
         (LjosArg::Never, _) | (LjosArg::Auto, None) => None,
         (LjosArg::Always, None) => bail!(
@@ -302,6 +373,7 @@ pub(crate) fn execute(
         diagnostics,
         ljos,
         captures,
+        verify: verified,
     };
     report(
         args,
@@ -398,6 +470,8 @@ enum Message<'a> {
         ljos: Option<&'a str>,
         capture_requests: &'a [eldur_storybook::CaptureRequest],
         captures: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        verify: Option<&'a VerifySummary>,
     },
 }
 
@@ -479,6 +553,7 @@ fn report(
                     ljos: outcome.ljos.as_deref(),
                     capture_requests: requests,
                     captures: outcome.captures,
+                    verify: outcome.verify.as_ref(),
                 },
             )?;
         }
@@ -509,6 +584,28 @@ fn report(
             }
             if let Some(summary) = &outcome.ljos {
                 writeln!(stdout, "ljos migrate: {summary}").context("failed to write to stdout")?;
+            }
+            if let Some(v) = &outcome.verify {
+                let fell_back = v.instances - v.instances_matched;
+                writeln!(
+                    stdout,
+                    "verify: {} of {} gallery instances and {} of {} renderings reproduced in \
+                     qml6{}{}",
+                    v.instances_matched,
+                    v.instances,
+                    v.renderings_matched,
+                    v.renderings,
+                    if fell_back > 0 {
+                        format!("; {fell_back} shown as their stories' own renderings")
+                    } else {
+                        String::new()
+                    },
+                    v.kept
+                        .as_ref()
+                        .map(|k| format!("; the checked files are in {k}"))
+                        .unwrap_or_default()
+                )
+                .context("failed to write to stdout")?;
             }
             if !requests.is_empty() {
                 let pairs: Vec<String> = requests

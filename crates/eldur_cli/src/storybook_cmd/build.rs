@@ -8,13 +8,14 @@ use eldur_convert::Severity;
 use eldur_qml::{Document, Import, Member, Object, Value};
 use eldur_storybook::{
     ArgProperty, Capture, CaptureComponent, CaptureRequest, ComponentSpec, Rendering, Story,
-    StoryKind,
+    StoryKind, parity,
 };
 use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::names::{Names, Renamed};
 use super::support::Scope;
+use super::verify::{GalleryCheck, SampleCheck};
 use crate::{DiagnosticRecord, FsResources};
 
 /// The directory of the stories' files, beside the components.
@@ -32,6 +33,12 @@ pub(super) struct Built {
     pub(super) diagnostics: Vec<DiagnosticRecord>,
     pub(super) components: Vec<ComponentReport>,
     pub(super) capture_requests: Vec<CaptureRequest>,
+    /// The gallery as written in `files`, to write again when `--verify`
+    /// finds an instance that does not stand for its story.
+    pub(super) gallery: Option<Gallery>,
+    /// The merged component given each rendering's args, beside the
+    /// rendering, for `--verify`.
+    pub(super) samples: Vec<SampleCheck>,
 }
 
 /// One component's line of the report.
@@ -288,10 +295,24 @@ pub(super) fn build(source: &Source<'_>, filter: &[String]) -> anyhow::Result<Bu
             report.renderings = 1 + sample_renderings.len();
             report.properties = merged.properties.len();
             report.signals = merged.signals.len();
-            let renderings = std::iter::once(&base_rendering)
-                .chain(&sample_renderings)
-                .map(|r| (r.args.clone(), unheaded(&r.document)))
-                .collect();
+            let renderings: Vec<(BTreeMap<String, Json>, Document)> =
+                std::iter::once(&base_rendering)
+                    .chain(&sample_renderings)
+                    .map(|r| (r.args.clone(), unheaded(&r.document)))
+                    .collect();
+            for (args, document) in &renderings {
+                built.samples.push(SampleCheck {
+                    component: name.clone(),
+                    args: args_label(&base_rendering.args, args),
+                    instance: parity::instance(
+                        name,
+                        &merged.properties,
+                        &base_rendering.args,
+                        args,
+                    ),
+                    document: document.clone(),
+                });
+            }
             section.merged = Some(MergedInfo {
                 base_args: base_rendering.args,
                 properties: merged.properties,
@@ -306,6 +327,7 @@ pub(super) fn build(source: &Source<'_>, filter: &[String]) -> anyhow::Result<Bu
     }
 
     root.add_main(PathBuf::from(GALLERY), gallery.finish());
+    built.gallery = Some(gallery);
     built.files = root.finish();
     built.files.extend(
         stories_scope
@@ -495,6 +517,22 @@ struct MergedInfo {
     renderings: Vec<(BTreeMap<String, Json>, Document)>,
 }
 
+/// The args of a rendering where they differ from the args story's, as
+/// `name=value`, for a report. An arg it leaves out is the args story's,
+/// as the merged component's default is.
+fn args_label(base: &BTreeMap<String, Json>, args: &BTreeMap<String, Json>) -> String {
+    let changed: Vec<String> = args
+        .iter()
+        .filter(|(k, v)| base.get(*k) != Some(*v))
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if changed.is_empty() {
+        "the args story's args".to_owned()
+    } else {
+        changed.join(" ")
+    }
+}
+
 /// `doc` without its header, which names the story, to compare renderings.
 fn unheaded(doc: &Document) -> Document {
     Document {
@@ -548,12 +586,15 @@ impl<'a> Section<'a> {
 /// its static file. It imports only QtQuick, where no component's name is
 /// a type, so `Button` is the `Button.qml` beside it; `ljos migrate` lowers
 /// types used unqualified, not `C.Button`.
-struct Gallery {
+#[derive(Debug)]
+pub(super) struct Gallery {
     hash: String,
     width: u32,
     height: u32,
     column: Object,
     uses_stories: bool,
+    /// Each instance of a merged component it shows.
+    pub(super) instances: Vec<GalleryCheck>,
 }
 
 impl Gallery {
@@ -574,7 +615,19 @@ impl Gallery {
                 .prop("width", Value::expr("flick.width - 48"))
                 .prop("spacing", 16.0),
             uses_stories: false,
+            instances: Vec::new(),
         }
+    }
+
+    /// How wide the column the stories are shown in is.
+    pub(super) fn column_width(&self) -> f64 {
+        f64::from(self.width) - 48.0
+    }
+
+    /// Shows `check`'s story as its own rendering instead of the instance.
+    pub(super) fn fall_back(&mut self, check: &GalleryCheck) {
+        self.uses_stories = true;
+        self.column.members[check.member] = Member::Child(check.reference.clone());
     }
 
     fn add(&mut self, section: Section<'_>, diags: &mut Diags) {
@@ -633,25 +686,43 @@ impl Gallery {
                 }
                 _ => None,
             };
-            let mut object = instance.unwrap_or_else(|| {
-                self.uses_stories = true;
-                Object::new(entry.file.clone())
-            });
-            if entry.story.layout.as_deref() == Some("fullscreen") {
-                object.set("width", Value::expr("parent.width"));
-            }
+            let fullscreen = entry.story.layout.as_deref() == Some("fullscreen");
+            let placed = |mut object: Object| {
+                if fullscreen {
+                    object.set("width", Value::expr("parent.width"));
+                }
+                object
+            };
+            let reference = placed(Object::new(entry.file.clone()));
+            let object = match instance {
+                Some(instance) => {
+                    let instance = placed(instance);
+                    self.instances.push(GalleryCheck {
+                        member: self.column.members.len(),
+                        story: entry.story.id.clone(),
+                        component: section.name.clone(),
+                        instance: instance.clone(),
+                        reference: reference.clone(),
+                    });
+                    instance
+                }
+                None => {
+                    self.uses_stories = true;
+                    reference
+                }
+            };
             self.column.push_child(object);
         }
     }
 
-    fn finish(self) -> String {
+    pub(super) fn finish(&self) -> String {
         let flick = Object::new("Flickable")
             .with_id("flick")
             .prop("anchors.fill", Value::expr("parent"))
             .prop("contentWidth", Value::expr("width"))
             .prop("contentHeight", Value::expr("column.height + 48"))
             .prop("clip", true)
-            .child(self.column);
+            .child(self.column.clone());
         let window = Object::new("Window")
             .prop("width", f64::from(self.width))
             .prop("height", f64::from(self.height))
@@ -681,60 +752,22 @@ impl Gallery {
 /// then: an instance without that arg would be another story (Carbon's
 /// Icon Button sets `hasIconOnly`, which is not in its argTypes).
 fn instance(name: &str, story: &Story, merged: &MergedInfo, diags: &mut Diags) -> Option<Object> {
-    let mut object = Object::new(name);
-    let mut expressed = true;
-    for property in &merged.properties {
-        let Some(value) = story.args.get(&property.arg) else {
-            continue;
-        };
-        match property_value(&property.ty, value) {
-            Some(v) => {
-                object.set(&property.property, v);
-            }
-            None => {
-                expressed = false;
+    match parity::instance(name, &merged.properties, &merged.base_args, &story.args) {
+        Ok(object) => Some(object),
+        Err(why) => {
+            for reason in why {
                 diags.push(
                     Severity::Info,
                     "storybook",
                     GALLERY.to_owned(),
                     format!(
-                        "the story {} sets {} to {value}, which is not a {} for {name}.{}; \
-                         the gallery shows the story's own rendering",
-                        story.id, property.arg, property.ty, property.property
+                        "the story {} {reason}; the gallery shows the story's own rendering",
+                        story.id
                     ),
                 );
             }
+            None
         }
-    }
-    for (arg, value) in &story.args {
-        let property = merged.properties.iter().any(|p| p.arg == *arg);
-        if !property && merged.base_args.get(arg) != Some(value) {
-            expressed = false;
-            diags.push(
-                Severity::Info,
-                "storybook",
-                GALLERY.to_owned(),
-                format!(
-                    "the story {} sets {arg}, which is not a property of {name}; \
-                     the gallery shows the story's own rendering",
-                    story.id
-                ),
-            );
-        }
-    }
-    expressed.then_some(object)
-}
-
-/// An arg's value as the merged property of type `ty` takes it.
-fn property_value(ty: &str, value: &Json) -> Option<Value> {
-    match (ty, value) {
-        ("bool", Json::Bool(b)) => Some(Value::Bool(*b)),
-        ("string", Json::String(s)) => Some(Value::string(s.as_str())),
-        ("real", Json::Number(n)) => n.as_f64().map(Value::Number),
-        // `{` would open a block, not an object.
-        ("var", Json::Object(_)) => Some(Value::expr(format!("({value})"))),
-        ("var", _) => Some(Value::expr(value.to_string())),
-        _ => None,
     }
 }
 
@@ -743,28 +776,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_arg_is_given_as_its_property_type_takes_it() {
+    fn a_rendering_is_named_by_the_args_it_changes() {
+        let base: BTreeMap<String, Json> = [
+            ("size".to_owned(), Json::from("medium")),
+            ("block".to_owned(), Json::Bool(false)),
+        ]
+        .into();
+        assert_eq!(args_label(&base, &base), "the args story's args");
+        let mut args = base.clone();
+        args.insert("size".to_owned(), Json::from("small"));
+        args.remove("block");
+        args.insert("count".to_owned(), Json::from(2));
         assert_eq!(
-            property_value("bool", &Json::Bool(true)),
-            Some(Value::Bool(true))
+            args_label(&base, &args),
+            "count=2 size=\"small\""
         );
-        assert_eq!(
-            property_value("string", &Json::from("Hi")),
-            Some(Value::string("Hi"))
-        );
-        assert_eq!(
-            property_value("real", &Json::from(2.5)),
-            Some(Value::Number(2.5))
-        );
-        assert_eq!(
-            property_value("var", &serde_json::json!({"a": 1})),
-            Some(Value::expr("({\"a\":1})"))
-        );
-        assert_eq!(
-            property_value("var", &serde_json::json!([1, "x"])),
-            Some(Value::expr("[1,\"x\"]"))
-        );
-        assert_eq!(property_value("real", &Json::from("2")), None);
-        assert_eq!(property_value("bool", &Json::Null), None);
     }
 }
