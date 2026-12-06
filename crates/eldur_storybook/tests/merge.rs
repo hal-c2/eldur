@@ -39,3 +39,11 @@ fn field() {
 fn chip() {
     snapshot("chip");
 }
+
+/// Our own badge: `tone` and `muted` both set its colours, and the pair
+/// samples (`--pairs`) say what the two give together, which neither
+/// one-arg sample predicts.
+#[test]
+fn badge() {
+    snapshot("badge");
+}

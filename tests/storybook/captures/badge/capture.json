@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "storybook": { "version": "8.6.19", "renderer": "react" },
+  "viewport": { "width": 1280, "height": 800 },
+  "components": [{
+    "name": "Badge",
+    "titles": ["Example/Badge"],
+    "argsStory": "example-badge--plain",
+    "argTypes": {
+      "tone": { "kind": "enum", "options": ["neutral", "danger"], "default": "neutral" },
+      "muted": { "kind": "boolean", "default": false }
+    },
+    "stories": [{
+      "id": "example-badge--plain", "name": "Plain", "kind": "args",
+      "args": { "tone": "neutral", "muted": false },
+      "html": "base.html"
+    }],
+    "samples": [
+      { "html": "danger.html", "args": { "tone": "danger", "muted": false }, "varied": "tone", "value": "danger" },
+      { "html": "muted.html", "args": { "tone": "neutral", "muted": true }, "varied": "muted", "value": true },
+      { "html": "neutral-plain.html", "args": { "tone": "neutral", "muted": false }, "pair": ["tone", "muted"], "values": ["neutral", false] },
+      { "html": "neutral-muted.html", "args": { "tone": "neutral", "muted": true }, "pair": ["tone", "muted"], "values": ["neutral", true] },
+      { "html": "danger-plain.html", "args": { "tone": "danger", "muted": false }, "pair": ["tone", "muted"], "values": ["danger", false] },
+      { "html": "danger-muted.html", "args": { "tone": "danger", "muted": true }, "pair": ["tone", "muted"], "values": ["danger", true] }
+    ],
+    "actions": []
+  }]
+}
