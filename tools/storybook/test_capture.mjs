@@ -168,9 +168,9 @@ describe("index and grouping", () => {
     assert.ok(ids.includes("components-button--playground"));
   });
 
-  test("--components takes a title, its last segment, or that in PascalCase", () => {
+  test("--components takes a title, its last segment, or that in PascalCase, case aside", () => {
     const entries = storyEntries(index);
-    for (const name of ["Components/Button", "Button"]) {
+    for (const name of ["Components/Button", "Button", "button", "components/button"]) {
       const sel = selectEntries(entries, { components: [name] });
       const exact = sel.filter((e) => e.exact).map((e) => e.title);
       assert.deepEqual([...new Set(exact)], ["Components/Button"], name);
