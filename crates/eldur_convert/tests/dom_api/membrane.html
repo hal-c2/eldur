@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><title>Membrane</title></head>
+<body>
+<div id="a" class="k">text<p id="p">para</p></div>
+<script>
+// Page code holds realm objects: the same node is always the same object, a
+// property the page sets stays on it, the page's prototypes come before the
+// host's methods, and values the page hands the host are copied.
+var a = document.getElementById('a');
+// A drawn element's comments are not kept yet (nor can one be appended to
+// it), and that is not what this page tests: the comment is a new one.
+var note = document.createComment('note');
+var text = a.firstChild;
+console.log('T same ' + (a === document.getElementById('a')) + ' ' + (text.parentNode === a) + ' ' +
+  (document.querySelector('.k') === a) + ' ' + (a.childNodes[1] === document.getElementById('p')) + ' ' +
+  (document.body.firstElementChild === a) + ' ' + (a.ownerDocument === document));
+
+a.note = { n: 1 };
+console.log('T expando ' + document.getElementById('a').note.n + ' ' + (document.getElementById('a').note === a.note) +
+  ' keys=' + Object.keys(a).join(',') + ' own=' + a.hasOwnProperty('note') + ' in=' + ('note' in a) + ' ' + ('id' in a));
+delete a.note;
+console.log('T deleted ' + typeof a.note + ' keys=' + Object.keys(a).length);
+
+console.log('T instanceof ' + (a instanceof Node) + ' ' + (a instanceof Element) + ' ' + (a instanceof HTMLElement) +
+  ' ' + (a instanceof Text) + ' ' + (text instanceof Text) + ' ' + (text instanceof CharacterData) + ' ' +
+  (text instanceof Node) + ' ' + (note instanceof Comment) + ' ' + (document instanceof Document) + ' ' +
+  (document instanceof Node) + ' ' + (a instanceof EventTarget) + ' ' + (window instanceof EventTarget));
+console.log('T lists ' + (document.querySelectorAll('p') instanceof NodeList) + ' ' + (a.childNodes instanceof NodeList) +
+  ' ' + (document.body.children instanceof HTMLCollection) + ' ' + a.childNodes.length + ' ' + document.body.children[0].id);
+console.log('T constants ' + Node.ELEMENT_NODE + ' ' + a.TEXT_NODE + ' ' + Node.prototype.COMMENT_NODE + ' ' + text.nodeType);
+
+// Counted to the body: above it a drawn page's parents are not yet the
+// document's.
+Node.prototype.depth = function () { var d = 0; for (var n = this; n !== document.body; n = n.parentNode) d++; return d; };
+HTMLElement.prototype.hello = function () { return 'hi ' + this.id; };
+console.log('T prototypes ' + a.depth() + ' ' + text.depth() + ' ' + a.hello() + ' ' + typeof text.hello);
+
+console.log('T methods ' + typeof Element.prototype.getAttribute + ' ' + (Element.prototype.getAttribute === a.getAttribute) +
+  ' ' + (a.getAttribute === document.getElementById('p').getAttribute) + ' ' + Element.prototype.getAttribute.call(a, 'class'));
+var getAttribute = Element.prototype.getAttribute;
+Element.prototype.getAttribute = function (n) { return 'mine:' + getAttribute.call(this, n); };
+console.log('T override ' + a.getAttribute('id') + ' ' + document.getElementById('p').getAttribute('id'));
+Element.prototype.getAttribute = getAttribute;
+console.log('T restored ' + a.getAttribute('id'));
+try { getAttribute.call({}, 'id'); console.log('T no throw'); } catch (e) { console.log('T illegal ' + e.name); }
+
+var state = { n: 1, list: [1, { m: 2 }] };
+state.self = state;
+history.replaceState(state, '');
+state.n = 9;
+state.list[1].m = 8;
+var back = history.state;
+console.log('T copied ' + back.n + ' ' + back.list[1].m + ' ' + (back === state) + ' ' + (back.self === back) + ' ' + Array.isArray(back.list));
+
+a.title = { toString: function () { return 'made'; } };
+console.log('T converted ' + a.title + ' ' + typeof a.title + ' ' + a.getAttribute('title'));
+console.log('T done');
+</script></body></html>

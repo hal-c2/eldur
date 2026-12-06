@@ -898,11 +898,14 @@ impl<'a> PageBuilder<'a> {
         let body_rewritten = lowerer.editor.finish();
         let trimmed = body_rewritten.trim();
 
-        let fn_code = if trimmed.is_empty() {
+        let entry = self.shared.host_event_entry();
+        let fn_code = if trimmed.is_empty() && entry.is_empty() {
             format!("function {fn_name}(event) {{}}")
+        } else if trimmed.is_empty() {
+            format!("function {fn_name}(event) {{\n{entry}}}")
         } else {
             format!(
-                "function {fn_name}(event) {{\n{}\n}}",
+                "function {fn_name}(event) {{\n{entry}{}\n}}",
                 indent_block(trimmed, 4)
             )
         };
@@ -2287,6 +2290,7 @@ impl PageBuffers {
         } else {
             indent_block(&call_stmt, 4)
         };
+        body = format!("{}{body}", shared.host_event_entry());
         if self.in_eager_module {
             // The listener is wired in at conversion, but its module can throw
             // before it adds it, or never run at all: then it is never heard.

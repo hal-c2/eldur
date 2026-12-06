@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><title>What crosses to the page's host</title></head>
+<body>
+<div id="a"></div>
+<script>
+// State handed to the browser is copied, as structured clone does: a cycle
+// survives, a function cannot be copied and throws DataCloneError before
+// anything changes.
+var before = history.length;
+try {
+  history.pushState({ f: function () {} }, '');
+  console.log('T push none');
+} catch (e) {
+  console.log('T push ' + e.name + ' ' + (e instanceof DOMException) + ' ' + e.code + ' ' + (history.length === before));
+}
+var o = { n: 1, list: [1, 2] };
+o.self = o;
+o.list.push(o);
+history.replaceState(o, '');
+var s = history.state;
+console.log('T cycle ' + (s !== o) + ' ' + (s.self === s) + ' ' + (s.list[2] === s) + ' ' + s.n);
+o.n = 2;
+console.log('T copied ' + history.state.n);
+try {
+  structuredClone(function () {});
+  console.log('T clone none');
+} catch (e) {
+  console.log('T clone ' + e.name + ' ' + e.code);
+}
+var c = structuredClone(o);
+console.log('T clone cycle ' + (c !== o) + ' ' + (c.self === c) + ' ' + (c.list[2] === c) + ' ' + c.n);
+var d = structuredClone({ when: new Date(5), map: new Map([[1, 'one']]), none: undefined });
+console.log('T clone kinds ' + (d.when instanceof Date) + ' ' + d.when.getTime() + ' ' + d.map.get(1) + ' ' + ('none' in d));
+try {
+  structuredClone(document.getElementById('a'));
+  console.log('T node none');
+} catch (e) {
+  console.log('T node ' + e.name);
+}
+console.log('T done');
+</script>
+</body></html>

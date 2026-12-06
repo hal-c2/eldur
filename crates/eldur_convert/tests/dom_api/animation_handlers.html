@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><title>An animation's handlers</title></head>
+<body>
+<div id="box" style="width: 20px; height: 20px; background: red"></div>
+<script>
+// An animation is the page's object: the same one each time it is read, an
+// EventTarget whose onfinish and oncancel and listeners are the page's
+// functions, called with the animation as `this` and as the event's target.
+var el = document.getElementById('box');
+var finished = [];
+var cancelled = [];
+var a = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100000 });
+console.log('T same ' + (el.getAnimations()[0] === a) + ' ' + (a instanceof Animation) + ' ' + (a instanceof EventTarget) + ' ' + a.onfinish + ' ' + ('onfinish' in a));
+a.onfinish = function (e) { finished.push('on ' + e.type + ' ' + (this === a) + ' ' + (e.target === a)); };
+a.addEventListener('finish', function (e) { finished.push('listener ' + e.type + ' ' + (this === a) + ' ' + (e.target === a)); });
+console.log('T handler ' + typeof a.onfinish + ' ' + a.hasOwnProperty('onfinish'));
+var b = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100000 });
+b.oncancel = function (e) { cancelled.push('on ' + e.type + ' ' + (this === b) + ' ' + (e.target === b)); };
+b.addEventListener('cancel', function (e) { cancelled.push('listener ' + e.type); });
+var dropped = function () { cancelled.push('dropped'); };
+b.addEventListener('cancel', dropped);
+b.removeEventListener('cancel', dropped);
+b.cancel();
+a.finish();
+console.log('T sync ' + finished.length + ' ' + cancelled.length);
+setTimeout(function () {
+  console.log('T finished ' + finished.join(','));
+  console.log('T cancelled ' + cancelled.join(','));
+  console.log('T done');
+}, 200);
+</script></body></html>
