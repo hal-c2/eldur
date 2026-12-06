@@ -1409,12 +1409,19 @@ function _hostGet(h, name) {
 function _quietGetter(name) {
     var loud = _attribute(name).get;
     name = _key(name);
+    // The name's table, kept while the host has not moved: QuickJS looks a
+    // computed name up by its characters each time (`_seenOf`).
+    var at = -1;
+    var known = null;
     return function() {
         var h = this === null || this === undefined ? undefined : this[_H];
         if (h === undefined) {
             return loud.call(this);
         }
-        var known = _seenOf(name);
+        if (at !== _hostMoved) {
+            known = _seenOf(name);
+            at = _hostMoved;
+        }
         var v = known.get(h);
         if (v === undefined && !known.has(h)) {
             ++_crossings;
@@ -1776,23 +1783,24 @@ function _mirrorFlush() {
 // Whether a node the realm holds back has `id`: a lookup by id then needs
 // the host told first.
 function _mirrorHeldId(id) {
-    var inRun = function(run) {
-        for (var n = 0; n < run.length; ++n) {
-            if (_mirrorHasId(run[n][_M], id)) {
-                return true;
-            }
-        }
-        return false;
-    };
     for (var i = 0; i < _dirty.length; ++i) {
         var pm = _dirty[i];
-        if (inRun(pm.k)) {
+        if (_mirrorRunHasId(pm.k, id)) {
             return true;
         }
         for (var j = 0; j < pm.y.length; ++j) {
-            if (inRun(pm.y[j][_M].b)) {
+            if (_mirrorRunHasId(pm.y[j][_M].b, id)) {
                 return true;
             }
+        }
+    }
+    return false;
+}
+
+function _mirrorRunHasId(run, id) {
+    for (var n = 0; n < run.length; ++n) {
+        if (_mirrorHasId(run[n][_M], id)) {
+            return true;
         }
     }
     return false;
@@ -2211,12 +2219,17 @@ _mirrorMethod("hasAttribute", function(raw) {
 // nodes has that id.
 _mirrorMethod("getElementById", function(raw) {
     var quiet = _quietMethod("getElementById", raw);
+    var at = -1;
+    var known = null;
     return function getElementById(id) {
         var h = this === null || this === undefined ? undefined : this[_H];
         if (h === undefined || typeof id !== "string" || (_dirty !== null && _mirrorHeldId(id))) {
             return raw.apply(this, arguments);
         }
-        var known = _seenOf("getElementById");
+        if (at !== _hostMoved) {
+            known = _seenOf("getElementById");
+            at = _hostMoved;
+        }
         var ids = known.get(h);
         if (ids === undefined) {
             ids = new Map();
