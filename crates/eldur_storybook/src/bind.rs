@@ -324,18 +324,7 @@ impl Binder<'_> {
         all_bool: bool,
     ) -> Expr {
         let (arg_a, arg_b) = (&self.args[a], &self.args[b]);
-        let both = |o: &Override| {
-            Expr::and(
-                self.condition(arg_a, &[&o.a]),
-                self.condition(arg_b, &[&o.b]),
-            )
-        };
-        let any = |os: &[&Override]| {
-            os.iter()
-                .map(|o| both(o))
-                .reduce(Expr::or)
-                .unwrap_or(Expr::Lit(Lit::Bool(false)))
-        };
+        let any = |os: &[&Override]| self.pairs_condition(arg_a, arg_b, os);
         if all_bool {
             let trues: Vec<&Override> = entries
                 .iter()
@@ -400,6 +389,53 @@ impl Binder<'_> {
             arg_b.reference,
             paren(&prev.into_js())
         ))
+    }
+
+    /// True exactly when `a` and `b` take one of the pairs of `os`, as few
+    /// terms of the form `a in A && b in B` as grouping by either arg gives:
+    /// `root.loading && (root.count === 1 || root.count === 3)`.
+    fn pairs_condition(&self, arg_a: &ArgInfo, arg_b: &ArgInfo, os: &[&Override]) -> Expr {
+        // Terms grouping by the first of each pair: (firsts, seconds).
+        fn terms<'l>(pairs: &[(&'l Lit, &'l Lit)]) -> Vec<(Vec<&'l Lit>, Vec<&'l Lit>)> {
+            let mut by_first: Vec<(&Lit, Vec<&Lit>)> = Vec::new();
+            for (x, y) in pairs {
+                match by_first.iter_mut().find(|(k, _)| k.key() == x.key()) {
+                    Some((_, ys)) => {
+                        if !ys.iter().any(|v| v.key() == y.key()) {
+                            ys.push(y);
+                        }
+                    }
+                    None => by_first.push((x, vec![y])),
+                }
+            }
+            let mut out: Vec<(Vec<&Lit>, Vec<&Lit>)> = Vec::new();
+            for (x, ys) in by_first {
+                let same = |zs: &Vec<&Lit>| {
+                    zs.len() == ys.len() && zs.iter().all(|z| ys.iter().any(|y| y.key() == z.key()))
+                };
+                match out.iter_mut().find(|(_, zs)| same(zs)) {
+                    Some((xs, _)) => xs.push(x),
+                    None => out.push((vec![x], ys)),
+                }
+            }
+            out
+        }
+        let ab: Vec<(&Lit, &Lit)> = os.iter().map(|o| (&o.a, &o.b)).collect();
+        let ba: Vec<(&Lit, &Lit)> = os.iter().map(|o| (&o.b, &o.a)).collect();
+        let (by_a, by_b) = (terms(&ab), terms(&ba));
+        let exprs: Vec<Expr> = if by_b.len() < by_a.len() {
+            by_b.iter()
+                .map(|(bs, as_)| Expr::and(self.condition(arg_a, as_), self.condition(arg_b, bs)))
+                .collect()
+        } else {
+            by_a.iter()
+                .map(|(as_, bs)| Expr::and(self.condition(arg_a, as_), self.condition(arg_b, bs)))
+                .collect()
+        };
+        exprs
+            .into_iter()
+            .reduce(Expr::or)
+            .unwrap_or(Expr::Lit(Lit::Bool(false)))
     }
 
     /// True exactly when `arg` is one of `values`.
@@ -745,6 +781,24 @@ mod tests {
             b,
             Bound::Expr {
                 js: "root.primary && root.size === \"large\"".into(),
+                args: vec![0, 1]
+            }
+        );
+    }
+
+    #[test]
+    fn pairs_with_one_value_are_factored_by_arg() {
+        // primary with small and with large: one condition on primary and
+        // one on size, not one per pair.
+        let (b, _) = bind(&with_pairs(|r| {
+            Lit::Num(if r == 7 || r == 8 { 1.0 } else { 0.0 })
+        }));
+        assert_eq!(
+            b,
+            Bound::Expr {
+                js:
+                    "(root.primary && (root.size === \"large\" || root.size === \"small\")) ? 1 : 0"
+                        .into(),
                 args: vec![0, 1]
             }
         );
