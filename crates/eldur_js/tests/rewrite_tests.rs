@@ -4273,6 +4273,40 @@ const kinds = [RTCDataChannel, RTCPeerConnectionIceEvent, RTCDataChannelEvent, R
     "#);
 }
 
+/// The media part of WebRTC is the runtime's too: the classes a page tests
+/// (`e instanceof RTCTrackEvent`), makes (`new RTCTrackEvent`) or asks
+/// (`RTCRtpSender.getCapabilities`).
+#[test]
+fn rtp_globals_go_to_the_runtime() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "rtp.js",
+        r#"
+const pc = new RTCPeerConnection();
+pc.ontrack = (e) => e instanceof RTCTrackEvent && e.transceiver instanceof RTCRtpTransceiver;
+const caps = RTCRtpSender.getCapabilities("video");
+const kinds = [RTCRtpSender, RTCRtpReceiver, RTCRtpTransceiver, RTCTrackEvent];
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_runtime.js" as Eldur
+
+    let pc;
+    let caps;
+    let kinds;
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        pc = new Eldur.RTCPeerConnection();
+        pc.ontrack = (e) => e instanceof Eldur.RTCTrackEvent && e.transceiver instanceof Eldur.RTCRtpTransceiver;
+        caps = Eldur.RTCRtpSender.getCapabilities("video");
+        kinds = [Eldur.RTCRtpSender, Eldur.RTCRtpReceiver, Eldur.RTCRtpTransceiver, Eldur.RTCTrackEvent];
+    }
+    "#);
+}
+
 /// The File API is the runtime's: `Blob`, `File`, `FileReader` and
 /// `ProgressEvent`, and `URL`, the engine's with `createObjectURL` and
 /// `revokeObjectURL`, from the runtime's window. An `<img>`'s `src` written
