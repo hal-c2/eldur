@@ -74,7 +74,7 @@ impl Converter for FakeConverter {
 
         let root_type = match options.root {
             RootKind::Window => "ApplicationWindow",
-            RootKind::Item => "Item",
+            RootKind::Item | RootKind::Component => "Item",
         };
 
         let qml = format!(
@@ -960,4 +960,33 @@ fn site_root_resolves_root_relative_stylesheets_and_images() {
         plain_diags.contains("failed to load stylesheet"),
         "{plain_diags}"
     );
+}
+
+/// `--root component` writes the marked element, styled by the page, as
+/// `Main.qml`, with nothing of the page around it.
+#[test]
+fn root_component_writes_the_marked_element_as_main_qml() {
+    let dir = TempDir::new("component");
+    let page = dir.path.join("page.html");
+    fs::write(
+        &page,
+        "<!DOCTYPE html><style>.theme{--ink:#123456}button{color:var(--ink)}</style>\
+         <div class=\"theme\"><div class=\"wrap\">\
+         <button data-eldur-root data-eldur-node=\"n1\">Go</button></div></div>",
+    )
+    .expect("write page");
+    let out = dir.path.join("out");
+    let status = Command::new(env!("CARGO_BIN_EXE_eldur"))
+        .args(["convert", "-q", "--no-cache", "--root", "component"])
+        .arg(&page)
+        .arg("-o")
+        .arg(&out)
+        .status()
+        .expect("run eldur");
+    assert!(status.success());
+    let qml = fs::read_to_string(out.join("Main.qml")).expect("Main.qml");
+    assert!(qml.contains("\nButton {\n    id: root\n"), "{qml}");
+    assert!(qml.contains("#123456"), "{qml}");
+    assert!(!qml.contains("ApplicationWindow"), "{qml}");
+    assert!(!qml.contains("data-eldur"), "{qml}");
 }
