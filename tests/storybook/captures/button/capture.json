@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "storybook": { "version": "8.6.19", "renderer": "react" },
+  "viewport": { "width": 1280, "height": 800 },
+  "components": [{
+    "name": "Button",
+    "titles": ["Example/Button"],
+    "argsStory": "example-button--secondary",
+    "argTypes": {
+      "primary": { "kind": "boolean", "default": false },
+      "backgroundColor": { "kind": "color" },
+      "size": { "kind": "enum", "options": ["small", "medium", "large"], "default": "medium" },
+      "label": { "kind": "string" },
+      "onClick": { "kind": "action" }
+    },
+    "stories": [{
+      "id": "example-button--secondary", "name": "Secondary", "kind": "args",
+      "args": { "primary": false, "size": "medium", "label": "Button" },
+      "html": "base.html"
+    }],
+    "samples": [
+      { "html": "primary.html", "args": { "primary": true, "size": "medium", "label": "Button" }, "varied": "primary" },
+      { "html": "small.html", "args": { "primary": false, "size": "small", "label": "Button" }, "varied": "size" },
+      { "html": "large.html", "args": { "primary": false, "size": "large", "label": "Button" }, "varied": "size" },
+      { "html": "label.html", "args": { "primary": false, "size": "medium", "label": "Eldur·probe·label" }, "varied": "label" }
+    ],
+    "actions": [{ "arg": "onClick", "event": "click", "node": "n3" }]
+  }]
+}

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "storybook": { "version": "8.6.19", "renderer": "html" },
+  "viewport": { "width": 1280, "height": 800 },
+  "components": [{
+    "name": "Alert",
+    "titles": ["Components/Alert"],
+    "argsStory": "components-alert--playground",
+    "argTypes": {
+      "variant": { "kind": "enum", "options": ["primary", "success", "danger"], "default": "primary" },
+      "dismissible": { "kind": "boolean", "default": false },
+      "title": { "kind": "string", "default": "Heads up!" },
+      "onClose": { "kind": "action" }
+    },
+    "stories": [{
+      "id": "components-alert--playground", "name": "Playground", "kind": "args",
+      "args": { "variant": "primary", "dismissible": false, "title": "Heads up!" },
+      "html": "base.html"
+    }],
+    "samples": [
+      { "html": "success.html", "args": { "variant": "success", "dismissible": false, "title": "Heads up!" }, "varied": "variant" },
+      { "html": "danger.html", "args": { "variant": "danger", "dismissible": false, "title": "Heads up!" }, "varied": "variant" },
+      { "html": "dismissible.html", "args": { "variant": "primary", "dismissible": true, "title": "Heads up!" }, "varied": "dismissible" },
+      { "html": "title.html", "args": { "variant": "primary", "dismissible": false, "title": "Eldur·probe·title" }, "varied": "title" }
+    ],
+    "actions": [{ "arg": "onClose", "event": "click", "node": "n6" }]
+  }]
+}
