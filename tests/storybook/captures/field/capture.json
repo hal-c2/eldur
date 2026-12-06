@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "storybook": { "version": "8.6.19", "renderer": "react" },
+  "viewport": { "width": 1280, "height": 800 },
+  "components": [{
+    "name": "Field",
+    "titles": ["Forms/Field"],
+    "argsStory": "forms-field--playground",
+    "argTypes": {
+      "label": { "kind": "string", "default": "Email address" },
+      "multiline": { "kind": "boolean", "default": false },
+      "isValid": { "kind": "boolean", "default": false },
+      "isInvalid": { "kind": "boolean", "default": false },
+      "disabled": { "kind": "boolean", "default": false },
+      "onChange": { "kind": "action" }
+    },
+    "stories": [{
+      "id": "forms-field--playground", "name": "Playground", "kind": "args",
+      "args": { "label": "Email address", "multiline": false, "isValid": false, "isInvalid": false, "disabled": false },
+      "html": "base.html"
+    }],
+    "samples": [
+      { "html": "label.html", "args": { "label": "Eldur·probe·label", "multiline": false, "isValid": false, "isInvalid": false, "disabled": false }, "varied": "label" },
+      { "html": "textarea.html", "args": { "label": "Email address", "multiline": true, "isValid": false, "isInvalid": false, "disabled": false }, "varied": "multiline" },
+      { "html": "valid.html", "args": { "label": "Email address", "multiline": false, "isValid": true, "isInvalid": false, "disabled": false }, "varied": "isValid" },
+      { "html": "invalid.html", "args": { "label": "Email address", "multiline": false, "isValid": false, "isInvalid": true, "disabled": false }, "varied": "isInvalid" },
+      { "html": "disabled.html", "args": { "label": "Email address", "multiline": false, "isValid": false, "isInvalid": false, "disabled": true }, "varied": "disabled" }
+    ],
+    "actions": [{ "arg": "onChange", "event": "input", "node": "n5" }]
+  }]
+}
