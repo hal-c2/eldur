@@ -74,6 +74,7 @@ const PAGE_ID: &str = "page";
 /// The initial containing block (CSS 2.2 §10.1), when a box has it.
 const ICB_ID: &str = "initialContainingBlock";
 
+pub(crate) use accessible::describe_interactive;
 pub(crate) use controls::Form;
 
 /// A converted element scripts can address.
@@ -1416,7 +1417,13 @@ impl<'a, 'd> Emitter<'a, 'd> {
             // Only an `<a>` with a box of its own: an inline one is a text run.
             self.block_link(&mut e.obj, node);
             if !self.by_path {
-                dynamic::takes_focus_by_tabindex(&mut e.obj, self.doc, node);
+                dynamic::takes_focus_by_tabindex(
+                    &mut e.obj,
+                    self.doc,
+                    self.styles,
+                    node,
+                    self.diags,
+                );
             }
             let collapsed = self.collapsed.contains(&node);
             if collapsed {

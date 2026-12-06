@@ -669,6 +669,7 @@ ApplicationWindow {
                                             // <label class="option">
                                             RowLayout {
                                                 spacing: 0
+                                                Accessible.ignored: true
                                                 Layout.fillWidth: true
                                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                                 Layout.fillHeight: true
@@ -746,6 +747,7 @@ ApplicationWindow {
                                             // <label class="option">
                                             RowLayout {
                                                 spacing: 0
+                                                Accessible.ignored: true
                                                 Layout.fillWidth: true
                                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                                 Layout.fillHeight: true
@@ -823,6 +825,7 @@ ApplicationWindow {
                                             // <label class="option">
                                             RowLayout {
                                                 spacing: 0
+                                                Accessible.ignored: true
                                                 Layout.fillWidth: true
                                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                                 Layout.fillHeight: true
@@ -1132,6 +1135,7 @@ ApplicationWindow {
                                     property real eldurCarry: Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001
 
                                     spacing: 0
+                                    Accessible.ignored: true
                                     Layout.fillWidth: true
                                     Layout.maximumWidth: Number.POSITIVE_INFINITY
                                     Layout.fillHeight: false

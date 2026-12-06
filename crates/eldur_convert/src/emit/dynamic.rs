@@ -26,6 +26,7 @@ use eldur_dom::{Document, Element, NodeId};
 use eldur_js::ElementRef;
 use eldur_qml::{Member, Object, Value};
 
+use super::accessible;
 use super::controls::{Control, classify};
 use super::ids::Ids;
 use super::units::{ROOT_ID, fmt_number};
@@ -1343,7 +1344,7 @@ impl Dynamic<'_, '_> {
             obj.members.push(decl);
         }
         let locals = std::mem::take(&mut sources.locals);
-        sources.apply(&mut root, self.cx.doc, &mut ids, &mut imports);
+        sources.apply(&mut root, self.cx.doc, self.cx.styles, self.diags);
         let mut probe = ProbeOut::default();
         if self.cx.probe.is_some() {
             probe = ProbeOut {
@@ -2458,7 +2459,7 @@ struct Sources {
     /// Hover/press handlers to add: path, handler type, id.
     handlers: BTreeMap<Path, Vec<(&'static str, String)>>,
     /// What takes the focus by `tabindex`, with no control's policy to do it.
-    focusable: BTreeSet<Path>,
+    focusable: BTreeMap<Path, NodeId>,
     /// Some style follows the focus, so a click on nothing has to take it away.
     reads_focus: bool,
     /// Controls that must report hover.
@@ -2579,7 +2580,7 @@ impl Sources {
                 (PseudoState::Focus | PseudoState::FocusVisible, focusing) => {
                     self.reads_focus = true;
                     if focusing.is_none() {
-                        self.focusable.insert(path.clone());
+                        self.focusable.insert(path.clone(), node);
                     }
                     format!("{id}.activeFocus")
                 }
@@ -2637,19 +2638,13 @@ impl Sources {
     /// Adds what the conditions read: `cls_` properties, handlers and
     /// `hoverEnabled`. Deepest paths first, since a declaration shifts the
     /// members of its object.
-    fn apply(
-        self,
-        root: &mut Object,
-        doc: &Document,
-        _ids: &mut Ids,
-        _imports: &mut BTreeSet<&'static str>,
-    ) {
+    fn apply(self, root: &mut Object, doc: &Document, styles: &StyleMap, diags: &mut Diagnostics) {
         let mut paths: BTreeSet<&Path> = self.classes.keys().collect();
         paths.extend(self.carried_classes.keys());
         paths.extend(self.handlers.keys());
         paths.extend(self.hover_enabled.iter());
         paths.extend(self.positions.keys());
-        paths.extend(self.focusable.iter());
+        paths.extend(self.focusable.keys());
         for path in paths.into_iter().rev() {
             let Some(obj) = object_at(root, path) else {
                 continue;
@@ -2660,14 +2655,18 @@ impl Sources {
             if self.hover_enabled.contains(path) {
                 obj.set("hoverEnabled", true);
             }
-            // What a `tabindex` made focusable already has its handler.
-            if self.focusable.contains(path)
-                && !obj.members.iter().any(
-                    |m| matches!(m, Member::Property { name, .. } if name == "activeFocusOnTab"),
-                )
+            // What a `tabindex` made focusable already has its handler, and
+            // with a negative one is no tab stop.
+            if let Some(&node) = self.focusable.get(path)
+                && !obj.members.iter().any(|m| match m {
+                    Member::Property { name, .. } => name == "activeFocusOnTab",
+                    Member::Child(child) => *child == takes_focus_on_tap(),
+                    _ => false,
+                })
             {
                 obj.set("activeFocusOnTab", true);
                 obj.push_child(takes_focus_on_tap());
+                accessible::describe_interactive(obj, doc, styles, node, diags);
             }
             if let Some((node, classes)) = self.classes.get(path) {
                 crate::metadata::declare_classes(obj, doc, *node, classes);
@@ -2681,14 +2680,20 @@ impl Sources {
         }
         // A scroller takes the focus of a click on nothing by itself.
         if self.reads_focus && !self.probe && !has_scroll_input(root) {
-            root.push_child(takes_focus_on_tap());
+            blurs_on_tap(root);
         }
     }
 }
 
 /// A page with no runtime has only Qt to take the focus: a stop in its chain, or
 /// with a negative `tabindex` a press alone. A control has its own policy.
-pub(super) fn takes_focus_by_tabindex(obj: &mut Object, doc: &Document, node: NodeId) {
+pub(super) fn takes_focus_by_tabindex(
+    obj: &mut Object,
+    doc: &Document,
+    styles: &StyleMap,
+    node: NodeId,
+    diags: &mut Diagnostics,
+) {
     let Some(element) = doc.element(node) else {
         return;
     };
@@ -2708,6 +2713,39 @@ pub(super) fn takes_focus_by_tabindex(obj: &mut Object, doc: &Document, node: No
         obj.set("activeFocusOnTab", true);
     }
     obj.push_child(takes_focus_on_tap());
+    accessible::describe_interactive(obj, doc, styles, node, diags);
+}
+
+/// A tap on nothing takes the focus away, which is no control: what the
+/// handler is in is out of the accessibility tree. A window has no
+/// `Accessible` of its own to say so, so an item filling it holds the
+/// handler, under everything else, giving the focus to what it fills. Any
+/// other root is an item that says nothing to an assistive technology
+/// unless it has an `Accessible` member: then it already says what it is.
+fn blurs_on_tap(root: &mut Object) {
+    if root.type_name.ends_with("Window") {
+        let mut tap = Object::new("TapHandler");
+        tap.set("onTapped", Value::expr("parent.parent.forceActiveFocus()"));
+        let mut fill = Object::new("Item");
+        fill.set("anchors.fill", Value::expr("parent"));
+        fill.set("Accessible.ignored", true);
+        fill.push_child(tap);
+        let first = root
+            .members
+            .iter()
+            .position(|m| matches!(m, Member::Child(_)))
+            .unwrap_or(root.members.len());
+        root.members.insert(first, Member::Child(fill));
+        return;
+    }
+    if !root
+        .members
+        .iter()
+        .any(|m| matches!(m, Member::Property { name, .. } if name.starts_with("Accessible.")))
+    {
+        root.set("Accessible.ignored", true);
+    }
+    root.push_child(takes_focus_on_tap());
 }
 
 fn takes_focus_on_tap() -> Object {

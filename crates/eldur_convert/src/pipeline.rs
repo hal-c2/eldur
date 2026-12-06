@@ -270,7 +270,14 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
         for d in &js.diagnostics {
             diags.push(js_diagnostic(d));
         }
-        let attribute_handlers = scripts::wire(&mut root, &js, &forms, &scripts, &mut diags);
+        let attribute_handlers = scripts::wire(
+            &mut root,
+            &js,
+            &forms,
+            &scripts,
+            (&doc, &styles),
+            &mut diags,
+        );
         scripts::declare_classes(&mut root, &doc, &scripts, &targets, &mut diags);
         // A created element may land in a block of text the script holds.
         let holds_text = wanted.iter().any(|&n| {

@@ -387,6 +387,7 @@ ApplicationWindow {
                     implicitHeight: gridContent.implicitHeight + 48
                     objectName: "grid"
                     Layout.fillWidth: true
+                    Accessible.ignored: true
 
                     GridLayout {
                         id: gridContent

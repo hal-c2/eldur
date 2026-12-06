@@ -17,6 +17,9 @@ Item {
     // A key let go over no control is still the page's.
     property var keyUpGate: null
 
+    // What its handlers take, a tap on nothing among them, is no control.
+    Accessible.ignored: true
+
     function moveTo(x, y) {
         const nextX = Math.max(0, Math.min(x, Math.max(0, scroller.contentWidth - scroller.width)));
         const nextY = Math.max(0, Math.min(y, Math.max(0, scroller.contentHeight - scroller.height)));

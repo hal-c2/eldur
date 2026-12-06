@@ -473,6 +473,16 @@ impl Emitter<'_, '_> {
             body: vec![body],
         });
         obj.push_child(tap);
+        // Chromium has a label no name of its own, or leaves it out of the
+        // tree: it names its control, which is what is met. A label that is
+        // one `Text` is read as its text.
+        if obj.get("text").is_none()
+            && !obj.members.iter().any(
+                |m| matches!(m, Member::Property { name, .. } if name.starts_with("Accessible.")),
+            )
+        {
+            obj.set("Accessible.ignored", true);
+        }
     }
 
     /// Labels that became part of a paragraph's `Text` have no object to

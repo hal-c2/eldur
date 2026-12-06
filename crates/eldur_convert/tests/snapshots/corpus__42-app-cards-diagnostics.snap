@@ -3,3 +3,4 @@ source: crates/eldur_convert/tests/corpus.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
 warning[js]: inline script #1:35: markup is not literal: only the elements written literally take the page's styles; the rest use generic items (dynamic-markup)
+warning[html]: index.html:25: <div id="grid" class="grid"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
