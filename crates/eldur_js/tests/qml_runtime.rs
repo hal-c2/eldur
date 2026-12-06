@@ -124,10 +124,21 @@ fn run_qml6_offscreen_importing(
     imports: &[PathBuf],
     timeout: Duration,
 ) -> String {
+    run_qml6_offscreen_env(main_qml, imports, timeout, &[])
+}
+
+/// As [`run_qml6_offscreen_importing`], with `envs` set for qml6.
+fn run_qml6_offscreen_env(
+    main_qml: &PathBuf,
+    imports: &[PathBuf],
+    timeout: Duration,
+    envs: &[(&str, &str)],
+) -> String {
     let mut cmd = Command::new("qml6");
     for dir in imports {
         cmd.arg("-I").arg(dir);
     }
+    cmd.envs(envs.iter().copied());
     let mut child = cmd
         .arg(main_qml)
         .env("QT_QPA_PLATFORM", "offscreen")
@@ -2154,6 +2165,17 @@ fn run_page_with_modules(
     main: &str,
     modules: &[(&str, &str)],
 ) -> (String, JsOutput) {
+    run_page_with_env(resolver, script, main, modules, &[])
+}
+
+/// As [`run_page_with_modules`], with `envs` set for qml6.
+fn run_page_with_env(
+    resolver: &FakeResolver,
+    script: &str,
+    main: &str,
+    modules: &[(&str, &str)],
+    envs: &[(&str, &str)],
+) -> (String, JsOutput) {
     let dir = TempQmlDir::new("controls");
     let imports = dir.path.join("imports");
     for (path, contents) in modules {
@@ -2199,7 +2221,7 @@ fn run_page_with_modules(
         vec![imports]
     };
     (
-        run_qml6_offscreen_importing(&main_qml, &import_path, QML6_DEADLINE),
+        run_qml6_offscreen_env(&main_qml, &import_path, QML6_DEADLINE, envs),
         out,
     )
 }
@@ -7218,8 +7240,53 @@ fn file_api_trace_importing(
     items: &str,
     modules: &[(&str, &str)],
 ) -> (Vec<String>, String, JsOutput) {
+    file_api_trace_with(
+        resolver,
+        &TraceRun {
+            imports,
+            ..TraceRun::default()
+        },
+        body,
+        items,
+        modules,
+    )
+}
+
+/// How a File API case's page is run.
+struct TraceRun<'a> {
+    /// Lines such as `import QtMultimedia` before the page's root item.
+    imports: &'a str,
+    /// How long the page has to settle before it quits.
+    settle_ms: u32,
+    /// The environment qml6 runs in, besides the test's own.
+    envs: &'a [(&'a str, &'a str)],
+}
+
+impl Default for TraceRun<'_> {
+    fn default() -> Self {
+        Self {
+            imports: "",
+            settle_ms: 400,
+            envs: &[],
+        }
+    }
+}
+
+/// [`file_api_trace`] run as `run` says.
+fn file_api_trace_with(
+    resolver: &FakeResolver,
+    run: &TraceRun<'_>,
+    body: &str,
+    items: &str,
+    modules: &[(&str, &str)],
+) -> (Vec<String>, String, JsOutput) {
+    let TraceRun {
+        imports,
+        settle_ms,
+        envs,
+    } = run;
     let script = format!("{FILE_API_PRELUDE}function start() {{\n{body}\n}}\n");
-    let (output, out) = run_page_with_modules(
+    let (output, out) = run_page_with_env(
         resolver,
         &script,
         &format!(
@@ -7234,12 +7301,13 @@ fn file_api_trace_importing(
     }}
     Timer {{
         id: done
-        interval: 400
+        interval: {settle_ms}
         onTriggered: Qt.quit()
     }}
 }}"#
         ),
         modules,
+        envs,
     );
     let said = output
         .lines()
@@ -7673,6 +7741,135 @@ log([a.href === url, a.getAttribute("href") === url, a.getAttribute("download")]
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A file input's chosen files, as a form sees them: a required input is
+/// missing a value until files are chosen, `FormData(form)` holds the chosen
+/// `File`s (an empty one, named "" and typed `application/octet-stream`, when
+/// none is), and `form.reset()` empties the input's files, the `FileList` a
+/// script kept, and the names it shows, unless the `reset` event is
+/// cancelled. A selection still being read when the page clears the input
+/// (`value = ""` or a reset) is dropped, with no `input` or `change`.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script on `<form id=f><input type=file id=up name=up required multiple>
+/// </form>` with `a.txt` ("hello") and `b.txt` ("xy") set as the input's
+/// files, and logged the lines up to `reset`. Chromium has no way to clear an
+/// input while its selection is read, so the lines after it are the
+/// standard's: a selection the page has cleared is no longer the input's.
+#[test]
+fn qml6_a_file_inputs_files_follow_its_form() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let files = TempQmlDir::new("chosen");
+    let a = files.write_file("a.txt", "hello");
+    let b = files.write_file("b.txt", "xy");
+    let url = |p: &PathBuf| format!("file://{}", p.display());
+    let resolver = FakeResolver::default()
+        .with_id("f", 1, "formBox", TargetKind::Box)
+        .with_id("up", 2, "fileIn", TargetKind::File);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var f, up, list, cancel = true;
+function start() {
+  f = document.getElementById("f");
+  up = document.getElementById("up");
+  list = up.files;
+  log("empty " + up.validity.valueMissing + " " + f.checkValidity() + " " + up.files.length + " [" + up.value + "]");
+  var e0 = new FormData(f).get("up");
+  log("fd0 " + [Object.prototype.toString.call(e0), "[" + e0.name + "]", "[" + e0.type + "]", e0.size, e0 instanceof File].join(" "));
+  f.addEventListener("reset", function (e) { if (cancel) { e.preventDefault(); } });
+  up.addEventListener("change", function () { log("change " + up.files.length); });
+}
+function chosen() {
+  log("chosen " + up.files.length + " " + up.validity.valueMissing + " " + f.checkValidity() + " " + up.value);
+  var all = new FormData(f).getAll("up");
+  log("fd " + all.length + " " + all.map(function (x) { return x instanceof File ? x.name + ":" + x.size + ":" + x.type : "s " + x; }).join(" ") + " " + (all[0] === up.files[0]));
+  f.reset();
+  log("cancelled " + up.files.length + " " + list.length);
+  cancel = false;
+  f.reset();
+  log("reset " + up.files.length + " " + list.length + " " + (list === up.files) + " [" + up.value + "] " + up.validity.valueMissing);
+}
+function clearValue() { up.value = ""; log("cleared " + list.length); }
+function clearReset() { f.reset(); log("reset while read " + list.length); }
+function settled() { log("settled " + list.length + " [" + up.value + "]"); }
+"#;
+    let main = format!(
+        r#"Item {{
+    id: root
+    property int at: 0
+    Item {{
+        id: formBox
+        objectName: "f"
+        property string eldurTag: "form"
+        Button {{
+            id: fileIn
+            objectName: "up"
+            property string eldurTag: "input"
+            property var eldurAttrs: ({{ "type": "file", "name": "up", "required": "", "multiple": "" }})
+            property var eldurChosen: []
+            function eldurChoose(urls) {{ Eldur.chooseFiles(fileIn, urls); }}
+        }}
+    }}
+    Component.onCompleted: {{
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        step.start();
+    }}
+    Timer {{
+        id: step
+        interval: 150
+        repeat: true
+        onTriggered: {{
+            switch (root.at++) {{
+            case 0: fileIn.eldurChoose(["{a}", "{b}"]); break;
+            case 2: Page.chosen(); console.log("FAPI label " + fileIn.eldurChosen.length); break;
+            case 3: fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
+            case 5: Page.settled(); fileIn.eldurChoose(["{b}"]); Page.clearReset(); break;
+            case 7: Page.settled(); console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); break;
+            }}
+        }}
+    }}
+}}"#,
+        a = url(&a),
+        b = url(&b),
+    );
+    let (output, out) = run_page_with_env(
+        &resolver,
+        script,
+        &main,
+        &[],
+        &[("QML_XHR_ALLOW_FILE_READ", "1")],
+    );
+    let said: Vec<String> = output
+        .lines()
+        .filter_map(|l| {
+            l.find("FAPI ")
+                .map(|at| l[at + 5..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "empty true false 0 []",
+            "fd0 [object File] [] [application/octet-stream] 0 true",
+            "change 2",
+            "chosen 2 false true C:\\fakepath\\a.txt",
+            "fd 2 a.txt:5:text/plain b.txt:2:text/plain true",
+            "cancelled 2 2",
+            "reset 0 0 true [] true",
+            "label 0",
+            "cleared 0",
+            "settled 0 []",
+            "reset while read 0",
+            "settled 0 []",
+            "label 0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
 }
 
 /// QML's `Image` knows no `blob:` scheme, so an `<img>` given an object URL
@@ -8423,8 +8620,15 @@ fn qml6_a_data_channel_sends_again_when_its_buffer_runs_low() {
     if !has_binary("qml6") {
         return;
     }
-    let (said, output, out) = file_api_trace(
+    // The stand-in delivers a message a tick, and a QML Timer ticks at best
+    // every 16 ms (it follows the animation timer): 64 messages take over a
+    // second, so the page has several.
+    let (said, output, out) = file_api_trace_with(
         &FakeResolver::default(),
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
         r#"function bulk(ch) {
   var chunk = 16384, total = 64 * chunk, high = 8 * chunk, low = chunk;
   var data = "X".repeat(chunk);

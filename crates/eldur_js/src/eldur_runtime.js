@@ -3443,6 +3443,15 @@ function _fileListOf(raw) {
     return m.fileList;
 }
 
+// Empties a file input: its files, the FileList a script may hold, and the
+// names it shows. A selection still being read is no longer the input's.
+function _fileClear(raw) {
+    var m = _meta(raw);
+    m.fileSelection = (m.fileSelection || 0) + 1;
+    _fileListSet(_fileListOf(raw), []);
+    raw.eldurChosen = [];
+}
+
 function _fileListSet(list, files) {
     for (var old = 0; old < list._files.length; ++old) {
         delete list[old];
@@ -3634,10 +3643,12 @@ function chooseFiles(item, urls) {
     }
     var page = _pageOf(raw);
     var gen = _pageGen;
+    var m = _meta(raw);
+    var selection = m.fileSelection = (m.fileSelection || 0) + 1;
     var files = new Array(chosen.length);
     var left = chosen.length;
     var announce = function() {
-        if (gen !== _pageGen) {
+        if (gen !== _pageGen || m.fileSelection !== selection) {
             return;
         }
         _asPage(page, function() {
@@ -19268,8 +19279,7 @@ function _wrapNew(rawItem, m) {
                     throw _domError("InvalidStateError", "Failed to set the 'value' property on 'HTMLInputElement': "
                         + "This input element accepts a filename, which may only be programmatically set to the empty string.");
                 }
-                _fileListSet(_fileListOf(rawItem), []);
-                rawItem.eldurChosen = [];
+                _fileClear(rawItem);
                 return;
             }
             if (_isProgress(rawItem)) {
@@ -26517,8 +26527,11 @@ function _inIsField(raw) {
     return typeof raw.cursorPosition === "number";
 }
 
+// A CheckBox or RadioButton. The Button a file input or a submit input is
+// drawn with has `checked` too, but is not checkable.
 function _inIsCheck(raw) {
-    return _nodeTag(raw) === "input" && typeof raw.checked === "boolean" && typeof raw.clicked === "function";
+    return _nodeTag(raw) === "input" && raw.checkable === true && typeof raw.checked === "boolean"
+        && typeof raw.clicked === "function";
 }
 
 function _inIsRadio(raw) {
@@ -27510,6 +27523,8 @@ function _formReset(form) {
         var tag = _nodeTag(raw);
         if (tag === "select") {
             _selectReset(raw);
+        } else if (_isFileInput(raw)) {
+            _fileClear(raw);
         } else if (_inIsCheck(raw)) {
             raw.checked = getAttribute(raw, "checked") !== null;
         } else if (_inIsField(raw) && typeof raw.text === "string") {
@@ -28702,6 +28717,18 @@ function _formEntries(form) {
         if (tag === "select" && el.multiple) {
             Array.prototype.forEach.call(el.selectedOptions, function(option) {
                 entries.push([el.name, String(option.value)]);
+            });
+            return;
+        }
+        // Each file chosen, in order; with none, an empty file stands for the
+        // input (HTML §4.10.21.4, "constructing the entry list").
+        if (_isFileInput(_unwrap(el))) {
+            var chosen = Array.prototype.slice.call(el.files);
+            if (chosen.length === 0) {
+                chosen.push(new File([], "", { type: "application/octet-stream" }));
+            }
+            chosen.forEach(function(file) {
+                entries.push([el.name, file]);
             });
             return;
         }
