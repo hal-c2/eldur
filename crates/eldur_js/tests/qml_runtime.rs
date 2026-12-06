@@ -9069,7 +9069,11 @@ function state(when) {
     );
     assert_eq!(
         fapi_lines(&output),
-        ["opened true", "covered true true true", "gone false false -"],
+        [
+            "opened true",
+            "covered true true true",
+            "gone false false -"
+        ],
         "{output}\npage.js:\n{}",
         out.page_js
     );
@@ -10438,7 +10442,8 @@ function later(c, up) {
         }
     }
 }"#;
-    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
     let mut lines = fapi_lines(&output);
     lines.sort();
     assert_eq!(
@@ -10626,7 +10631,10 @@ log("src " + (document.getElementById("preview").src === url) + " " + (document.
     );
     assert_eq!(
         said,
-        ["src true true", "shown 1 1 3x2 3x2 3x2 | 1 1 3x2 100x80 100x80"],
+        [
+            "src true true",
+            "shown 1 1 3x2 3x2 3x2 | 1 1 3x2 100x80 100x80"
+        ],
         "{output}\npage.js:\n{}",
         out.page_js
     );
@@ -10714,7 +10722,12 @@ g.setAttribute("src", "missing-g.js");
 g.setAttribute("src", "missing-g2.js");
 setTimeout(function () { log("errors " + errors.sort().join(",")); }, 100);"#;
     let (said, output, out) = file_api_trace(&FakeResolver::default(), body, "", &[]);
-    assert_eq!(said, ["c text void 0;", "errors a,b,e,g"], "{output}\npage.js:\n{}", out.page_js);
+    assert_eq!(
+        said,
+        ["c text void 0;", "errors a,b,e,g"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
 }
 
 /// A player that loaded before the page first asked of its element is ready:
@@ -10759,7 +10772,11 @@ setTimeout(function () { log("events " + events.join(",")); }, 50);"#,
     );
     assert_eq!(
         said,
-        ["first 4 0", "loaded 4 4", "events w loadedmetadata,w canplay"],
+        [
+            "first 4 0",
+            "loaded 4 4",
+            "events w loadedmetadata,w canplay"
+        ],
         "{output}\npage.js:\n{}",
         out.page_js
     );
