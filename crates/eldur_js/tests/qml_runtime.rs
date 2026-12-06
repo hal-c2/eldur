@@ -10452,3 +10452,69 @@ function later(c, up) {
         out.page_js
     );
 }
+
+/// A paused element shows no new pictures of its stream and plays none of
+/// its sound: its output is taken off the capture session at `pause()` and
+/// put back at `play()`, while the tracks go on for whatever else has them
+/// (HTML §4.8.11.8: a paused element's playback position does not advance).
+/// Before it has played, it keeps the session's pictures until the first
+/// frame, which tells it the video's size, and shows that one.
+#[test]
+fn qml6_a_paused_element_shows_and_plays_none_of_its_stream() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+  var raw = video._item, st = Eldur._mediaState(raw), out = raw.eldurVideoOutput;
+  function where(tag) {
+    log(tag + " " + video.paused + " video " + (st.session.videoOutput === out) + " audio "
+      + (st.session.audioOutput === st.sessionAudio) + " " + s.getTracks().map(function (t) { return t.readyState; }).join(","));
+  }
+  video.srcObject = s;
+  where("set");
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  where("first frame");
+  video.play().then(function () {
+    where("playing");
+    video.pause();
+    where("paused");
+    return video.play();
+  }).then(function () { where("again"); }).catch(function (e) { log("failed " + err(e)); });
+});"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "set true video true audio false live,live",
+            "first frame true video false audio false live,live",
+            "playing false video true audio true live,live",
+            "paused true video false audio false live,live",
+            "again false video true audio true live,live",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

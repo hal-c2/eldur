@@ -4485,6 +4485,7 @@ function _mediaState(raw) {
             }
             // A stream's first frame: its size is known, and it plays if asked.
             st.metadata = true;
+            _mediaStreamFlow(raw, st);
             ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
                 _mediaFire(raw, t);
             });
@@ -4539,6 +4540,11 @@ function _mediaHasSource(raw, st) {
 // A stream has its first frame when a video track has shown one, or at once
 // when there is no video to wait for.
 function _streamReady(raw, st) {
+    // Its first frame came: one a pause took the output from since is no
+    // longer in `sourceRect`.
+    if (st.metadata) {
+        return true;
+    }
     var hasVideo = st.stream.getVideoTracks().length > 0 && raw.eldurVideoOutput;
     return hasVideo ? raw.eldurVideoOutput.sourceRect.width > 0 : true;
 }
@@ -4612,7 +4618,6 @@ function _mediaSetStream(raw, stream) {
         st.sessionAudio.muted = player.audioOutput ? player.audioOutput.muted : false;
         st.sessionAudio.volume = player.audioOutput ? player.audioOutput.volume : 1;
         session.audioInput = audio._qml;
-        session.audioOutput = st.sessionAudio;
     }
     if (st.autoplay) {
         st.paused = false;
@@ -4626,6 +4631,28 @@ function _mediaSetStream(raw, stream) {
         if (!st.paused) {
             _mediaPlaying(raw, st);
         }
+    }
+    _mediaStreamFlow(raw, st);
+}
+
+// A paused element shows no new pictures of its stream and plays none of its
+// sound (HTML §4.8.11.8: its playback position does not advance), but the
+// tracks go on, for a connection or another element that has them. Until
+// its first frame it keeps the pictures, which tell it the video's size, and
+// shows that frame.
+function _mediaStreamFlow(raw, st) {
+    if (!st.stream) {
+        return;
+    }
+    var out = !st.paused || !st.metadata ? raw.eldurVideoOutput || null : null;
+    if (st.session && st.session.camera) {
+        st.session.videoOutput = out;
+    }
+    if (st.remoteVideo) {
+        st.remoteVideo.videoOutput = out;
+    }
+    if (st.session && st.sessionAudio) {
+        st.session.audioOutput = st.paused ? null : st.sessionAudio;
     }
 }
 
@@ -4673,6 +4700,7 @@ var _MEDIA_MEMBERS = {
                 _mediaFire(raw, "play");
             }
             if (st.stream) {
+                _mediaStreamFlow(raw, st);
                 if (_streamReady(raw, st) && wasPaused) {
                     st.pending.push({ resolve: resolve, reject: reject });
                     _mediaPlaying(raw, st);
@@ -4702,6 +4730,7 @@ var _MEDIA_MEMBERS = {
         if (!st.stream) {
             raw.eldurPlayer.pause();
         }
+        _mediaStreamFlow(raw, st);
     },
     load: function() {
         var raw = this._item;
