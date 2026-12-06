@@ -9,6 +9,7 @@ mod reserved;
 mod support;
 mod tools;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -190,6 +191,7 @@ pub(crate) fn execute(
     // them. A capture directory is what it is.
     let mut captures = 0;
     let mut pairs: Option<PathBuf> = None;
+    let mut asked: Option<Vec<eldur_storybook::CaptureRequest>> = None;
     let (built, hash) = loop {
         if matches!(kind, InputKind::Storybook) {
             tools::capture(
@@ -234,11 +236,11 @@ pub(crate) fn execute(
             filter,
         )?;
         let again = matches!(kind, InputKind::Storybook)
-            && captures < 2
-            && !built.capture_requests.is_empty();
+            && recapture(captures, asked.as_deref(), &built.capture_requests);
         write_requests(out, &hash, &built.capture_requests)?;
         if again {
             pairs = Some(out.join(REQUESTS));
+            asked = Some(built.capture_requests);
             continue;
         }
         break (built, hash);
@@ -314,6 +316,24 @@ pub(crate) fn execute(
 }
 
 /// `capture-requests.json`, or none when the merge asked for nothing.
+/// Whether to capture again with the pairs `requests` asks for, after
+/// `captures` captures: at most twice more, and not for the pairs the last
+/// one was asked for already, which it would only sample again.
+fn recapture(
+    captures: usize,
+    asked: Option<&[eldur_storybook::CaptureRequest]>,
+    requests: &[eldur_storybook::CaptureRequest],
+) -> bool {
+    let pairs = |r: &[eldur_storybook::CaptureRequest]| -> BTreeSet<(String, [String; 2])> {
+        r.iter()
+            .map(|r| (r.component.clone(), r.args.clone()))
+            .collect()
+    };
+    captures <= 2
+        && !requests.is_empty()
+        && asked.is_none_or(|asked| !pairs(requests).is_subset(&pairs(asked)))
+}
+
 fn write_requests(
     out: &Path,
     hash: &str,
@@ -520,7 +540,30 @@ fn report(
 
 #[cfg(test)]
 mod tests {
+    use eldur_storybook::CaptureRequest;
+
     use super::*;
+
+    fn request(a: &str, b: &str) -> CaptureRequest {
+        CaptureRequest {
+            component: "Button".to_owned(),
+            args: [a.to_owned(), b.to_owned()],
+            properties: vec!["Button.color".to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_storybook_is_captured_again_for_new_pairs_only_twice_more() {
+        let ab = [request("a", "b")];
+        let both = [request("a", "b"), request("c", "d")];
+        assert!(recapture(1, None, &ab));
+        assert!(!recapture(1, None, &[]));
+        // The pairs the last capture sampled already.
+        assert!(!recapture(2, Some(&ab), &ab));
+        assert!(!recapture(2, Some(&both), &ab));
+        assert!(recapture(2, Some(&ab), &both));
+        assert!(!recapture(3, Some(&ab), &both));
+    }
 
     #[test]
     fn a_kept_file_note_of_ljos_is_a_diagnostic() {
