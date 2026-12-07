@@ -444,6 +444,71 @@ fn a_request_that_takes_too_long_is_a_warning() {
     drop(listener);
 }
 
+/// Names each limit, as a program that sets them says how.
+fn raise(limit: Limit) -> Option<String> {
+    Some(format!("raise {limit:?}"))
+}
+
+fn messages_with_hints(resources: &HttpResources) -> Vec<String> {
+    resources
+        .diagnostics_with(raise)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn a_refusal_by_a_limit_names_the_limit() {
+    let server = Server::start(BTreeMap::from([
+        ("/a.css", ok(&[b'a'; 6])),
+        ("/b.css", ok(&[b'b'; 6])),
+        ("/big.css", ok(&[b'c'; 9])),
+        ("/d.css", ok(b"d")),
+    ]));
+    let base = server.url("/");
+    let mut http = local_http_with(Limits {
+        max_resource_bytes: 8,
+        max_total_bytes: 10,
+        max_fetches: 4,
+        ..Limits::default()
+    });
+    assert!(http.read("missing.css", &base).is_none());
+    assert!(http.read("big.css", &base).is_none(), "9 > 8");
+    assert!(http.read("a.css", &base).is_some());
+    assert!(http.read("b.css", &base).is_none(), "6 + 6 > 10");
+    assert!(http.read("d.css", &base).is_none(), "a fifth request");
+    let text = messages_with_hints(&http);
+    let about = |name: &str| {
+        text.iter()
+            .find(|m| m.contains(&server.url(name)))
+            .unwrap_or_else(|| panic!("{name}: {text:#?}"))
+            .clone()
+    };
+    assert!(
+        about("/big.css").contains("raise ResourceBytes"),
+        "{text:#?}"
+    );
+    assert!(about("/b.css").contains("raise TotalBytes"), "{text:#?}");
+    assert!(about("/d.css").contains("raise Fetches"), "{text:#?}");
+    assert!(!about("/missing.css").contains("raise"), "{text:#?}");
+    // Without hints, the same warnings as before.
+    assert!(messages(&http).iter().all(|m| !m.contains("raise")));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/slow.css", listener.local_addr().expect("addr"));
+    let mut http = local_http_with(Limits {
+        timeout: Duration::from_millis(200),
+        ..Limits::default()
+    });
+    assert!(http.read(&url, "https://example.com/").is_none());
+    let text = messages_with_hints(&http).join("\n");
+    assert!(
+        text.contains("timed out") && text.contains("raise Timeout"),
+        "{text}"
+    );
+    drop(listener);
+}
+
 /// Local files by name, for [`MixedResources`].
 #[derive(Default)]
 struct Local(Vec<String>);
