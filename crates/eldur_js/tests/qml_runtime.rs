@@ -11461,21 +11461,34 @@ function after() { log("after " + list.length + " " + (list === up.files) + " ["
         (Page.__eldur_init || Eldur.init)(root);
         fileIn.eldurChoose(["file://{a}"]);
         step.start();
+        deadline.start();
     }}
+    // The file is read asynchronously: its list is kept once the input
+    // names it, however long the read takes, then reset a step later.
     Timer {{
         id: step
-        interval: 150
+        interval: 10
         repeat: true
         onTriggered: {{
-            switch (root.at++) {{
-            case 1: Page.keep(); break;
-            case 2:
+            if (root.at === 0 && fileIn.eldurChosen.length === 1) {{
+                root.at = 1;
+                Page.keep();
+            }} else if (root.at === 1) {{
+                stop();
+                deadline.stop();
                 Eldur.resetFiles(fileIn);
                 Page.after();
                 console.log("FAPI label " + fileIn.eldurChosen.length);
                 Qt.quit();
-                break;
             }}
+        }}
+    }}
+    Timer {{
+        id: deadline
+        interval: 5000
+        onTriggered: {{
+            console.log("FAPI no file chosen in 5 s");
+            Qt.quit();
         }}
     }}
 }}"#,
