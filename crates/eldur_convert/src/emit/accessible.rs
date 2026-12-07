@@ -4,7 +4,7 @@
 //! over a native label or the element's own content; hidden content is no
 //! part of a name, and content marked `aria-hidden` is drawn but not read.
 
-use eldur_css::{Display, StyleMap, Visibility, WhiteSpace};
+use eldur_css::{BorderStyle, Display, StyleMap, Visibility, WhiteSpace};
 use eldur_dom::{Document, NodeData, NodeId, collapse_whitespace};
 use eldur_qml::{Member, Object, Value};
 
@@ -494,15 +494,15 @@ pub(crate) fn describe_interactive(
         obj.set("Accessible.ignored", true);
         return;
     }
-    // The first role the page names that is known (WAI-ARIA 1.2 §7.1).
-    let role = element.attr("role").and_then(|roles| {
-        roles.split_ascii_whitespace().find_map(|r| {
-            FROM_CONTENT
-                .iter()
-                .find(|(aria, _)| r.eq_ignore_ascii_case(aria))
-                .map(|&(_, qt)| qt)
-        })
-    });
+    // The first role the page names that is known (WAI-ARIA 1.2 §7.1); with
+    // none, the element's own.
+    let role = match explicit_role(doc, node) {
+        Some(aria) => FROM_CONTENT
+            .iter()
+            .find(|(known, _)| aria.eq_ignore_ascii_case(known))
+            .map(|&(_, qt)| qt),
+        None => implicit_role(doc, styles, node),
+    };
     let focusable = element
         .attr("tabindex")
         .is_some_and(|t| t.trim().parse::<i32>().is_ok());
@@ -538,4 +538,198 @@ pub(crate) fn describe_interactive(
             );
         }
     }
+}
+
+/// The roles of WAI-ARIA 1.2 (§5.4) an element can take: a `role` token
+/// that is none of these, nor a DPUB or graphics module role, is no role,
+/// and the next token, or the element's own role, is used instead.
+const ARIA_ROLES: &[&str] = &[
+    "alert",
+    "alertdialog",
+    "application",
+    "article",
+    "banner",
+    "blockquote",
+    "button",
+    "caption",
+    "cell",
+    "checkbox",
+    "code",
+    "columnheader",
+    "combobox",
+    "complementary",
+    "contentinfo",
+    "definition",
+    "deletion",
+    "dialog",
+    "directory",
+    "document",
+    "emphasis",
+    "feed",
+    "figure",
+    "form",
+    "generic",
+    "grid",
+    "gridcell",
+    "group",
+    "heading",
+    "img",
+    "insertion",
+    "link",
+    "list",
+    "listbox",
+    "listitem",
+    "log",
+    "main",
+    "marquee",
+    "math",
+    "meter",
+    "menu",
+    "menubar",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "navigation",
+    "none",
+    "note",
+    "option",
+    "paragraph",
+    "presentation",
+    "progressbar",
+    "radio",
+    "radiogroup",
+    "region",
+    "row",
+    "rowgroup",
+    "rowheader",
+    "scrollbar",
+    "search",
+    "searchbox",
+    "separator",
+    "slider",
+    "spinbutton",
+    "status",
+    "strong",
+    "subscript",
+    "superscript",
+    "switch",
+    "tab",
+    "table",
+    "tablist",
+    "tabpanel",
+    "term",
+    "textbox",
+    "time",
+    "timer",
+    "toolbar",
+    "tooltip",
+    "tree",
+    "treegrid",
+    "treeitem",
+];
+
+/// The first known role `node`'s `role` attribute names.
+fn explicit_role(doc: &Document, node: NodeId) -> Option<&str> {
+    doc.element(node)?
+        .attr("role")?
+        .split_ascii_whitespace()
+        .find(|r| {
+            let r = r.to_ascii_lowercase();
+            ARIA_ROLES.contains(&r.as_str()) || r.starts_with("doc-") || r.starts_with("graphics-")
+        })
+}
+
+/// The role an element has of itself (HTML-AAM), among those named by
+/// their content, as Chromium gives it: a heading; a table's header cell,
+/// heading its row when the row holds data or its `scope` says so, else its
+/// column; a cell of a table that holds data. A table laid out for
+/// presentation has neither.
+fn implicit_role(doc: &Document, styles: &StyleMap, node: NodeId) -> Option<&'static str> {
+    let element = doc.element(node)?;
+    let name = element.local_name();
+    if matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+        return Some("Accessible.Heading");
+    }
+    if !matches!(name, "th" | "td") {
+        return None;
+    }
+    let table = doc
+        .ancestors(node)
+        .find(|&a| doc.element(a).is_some_and(|e| e.local_name() == "table"))?;
+    let table_role = explicit_role(doc, table).map(str::to_ascii_lowercase);
+    match table_role.as_deref() {
+        Some("presentation" | "none") => return None,
+        Some("grid" | "treegrid") if name == "td" => return Some("Accessible.Cell"),
+        _ => {}
+    }
+    if name == "th" {
+        let scope = element.attr("scope").map(str::to_ascii_lowercase);
+        let heads_row = match scope.as_deref() {
+            Some("row" | "rowgroup") => true,
+            Some("col" | "colgroup") => false,
+            _ => {
+                !matches!(table_role.as_deref(), Some("grid" | "treegrid"))
+                    && doc.parent(node).is_some_and(|row| {
+                        doc.element_children(row)
+                            .any(|c| doc.element(c).is_some_and(|e| e.local_name() == "td"))
+                    })
+            }
+        };
+        return Some(if heads_row {
+            "Accessible.RowHeader"
+        } else {
+            "Accessible.ColumnHeader"
+        });
+    }
+    holds_data(doc, styles, table, table_role.as_deref(), node).then_some("Accessible.Cell")
+}
+
+/// Whether `table` holds data rather than lays a page out, by the signs
+/// Chromium reads from its markup: a table role, a header cell of its own, a
+/// caption, header or footer rows, column groups, a `summary` or `rules`, a
+/// border, or a border around `cell`. Chromium also counts rows and compares
+/// the cells' backgrounds; a table only those would mark holds no data here.
+fn holds_data(
+    doc: &Document,
+    styles: &StyleMap,
+    table: NodeId,
+    role: Option<&str>,
+    cell: NodeId,
+) -> bool {
+    let Some(element) = doc.element(table) else {
+        return false;
+    };
+    if role == Some("table")
+        || element.attr("summary").is_some()
+        || element.attr("rules").is_some()
+        || element.attr("border").is_some_and(|b| b.trim() != "0")
+    {
+        return true;
+    }
+    if doc.element_children(table).any(|c| {
+        doc.element(c)
+            .is_some_and(|e| matches!(e.local_name(), "caption" | "thead" | "tfoot" | "colgroup"))
+    }) {
+        return true;
+    }
+    if own_header(doc, table) {
+        return true;
+    }
+    styles.computed(cell).is_some_and(|c| {
+        let b = &c.style.border;
+        [&b.top, &b.right, &b.bottom, &b.left]
+            .iter()
+            .any(|s| s.width > 0.0 && !matches!(s.style, BorderStyle::None | BorderStyle::Hidden))
+    })
+}
+
+/// Whether there is a `th` under `node` that is not in a table inside it.
+fn own_header(doc: &Document, node: NodeId) -> bool {
+    doc.element_children(node)
+        .any(|c| match doc.element(c).map(|e| e.local_name()) {
+            Some("th") => true,
+            Some("table") => false,
+            Some(_) => own_header(doc, c),
+            None => false,
+        })
 }
