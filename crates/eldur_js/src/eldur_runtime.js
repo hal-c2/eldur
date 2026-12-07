@@ -11933,6 +11933,12 @@ function _gFadeMoved(nodes) {
         }
         _meta(n).fadeMoved = true;
         _gRefade(n);
+        // The item placing it moved with it, and carries the fade of the
+        // elements it was in until it takes the fade of where it is now.
+        if (_fadeCarrier(n.parent)) {
+            _meta(n.parent).fadeMoved = true;
+            _gRefade(n.parent);
+        }
     });
 }
 
