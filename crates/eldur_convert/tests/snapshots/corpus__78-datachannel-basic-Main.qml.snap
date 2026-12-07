@@ -15,6 +15,7 @@ ApplicationWindow {
     id: root
     property string baseUrl: Qt.resolvedUrl("Main.qml")
     property string documentUrl: Qt.resolvedUrl("Main.qml")
+    property var eldurStyledClasses: []
     property color eldurCanvas: "#ffffff"
 
     visible: true
@@ -27,7 +28,7 @@ ApplicationWindow {
     height: 800
 
     Component.onCompleted: {
-        Eldur.init(root);
+        Page.__eldur_init(root);
     }
 
     Flickable {
@@ -48,11 +49,17 @@ ApplicationWindow {
         // <html>
         ColumnLayout {
             id: page
+            property string eldurTag: "html"
+
             spacing: 0
             width: flickable.width
 
             // <body>
             ColumnLayout {
+                property string eldurTag: "body"
+                property string eldurWs: "\n"
+                property string eldurWsEnd: "\n\n"
+
                 spacing: 0
                 Layout.fillWidth: true
                 Layout.maximumWidth: Number.POSITIVE_INFINITY
@@ -63,6 +70,9 @@ ApplicationWindow {
 
                 // <h1>
                 Text {
+                    property string eldurTag: "h1"
+                    property string eldurWs: "\n"
+
                     text: "Transmit text"
                     textFormat: Text.PlainText
                     color: "#000000"
@@ -83,10 +93,14 @@ ApplicationWindow {
                 // <div id="buttons">
                 Item {
                     id: buttons_
-                    property real eldurCarry: Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001
+                    property string eldurTag: "div"
+                    property string eldurWs: "\n"
+                    property string eldurWsEnd: "\n"
+                    property real eldurCarry: visible ? (Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001) : 0
 
                     implicitWidth: divFlow.implicitWidth
                     implicitHeight: divFlow.implicitHeight
+                    objectName: "buttons"
                     Layout.fillWidth: true
                     Layout.topMargin: 21.44
                     Layout.preferredHeight: implicitHeight
@@ -108,6 +122,9 @@ ApplicationWindow {
 
                             Button {
                                 id: startButton
+                                property string eldurTag: "button"
+                                property string eldurWs: "\n  "
+
                                 text: "Start"
                                 palette.buttonText: "#000000"
                                 font.family: EldurFonts.family("Arial")
@@ -137,10 +154,6 @@ ApplicationWindow {
                                 implicitWidth: 90
                                 objectName: "startButton"
                                 width: 90
-
-                                onClicked: {
-                                    Page.__eldur_on_click_startButton(Eldur.event("click", startButton, null));
-                                }
                             }
                         }
 
@@ -159,6 +172,10 @@ ApplicationWindow {
 
                             Button {
                                 id: sendButton
+                                property var eldurAttrs: ({ "disabled": "" })
+                                property string eldurTag: "button"
+                                property string eldurWs: "\n  "
+
                                 text: "Send"
                                 palette.buttonText: "#000000"
                                 font.family: EldurFonts.family("Arial")
@@ -189,10 +206,6 @@ ApplicationWindow {
                                 enabled: false
                                 objectName: "sendButton"
                                 width: 90
-
-                                onClicked: {
-                                    Page.__eldur_on_click_sendButton(Eldur.event("click", sendButton, null));
-                                }
                             }
                         }
 
@@ -211,6 +224,10 @@ ApplicationWindow {
 
                             Button {
                                 id: closeButton
+                                property var eldurAttrs: ({ "disabled": "" })
+                                property string eldurTag: "button"
+                                property string eldurWs: "\n  "
+
                                 text: "Stop"
                                 palette.buttonText: "#000000"
                                 font.family: EldurFonts.family("Arial")
@@ -241,10 +258,6 @@ ApplicationWindow {
                                 enabled: false
                                 objectName: "closeButton"
                                 width: 90
-
-                                onClicked: {
-                                    Page.__eldur_on_click_closeButton(Eldur.event("click", closeButton, null));
-                                }
                             }
                         }
                     }
@@ -253,11 +266,15 @@ ApplicationWindow {
                 // <div id="sendReceive">
                 Rectangle {
                     id: sendReceive
-                    property real eldurCarry: Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001
+                    property string eldurTag: "div"
+                    property string eldurWs: "\n"
+                    property string eldurWsEnd: "\n"
+                    property real eldurCarry: visible ? (Math.ceil(Layout.topMargin + implicitHeight) - Layout.topMargin - implicitHeight + 0.000001) : buttons_.eldurCarry
 
                     color: "#00000000"
                     implicitWidth: divFlow2.implicitWidth
                     implicitHeight: divFlow2.implicitHeight + 11
+                    objectName: "sendReceive"
                     Layout.fillWidth: true
                     Layout.topMargin: 16 - buttons_.eldurCarry
                     Layout.preferredHeight: implicitHeight
@@ -287,11 +304,20 @@ ApplicationWindow {
 
                             ColumnLayout {
                                 id: send
+                                property string eldurTag: "div"
+                                property string eldurWs: "\n  "
+                                property string eldurWsEnd: "\n  "
+
                                 spacing: 0
+                                objectName: "send"
                                 width: Math.max(0, divFlow2.width * 0.5 - 20)
 
                                 // <h2>
                                 Text {
+                                    id: h2
+                                    property string eldurTag: "h2"
+                                    property string eldurWs: "\n    "
+
                                     text: "Send"
                                     textFormat: Text.PlainText
                                     color: "#000000"
@@ -316,12 +342,16 @@ ApplicationWindow {
                                     font.family: EldurFonts.family("sans-serif")
                                     font.pixelSize: 16
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 19.84
+                                    Layout.topMargin: 19.92 - (h2.visible ? 0.08 : 0)
                                     Layout.preferredHeight: implicitHeight
 
                                     // <textarea id="dataChannelSend">
                                     TextArea {
                                         id: dataChannelSend
+                                        property var eldurAttrs: ({ "disabled": "", "placeholder": "Press Start, enter some text, then press Send." })
+                                        property string eldurTag: "textarea"
+                                        property string eldurWs: "\n    "
+
                                         color: "#444444"
                                         font.family: EldurFonts.family("monospace")
                                         font.pixelSize: 12
@@ -367,11 +397,20 @@ ApplicationWindow {
                         // <div id="receive">
                         ColumnLayout {
                             id: receive
+                            property string eldurTag: "div"
+                            property string eldurWs: "\n  "
+                            property string eldurWsEnd: "\n  "
+
                             spacing: 0
+                            objectName: "receive"
                             width: Math.max(0, divFlow2.width * 0.5 - 20)
 
                             // <h2>
                             Text {
+                                id: h22
+                                property string eldurTag: "h2"
+                                property string eldurWs: "\n    "
+
                                 text: "Receive"
                                 textFormat: Text.PlainText
                                 color: "#000000"
@@ -396,12 +435,16 @@ ApplicationWindow {
                                 font.family: EldurFonts.family("sans-serif")
                                 font.pixelSize: 16
                                 Layout.fillWidth: true
-                                Layout.topMargin: 19.84
+                                Layout.topMargin: 19.92 - (h22.visible ? 0.08 : 0)
                                 Layout.preferredHeight: implicitHeight
 
                                 // <textarea id="dataChannelReceive">
                                 TextArea {
                                     id: dataChannelReceive
+                                    property var eldurAttrs: ({ "disabled": "" })
+                                    property string eldurTag: "textarea"
+                                    property string eldurWs: "\n    "
+
                                     color: "#444444"
                                     font.family: EldurFonts.family("monospace")
                                     font.pixelSize: 12

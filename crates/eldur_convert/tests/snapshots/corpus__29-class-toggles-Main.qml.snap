@@ -289,10 +289,10 @@ ApplicationWindow {
                             implicitWidth: tab1Text.implicitWidth + 36
                             implicitHeight: tab1Text.implicitHeight + 16
                             objectName: "tab1"
+                            Accessible.ignored: true
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
-                            Accessible.ignored: true
 
                             Text {
                                 id: tab1Text
@@ -330,10 +330,10 @@ ApplicationWindow {
                             implicitWidth: tab2Text.implicitWidth + 36
                             implicitHeight: tab2Text.implicitHeight + 16
                             objectName: "tab2"
+                            Accessible.ignored: true
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
-                            Accessible.ignored: true
 
                             Text {
                                 id: tab2Text
@@ -371,10 +371,10 @@ ApplicationWindow {
                             implicitWidth: tab3Text.implicitWidth + 36
                             implicitHeight: tab3Text.implicitHeight + 16
                             objectName: "tab3"
+                            Accessible.ignored: true
                             Layout.fillWidth: true
                             Layout.maximumWidth: Math.ceil(implicitWidth)
                             Layout.fillHeight: true
-                            Accessible.ignored: true
 
                             Text {
                                 id: tab3Text
@@ -446,9 +446,9 @@ ApplicationWindow {
                                 implicitWidth: item1Text.implicitWidth + 28
                                 implicitHeight: list.cls_compact ? (item1Text.implicitHeight + 4) : (item1Text.implicitHeight + 20)
                                 objectName: "item1"
+                                Accessible.ignored: true
                                 Layout.fillWidth: true
                                 opacity: item1.cls_done ? (item1Hover.hovered ? 0.8 : 0.5) : 1
-                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {
@@ -498,9 +498,9 @@ ApplicationWindow {
                                 implicitWidth: item2Text.implicitWidth + 28
                                 implicitHeight: list.cls_compact ? (item2Text.implicitHeight + 4) : (item2Text.implicitHeight + 20)
                                 objectName: "item2"
+                                Accessible.ignored: true
                                 Layout.fillWidth: true
                                 opacity: item2.cls_done ? (item2Hover.hovered ? 0.8 : 0.5) : 1
-                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {
@@ -550,9 +550,9 @@ ApplicationWindow {
                                 implicitWidth: item3Text.implicitWidth + 28
                                 implicitHeight: list.cls_compact ? (item3Text.implicitHeight + 4) : (item3Text.implicitHeight + 20)
                                 objectName: "item3"
+                                Accessible.ignored: true
                                 Layout.fillWidth: true
                                 opacity: item3.cls_done ? (item3Hover.hovered ? 0.8 : 0.5) : 1
-                                Accessible.ignored: true
 
                                 Behavior on opacity {
                                     NumberAnimation {

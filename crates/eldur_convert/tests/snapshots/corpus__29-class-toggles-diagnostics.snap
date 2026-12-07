@@ -2,12 +2,12 @@
 source: crates/eldur_convert/tests/corpus.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
-info[css]: index.html:130: `layer.enabled` of <div id="item1" class="item"> changes under a class or state but has no QML form here; it keeps the document's value
-info[css]: index.html:131: `layer.enabled` of <div id="item2" class="item"> changes under a class or state but has no QML form here; it keeps the document's value
-info[css]: index.html:132: `layer.enabled` of <div id="item3" class="item"> changes under a class or state but has no QML form here; it keeps the document's value
 warning[html]: index.html:124: <div id="tab1" class="tab"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
 warning[html]: index.html:125: <div id="tab2" class="tab"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
 warning[html]: index.html:126: <div id="tab3" class="tab"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
 warning[html]: index.html:130: <div id="item1" class="item"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
 warning[html]: index.html:131: <div id="item2" class="item"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
 warning[html]: index.html:132: <div id="item3" class="item"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
+info[css]: index.html:130: `layer.enabled` of <div id="item1" class="item"> changes under a class or state but has no QML form here; it keeps the document's value
+info[css]: index.html:131: `layer.enabled` of <div id="item2" class="item"> changes under a class or state but has no QML form here; it keeps the document's value
+info[css]: index.html:132: `layer.enabled` of <div id="item3" class="item"> changes under a class or state but has no QML form here; it keeps the document's value

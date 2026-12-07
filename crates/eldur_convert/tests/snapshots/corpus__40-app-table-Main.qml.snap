@@ -464,6 +464,7 @@ ApplicationWindow {
                                     implicitWidth: thNameText.implicitWidth + 21
                                     implicitHeight: thNameText.implicitHeight + 14
                                     objectName: "th-name"
+                                    Accessible.ignored: true
 
                                     Rectangle {
                                         anchors.left: parent.left
@@ -525,6 +526,7 @@ ApplicationWindow {
                                     implicitWidth: thCityText.implicitWidth + 21
                                     implicitHeight: thCityText.implicitHeight + 14
                                     objectName: "th-city"
+                                    Accessible.ignored: true
 
                                     Rectangle {
                                         anchors.left: parent.left
@@ -588,6 +590,7 @@ ApplicationWindow {
                                     border.width: 1
                                     border.color: "#dddddd"
                                     objectName: "th-age"
+                                    Accessible.ignored: true
 
                                     Text {
                                         id: thAgeText
