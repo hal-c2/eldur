@@ -149,9 +149,15 @@ fn copy(
     // On the web, a reference resolves against `<base href>` (else the
     // page) by the URL standard: `https:pic.png` on an `https` document is
     // relative to it, which a reference read on its own would take for a
-    // host. A page on disk keeps its base: its resolver reads paths.
+    // host. `src` as written is joined to that base, once: `resolved`
+    // already has a relative `<base href>` in it, which a join to the base
+    // would add a second time. A page on disk keeps its base and
+    // `resolved`: its resolver reads paths.
     let web_base = web_base(cx.base, cx.base_href).map(String::from);
-    let base = web_base.as_deref().unwrap_or(cx.base);
+    let (reference, base) = match web_base.as_deref() {
+        Some(web) => (src, web),
+        None => (resolved.as_str(), cx.base),
+    };
     // Qt loads these itself; the layout uses the element's width and
     // height attributes. A remote one is copied when the resolver serves it
     // (a fetched page's does); one a resolver that fetches refused is not
@@ -175,7 +181,7 @@ fn copy(
     // relative one is remote when the document is: what it is resolved
     // against decides.
     let copied_url = if kind == File::Media
-        && let Some(absolute) = absolute_url(&resolved, base)
+        && let Some(absolute) = absolute_url(reference, base)
     {
         if !cx.resources.copies_media(&absolute) {
             if let Some(source) = cx.resources.stream(&absolute) {
@@ -195,7 +201,7 @@ fn copy(
     } else {
         None
     };
-    let at = copied_url.as_deref().unwrap_or(&resolved);
+    let at = copied_url.as_deref().unwrap_or(reference);
     let Some(resource) = cx.resources.read(at, base) else {
         if remote && !cx.resources.fetches_web() {
             return Some(pass_through());

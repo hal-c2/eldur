@@ -400,3 +400,82 @@ fn a_file_the_resolver_reported_is_not_reported_again() {
         "{warnings:#?}"
     );
 }
+
+#[test]
+fn a_relative_base_href_is_applied_once_on_a_fetched_page() {
+    // `<base href="media/">` on `…/films/page.html` makes the base
+    // `…/films/media/`, against which each reference is joined once: a
+    // second join would put `media/` in twice.
+    let mut web = Web::new(|url| Some(url.to_owned()));
+    let (qml, _) = convert(
+        r#"<base href="media/"><video src="clip.webm"></video>
+<audio controls><source src="https:sound.ogg"></audio>"#,
+        "https://example.org/films/page.html",
+        &mut web,
+    );
+    assert_eq!(
+        web.streamed,
+        [
+            "https://example.org/films/media/clip.webm",
+            "https://example.org/films/media/sound.ogg"
+        ]
+    );
+    assert!(!qml.contains("media/media"), "{qml}");
+
+    let mut copying = Copying {
+        served: &[("https://example.org/films/media/clip.webm", b"clip")],
+        read: Vec::new(),
+        streamed: Vec::new(),
+    };
+    let out = eldur_convert::convert(
+        &Input {
+            html: r#"<base href="media/"><video src="clip.webm"></video>"#.to_owned(),
+            url: "https://example.org/films/page.html".to_owned(),
+        },
+        &Options::default(),
+        &mut copying,
+    );
+    assert_eq!(copying.read, ["https://example.org/films/media/clip.webm"]);
+    assert!(
+        out.files.iter().any(|f| f.contents == b"clip"),
+        "the clip is copied"
+    );
+}
+
+#[test]
+fn an_image_under_a_relative_base_href_is_read_once_joined() {
+    struct Bases(Vec<(String, String)>);
+    impl Resources for Bases {
+        fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+            self.0.push((url.to_owned(), base.to_owned()));
+            None
+        }
+        fn fetches_web(&self) -> bool {
+            true
+        }
+    }
+    let mut bases = Bases(Vec::new());
+    convert(
+        r#"<base href="media/"><img src="pic.png" width="4" height="4">
+<video poster="https:poster.png" width="4" height="4"></video>"#,
+        "https://example.org/films/page.html",
+        &mut bases,
+    );
+    let read: Vec<String> = bases
+        .0
+        .iter()
+        .filter(|(url, _)| url.contains("pic") || url.contains("poster"))
+        .map(|(url, base)| {
+            url::Url::parse(base)
+                .and_then(|b| b.join(url))
+                .map_or_else(|e| format!("{url} @ {base}: {e}"), |u| u.to_string())
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            "https://example.org/films/media/pic.png",
+            "https://example.org/films/media/poster.png"
+        ]
+    );
+}
