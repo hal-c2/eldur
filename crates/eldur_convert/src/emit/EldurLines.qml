@@ -784,6 +784,8 @@ Item {
         // The bottom margin of the block-level box last placed, not yet
         // added: the next one's top margin adjoins it (CSS 2.2 §8.3.1).
         let open = null;
+        // A block-level box first is no line: the first baseline is the first line's.
+        let first = null;
         built.forEach(function(l, index) {
             // A block-level box is no line box: no strut, no alignment.
             if (l.block) {
@@ -896,8 +898,8 @@ Item {
                 const g = groups.get(placed.group.id);
                 return placed.group.align === "top" ? top + g.above : top + above + below - g.below;
             };
-            if (index === 0) {
-                firstBaseline = baseline;
+            if (first === null) {
+                first = baseline;
             }
             const cut = _cut(index);
             let shift = cut.start;
@@ -969,6 +971,9 @@ Item {
         if (open !== null) {
             top += open;
         }
+        // With no line, where an empty first line's strut would put it, not
+        // the last layout's.
+        firstBaseline = first === null ? strutAbove : first;
         lastBaseline = baseline;
 
         // A Text covers only what it draws, so it neither catches a press

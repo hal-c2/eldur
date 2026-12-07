@@ -261,3 +261,113 @@ fn the_line_before_a_block_level_box_is_not_justified() {
         expected: &["0.0 0.0 0.0 0.0 20.0", "0.0 20.0 60.0 40.0 80.0 72.0"],
     });
 }
+
+/// Chromium 158 (Playwright's), 1280×800: with the video block-level before
+/// it, the first line's baseline is 55.0, not 15.0, and the font's box on it
+/// (an inline element's rect) starts at 41.0, not 1.0.
+#[test]
+fn the_first_baseline_is_the_first_lines_after_a_block_level_box() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "baseline",
+        page: format!(
+            "<div id=\"d\"><video id=\"v\" style=\"display:none\"></video>after</div>\
+             <script>function step(n) {{ document.getElementById('v').style.display = n === 2 ? 'none' : 'block'; }}\n{VIDEO_SIZES}</script>"
+        ),
+        qml: "    function qmlSizes(root) {
+        const l = qmlFind(root, k => typeof k.firstBaseline === \"number\" && typeof k.setBlockLevel === \"function\");
+        return l ? \" \" + l.firstBaseline.toFixed(1) + \" \" + l.fontTop.toFixed(1) : \" none\";
+    }",
+        expected: &[
+            "0.0 0.0 0.0 0.0 20.0 15.0 1.0",
+            "0.0 0.0 60.0 40.0 60.0 55.0 41.0",
+            "0.0 0.0 0.0 0.0 20.0 15.0 1.0",
+            "0.0 0.0 60.0 40.0 60.0 55.0 41.0",
+        ],
+    });
+}
+
+/// Lines with no line left: a page's text stays where a script on a page
+/// without cascade rules cannot take it away, so `EldurLines` is made here
+/// with a box and a run of its own. Chromium has no first baseline for a
+/// block without lines; the lines say where an empty first line's strut
+/// would put it, 15.0 at 16px/20px Arial (Chromium's for a line holding
+/// only a zero-sized box), rather than keep the last one they had.
+#[test]
+fn lines_with_no_line_left_have_the_struts_first_baseline() {
+    if support::no_qt() {
+        return;
+    }
+    let out = convert_str(
+        &format!(
+            "<!doctype html><html><head>{STYLE}</head><body><div><video></video>after</div></body></html>"
+        ),
+        &Options::default(),
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-lines-blocks-empty-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for file in &out.files {
+        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+    }
+    assert!(
+        dir.join("EldurLines.qml").exists(),
+        "no EldurLines.qml written"
+    );
+    let test = r#"
+import QtQuick
+import QtTest
+
+Item {
+    width: 300
+    height: 200
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+
+        Rectangle { id: box; width: 60; height: 40 }
+        Text { id: run; text: "after"; font: lines.font }
+    }
+
+TestCase {
+    name: "LinesNoLine"
+    when: windowShown
+
+    function test_no_line() {
+        // The box's bottom on the baseline, as Chromium puts an inline
+        // video's: top 0, 40 tall, on a 45px line.
+        lines.settleLines()
+        compare(lines.firstBaseline.toFixed(1), "40.0")
+        lines.setBlockLevel(box, true)
+        lines.settleLines()
+        compare(lines.firstBaseline.toFixed(1), "55.0")
+        run.visible = false
+        lines.settleLines()
+        compare(lines.implicitHeight.toFixed(1), "40.0")
+        compare(lines.firstBaseline.toFixed(1), "15.0")
+        compare(lines.fontTop.toFixed(1), "1.0")
+    }
+}
+}
+"#;
+    std::fs::write(dir.join("tst_lines.qml"), test).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_lines.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    assert!(output.status.success(), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+}
