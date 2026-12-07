@@ -9,13 +9,13 @@ mod support;
 
 use eldur_convert::{Options, RootKind, convert_str};
 
-struct Case {
-    name: &'static str,
+struct Case<'a> {
+    name: &'a str,
     page: String,
     /// Members added to Main.qml's root; `qmlSizes()` is appended to `sizes()`.
-    qml: &'static str,
+    qml: &'a str,
     /// What `sizes()` gives before any step, then after each.
-    expected: &'static [&'static str],
+    expected: &'a [&'a str],
 }
 
 const STYLE: &str = "<style>body{margin:0;font:16px/20px Arial}\
@@ -51,7 +51,7 @@ TestCase {
 }
 "##;
 
-fn run(case: &Case) {
+fn run(case: &Case<'_>) {
     let options = Options {
         root: RootKind::Item,
         ..Options::default()
@@ -147,4 +147,44 @@ fn a_block_level_box_with_margins_takes_a_line_of_its_own() {
             "8.0 30.0 60.0 40.0 95.0",
         ],
     });
+}
+
+/// Two videos' tops and their `<div>`'s height.
+const TWO_SIZES: &str = "function sizes() {
+  var a = document.getElementById('a').getBoundingClientRect();
+  var b = document.getElementById('b').getBoundingClientRect();
+  var d = document.getElementById('d').getBoundingClientRect();
+  return [a.top, b.top, d.height].map(function(n) { return n.toFixed(1); }).join(' ');
+}
+function step(n) {
+  var display = ['', 'block', 'none'][n];
+  document.getElementById('a').style.display = display;
+  document.getElementById('b').style.display = display;
+}";
+
+/// Chromium 158 (Playwright's), 1280×800: the 20px bottom margin of one and
+/// the 30px top margin of the next are one 30px gap; a line between them
+/// keeps both.
+#[test]
+fn adjacent_block_level_boxes_collapse_their_margins() {
+    if support::no_qt() {
+        return;
+    }
+    let a = "<video id=\"a\" style=\"display:none;margin-bottom:20px\"></video>";
+    let b = "<video id=\"b\" style=\"display:none;margin-top:30px\"></video>";
+    for (name, between, shown) in [
+        ("adjacent", "", "20.0 90.0 150.0"),
+        // A space between collapses away with the lines' edges.
+        ("spaced", " ", "20.0 90.0 150.0"),
+        ("text", " mid ", "20.0 130.0 190.0"),
+    ] {
+        run(&Case {
+            name,
+            page: format!(
+                "<div id=\"d\">before {a}{between}{b} after</div><script>{TWO_SIZES}</script>"
+            ),
+            qml: "",
+            expected: &["0.0 0.0 20.0", shown, "0.0 0.0 20.0"],
+        });
+    }
 }

@@ -140,6 +140,31 @@ Item {
         schedule();
     }
 
+    // A block-level box's vertical margins, apart from its height. A box a
+    // margin put in an item of its own (`eldurPlacesBox`) has them in that
+    // item's height, above and below the box it holds: `inset` is how far
+    // down the item the box starts.
+    function _blockEdges(item) {
+        const margin = item.Layout;
+        const edges = { top: margin.topMargin, bottom: margin.bottomMargin, inset: 0, height: item.height };
+        if (item.eldurPlacesBox === true) {
+            const box = Array.from(item.children).find(k => !_layerPart(k));
+            if (box) {
+                edges.inset = box.y;
+                edges.top += box.y;
+                edges.bottom += item.height - box.y - box.height;
+                edges.height = box.height;
+            }
+        }
+        return edges;
+    }
+
+    // Two adjoining margins are one: the largest positive one less the most
+    // negative one's size.
+    function _collapse(a, b) {
+        return Math.max(0, a, b) + Math.min(0, a, b);
+    }
+
     function setRunBox(item, left, right, paints) {
         _boxes.set(item, { left: left, right: right, paints: paints });
         schedule();
@@ -565,8 +590,7 @@ Item {
                     built.push(line);
                 }
                 const margin = item.Layout;
-                built.push({ block: item, x: margin.leftMargin, top: margin.topMargin,
-                             bottom: margin.bottomMargin, empty: false });
+                built.push({ block: item, x: margin.leftMargin, empty: false });
                 line = _newLine();
                 pending = false;
                 inWord = false;
@@ -743,21 +767,32 @@ Item {
         const size = lines.font.pixelSize;
         let top = 0;
         let baseline = 0;
+        // The bottom margin of the block-level box last placed, not yet
+        // added: the next one's top margin adjoins it (CSS 2.2 §8.3.1).
+        let open = null;
         built.forEach(function(l, index) {
             // A block-level box is no line box: no strut, no alignment.
             if (l.block) {
+                const edges = _blockEdges(l.block);
+                const gap = open === null ? edges.top : _collapse(open, edges.top);
                 l.block.x = l.x;
-                l.block.y = top + l.top;
-                top += l.top + l.block.height + l.bottom;
+                l.block.y = top + gap - edges.inset;
+                top += gap + edges.height;
+                open = edges.bottom;
                 return;
             }
-            // A line with nothing on it has no strut (CSS 2.2 §9.4.2).
+            // A line with nothing on it has no strut (CSS 2.2 §9.4.2), and is
+            // as if it were not there to the margins either side of it.
             if (l.empty) {
                 for (const blank of l.blanks) {
                     blank.item.x = blank.x;
                     blank.item.y = top;
                 }
                 return;
+            }
+            if (open !== null) {
+                top += open;
+                open = null;
             }
             let above = strutAbove;
             let below = strutBelow;
@@ -917,6 +952,9 @@ Item {
             }
             top += above + below;
         });
+        if (open !== null) {
+            top += open;
+        }
         lastBaseline = baseline;
 
         // A Text covers only what it draws, so it neither catches a press
