@@ -3760,6 +3760,41 @@ Never = 3;
     }
 }
 
+/// Only an `await` or a `yield` of the assignment's own function keeps a
+/// logical assignment choosing its window place twice: a name that spells
+/// one, a property of that name, or a nested function's do not.
+#[test]
+fn a_logical_assignment_is_kept_twice_only_for_its_own_await() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+Never ||= yieldValue + awaitCount + o.yield + o.await;
+Never ||= async () => await p;
+async function later() { Never ||= await p; }
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let place = maybe_window_place("Never");
+    let object = place.strip_suffix(".Never").expect("a place of Never");
+    for want in [
+        format!(
+            "((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = yieldValue + awaitCount + o.yield + o.await))({object})"
+        ),
+        format!(
+            "((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = () => Eldur.asyncRun(this, function*() {{ return (yield (p)); }})))({object})"
+        ),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+    assert!(
+        !js.contains("__eldurPlace.Never = await") && !js.contains("__eldurPlace.Never = (yield"),
+        "an await of its own function moved into the arrow:\n{js}"
+    );
+}
+
 /// A simple assignment of a name a script may have set on the window, in
 /// strict code (a `"use strict"` function, a module), throws ReferenceError
 /// when the window has no such property, after its value is evaluated
