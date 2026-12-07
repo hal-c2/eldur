@@ -3348,6 +3348,31 @@ console.log(Length, Element, ArrowRead, Deep, Escaped, Aliased, Bumped, Destruct
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 
+/// An optional member of `arguments` called or used as a tag through
+/// parentheses, `(arguments?.[1])()`, still binds `this` to `arguments`, so
+/// the callee may change a parameter; read as a value, it changes none.
+#[test]
+fn a_parameter_beside_an_optional_arguments_call_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { (arguments?.[1])(); w.Phantom = 42; })(window, function() { this[0] = {}; });
+(function(w) { (arguments?.cb)(); w.Named = 1; })(window);
+(function(w) { ((arguments?.[1]))`t`; w.Tagged = 1; })(window, function() { this[0] = {}; });
+(function(w) { void arguments?.length; w.OptLength = 1; })(window);
+(function(w) { var n = arguments?.[0]; w.OptElement = n; })(window);
+(function(w) { (arguments?.[0].f)(); w.Deeper = 1; })(window);
+console.log(Phantom, Named, Tagged, OptLength, OptElement, Deeper);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Phantom, Named, Tagged, Eldur.window.OptLength, \
+                Eldur.window.OptElement, Eldur.window.Deeper)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
 /// A polyfill sets a browser name the QML global object lacks, then calls it
 /// bare: the bare name is that window property, or it throws ReferenceError.
 /// A name QML's global object has (`JSON`) keeps its own binding.

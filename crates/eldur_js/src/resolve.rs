@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Class,
+    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Class,
     ComputedMemberExpression, Expression, ForOfStatement, ForStatementLeft, Function,
     IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
     TaggedTemplateExpression, VariableDeclarator,
@@ -204,6 +204,13 @@ fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
         match unwrap_parens(e) {
             Expression::StaticMemberExpression(m) => on_arguments(&m.object),
             Expression::ComputedMemberExpression(m) => on_arguments(&m.object),
+            // `(arguments?.[1])()`: the parentheses keep the reference, so
+            // the call's `this` is `arguments` as without the `?.`.
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(m) => on_arguments(&m.object),
+                ChainElement::ComputedMemberExpression(m) => on_arguments(&m.object),
+                _ => false,
+            },
             _ => false,
         }
     }
