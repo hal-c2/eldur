@@ -610,3 +610,119 @@ TestCase {
 "#,
     );
 }
+
+/// The tops of `a`, `b` and `c` and their `<div>`'s height; `step(1)` makes
+/// `a` and `c` block-level, `step(2)` `b`.
+const THREE_SIZES: &str = "function step(n) {
+  var ids = n === 1 ? ['a', 'c'] : ['b'];
+  ids.forEach(function(id) { document.getElementById(id)['style'].display = 'block'; });
+}
+function sizes() {
+  return ['a', 'b', 'c', 'd'].map(function(id) {
+    var r = document.getElementById(id).getBoundingClientRect();
+    return id === 'd' ? r.height : r.top;
+  }).map(function(n) { return n.toFixed(1); }).join(' ');
+}";
+
+/// Chromium 159 (Playwright's headless shell), 1280×800, for
+/// `<div>{a}{b}{c}after</div>` with `a` a video 10px tall with a 20px
+/// bottom margin, `b` an empty inline-block, `c` a video with a 10px top
+/// margin, all three made block-level: B has no height, so its margins
+/// adjoin each other and those either side of it. A's 20, B's 30 and 40
+/// and C's 10 are one 40px gap: C starts at 50.0, not at 80.0 past B's
+/// bottom margin alone, B's top is where it would be with no bottom
+/// margin, 40.0, and the lines are 110.0 tall. A negative margin in the
+/// group takes its size off the largest: B's -5 and 40 are 35, so C is at
+/// 45.0. These lines are made here: on a page, B is on a line before it is
+/// block-level, which the lines measure 18px taller than Chromium does,
+/// apart from this.
+#[test]
+fn margins_collapse_through_an_empty_block_level_box() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "through",
+        r#"
+import QtQuick
+import QtQuick.Layouts
+import QtTest
+
+Item {
+    width: 300
+    height: 300
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+
+        Rectangle {
+            id: a
+            property string eldurTag: "video"
+            width: 60; height: 10
+            Layout.bottomMargin: 20
+        }
+        Item {
+            id: b
+            property string eldurTag: "span"
+            Layout.topMargin: 30
+            Layout.bottomMargin: 40
+        }
+        Rectangle {
+            id: c
+            property string eldurTag: "video"
+            width: 60; height: 40
+            Layout.topMargin: 10
+        }
+        Text { font: lines.font; text: "after" }
+    }
+
+TestCase {
+    name: "LinesThrough"
+    when: windowShown
+
+    function tops() {
+        return [a.y, b.y, c.y, lines.implicitHeight].map(function(n) { return n.toFixed(1); }).join(" ")
+    }
+
+    function test_through() {
+        lines.setBlockLevel(a, true)
+        lines.setBlockLevel(b, true)
+        lines.setBlockLevel(c, true)
+        lines.settleLines()
+        compare(tops(), "0.0 40.0 50.0 110.0")
+        b.Layout.topMargin = -5
+        lines.layout()
+        compare(tops(), "0.0 25.0 45.0 105.0")
+    }
+}
+}
+"#,
+    );
+}
+
+/// Chromium 159 (Playwright's headless shell), 1280×800: a video is
+/// replaced content, so a zero-height one made block-level is no empty
+/// block the margins collapse through: C is past its 40px bottom margin.
+#[test]
+fn margins_do_not_collapse_through_a_zero_height_video() {
+    if support::no_qt() {
+        return;
+    }
+    let a = "<video id=\"a\" style=\"display:none;height:10px;margin-bottom:20px\"></video>";
+    let b = "<video id=\"b\" style=\"display:none;height:0;margin:30px 0 40px\"></video>";
+    let c = "<video id=\"c\" style=\"display:none;margin-top:10px\"></video>";
+    run(&Case {
+        name: "zero-video",
+        page: format!("<div id=\"d\">{a}{b}{c}after</div><script>{THREE_SIZES}</script>"),
+        qml: "",
+        expected: &[
+            "0.0 0.0 0.0 20.0",
+            "0.0 0.0 30.0 90.0",
+            "0.0 40.0 80.0 140.0",
+        ],
+    });
+}

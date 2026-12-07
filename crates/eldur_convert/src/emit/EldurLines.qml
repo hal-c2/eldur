@@ -48,7 +48,8 @@ Item {
     property var _blockLevel: new Set()
     // The lines and block-level boxes the running layout has built so far,
     // each with its `top` once it is complete, and where the last of them
-    // ends: `top`, and the bottom margin `open` the next entry may collapse.
+    // ends: `top`, and the margins `open` the next entry may collapse with
+    // (`_adjoin`).
     property var _flow: ({ built: [], top: 0, open: null, strut: null, step: 0 })
     property bool _running: false
     property bool _scheduled: false
@@ -167,10 +168,29 @@ Item {
         return edges;
     }
 
-    // Two adjoining margins are one: the largest positive one less the most
-    // negative one's size.
-    function _collapse(a, b) {
-        return Math.max(0, a, b) + Math.min(0, a, b);
+    // Adjoining margins are one: the largest positive one less the most
+    // negative one's size (CSS 2.2 §8.3.1). Each is kept, not their sum so
+    // far: a margin that comes next may be larger than all but one of them.
+    // A null group is no margin.
+    function _adjoin(group, margin) {
+        return { most: Math.max(group ? group.most : 0, margin),
+                 least: Math.min(group ? group.least : 0, margin) };
+    }
+
+    function _gap(group) {
+        return group === null ? 0 : group.most + group.least;
+    }
+
+    // Replaced content, which has a size of its own however empty it is:
+    // its margins do not collapse through it (CSS 2.2 §8.3.1).
+    readonly property var _replacedTags: ["audio", "canvas", "embed", "iframe", "img", "input",
+                                          "object", "select", "textarea", "video"]
+
+    function _replaced(item) {
+        const box = item.eldurPlacesBox === true
+            ? Array.from(item.children).find(k => !_layerPart(k)) || item : item;
+        return _replacedTags.indexOf(box.eldurTag) !== -1 || box instanceof Image
+            || box.eldurPlayer !== undefined;
     }
 
     function setRunBox(item, left, right, paints) {
@@ -561,7 +581,7 @@ Item {
         if (index < built.length) {
             return built[index].top;
         }
-        return flow.top + (flow.open === null ? 0 : flow.open);
+        return flow.top + _gap(flow.open);
     }
 
     // Where the next entry starts, once `entry` is built: a line is counted
@@ -572,17 +592,24 @@ Item {
         const flow = _flow;
         if (entry.block) {
             const edges = _blockEdges(entry.block);
-            entry.top = flow.top + (flow.open === null ? edges.top : _collapse(flow.open, edges.top));
-            flow.top = entry.top + edges.height;
-            flow.open = edges.bottom;
+            const above = _adjoin(flow.open, edges.top);
+            entry.top = flow.top + _gap(above);
+            entry.inset = edges.inset;
+            if (edges.height === 0 && !_replaced(entry.block)) {
+                // Its margins adjoin each other, and so do those before it
+                // and those after it: it is where it would be without its
+                // bottom one, and the flow has not moved.
+                flow.open = _adjoin(above, edges.bottom);
+            } else {
+                flow.top = entry.top + edges.height;
+                flow.open = _adjoin(null, edges.bottom);
+            }
         } else if (entry.empty) {
             entry.top = flow.top;
         } else {
             // A line after a block-level box starts past its bottom margin.
-            if (flow.open !== null) {
-                flow.top += flow.open;
-                flow.open = null;
-            }
+            flow.top += _gap(flow.open);
+            flow.open = null;
             _lineBox(entry, flow.strut);
             entry.top = flow.top;
             flow.top += entry.above + entry.below;
@@ -956,22 +983,17 @@ Item {
 
         const round = Math.round;
         const strutAbove = strutBox.above;
-        let top = 0;
         let baseline = 0;
-        // The bottom margin of the block-level box last placed, not yet
-        // added: the next one's top margin adjoins it (CSS 2.2 §8.3.1).
-        let open = null;
         // A block-level box first is no line: the first baseline is the first line's.
         let first = null;
+        // Each entry is where it was built: what was built after it was
+        // measured from there.
         built.forEach(function(l, index) {
+            const top = l.top;
             // A block-level box is no line box: no strut, no alignment.
             if (l.block) {
-                const edges = _blockEdges(l.block);
-                const gap = open === null ? edges.top : _collapse(open, edges.top);
                 l.block.x = l.x;
-                l.block.y = top + gap - edges.inset;
-                top += gap + edges.height;
-                open = edges.bottom;
+                l.block.y = top - l.inset;
                 return;
             }
             // A line with nothing on it has no strut (CSS 2.2 §9.4.2), and is
@@ -982,10 +1004,6 @@ Item {
                     blank.item.y = top;
                 }
                 return;
-            }
-            if (open !== null) {
-                top += open;
-                open = null;
             }
             const above = l.above;
             const below = l.below;
@@ -1067,11 +1085,8 @@ Item {
                     }
                 }
             }
-            top += above + below;
         });
-        if (open !== null) {
-            top += open;
-        }
+        const height = _flow.top + _gap(_flow.open);
         // With no line, where an empty first line's strut would put it, not
         // the last layout's.
         firstBaseline = first === null ? strutAbove : first;
@@ -1116,7 +1131,7 @@ Item {
                 box.paints.forEach(function(paint) { paint.fragments = place; });
             }
         });
-        implicitHeight = top;
+        implicitHeight = height;
         implicitWidth = Math.max(naturalWidest, natural);
         _running = false;
     }
