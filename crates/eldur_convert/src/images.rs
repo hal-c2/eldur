@@ -201,11 +201,11 @@ fn copy(
     } else {
         None
     };
-    // On the web, the resolver is handed the URL the reference names: one
-    // with only a fragment (`#view`) is the base's document, which a
-    // resolver given `#view` alone reads as no request at all.
-    let web_url = web_base
-        .is_some()
+    // On the web, a reference with only a fragment (`#view`) names the
+    // base's document, which a resolver given `#view` alone reads as no
+    // request at all, so it is handed the URL. Any other is handed as
+    // written: the copy is named after the path it gives.
+    let web_url = (web_base.is_some() && reference.starts_with('#'))
         .then(|| absolute_url(reference, base))
         .flatten();
     let at = copied_url
