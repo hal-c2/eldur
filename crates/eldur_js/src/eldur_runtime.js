@@ -1878,9 +1878,12 @@ function portLive(id) {
     return !id || _live(_portPages[id - 1]);
 }
 
-// Reports `err`, which a listener of page `id` threw, in that page.
-function portReport(id, err) {
-    _reportInPage(id ? _portPages[id - 1] : _root, err);
+// Reports what a listener of page `id` threw, in that page: `err` is the
+// realm's handle of it, which the `error` event carries back to the page,
+// and `shown` the value itself, which its message and the console's line
+// are made from.
+function portReport(id, err, shown) {
+    _reportInPage(id ? _portPages[id - 1] : _root, err, arguments.length > 2 ? shown : err);
 }
 
 // Settles a covered page's pending cascade work in that page, and an error in
@@ -14536,14 +14539,19 @@ function _ceReport(err) {
 // that event is heard goes to the console alone, as a browser's does.
 var _reportingException = false;
 
-function _reportException(err) {
+// `shown`, when given, is what `err` stands for (a value of the realm's
+// `err` is the handle of), which the message is made from.
+function _reportException(err, shown) {
+    if (arguments.length < 2) {
+        shown = err;
+    }
     if (_reportingException) {
-        _reportUncaught("Uncaught", err);
+        _reportUncaught("Uncaught", shown);
         return;
     }
     var message;
     try {
-        message = "Uncaught " + String(err);
+        message = "Uncaught " + String(shown);
     } catch (formatError) {
         message = "Uncaught exception";
     }
@@ -14565,19 +14573,22 @@ function _reportException(err) {
         _reportingException = false;
     }
     if (told) {
-        _reportUncaught("Uncaught", err);
+        _reportUncaught("Uncaught", shown);
     }
 }
 
 // Reports `err` through `page`'s window. A page gone meanwhile has no window
 // left to hear it, and the console still has it.
-function _reportInPage(page, err) {
+function _reportInPage(page, err, shown) {
+    if (arguments.length < 3) {
+        shown = err;
+    }
     if (page === _root) {
-        _reportException(err);
+        _reportException(err, shown);
     } else if (_live(page) && _pageCaches.has(page) && _roots.indexOf(page) !== -1) {
-        _asPage(page, _reportException, null, [err]);
+        _asPage(page, _reportException, null, [err, shown]);
     } else {
-        _reportUncaught("Uncaught", err);
+        _reportUncaught("Uncaught", shown);
     }
 }
 

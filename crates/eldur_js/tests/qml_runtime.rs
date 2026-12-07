@@ -11507,6 +11507,60 @@ function fire() {
     );
 }
 
+/// The value a listener throws is the reported `error` event's `error` and
+/// `window.onerror`'s fifth argument, itself and not a copy, though it is an
+/// array or a plain object; its message is formatted from it. Chromium
+/// 159.0.8154.6 (Playwright's, `--disable-gpu`), the same listeners on a
+/// `<div>`: `listener true Uncaught 1,2 | onerror true Uncaught 1,2 |
+/// listener true Uncaught [object Object] | onerror true Uncaught [object
+/// Object] | done`.
+#[test]
+fn qml6_a_thrown_array_or_object_is_the_reported_error_itself() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var thrown;
+function start() {
+  window.addEventListener("error", function (e) { log("listener " + (e.error === thrown) + " " + e.message); e.preventDefault(); });
+  window.onerror = function (m, f, l, c, err) { log("onerror " + (err === thrown) + " " + m); };
+  var d = document.getElementById("d");
+  d.addEventListener("ping", function () { thrown = [1, 2]; throw thrown; });
+  d.addEventListener("pong", function () { thrown = { a: 1 }; throw thrown; });
+}
+function fire() {
+  var d = document.getElementById("d");
+  d.dispatchEvent(new Event("ping"));
+  d.dispatchEvent(new Event("pong"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "listener true Uncaught 1,2",
+            "onerror true Uncaught 1,2",
+            "listener true Uncaught [object Object]",
+            "onerror true Uncaught [object Object]",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A listener's exception is reported to the window of the page it ran in,
 /// though the listener made another page the document before it threw (HTML
 /// §8.1.4.6: report an exception is the global's of the script that threw):

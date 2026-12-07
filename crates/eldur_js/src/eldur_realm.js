@@ -4358,10 +4358,13 @@ function _runListeners(message, ev, domEv, at, key, phase) {
 }
 
 // A host that is only the port has no window to fire `error` at: the
-// console has the exception alone.
+// console has the exception alone. The host is handed the thrown value's
+// handle, which the `error` event's `error` gives back as the value itself
+// (a raw array or object would come back a copy), and the value to format
+// the message from.
 function _reportListenerError(page, err) {
     if (typeof Host.portReport === "function") {
-        _hostRuns(Host.portReport, Host, [page, err]);
+        _hostRuns(Host.portReport, Host, [page, _handleOf(err), err]);
     } else {
         console.error("Uncaught " + String(err));
     }
