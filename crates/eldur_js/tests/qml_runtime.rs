@@ -10676,8 +10676,13 @@ fn qml6_an_image_without_a_source_shows_the_one_it_is_given() {
     let resolver = FakeResolver::default()
         .with_id("preview", 1, "preview", TargetKind::Image)
         .with_id("sized", 2, "sized", TargetKind::Image);
-    let (said, output, out) = file_api_trace(
+    let (said, output, out) = file_api_trace_with(
         &resolver,
+        // A deadline only: the page quits once both images are loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
         r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
 var arr = new Uint8Array(png.length);
 for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
@@ -10692,7 +10697,20 @@ log("src " + (document.getElementById("preview").src === url) + " " + (document.
         return box.children.length + " " + (im ? im.status + " " + im.sourceSize.width + "x" + im.sourceSize.height + " " + im.width + "x" + im.height : "-")
             + " " + box.width + "x" + box.height;
     }
-    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + shown(preview) + " | " + shown(sized)) }"#,
+    // An object URL loads asynchronously; a box is told once its image is
+    // Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if (settled(preview) && settled(sized)) {
+            stop();
+            console.log("FAPI shown " + shown(preview) + " | " + shown(sized));
+            Qt.quit();
+        }
+    }"#,
         &[],
     );
     assert_eq!(
@@ -11049,8 +11067,13 @@ fn qml6_an_image_sized_on_one_axis_takes_the_other_from_its_ratio() {
         .with_id("w", 1, "w", TargetKind::Image)
         .with_id("h", 2, "h", TargetKind::Image)
         .with_id("z", 3, "z", TargetKind::Image);
-    let (said, output, out) = file_api_trace(
+    let (said, output, out) = file_api_trace_with(
         &resolver,
+        // A deadline only: the page quits once both images are loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
         r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
 var arr = new Uint8Array(png.length);
 for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
@@ -11085,8 +11108,13 @@ fn qml6_an_image_names_the_axes_its_css_left_auto() {
     let resolver = FakeResolver::default()
         .with_id("w", 1, "w", TargetKind::Image)
         .with_id("a", 2, "a", TargetKind::Image);
-    let (said, output, out) = file_api_trace(
+    let (said, output, out) = file_api_trace_with(
         &resolver,
+        // A deadline only: the page quits once both images are loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
         r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
 var arr = new Uint8Array(png.length);
 for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
