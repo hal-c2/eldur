@@ -185,6 +185,9 @@ pub struct HttpResources {
     /// By stream URL (without its fragment): where its redirects end, or
     /// why it was refused.
     streams: HashMap<String, Result<Url, Refusal>>,
+    /// By [`Resource::resolved`]: the essence of the media type it was
+    /// served with, when it said.
+    media_types: HashMap<String, String>,
     failures: Vec<Failure>,
     fetched: Vec<String>,
     /// The page's origin and the user name and password its URL gave.
@@ -285,6 +288,7 @@ impl HttpResources {
             total_bytes: 0,
             answers: HashMap::new(),
             streams: HashMap::new(),
+            media_types: HashMap::new(),
             failures: Vec::new(),
             fetched: Vec::new(),
             credentials: None,
@@ -323,6 +327,7 @@ impl HttpResources {
         self.credentials = None;
         self.answers.clear();
         self.streams.clear();
+        self.media_types.clear();
         self.fetches = 0;
         self.total_bytes = 0;
         self.failures.clear();
@@ -551,7 +556,15 @@ impl HttpResources {
             {
                 return Err(self.too_large(cap));
             }
+            let media_type = response
+                .headers()
+                .get(ureq::http::header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(essence);
             let bytes = self.read_body(response.body_mut())?;
+            if let Some(media_type) = media_type {
+                self.media_types.insert(at.to_string(), media_type);
+            }
             let mut requested = target.clone();
             requested.set_fragment(None);
             self.fetched.push(requested.to_string());
@@ -651,11 +664,27 @@ impl HttpResources {
             return Err(self.too_large(cap));
         }
         self.total_bytes += bytes.len() as u64;
+        // RFC 2397's default, `text/plain`, when the URL gives none.
+        let mime = data.mime_type();
+        self.media_types.insert(
+            url.to_owned(),
+            format!("{}/{}", mime.type_, mime.subtype).to_ascii_lowercase(),
+        );
         Ok(Resource {
             resolved: url.to_owned(),
             bytes,
         })
     }
+}
+
+/// The essence of a `Content-Type` (`text/css` of `Text/CSS; charset=utf-8`),
+/// `None` when it names no `type/subtype`. Fetch's "extract a MIME type"
+/// takes the last of several comma-separated types; a server sends one.
+fn essence(content_type: &str) -> Option<String> {
+    let essence = content_type.split(';').next()?.trim();
+    let (kind, subtype) = essence.split_once('/')?;
+    let token = |s: &str| !s.is_empty() && !s.contains(|c: char| c.is_whitespace() || c == '/');
+    (token(kind) && token(subtype)).then(|| essence.to_ascii_lowercase())
 }
 
 fn describe(err: &ureq::Error) -> Refusal {
@@ -1017,6 +1046,12 @@ impl Resources for HttpResources {
             }
         }
     }
+
+    /// The `Content-Type` an `http(s)` response gave, or a `data:` URL's
+    /// type; `None` for a response without one.
+    fn media_type(&mut self, resolved: &str) -> Option<String> {
+        self.media_types.get(resolved).cloned()
+    }
 }
 
 /// A local page's resolver `L` with [`HttpResources`] beside it:
@@ -1101,6 +1136,14 @@ impl<L: Resources> Resources for MixedResources<L> {
             self.remote.reported(url, base)
         } else {
             self.local.reported(url, base)
+        }
+    }
+
+    fn media_type(&mut self, resolved: &str) -> Option<String> {
+        if is_web_url(resolved) {
+            self.remote.media_type(resolved)
+        } else {
+            self.local.media_type(resolved)
         }
     }
 }
