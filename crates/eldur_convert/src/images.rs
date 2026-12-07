@@ -203,7 +203,9 @@ fn copy(
     };
     let at = copied_url.as_deref().unwrap_or(reference);
     let Some(resource) = cx.resources.read(at, base) else {
-        if remote && !cx.resources.fetches_web() {
+        // A copy that was not served is not handed to Qt in its place: the
+        // resolver copies a file the player must not reach itself.
+        if remote && copied_url.is_none() && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
         if !cx.resources.reported(at, base) {

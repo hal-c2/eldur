@@ -479,3 +479,39 @@ fn an_image_under_a_relative_base_href_is_read_once_joined() {
         ]
     );
 }
+
+#[test]
+fn a_copy_that_is_not_served_leaves_no_source_even_from_a_resolver_that_does_not_fetch() {
+    // `copies_media` says the player must not reach the file itself, so a
+    // copy that failed is not handed to Qt in its place, whatever
+    // `fetches_web` says.
+    struct CopiesOnly;
+    impl Resources for CopiesOnly {
+        fn read(&mut self, _url: &str, _base: &str) -> Option<Resource> {
+            None
+        }
+        fn copies_media(&self, _url: &str) -> bool {
+            true
+        }
+    }
+    let (qml, warnings) = convert(
+        r#"<video src="https://media.example.com/a.mp4"></video>
+<img src="https://media.example.com/b.png" width="4" height="4">"#,
+        "/home/me/page.html",
+        &mut CopiesOnly,
+    );
+    assert!(!qml.contains("a.mp4"), "{qml}");
+    // An image is not a media file the resolver copies: Qt loads it.
+    assert!(
+        qml.contains(r#""https://media.example.com/b.png""#),
+        "{qml}"
+    );
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.contains("a.mp4") && w.contains("not found"))
+            .count(),
+        1,
+        "{warnings:#?}"
+    );
+}
