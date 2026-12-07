@@ -3613,6 +3613,35 @@ function later() {
     }
 }
 
+/// A bare call of a name a script may have set on the window is made on the
+/// window even when the function it finds is strict. A browser calls it with
+/// `this` undefined (ECMA-262 EvaluateCall: a global binding has no base
+/// object), which a sloppy function replaces with the window and a strict
+/// one keeps. Qt replaces it with QML's global object rather than the
+/// window, and a strict function cannot be told from a sloppy one at run
+/// time (they have the same own properties, and strictness can come from an
+/// enclosing scope), so the window is passed to both: a sloppy callee sees
+/// `this === window` as in a browser, a strict one sees the window where a
+/// browser gives `undefined`. This records that deviation.
+#[test]
+fn a_bare_call_of_a_strict_function_the_window_may_have_is_made_on_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) {
+  void arguments[1];
+  w.Strict = function() { "use strict"; return this; };
+})(window);
+var seen = Strict();
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!("seen = {}();", maybe_window_callee("Strict"));
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
 /// What a write of `name` that reads it first, or must find it, names when a
 /// script may have set it on the window: the window's property when the
 /// window has one, else accessors that use the bare name, which throws
