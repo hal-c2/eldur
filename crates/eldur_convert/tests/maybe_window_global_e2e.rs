@@ -283,6 +283,19 @@ log.push(read(null, null, null, null));
         // A browser: "42".
         "42",
     );
+    // Unset, the element, though a parameter hides `document` too.
+    check_page(
+        "alias-runtime-name-unset",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; if (false) w.AliasProbe = 42; })(window);
+function read(document, window, globalThis, self, Eldur) { return AliasProbe.id; }
+log.push(read(null, null, null, null, null));
+"##,
+        // A browser: "AliasProbe".
+        "AliasProbe",
+    );
 }
 
 /// A page's own binding named `Eldur`, which the runtime is called in the
@@ -307,5 +320,26 @@ log.push(f(7), q, Eldur, typeof Eldur);
 "##,
         // A browser: "7 probe number,7,mine,string".
         "7 probe number,7,mine,string",
+    );
+}
+
+/// An element's id used as a name, where a binding of the function hides
+/// `document`, is still the page's element: named access is on the window,
+/// whatever the script calls `document`.
+#[test]
+fn an_element_name_beside_a_local_document_is_the_page_s_element() {
+    if support::no_qt() {
+        return;
+    }
+    check_page(
+        "named-local-document",
+        "<div id=\"x\">probe</div>",
+        r##"
+var log = [];
+function f(document) { return x.id + " " + typeof document; }
+log.push(f(null), x.textContent);
+"##,
+        // A browser: "x object,probe".
+        "x object,probe",
     );
 }

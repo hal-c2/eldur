@@ -122,10 +122,6 @@ enum Use {
     Typeof,
 }
 
-fn lookup(name: &str) -> String {
-    format!("document.getElementById(\"{name}\")")
-}
-
 impl NameUses<'_> {
     fn names(&self, ident: &IdentifierReference<'_>) -> bool {
         ident.is_global_reference(self.scoping) && self.names.contains(ident.name.as_str())
@@ -138,7 +134,7 @@ impl NameUses<'_> {
     /// window property is.
     fn text(&self, ident: &IdentifierReference<'_>, used: &Use) -> String {
         let name = &ident.name;
-        let element = lookup(name);
+        let element = self.lookup(ident);
         let window = self
             .maybe
             .contains(name.as_str())
@@ -167,6 +163,21 @@ impl NameUses<'_> {
         } else {
             text
         }
+    }
+
+    /// The element `ident` names, looked up in the page's document. The
+    /// page's own `document` is kept where nothing hides it, as the analysis
+    /// reads a lookup on it for an element it can name statically; where a
+    /// binding hides it, the runtime's document, which no page binding hides.
+    fn lookup(&self, ident: &IdentifierReference<'_>) -> String {
+        let hidden = ident.reference_id.get().is_some_and(|r| {
+            let scope = self.scoping.get_reference(r).scope_id();
+            self.scoping
+                .find_binding(scope, "document".into())
+                .is_some()
+        });
+        let document = if hidden { "Eldur.document" } else { "document" };
+        format!("{document}.getElementById(\"{}\")", ident.name)
     }
 
     /// A name for the window that no binding hides where `ident` is. The
