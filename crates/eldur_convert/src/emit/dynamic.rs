@@ -292,6 +292,7 @@ fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
         emitter.gains_any_empty = scripts.gains.any_empty || scripts.analysis.reads_computed_style;
     }
     emitter.by_path = cx.scripts.is_some_and(|s| s.analysis.dispatch_by_path);
+    emitter.tap_heard = cx.scripts.map(|s| s.tap_heard(cx.doc)).unwrap_or_default();
     emitter.script_attrs = cx
         .scripts
         .is_some_and(|s| s.analysis.reads_attributes || s.analysis.needs_cascade());
@@ -1344,7 +1345,15 @@ impl Dynamic<'_, '_> {
             obj.members.push(decl);
         }
         let locals = std::mem::take(&mut sources.locals);
-        sources.apply(&mut root, self.cx.doc, self.cx.styles, self.diags);
+        let qt_takes_focus =
+            !(self.cx.runtime_dom && self.cx.scripts.is_some_and(|s| s.analysis.dispatch_by_path));
+        sources.apply(
+            &mut root,
+            self.cx.doc,
+            self.cx.styles,
+            self.diags,
+            qt_takes_focus,
+        );
         let mut probe = ProbeOut::default();
         if self.cx.probe.is_some() {
             probe = ProbeOut {
@@ -1767,6 +1776,7 @@ impl Dynamic<'_, '_> {
             emitter.cascade_rules = scripts.analysis.static_tables;
         }
         emitter.by_path = cx.scripts.is_some_and(|s| s.analysis.dispatch_by_path);
+        emitter.tap_heard = cx.scripts.map(|s| s.tap_heard(cx.doc)).unwrap_or_default();
         emitter.script_attrs = cx
             .scripts
             .is_some_and(|s| s.analysis.reads_attributes || s.analysis.needs_cascade());
@@ -2638,7 +2648,14 @@ impl Sources {
     /// Adds what the conditions read: `cls_` properties, handlers and
     /// `hoverEnabled`. Deepest paths first, since a declaration shifts the
     /// members of its object.
-    fn apply(self, root: &mut Object, doc: &Document, styles: &StyleMap, diags: &mut Diagnostics) {
+    fn apply(
+        self,
+        root: &mut Object,
+        doc: &Document,
+        styles: &StyleMap,
+        diags: &mut Diagnostics,
+        qt_takes_focus: bool,
+    ) {
         let mut paths: BTreeSet<&Path> = self.classes.keys().collect();
         paths.extend(self.carried_classes.keys());
         paths.extend(self.handlers.keys());
@@ -2664,8 +2681,10 @@ impl Sources {
                     _ => false,
                 })
             {
-                obj.set("activeFocusOnTab", true);
-                obj.push_child(takes_focus_on_tap());
+                if qt_takes_focus {
+                    obj.set("activeFocusOnTab", true);
+                    obj.push_child(takes_focus_on_tap());
+                }
                 accessible::describe_interactive(obj, doc, styles, node, diags);
             }
             if let Some((node, classes)) = self.classes.get(path) {
@@ -2685,14 +2704,18 @@ impl Sources {
     }
 }
 
-/// A page with no runtime has only Qt to take the focus: a stop in its chain, or
-/// with a negative `tabindex` a press alone. A control has its own policy.
+/// What a `tabindex` made focusable. Where Qt takes the focus (`qt_takes_focus`,
+/// see `Emitter::qt_takes_focus`) the item is a stop in its chain, or with a
+/// negative `tabindex` takes the focus on a press alone; where the runtime
+/// does, the element only says what it is, the press being the runtime's. A
+/// control has its own policy either way.
 pub(super) fn takes_focus_by_tabindex(
     obj: &mut Object,
     doc: &Document,
     styles: &StyleMap,
     node: NodeId,
     diags: &mut Diagnostics,
+    qt_takes_focus: bool,
 ) {
     let Some(element) = doc.element(node) else {
         return;
@@ -2709,10 +2732,12 @@ pub(super) fn takes_focus_by_tabindex(
     ) {
         return;
     }
-    if index >= 0 {
-        obj.set("activeFocusOnTab", true);
+    if qt_takes_focus {
+        if index >= 0 {
+            obj.set("activeFocusOnTab", true);
+        }
+        obj.push_child(takes_focus_on_tap());
     }
-    obj.push_child(takes_focus_on_tap());
     accessible::describe_interactive(obj, doc, styles, node, diags);
 }
 

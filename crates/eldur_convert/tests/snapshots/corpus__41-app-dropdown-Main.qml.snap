@@ -220,6 +220,7 @@ ApplicationWindow {
                                 border.width: 1
                                 border.color: "#d1d5da"
                                 objectName: "list"
+                                Accessible.ignored: true
                                 visible: menu.cls_open ? ((menuListSlot.parent ? menuListSlot.parent.visible : false)) : (((menuListSlot.parent ? menuListSlot.parent.visible : false) && (false)))
                                 z: 10
                                 width: 182

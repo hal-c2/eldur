@@ -70,6 +70,24 @@ impl Scripts {
             .collect()
     }
 
+    /// The elements a script hears taps on: those a literal query's `click`
+    /// listener names, and those with an `onclick` of their own. Under
+    /// [`Analysis::dispatch_by_path`] a tap reaches them along the path from
+    /// what it landed on, so none of them has a handler to be known by.
+    pub(crate) fn tap_heard(&self, doc: &Document) -> HashSet<NodeId> {
+        let by_attribute = self.keys.values().copied().filter(|&node| {
+            doc.element(node)
+                .is_some_and(|e| e.attr("onclick").is_some())
+        });
+        self.analysis
+            .listened
+            .iter()
+            .filter(|(_, event)| event == "click")
+            .flat_map(|(query, _)| self.matches(query).iter().copied())
+            .chain(by_attribute)
+            .collect()
+    }
+
     /// The node of a key: `keys` holds handler-attribute elements, `wanted`
     /// everything scripts can reach.
     fn keys_to_node(&self, key: ElementKey) -> Option<NodeId> {
@@ -1288,7 +1306,7 @@ fn control_ids(obj: &Object, out: &mut Vec<String>) {
 }
 
 /// The signal of a Qt Quick Control that is the DOM's `event` (dom-api.md §4).
-fn signal_for(type_name: &str, event: &str) -> Option<&'static str> {
+pub(crate) fn signal_for(type_name: &str, event: &str) -> Option<&'static str> {
     Some(match (type_name, event) {
         ("Button" | "CheckBox" | "RadioButton", "click") => "onClicked",
         ("TextField", "input") => "onTextEdited",

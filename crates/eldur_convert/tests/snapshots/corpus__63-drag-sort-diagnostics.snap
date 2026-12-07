@@ -3,3 +3,4 @@ source: crates/eldur_convert/tests/corpus.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
 info[css]: <style>#1:6: unknown property `touch-action`
+warning[html]: index.html:18: <div id="list"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content

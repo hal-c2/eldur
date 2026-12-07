@@ -273,6 +273,10 @@ pub(crate) struct Emitter<'a, 'd> {
     line_align: eldur_css::TextAlign,
     /// Events run one dispatch over the path from the target.
     pub by_path: bool,
+    /// The elements a script hears taps on (`Scripts::tap_heard`): under
+    /// [`Self::by_path`] none of them has a handler of its own, so this is
+    /// what reacts to a tap.
+    pub tap_heard: HashSet<NodeId>,
     /// Scripts read attributes, so elements carry `eldurAttrs`.
     pub script_attrs: bool,
     /// Each element's outermost object carries a marker comment naming its
@@ -412,6 +416,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             gains_any_empty: false,
             line_align: eldur_css::TextAlign::Start,
             by_path: false,
+            tap_heard: HashSet::new(),
             script_attrs: false,
             markers: false,
             percent_of_vh: Some(100.0),
@@ -1493,8 +1498,24 @@ impl<'a, 'd> Emitter<'a, 'd> {
         if let Some(node) = b.node {
             // Only an `<a>` with a box of its own: an inline one is a text run.
             self.block_link(&mut e.obj, node);
-            if !self.by_path {
-                dynamic::takes_focus_by_tabindex(
+            dynamic::takes_focus_by_tabindex(
+                &mut e.obj,
+                self.doc,
+                self.styles,
+                node,
+                self.diags,
+                self.qt_takes_focus(),
+            );
+            // The tap reaches this element along the DOM path, not by a
+            // handler of its own, but it reacts to taps all the same: it
+            // says what it is to an assistive technology as one with a
+            // handler does. A control answers a click itself and names
+            // itself with its content.
+            if self.by_path
+                && self.tap_heard.contains(&node)
+                && crate::scripts::signal_for(&e.obj.type_name, "click").is_none()
+            {
+                accessible::describe_interactive(
                     &mut e.obj,
                     self.doc,
                     self.styles,
@@ -1706,6 +1727,17 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 .doc
                 .descendants(node)
                 .any(|n| self.script_hides.contains(&n))
+    }
+
+    /// Whether Qt takes the focus of a press on what a `tabindex` made
+    /// focusable. The runtime takes it itself only where it both hears the
+    /// press (one dispatch along the path, with no handler on the element
+    /// to tell it what was pressed) and can read the element's `tabindex`
+    /// from the item (`eldurAttrs`, which [`Self::runtime_dom`] writes).
+    /// With nothing of the element to read it is Qt's, as on a page with no
+    /// runtime at all.
+    pub(crate) fn qt_takes_focus(&self) -> bool {
+        !(self.by_path && self.runtime_dom)
     }
 
     /// The custom properties the stylesheets declare on an element whose

@@ -236,6 +236,7 @@ ApplicationWindow {
                         implicitWidth: overlayContent.implicitWidth
                         implicitHeight: overlayContent.implicitHeight
                         objectName: "overlay"
+                        Accessible.ignored: true
                         visible: overlay.cls_open ? ((overlaySlot.parent ? overlaySlot.parent.visible : false)) : (((overlaySlot.parent ? overlaySlot.parent.visible : false) && (false)))
                         anchors.left: parent ? (parent.left) : undefined
                         anchors.right: parent ? (parent.right) : undefined
