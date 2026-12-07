@@ -229,6 +229,13 @@ fn implicit_global_early() {
     check("implicit_global_early");
 }
 
+/// A name a sloppy script assigns: a logical assignment resolves it once, and
+/// once the window lets it go, the name is its element again.
+#[test]
+fn window_name_guards() {
+    check("window_name_guards");
+}
+
 #[test]
 fn style_attribute() {
     check("style_attribute");

@@ -1553,16 +1553,15 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             // an assignment to a name nothing declares does. One that reads
             // first (`++`, `+=`, `||=`), or any strict one, is a place that
             // throws ReferenceError, as the bare name does, unless the
-            // window has it. A read is the window's property only when it
-            // has one (`in` sees no element id: the window's proxy traps
-            // `get` alone), else the bare name, which throws ReferenceError
-            // as in a browser.
+            // window has it. A read is what the window has of that name,
+            // a property or an element, else the bare name, which throws
+            // ReferenceError as in a browser.
             let text = if writes && !reads && !strict {
                 format!("Eldur.window.{name}")
             } else if writes {
-                maybe_window_place(name)
+                maybe_window_place(name, strict)
             } else {
-                format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})")
+                maybe_window_read(name)
             };
             self.editor.replace(it.span, text);
         }
@@ -2997,12 +2996,30 @@ fn runtime_global(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether a read of `name`, a name a script may have set on the window,
+/// finds it there: a property of the window, or else an element of that id,
+/// one of the window's named properties (HTML §7.2.2.3). `in` sees no
+/// element, as the window's proxy traps `get` alone; a get of a name the
+/// window has no property of runs no getter, and finds the element if any.
+fn maybe_window_has(name: &str) -> String {
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== undefined")
+}
+
+/// A read of `name`, a name a script may have set on the window: what the
+/// window has of that name, else the bare name, which throws ReferenceError
+/// as in a browser.
+fn maybe_window_read(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window.{name} : {name})")
+}
+
 /// A callee for a bare call of `name`, a name a script may have set on the
 /// window: the window's property, called on the window, as for a name a
 /// script surely set there. Without one, the object made from the bare name
 /// throws ReferenceError, as the call would in a browser.
 fn maybe_window_callee(name: &str) -> String {
-    format!("(\"{name}\" in Eldur.window ? Eldur.window : {{ {name}: {name} }}).{name}")
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window : {{ {name}: {name} }}).{name}")
 }
 
 /// A place for a write of `name`, a name a script may have set on the window,
@@ -3013,10 +3030,18 @@ fn maybe_window_callee(name: &str) -> String {
 /// ResolveBinding); a read through the getter throws before the right-hand
 /// side runs, and a strict write through the setter after it (PutValue).
 /// The setter reads the name rather than writing it: Qt answers a write to
-/// an unknown global with a generic Error, not ReferenceError.
-fn maybe_window_place(name: &str) -> String {
+/// an unknown global with a generic Error, not ReferenceError. A sloppy
+/// place is the window's where a read finds an element of that id, which the
+/// write then shadows; Chromium throws ReferenceError at a strict write of
+/// such a name, as at one of a name nothing has.
+fn maybe_window_place(name: &str, strict: bool) -> String {
+    let has = if strict {
+        format!("\"{name}\" in Eldur.window")
+    } else {
+        maybe_window_has(name)
+    };
     format!(
-        "(\"{name}\" in Eldur.window ? Eldur.window : \
+        "({has} ? Eldur.window : \
          {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
     )
 }
@@ -3025,7 +3050,10 @@ fn maybe_window_place(name: &str) -> String {
 /// once, as the name is resolved once (ECMA-262 §13.15.2), so a getter that
 /// deletes the window's property still has the write land on the window.
 /// The caller keeps a right-hand side that [`suspends`] out: it cannot move
-/// into the arrow that holds the object, and keeps choosing it twice.
+/// into the arrow that holds the object, and keeps choosing it twice. A
+/// strict one keeps choosing it twice as well: its write checks the binding
+/// again (PutValue), and throws ReferenceError when the getter deleted the
+/// name.
 fn maybe_window_logical(
     lhs: &str,
     name: &str,
@@ -3034,7 +3062,7 @@ fn maybe_window_logical(
 ) -> Option<String> {
     let logic = logical_binary_op(op)?;
     let object = lhs.strip_suffix(&format!(".{name}"))?;
-    if format!("{object}.{name}") != maybe_window_place(name) {
+    if format!("{object}.{name}") != maybe_window_place(name, false) {
         return None;
     }
     Some(format!(

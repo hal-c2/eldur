@@ -3609,16 +3609,24 @@ console.log(Phantom, Named, Tagged, OptLength, OptElement, Deeper);
     assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
+/// Whether the window answers to `name`: its own property, or an element by
+/// that id, which named access finds and `in` does not.
+fn maybe_window_has(name: &str) -> String {
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== undefined")
+}
+
 /// What a bare read of `name` becomes when a script may have set it on the
-/// window: the window's property when it has one, the bare name otherwise.
+/// window: what the window answers to it, the bare name otherwise.
 fn maybe_window(name: &str) -> String {
-    format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})")
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window.{name} : {name})")
 }
 
 /// What a bare call of `name` is made on when a script may have set it on
 /// the window: the window, as for a name a script surely set there.
 fn maybe_window_callee(name: &str) -> String {
-    format!("(\"{name}\" in Eldur.window ? Eldur.window : {{ {name}: {name} }}).{name}")
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window : {{ {name}: {name} }}).{name}")
 }
 
 /// A name written through a parameter that may no longer be the window, as
@@ -3711,11 +3719,12 @@ var seen = Strict();
 
 /// What a write of `name` that reads it first, or must find it, names when a
 /// script may have set it on the window: the window's property when the
-/// window has one, else accessors that use the bare name, which throws
-/// ReferenceError.
+/// window answers to it, else accessors that use the bare name, which
+/// throws ReferenceError.
 fn maybe_window_place(name: &str) -> String {
+    let has = maybe_window_has(name);
     format!(
-        "(\"{name}\" in Eldur.window ? Eldur.window : \
+        "({has} ? Eldur.window : \
          {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
     )
 }
@@ -3777,7 +3786,7 @@ async function later() { Never ||= await p; }
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let place = maybe_window_place("Never");
+    let place = maybe_window_place("Never", false);
     let object = place.strip_suffix(".Never").expect("a place of Never");
     for want in [
         format!(
@@ -3793,6 +3802,16 @@ async function later() { Never ||= await p; }
         !js.contains("__eldurPlace.Never = await") && !js.contains("__eldurPlace.Never = (yield"),
         "an await of its own function moved into the arrow:\n{js}"
     );
+}
+
+/// Where a strict write of `name` goes when a script may have set it on the
+/// window: the window's own property, and only that; an element by that id
+/// does not make the name resolvable, and Chromium throws ReferenceError.
+fn strict_maybe_window_place(name: &str) -> String {
+    format!(
+        "(\"{name}\" in Eldur.window ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
 }
 
 /// A simple assignment of a name a script may have set on the window, in
@@ -3822,7 +3841,7 @@ function sloppy() {
     let module = module_script("probe.mjs", "Never = 9;\n");
     let out = run_rewrite(&[snippet, module], &resolver);
     let js = &out.page_js;
-    let place = maybe_window_place("Never");
+    let place = strict_maybe_window_place("Never");
     for want in [
         format!("0, {place} = 5;"),
         format!("[{place}] = [6];"),

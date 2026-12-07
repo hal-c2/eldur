@@ -501,6 +501,21 @@
     "T later 10 true",
     "T done"
   ],
+  "window_name_guards": [
+    "T or 7 7",
+    "T and 8 8",
+    "T nullish 9 9",
+    "T kept undefined 0 false",
+    "T missing ReferenceError 0",
+    "T strict ReferenceError 3 false",
+    "T alias AliasProbe",
+    "T strict element ReferenceError StrictEl",
+    "T strict compound ReferenceError",
+    "T compound string ]1",
+    "T call TypeError",
+    "T none ReferenceError",
+    "T done"
+  ],
   "written_map": [
     "T walk BODY P #\"a\" SCRIPT MAP AREA IFRAME #\"FAIL\" IFRAME #\"FAIL\" IFRAME FORM INPUT TABLE TBODY TR TD P P #\"z\" SCRIPT",
     "T map last TABLE kids 6",

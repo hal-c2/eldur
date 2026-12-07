@@ -1813,3 +1813,26 @@ fn a_scripts_handler_sources_are_its_literal_on_attributes() {
     );
     assert_eq!(eldur_js::handler_sources(&input), vec!["go(1)", "go(2)"]);
 }
+
+/// A name a script assigns and nothing declares is the window's property while
+/// it has one, and an element by that id otherwise (HTML's named access):
+/// before the assignment, or after a `delete`. A read of it may look the id up,
+/// so the element has to be there to find; a declared name never reaches it.
+#[test]
+fn a_read_of_a_name_a_script_assigns_may_look_up_the_element_of_that_id() {
+    let script = classic(
+        "s.js",
+        r#"
+        AliasProbe = 42;
+        delete AliasProbe;
+        console.log(AliasProbe.id);
+        OnlyWritten = 1;
+        var Declared;
+        Declared = 2;
+        console.log(Declared);
+        "#,
+    );
+    let res = analyze(&[script]);
+    assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+    assert_eq!(res.queries, vec![DomQuery::ById("AliasProbe".to_string())]);
+}
