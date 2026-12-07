@@ -502,9 +502,6 @@ pub(crate) struct AstLowerer<'a, 'b> {
     /// Span starts of the declarations [`Self::declare_late_bindings_early`]
     /// moved to the top of their scope: each is left an assignment.
     late_declarations: HashSet<u32>,
-    /// Span starts of the expression statements visited, for
-    /// [`Self::maybe_window_text`].
-    statement_starts: HashSet<u32>,
 }
 
 impl<'a, 'b> AstLowerer<'a, 'b> {
@@ -524,18 +521,6 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             && !self.shared.window_globals.contains(name)
             && self.shared.maybe_window_globals.contains(name))
         .then_some(id)
-    }
-
-    /// `text` in place of `id`: a guard starts with a parenthesis, which a
-    /// line before it without a semicolon would take for a call's, so one
-    /// that starts a statement follows a `0, ` that no expression continues
-    /// into. Nothing the statement goes on with binds looser than the comma.
-    fn maybe_window_text(&self, id: &IdentifierReference<'_>, text: String) -> String {
-        if self.statement_starts.contains(&id.span.start) {
-            format!("0, {text}")
-        } else {
-            text
-        }
     }
 
     pub(crate) fn new(
@@ -564,7 +549,6 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             post_class_static_inits: HashMap::new(),
             top_level_class: None,
             method_fn_spans: HashSet::new(),
-            statement_starts: HashSet::new(),
             symbol_renames: HashMap::new(),
             dynamic_imports: HashMap::new(),
             after_load: false,
@@ -1578,24 +1562,32 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let text = if writes {
                 format!("Eldur.window.{name}")
             } else {
-                self.maybe_window_text(
-                    it,
-                    format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})"),
-                )
+                format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})")
             };
             self.editor.replace(it.span, text);
         }
     }
 
     fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
-        self.statement_starts.insert(it.span.start);
         walk::walk_expression_statement(self, it);
+        // A statement lowered to text that starts with `(`, `[`, `` ` ``, `+`,
+        // `-`, `/` or `{` would continue the expression of a line before it
+        // without a semicolon (or be a block), where the source started a
+        // statement. `0, ` keeps it one: nothing the statement goes on with
+        // binds looser than the comma. A statement the author wrote with such
+        // a start already continues that line, in the browser as here.
+        let start = it.span.start;
+        let hazard = |c: Option<char>| matches!(c, Some('(' | '[' | '`' | '+' | '-' | '/' | '{'));
+        if !hazard(self.editor.slice(it.span).chars().next())
+            && hazard(self.editor.first_char_from(start))
+        {
+            self.editor.prefix_at(start, "0, ");
+        }
     }
 
     fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
         if let Some(id) = self.maybe_window_global(&it.tag) {
-            let text = self.maybe_window_text(id, maybe_window_callee(&id.name));
-            self.editor.replace(id.span, text);
+            self.editor.replace(id.span, maybe_window_callee(&id.name));
             self.visit_template_literal(&it.quasi);
             return;
         }
@@ -1957,8 +1949,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Some(id) = self.maybe_window_global(&it.callee) {
-            let text = self.maybe_window_text(id, maybe_window_callee(&id.name));
-            self.editor.replace(id.span, text);
+            self.editor.replace(id.span, maybe_window_callee(&id.name));
             for arg in &it.arguments {
                 self.visit_argument(arg);
             }

@@ -92,6 +92,50 @@ impl<'a> SpanEditor<'a> {
         apply_edits_in_range(self.source, span, inner)
     }
 
+    /// The first character other than white space that the text from `at`
+    /// renders to with the edits queued now, which it leaves queued.
+    pub(crate) fn first_char_from(&self, mut at: u32) -> Option<char> {
+        loop {
+            match self
+                .edits
+                .iter()
+                .find(|e| e.span.start == at && e.span.end > at)
+            {
+                Some(edit) => {
+                    if let Some(c) = edit.replacement.chars().find(|c| !c.is_whitespace()) {
+                        return Some(c);
+                    }
+                    at = edit.span.end;
+                }
+                None => {
+                    let c = self.source.get(at as usize..)?.chars().next()?;
+                    if !c.is_whitespace() {
+                        return Some(c);
+                    }
+                    at += u32::try_from(c.len_utf8()).ok()?;
+                }
+            }
+        }
+    }
+
+    /// Puts `text` before whatever `at` renders to: into the edit that
+    /// starts there, so that it moves with that edit when an outer one takes
+    /// its text, or as an insertion when none does.
+    pub(crate) fn prefix_at(&mut self, at: u32, text: &str) {
+        if let Some(edit) = self
+            .edits
+            .iter_mut()
+            .find(|e| e.span.start == at && e.span.end > at)
+        {
+            edit.replacement.insert_str(0, text);
+        } else {
+            self.edits.push(TextEdit {
+                span: Span::new(at, at),
+                replacement: text.to_string(),
+            });
+        }
+    }
+
     /// Applies all remaining edits to the entire source string.
     pub(crate) fn finish(self) -> String {
         let full = Span::new(0, u32::try_from(self.source.len()).unwrap_or(u32::MAX));

@@ -171,7 +171,7 @@ function syncForm() {
     notesArea.readOnly = !agreeCheck.checked;
     optRadio.checked = true;
     const prevRole = roleCombo.currentValue;
-    ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
+    0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
     roleCombo.currentIndex = 1;
     volSlider.value = 75;
     volSlider.value++;
@@ -265,7 +265,7 @@ function __eldur_init(rootItem) {
     delete Eldur.dataset(panel).oldKey;
     Eldur.setAttribute(panel, "aria-expanded", "true");
     expanded = Eldur.getAttribute(panel, "aria-expanded");
-    ((__v) => (Eldur.setInnerHTML(panel, __v), __v))("<b>Hello</b>");
+    0, ((__v) => (Eldur.setInnerHTML(panel, __v), __v))("<b>Hello</b>");
     chips = Eldur.document.querySelectorAll(".chip");
 }
 "###);
@@ -334,8 +334,8 @@ function updateDynamic(id, node) {
 function updateDynamic(id, node) {
     const el = Eldur.document.getElementById(id);
     const missing = Eldur.document.getElementById("missing");
-    ((__v) => (Eldur.setText(node, __v), __v))("updated");
-    ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + ("!"));
+    0, ((__v) => (Eldur.setText(node, __v), __v))("updated");
+    0, ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + ("!"));
     Eldur.listen(node, "click", onHit);
     return [el, missing, Eldur.getText(node), Eldur.classList(node), Eldur.dataset(node)];
 }
@@ -632,7 +632,7 @@ function isolated(document, window, setTimeout, localStorage, fetch, hdr) {
     setTimeout(() => {}, 10);
     localStorage.setItem("k", "v");
     fetch("/api");
-    ((__v) => (Eldur.setText(hdr, __v), __v))("local");
+    0, ((__v) => (Eldur.setText(hdr, __v), __v))("local");
     return [document.title, window.innerWidth];
 }
 function realAccess() {
@@ -678,7 +678,7 @@ function runGlobals() {
     Eldur.cancelAnimationFrame(raf);
     Eldur.localStorage.setItem("a", "1");
     Eldur.sessionStorage.setItem("b", "2");
-    ((__v) => (Eldur.setTitle(__v), __v))("Dashboard");
+    0, ((__v) => (Eldur.setTitle(__v), __v))("Dashboard");
     const t = Eldur.getTitle();
     const size = [Eldur.window.innerWidth, Eldur.window.innerHeight];
     Eldur.consoleTable([{ t }]);
@@ -1222,14 +1222,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
 
 function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
 
-    ((__v) => (Eldur.setTitle(__v), __v))(Eldur.getTitle() + (suffix));
+    0, ((__v) => (Eldur.setTitle(__v), __v))(Eldur.getTitle() + (suffix));
     Eldur.getTitle() || ((__v) => (Eldur.setTitle(__v), __v))("Untitled");
     Eldur.getTitle() && ((__v) => (Eldur.setTitle(__v), __v))("Prefixed: " + suffix);
     Eldur.getTitle() ?? ((__v) => (Eldur.setTitle(__v), __v))("DefaultTitle");
 
     !saveBtn.enabled || !(saveBtn.enabled = false);
     !saveBtn.enabled && !(saveBtn.enabled = true);
-    (!saveBtn.enabled) ?? !(saveBtn.enabled = false);
+    0, (!saveBtn.enabled) ?? !(saveBtn.enabled = false);
     Eldur.wrap(saveBtn).hidden && (Eldur.wrap(saveBtn).hidden = false);
     Eldur.wrap(saveBtn).hidden || (Eldur.wrap(saveBtn).hidden = true);
     Eldur.wrap(saveBtn).hidden ?? (Eldur.wrap(saveBtn).hidden = false);
@@ -1239,14 +1239,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
     roleCombo.currentValue || ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(fallbackRole);
     roleCombo.currentValue && ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
     roleCombo.currentValue ?? ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Viewer");
-    ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (suffix));
+    0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (suffix));
 
-    ((__v) => (Eldur.setClassName(cardBox, __v), __v))(Eldur.getClassName(cardBox) + (extraClass));
+    0, ((__v) => (Eldur.setClassName(cardBox, __v), __v))(Eldur.getClassName(cardBox) + (extraClass));
     Eldur.getClassName(cardBox) || ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-default");
     Eldur.getClassName(cardBox) && ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-active");
     Eldur.getClassName(cardBox) ?? ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-fallback");
 
-    ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))(Eldur.getInnerHTML(cardBox) + (htmlChunk));
+    0, ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))(Eldur.getInnerHTML(cardBox) + (htmlChunk));
     Eldur.getInnerHTML(cardBox) || ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<b>empty</b>");
     Eldur.getInnerHTML(cardBox) && ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<i>ready</i>");
     Eldur.getInnerHTML(cardBox) ?? ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<u>init</u>");
@@ -1261,14 +1261,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
     agreeCheck.checked && (agreeCheck.checked = true);
     avatarImg.source || (avatarImg.source = "qrc:/fallback.png");
 
-    ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))(Eldur.getStyle(cardBox, "color") + ("00"));
+    0, ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))(Eldur.getStyle(cardBox, "color") + ("00"));
     Eldur.getStyle(cardBox, "color") || ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#112233");
     Eldur.getStyle(cardBox, "color") && ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#445566");
     Eldur.getStyle(cardBox, "color") ?? ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#778899");
     Eldur.getStyle(cardBox, "display") || ((__v) => (Eldur.setStyle(cardBox, "display", __v), __v))("none");
     Eldur.getStyle(cardBox, "display") && ((__v) => (Eldur.setStyle(cardBox, "display", __v), __v))("flex");
 
-    ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + (htmlChunk));
+    0, ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + (htmlChunk));
     Eldur.getInnerHTML(node) || ((__v) => (Eldur.setInnerHTML(node, __v), __v))("<span>node</span>");
     Eldur.getText(node) || ((__v) => (Eldur.setText(node, __v), __v))("plain");
 
@@ -3608,6 +3608,52 @@ function later() {
         format!(
             "var gap = function() {{}}\n  0, {fn_}().x = {answer}\n  if (gap) 0, {answer}.y = 1\n"
         ),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
+/// A statement the lowering rewrites into text that starts with a
+/// parenthesis, a bracket or a template follows `0, `: after a line without
+/// a semicolon it would otherwise continue that line's expression, as a call,
+/// a member or a tag. One already written that way is left as it was, and so
+/// is the same text inside a larger expression. A guard the statement's first
+/// name becomes takes the `0, ` once, before the whole statement, and not as
+/// an argument of the call the statement is lowered to.
+#[test]
+fn a_lowered_statement_that_starts_with_a_parenthesis_does_not_continue_the_line_before() {
+    let resolver = FakeResolver::default()
+        .with_id("prog", 1, "loadBar", TargetKind::Progress)
+        .with_id("role", 2, "roleCombo", TargetKind::ComboBox);
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Answer = 1; })(window);
+var p = document.getElementById("prog");
+var r = document.getElementById("role");
+function prepare() {}
+function run() {
+  prepare()
+  p.value -= 0.1
+  prepare()
+  r.value ||= "b"
+  prepare()
+  Answer.textContent = "t"
+  prepare()
+  var kept = (p.value -= 0.2)
+  ;(p.value += 0.3)
+}
+"#,
+    );
+    let out = run_rewrite_resolved(&[snippet], &resolver);
+    let js = &out.page_js;
+    let answer = maybe_window("Answer");
+    for want in [
+        "prepare()\n  0, ((__v) => (Eldur.wrap(loadBar).value = __v, __v))((+Eldur.wrap(loadBar).value) - (0.1))\n".to_string(),
+        "prepare()\n  roleCombo.currentValue || ((__v) =>".to_string(),
+        format!("prepare()\n  0, ((__v) => (Eldur.setText({answer}, __v), __v))(\"t\")\n"),
+        "var kept = (((__v) => (Eldur.wrap(loadBar).value = __v, __v))((+Eldur.wrap(loadBar).value) - (0.2)))\n".to_string(),
+        "  ;(((__v) =>".to_string(),
     ] {
         assert!(js.contains(&want), "{want} missing:\n{js}");
     }
