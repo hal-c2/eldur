@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Class, Expression,
-    ForOfStatement, ForStatementLeft, Function, IdentifierReference, Program, Statement,
-    VariableDeclarator,
+    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Class,
+    ComputedMemberExpression, Expression, ForOfStatement, ForStatementLeft, Function,
+    IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
+    TaggedTemplateExpression, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
@@ -189,14 +190,53 @@ pub(crate) fn collect_window_property_writes(
     .visit_program(program);
 }
 
-/// Whether `f` has a mapped `arguments` object it names: a sloppy function
-/// with simple parameters whose body (arrow functions included, as they share
-/// it) mentions `arguments`. Its parameters may then change through it.
+/// Whether `f` has a mapped `arguments` object through which its parameters
+/// may change: a sloppy function with simple parameters whose body (arrow
+/// functions included, as they share it) writes an element of `arguments`,
+/// calls through one (the callee's `this` is `arguments`), or lets
+/// `arguments` itself go anywhere but a member read.
 fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
     struct Mentions(bool);
+    fn on_arguments(e: &Expression<'_>) -> bool {
+        matches!(unwrap_parens(e), Expression::Identifier(id) if id.name == "arguments")
+    }
+    fn member_of_arguments(e: &Expression<'_>) -> bool {
+        match unwrap_parens(e) {
+            Expression::StaticMemberExpression(m) => on_arguments(&m.object),
+            Expression::ComputedMemberExpression(m) => on_arguments(&m.object),
+            _ => false,
+        }
+    }
     impl<'a> Visit<'a> for Mentions {
+        // Reached only where `arguments` is not the object of a member read.
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
             self.0 |= it.name == "arguments";
+        }
+        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+            if !on_arguments(&it.object) {
+                walk::walk_static_member_expression(self, it);
+            }
+        }
+        fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+            if on_arguments(&it.object) {
+                self.visit_expression(&it.expression);
+            } else {
+                walk::walk_computed_member_expression(self, it);
+            }
+        }
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            if let Some(m) = it.as_member_expression() {
+                self.0 |= on_arguments(m.object());
+            }
+            walk::walk_simple_assignment_target(self, it);
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            self.0 |= member_of_arguments(&it.callee);
+            walk::walk_call_expression(self, it);
+        }
+        fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+            self.0 |= member_of_arguments(&it.tag);
+            walk::walk_tagged_template_expression(self, it);
         }
         // A nested function has its own `arguments`.
         fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}

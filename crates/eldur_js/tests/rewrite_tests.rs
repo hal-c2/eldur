@@ -3318,6 +3318,36 @@ console.log(Spread, Mapped, Arrow, Strict, Defaulted, Inner);
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 
+/// Reading `arguments` (its length, an element as a value) leaves the
+/// parameters as passed, so a parameter given the window stays the window.
+/// Writing an element, calling through one (which binds `this` to
+/// `arguments`) or letting `arguments` itself escape may change them.
+#[test]
+fn a_parameter_beside_arguments_only_read_is_still_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments.length; w.Length = 1; })(window);
+(function(w) { var n = arguments[0]; w.Element = n; })(window);
+(function(w) { var f = () => arguments.length; f(); w.ArrowRead = 1; })(window);
+(function(w) { arguments[0].deep = 1; w.Deep = 1; })(window);
+(function(w) { keep(arguments); w.Escaped = 1; })(window);
+(function(w) { var a = arguments; a[0] = {}; w.Aliased = 1; })(window);
+(function(w) { arguments[0]++; w.Bumped = 1; })(window);
+(function(w) { [arguments[0]] = [{}]; w.Destructured = 1; })(window);
+(function(w) { arguments[1](); w.Called = 1; })(window, function() { this[0] = {}; });
+console.log(Length, Element, ArrowRead, Deep, Escaped, Aliased, Bumped, Destructured, Called);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Eldur.window.Length, Eldur.window.Element, \
+                Eldur.window.ArrowRead, Eldur.window.Deep, Escaped, Aliased, Bumped, \
+                Destructured, Called)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
 /// A polyfill sets a browser name the QML global object lacks, then calls it
 /// bare: the bare name is that window property, or it throws ReferenceError.
 /// A name QML's global object has (`JSON`) keeps its own binding.
