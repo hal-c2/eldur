@@ -78,12 +78,16 @@ fn a_box_a_script_shows_among_lines_is_placed_by_its_new_display() {
 /// to, and again when the property changes: `var(--d)` with `--d: block` is
 /// block-level, and one whose `--d` goes from `inline` to `block` leaves the
 /// line, as each display written out does (the geometry is `CHROMIUM`'s).
+/// What it resolves to is read as a written value is: `flow-root inline`
+/// is `inline-block` and stays on the line, and `flow-root` is block-level
+/// (Chromium 159.0.8154.6 gives them `inline-block`'s and `block`'s
+/// geometry).
 #[test]
 fn a_display_through_a_custom_property_is_placed_by_what_it_resolves_to() {
     if support::no_qt() {
         return;
     }
-    let [(_, block), _, (_, inline)] = CHROMIUM;
+    let [(_, block), (_, inline_block), (_, inline)] = CHROMIUM;
     for (name, show, shown) in [
         (
             "var-block",
@@ -99,6 +103,16 @@ fn a_display_through_a_custom_property_is_placed_by_what_it_resolves_to() {
             "var-changed",
             "v.style.setProperty(\"--d\", \"inline\"); v.style.display = \"var(--d)\"; \
              v.style.setProperty(\"--d\", \"block\");",
+            block,
+        ),
+        (
+            "var-flow-root-inline",
+            "v.style.setProperty(\"--d\", \"flow-root inline\"); v.style.display = \"var(--d)\";",
+            inline_block,
+        ),
+        (
+            "var-flow-root",
+            "v.style.setProperty(\"--d\", \"flow-root\"); v.style.display = \"var(--d)\";",
             block,
         ),
     ] {

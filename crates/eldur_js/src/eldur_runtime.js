@@ -37459,11 +37459,14 @@ var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
 
 function _linesBlockLevel(raw, display) {
     // A `var()` is placed by what it resolves to, as `_displayHides` hides by
-    // it; one that does not resolve is invalid then, and `display` falls back
-    // to its initial `inline`.
+    // it; one that does not resolve, or not to a display, is invalid then,
+    // and `display` falls back to its initial `inline`. What it resolves to
+    // is read as a written value is, so `flow-root inline` is `inline-block`
+    // and not block-level by its first word.
     if (/var\(/i.test(display)) {
         var got = _gSubstitute(display, _ownVars(raw), []);
-        display = got === null ? "inline" : got.trim().toLowerCase();
+        var v = got === null ? "" : _unescapeIdent(got.trim()).toLowerCase().replace(/\s+/g, " ");
+        display = _validDisplay(v) ? _serializeDisplay(v) : "inline";
     }
     if (display === "none") {
         return;
