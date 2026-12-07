@@ -412,7 +412,9 @@ fn a_poster_is_fitted_as_in_chromium() {
 
 /// Chromium, `getBoundingClientRect()` of `media/natural.html` at 1280×800:
 /// 300×150 (or 100×150) until the 32×24 clip's metadata comes, then its
-/// size, the insets around it, or the height its ratio gives a width.
+/// size, the insets around it, or the side its ratio gives the other: a
+/// percentage or `max-width` width's height too, and the clip's ratio over
+/// the `width`/`height` attributes' (`aspect-ratio: auto w / h`).
 const NATURAL_TEST: &str = r##"
 import QtQuick
 import QtTest
@@ -430,7 +432,9 @@ TestCase {
         const component = Qt.createComponent("Main.qml")
         verify(component.status === Component.Ready, component.errorString())
         const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
-        for (const [name, w, h] of [["bare", 32, 24], ["framed", 46, 38], ["wide", 100, 75]]) {
+        for (const [name, w, h] of [["bare", 32, 24], ["framed", 46, 38], ["wide", 100, 75],
+                                    ["half", 640, 480], ["framed-half", 334, 254], ["capped", 16, 12],
+                                    ["square-wide", 100, 75], ["square-tall", 64, 48]]) {
             const video = findChild(page, name)
             verify(video, name)
             tryCompare(video, "width", w, 10000, name + " width")

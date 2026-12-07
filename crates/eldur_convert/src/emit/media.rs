@@ -199,26 +199,39 @@ impl Emitter<'_, '_> {
         obj.set("implicitWidth", number(cw + insets.horizontal()));
         obj.set("implicitHeight", number(ch + insets.vertical()));
         // Without a poster, the size its metadata gives once it has come:
-        // the sides CSS leaves, or the one its ratio derives.
+        // the sides CSS leaves, or the one its ratio derives. The clip's
+        // ratio then wins over the attributes' (`aspect-ratio: auto w / h`).
         let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
+        // A percentage or `max-width` makes the width the layout's: the
+        // height follows it through the ratio, as an image's does.
+        let follows = height.is_none() && (percent_width || !matches!(style.max_width, Size::None));
+        let (iw, ih) = (insets.horizontal(), insets.vertical());
+        let inner_width = if iw == 0.0 {
+            "width".to_owned()
+        } else {
+            format!("(width - {})", fmt_number(round(iw)))
+        };
+        let plus = |v: f32| {
+            if v == 0.0 {
+                String::new()
+            } else {
+                format!(" + {}", fmt_number(round(v)))
+            }
+        };
+        let mut follows_ratio = ratio
+            .filter(|_| follows)
+            .map(|r| format!("{inner_width} * {}{}", fmt_number(f64::from(r)), plus(ih)));
         let from_metadata = video && natural.is_none() && self.media.contains_key(&node);
         if from_metadata {
             let natural = "eldurNaturalSize";
-            let (iw, ih) = (insets.horizontal(), insets.vertical());
-            let loaded = |then: String, otherwise: f32| {
+            let loaded_or = |then: String, otherwise: String| {
                 Value::expr(format!(
-                    "{natural}.width > 0 && {natural}.height > 0 ? {then} : {}",
-                    fmt_number(round(otherwise))
+                    "{natural}.width > 0 && {natural}.height > 0 ? {then} : {otherwise}"
                 ))
             };
-            let plus = |v: f32| {
-                if v == 0.0 {
-                    String::new()
-                } else {
-                    format!(" + {}", fmt_number(round(v)))
-                }
-            };
-            let set = match (width, height) {
+            let loaded =
+                |then: String, otherwise: f32| loaded_or(then, fmt_number(round(otherwise)));
+            let mut set = match (width, height) {
                 (None, None) if !percent_width => vec![
                     (
                         "implicitWidth",
@@ -229,7 +242,7 @@ impl Emitter<'_, '_> {
                         loaded(format!("{natural}.height{}", plus(ih)), ch + ih),
                     ),
                 ],
-                (Some(w), None) if attr_ratio.is_none() => vec![(
+                (Some(w), None) => vec![(
                     "implicitHeight",
                     loaded(
                         format!(
@@ -240,7 +253,7 @@ impl Emitter<'_, '_> {
                         ch + ih,
                     ),
                 )],
-                (None, Some(h)) if attr_ratio.is_none() && !percent_width => vec![(
+                (None, Some(h)) if !percent_width => vec![(
                     "implicitWidth",
                     loaded(
                         format!(
@@ -253,6 +266,20 @@ impl Emitter<'_, '_> {
                 )],
                 _ => Vec::new(),
             };
+            if follows {
+                set.push((
+                    "Layout.preferredHeight",
+                    loaded_or(
+                        format!(
+                            "{inner_width} * {natural}.height / {natural}.width{}",
+                            plus(ih)
+                        ),
+                        follows_ratio
+                            .take()
+                            .unwrap_or_else(|| fmt_number(round(ch + ih))),
+                    ),
+                ));
+            }
             if !set.is_empty() {
                 obj.members.insert(
                     0,
@@ -271,19 +298,7 @@ impl Emitter<'_, '_> {
                 }
             }
         }
-        // A percentage or `max-width` makes the width the layout's: the
-        // height follows it through the ratio, as an image's does.
-        let follows = height.is_none() && (percent_width || !matches!(style.max_width, Size::None));
-        if follows && let Some(r) = ratio {
-            let inner = if insets.horizontal() == 0.0 {
-                "width".to_owned()
-            } else {
-                format!("(width - {})", fmt_number(round(insets.horizontal())))
-            };
-            let mut expr = format!("{inner} * {}", fmt_number(f64::from(r)));
-            if insets.vertical() != 0.0 {
-                expr = format!("{expr} + {}", fmt_number(round(insets.vertical())));
-            }
+        if let Some(expr) = follows_ratio {
             obj.set("Layout.preferredHeight", Value::expr(expr));
         }
         let mut decls = vec![readonly_var("eldurPlayer", &player_id)];
