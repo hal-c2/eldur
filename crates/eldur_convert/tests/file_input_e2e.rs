@@ -408,6 +408,67 @@ const STATIC_PRESSED_TESTS: &str = r##"
     }
 "##;
 
+/// Two inputs on a page whose script listens to the first only: the
+/// second, which has no id, is no element the converter names, yet a press
+/// on it is still a click on a file input.
+const UNNAMED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:8px;font:16px Arial}
+input{display:block}
+</style></head><body>
+<input type="file" id="f">
+<input type="file">
+<script>
+var log = [];
+var f = document.getElementById("f");
+f.addEventListener("click", function(e) { log.push("f1"); e.preventDefault(); });
+f.addEventListener("click", function(e) { log.push("f2"); });
+function heard() { return log.join(","); }
+</script></body></html>"##;
+
+const UNNAMED_TESTS: &str = r##"
+    // The file inputs, in document order.
+    function inputs() {
+        const found = []
+        const walk = function(item) {
+            if (typeof item.eldurChoose === "function")
+                found.push(item)
+            for (let i = 0; i < item.children.length; ++i)
+                walk(item.children[i])
+        }
+        walk(page)
+        compare(found.length, 2)
+        return found
+    }
+
+    function chooser(input) {
+        for (let i = 0; i < input.resources.length; ++i) {
+            if (input.resources[i].fileMode !== undefined)
+                return input.resources[i]
+        }
+        verify(false, "no dialog")
+    }
+
+    function test_a_press_on_an_unnamed_input_opens_its_dialog() {
+        const input = inputs()[1]
+        mouseClick(input, 10, input.height / 2)
+        // Chromium: the chooser opens; no listener is on this input.
+        tryVerify(function() { return chooser(input).visible }, 2000)
+        chooser(input).reject()
+        tryVerify(function() { return !chooser(input).visible })
+        compare(page.heardForTest(), "")
+    }
+
+    function test_a_cancelled_press_on_the_named_one_still_opens_none() {
+        const input = inputs()[0]
+        mouseClick(input, 10, input.height / 2)
+        // Chromium: both listeners hear it, and no chooser opens.
+        tryVerify(function() { return page.heardForTest() === "f1,f2" }, 2000,
+                  "heard " + page.heardForTest())
+        wait(100)
+        verify(!chooser(input).visible)
+    }
+"##;
+
 /// A form's reset button forgets the files chosen, and says nothing.
 const RESET: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>
 body{margin:8px;font:16px Arial}
@@ -593,6 +654,16 @@ fn a_users_click_opens_the_dialog_unless_cancelled() {
     assert!(!text.contains("Warning:"), "{text}");
     let tests = format!("{CHOOSER}{PRESSED_TESTS}");
     let text = run("wired", WIRED, &["heard"], &tests, true);
+    assert!(!text.contains("eldur:"), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+}
+
+#[test]
+fn a_users_click_opens_the_dialog_of_an_input_without_an_id() {
+    if support::no_qt() {
+        return;
+    }
+    let text = run("unnamed", UNNAMED, &["heard"], UNNAMED_TESTS, true);
     assert!(!text.contains("eldur:"), "{text}");
     assert!(!text.contains("Warning:"), "{text}");
 }

@@ -25841,7 +25841,11 @@ function _inElementOf(deep, scene) {
             var local = at.mapFromItem(null, scene.x, scene.y);
             return _vHitAt(model, local.x, local.y) || _vHostElement(model);
         }
-        if (!_isInternalHelperNode(at) && (_vIsTagged(at) || Boolean(_meta(at).createdTag))) {
+        // A file input without an id is untagged on a page without a
+        // run-time DOM, and so looks like a helper of the box it is in, yet
+        // only a click dispatched to it opens its dialog.
+        if (_isFileInput(at)
+            || !_isInternalHelperNode(at) && (_vIsTagged(at) || Boolean(_meta(at).createdTag))) {
             return at;
         }
     }
