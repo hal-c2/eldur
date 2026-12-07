@@ -46,8 +46,10 @@ Item {
     // Boxes a script made block-level, which the converter wrote as boxes on
     // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
     property var _blockLevel: new Set()
-    // The lines and block-level boxes the running layout has built so far.
-    property var _building: []
+    // The lines and block-level boxes the running layout has built so far,
+    // each with its `top` once it is complete, and where the last of them
+    // ends: `top`, and the bottom margin `open` the next entry may collapse.
+    property var _flow: ({ built: [], top: 0, open: null, step: 0 })
     property bool _running: false
     property bool _scheduled: false
     property bool _laidOut: false
@@ -542,36 +544,39 @@ Item {
         return { texts: [], boxes: [], blanks: [], end: 0, empty: true };
     }
 
-    // Where line `index` starts: a line is counted as the strut's height,
-    // as the lines are not built yet, a block-level box as its margin box
-    // with adjoining margins collapsed, and an empty line as nothing.
-    function _topAt(index, step) {
-        const built = _building;
-        const n = Math.min(index, built.length);
-        let at = 0;
-        let open = null;
-        for (let k = 0; k < n; ++k) {
-            const l = built[k];
-            if (l.block) {
-                const edges = _blockEdges(l.block);
-                at += (open === null ? edges.top : _collapse(open, edges.top)) + edges.height;
-                open = edges.bottom;
-                continue;
-            }
-            if (l.empty) {
-                continue;
-            }
-            if (open !== null) {
-                at += open;
-                open = null;
-            }
-            at += step;
+    // Where line `index` starts. A complete entry says; a line not built
+    // yet is counted as the strut's height past the last complete one.
+    function _lineTop(index) {
+        const flow = _flow;
+        const built = flow.built;
+        if (index < built.length) {
+            return built[index].top;
         }
-        // A line after a block-level box starts past its bottom margin.
-        if (open !== null && !(index < built.length && built[index].block)) {
-            at += open;
+        return flow.top + (flow.open === null ? 0 : flow.open) + (index - built.length) * flow.step;
+    }
+
+    // Where the next entry starts, once `entry` is built: a line is counted
+    // as the strut's height, a block-level box as its margin box with
+    // adjoining margins collapsed, and an empty line as nothing.
+    function _complete(entry) {
+        const flow = _flow;
+        if (entry.block) {
+            const edges = _blockEdges(entry.block);
+            entry.top = flow.top + (flow.open === null ? edges.top : _collapse(flow.open, edges.top));
+            flow.top = entry.top + edges.height;
+            flow.open = edges.bottom;
+        } else if (entry.empty) {
+            entry.top = flow.top;
+        } else {
+            // A line after a block-level box starts past its bottom margin.
+            if (flow.open !== null) {
+                flow.top += flow.open;
+                flow.open = null;
+            }
+            entry.top = flow.top;
+            flow.top += flow.step;
         }
-        return at + Math.max(0, index - n) * step;
+        flow.built.push(entry);
     }
 
     // What the floats take from line `index` at its start and end.
@@ -580,9 +585,8 @@ Item {
         if (!ex) {
             return { start: 0, end: 0 };
         }
-        const box = lineStrut();
-        const step = box.above + box.below;
-        const top = _topAt(index, step);
+        const step = _flow.step;
+        const top = _lineTop(index);
         if (top >= ex.bottom || top + step <= ex.top) {
             return { start: 0, end: 0 };
         }
@@ -606,7 +610,9 @@ Item {
         const room = wraps ? width : 1e6;
         const space = metrics.advanceWidth(" ");
         const built = [];
-        _building = built;
+        // Lines add up as the block's do, so a fractional line height stays fractional.
+        const strutBox = lineStrut();
+        _flow = { built: built, top: 0, open: null, step: strutBox.above + strutBox.below };
         let line = _newLine();
         let pending = false;
         // The last thing on the line was a word with no space after it.
@@ -631,7 +637,7 @@ Item {
                 // What came before ends its line, and a space either side of
                 // the box collapses away as one at a line's edge does.
                 if (!line.empty || line.blanks.length > 0) {
-                    built.push(line);
+                    _complete(line);
                 }
                 // That line ends an anonymous block: it is a last line, which
                 // justification leaves as it is.
@@ -642,7 +648,7 @@ Item {
                     }
                 }
                 const margin = item.Layout;
-                built.push({ block: item, x: margin.leftMargin, empty: false });
+                _complete({ block: item, x: margin.leftMargin, empty: false });
                 line = _newLine();
                 pending = false;
                 inWord = false;
@@ -662,7 +668,7 @@ Item {
                 const across = margin.leftMargin + margin.rightMargin;
                 let start = line.end + (pending && !line.empty ? space : 0);
                 if (wraps && !line.empty && start + across + item.width > roomAt(built.length)) {
-                    built.push(line);
+                    _complete(line);
                     line = _newLine();
                     start = 0;
                 }
@@ -735,7 +741,7 @@ Item {
             if (wraps && !line.empty && first && !(inWord && !lead && !pending)
                 && start + first.width - leadWidth - (single ? trailWidth : 0)
                    + (single && !/\s/.test(plain.trim()) ? glued : 0) > roomAt(built.length) + 0.01) {
-                built.push(line);
+                _complete(line);
                 line = _newLine();
                 start = marginLeft;
                 ownLead = 0;
@@ -782,13 +788,13 @@ Item {
                 line.end = x + width + (last ? marginRight : 0);
                 line.empty = false;
                 if (!last) {
-                    built.push(line);
+                    _complete(line);
                     line = _newLine();
                 }
             }
             const broken = /\n$/.test(plain);
             if (broken) {
-                built.push(line);
+                _complete(line);
                 line = _newLine();
             }
             pending = trail;
@@ -806,14 +812,12 @@ Item {
                 + ((naturalPending || lead) && natural > 0 ? space : 0);
             naturalPending = trail;
         }
-        built.push(line);
+        _complete(line);
 
         const round = Math.round;
         const extents = lines.fontExtents;
         const fontAscent = extents.ascent;
         const fontDescent = extents.descent;
-        // Lines add up as the block's do, so a fractional line height stays fractional.
-        const strutBox = lineStrut();
         const strutAbove = strutBox.above;
         const strutBelow = strutBox.below;
         const size = lines.font.pixelSize;

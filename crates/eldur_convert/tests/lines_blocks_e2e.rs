@@ -349,24 +349,19 @@ fn an_inline_block_with_no_line_left_sits_on_its_bottom_edge() {
     });
 }
 
-/// Lines with no line left: a page's text stays where a script on a page
-/// without cascade rules cannot take it away, so `EldurLines` is made here
-/// with a box and a run of its own. Chromium has no first baseline for a
-/// block without lines; the lines say where an empty first line's strut
-/// would put it, 15.0 at 16px/20px Arial (Chromium's for a line holding
-/// only a zero-sized box), rather than keep the last one they had.
-#[test]
-fn lines_with_no_line_left_have_the_struts_first_baseline() {
-    if support::no_qt() {
-        return;
-    }
+/// Runs `test`, a QML test file, beside the converter's `EldurLines.qml`.
+/// A page's text stays where a script on a page without cascade rules
+/// cannot take it away, so a test that needs lines of its own makes
+/// `EldurLines` itself, with boxes and runs of its own.
+fn run_with_lines(name: &str, test: &str) {
     let out = convert_str(
         &format!(
             "<!doctype html><html><head>{STYLE}</head><body><div><video></video>after</div></body></html>"
         ),
         &Options::default(),
     );
-    let dir = std::env::temp_dir().join(format!("eldur-lines-blocks-empty-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("eldur-lines-blocks-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
         std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
@@ -375,7 +370,35 @@ fn lines_with_no_line_left_have_the_struts_first_baseline() {
         dir.join("EldurLines.qml").exists(),
         "no EldurLines.qml written"
     );
-    let test = r#"
+    std::fs::write(dir.join("tst_lines.qml"), test).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_lines.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    assert!(output.status.success(), "{name}:\n{text}");
+    assert!(!text.contains("Warning:"), "{name}:\n{text}");
+}
+
+/// Lines with no line left. Chromium has no first baseline for a block
+/// without lines; the lines say where an empty first line's strut would put
+/// it, 15.0 at 16px/20px Arial (Chromium's for a line holding only a
+/// zero-sized box), rather than keep the last one they had.
+#[test]
+fn lines_with_no_line_left_have_the_struts_first_baseline() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "empty",
+        r#"
 import QtQuick
 import QtTest
 
@@ -414,20 +437,74 @@ TestCase {
     }
 }
 }
-"#;
-    std::fs::write(dir.join("tst_lines.qml"), test).expect("write test");
-    let output = support::qmltestrunner()
-        .args(["-platform", "offscreen", "-input"])
-        .arg(dir.join("tst_lines.qml"))
-        .env("QT_FORCE_STDERR_LOGGING", "1")
-        .output()
-        .expect("run qmltestrunner");
-    let text = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+"#,
     );
-    std::fs::remove_dir_all(&dir).expect("remove temp dir");
-    assert!(output.status.success(), "{text}");
-    assert!(!text.contains("Warning:"), "{text}");
 }
+
+/// A float beside the first line of a long run: each line asks what the
+/// float takes from it, which is to know where the line is. Finding that
+/// by walking every entry before it made a run of thousands of lines lay
+/// out in time quadratic in its lines; with each entry's top kept as it
+/// completes, the float costs the layout next to nothing. The bound is
+/// loose, as it is a time: the walk took many times as long.
+#[test]
+fn a_float_beside_a_long_run_does_not_slow_its_layout() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "long",
+        r#"
+import QtQuick
+import QtTest
+
+Item {
+    width: 300
+    height: 200
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+
+        Text { id: run; font: lines.font; wrapMode: Text.Wrap }
+    }
+
+TestCase {
+    name: "LinesLong"
+    when: windowShown
+
+    function timed() {
+        let best = 1e9
+        for (let n = 0; n < 3; ++n) {
+            const start = Date.now()
+            lines.layout()
+            best = Math.min(best, Date.now() - start)
+        }
+        return best
+    }
+
+    function test_long() {
+        run.text = new Array(@WORDS@).fill("word").join(" ")
+        lines.settleLines()
+        verify(lines.implicitHeight >= @LINES@ * 20, "only " + lines.implicitHeight + "px of lines")
+        const free = timed()
+        lines.exclusion = { left: true, from: 0, to: 30, top: 0, bottom: 10 }
+        const beside = timed()
+        verify(beside < 2 * free + 100,
+               "beside a float " + beside + " ms, without one " + free + " ms")
+    }
+}
+}
+"#
+        .replace("@WORDS@", &(LONG_LINES * 7).to_string())
+        .replace("@LINES@", &LONG_LINES.to_string())
+        .as_str(),
+    );
+}
+
+/// How many lines the long run has at least: seven words of "word" fill a
+/// 300px line of 16px Arial.
+const LONG_LINES: usize = 12000;
