@@ -251,7 +251,12 @@ fn an_untagged_image_without_a_source_draws_the_one_a_script_gives() {
     if support::no_qt() {
         return;
     }
-    run("unnamed-shown", UNNAMED, UNNAMED_SHOWN_TEST, &["show", "size"]);
+    run(
+        "unnamed-shown",
+        UNNAMED,
+        UNNAMED_SHOWN_TEST,
+        &["show", "size"],
+    );
 }
 
 /// Text a script writes into an image, which draws none of it. Chromium:
@@ -396,7 +401,8 @@ fn a_rounded_image_draws_the_source_a_script_gives_in_place_of_its_own() {
 
 /// 4×4 PNGs: opaque red, and fully transparent.
 const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC";
-const CLEAR_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADElEQVR4nGNgoBwAAABEAAHX40j9AAAAAElFTkSuQmCC";
+const CLEAR_PNG: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADElEQVR4nGNgoBwAAABEAAHX40j9AAAAAElFTkSuQmCC";
 
 /// Converts `html`, gives its root a `<name>ForTest()` for each page function
 /// in `calls`, and runs `test` on it in qmltestrunner.

@@ -80,8 +80,10 @@ fn run(display: &str, shown: &str) {
         ..Options::default()
     };
     let out = convert_str(&PAGE.replace("@DISPLAY@", display), &options);
-    let dir =
-        std::env::temp_dir().join(format!("eldur-lines-display-{display}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "eldur-lines-display-{display}-{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
         std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
@@ -97,8 +99,7 @@ fn run(display: &str, shown: &str) {
         \x20   function hideForTest() { return Page.hide(); }\n\
         \x20   function sizesForTest() { return Page.sizes(); }\n";
     std::fs::write(&main, format!("{}{hooks}{}", &qml[..at], &qml[at..])).expect("write");
-    std::fs::write(dir.join("tst_lines.qml"), TEST.replace("@SHOWN@", shown))
-        .expect("write test");
+    std::fs::write(dir.join("tst_lines.qml"), TEST.replace("@SHOWN@", shown)).expect("write test");
     let output = support::qmltestrunner()
         .args(["-platform", "offscreen", "-input"])
         .arg(dir.join("tst_lines.qml"))
