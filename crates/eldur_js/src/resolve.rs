@@ -110,11 +110,13 @@ pub(crate) fn collect_window_property_writes_and_maybe(
     out: &mut HashSet<String>,
     maybe: &mut HashSet<String>,
 ) {
+    #[derive(Clone)]
     enum Passed {
         Window,
         Name(String),
     }
-    /// What a parameter was given, and whether it surely still holds it.
+    /// What a parameter may have been given, and whether it surely still
+    /// holds it.
     struct Param {
         passed: Passed,
         sure: bool,
@@ -123,44 +125,54 @@ pub(crate) fn collect_window_property_writes_and_maybe(
         scoping: &'s Scoping,
         out: &'s mut HashSet<String>,
         maybe: &'s mut HashSet<String>,
-        passed: HashMap<SymbolId, Param>,
+        /// Each parameter's possible arguments: one, when it is known, or
+        /// several when a spread before them leaves its place unknown.
+        passed: HashMap<SymbolId, Vec<Param>>,
     }
     impl Writes<'_> {
-        fn passed(&self, expr: &Expression<'_>) -> Option<&Param> {
+        /// What `expr` may be, each with whether it surely is that: the
+        /// window, a string, or a parameter's possible arguments. A
+        /// parameter that may hold more than one surely holds none.
+        fn values(&self, expr: &Expression<'_>) -> Vec<(Passed, bool)> {
+            if is_global_window(expr, self.scoping) {
+                return vec![(Passed::Window, true)];
+            }
+            if let Some(name) = extract_string_literal(expr) {
+                return vec![(Passed::Name(name), true)];
+            }
             let Expression::Identifier(id) = unwrap_parens(expr) else {
-                return None;
+                return Vec::new();
             };
-            let sym = self
-                .scoping
-                .get_reference(id.reference_id.get()?)
-                .symbol_id()?;
-            self.passed.get(&sym)
+            let Some(params) = id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+                .and_then(|sym| self.passed.get(&sym))
+            else {
+                return Vec::new();
+            };
+            let one = params.len() == 1;
+            params
+                .iter()
+                .map(|p| (p.passed.clone(), one && p.sure))
+                .collect()
         }
         /// Whether `expr` is the window: `Some(true)` surely, `Some(false)`
-        /// unless something replaced it.
+        /// if it may be.
         fn is_window(&self, expr: &Expression<'_>) -> Option<bool> {
-            if is_global_window(expr, self.scoping) {
-                return Some(true);
-            }
-            match self.passed(expr) {
-                Some(Param {
-                    passed: Passed::Window,
-                    sure,
-                }) => Some(*sure),
-                _ => None,
-            }
+            self.values(expr)
+                .into_iter()
+                .find_map(|(p, sure)| matches!(p, Passed::Window).then_some(sure))
         }
-        fn name(&self, expr: &Expression<'_>) -> Option<(String, bool)> {
-            if let Some(name) = extract_string_literal(expr) {
-                return Some((name, true));
-            }
-            match self.passed(expr) {
-                Some(Param {
-                    passed: Passed::Name(n),
-                    sure,
-                }) => Some((n.clone(), *sure)),
-                _ => None,
-            }
+        /// The names `expr` may be, each with whether it surely is that one.
+        fn names(&self, expr: &Expression<'_>) -> Vec<(String, bool)> {
+            self.values(expr)
+                .into_iter()
+                .filter_map(|(p, sure)| match p {
+                    Passed::Name(n) => Some((n, sure)),
+                    Passed::Window => None,
+                })
+                .collect()
         }
     }
     impl<'a> Visit<'a> for Writes<'_> {
@@ -170,64 +182,77 @@ pub(crate) fn collect_window_property_writes_and_maybe(
                 // parameters writes the parameter too, which
                 // `symbol_is_mutated` does not see.
                 Expression::FunctionExpression(f) => (
-                    Some(&f.params.items),
+                    &f.params.items[..],
                     !arguments_maps_parameters(f, given(&it.arguments), self.scoping),
                 ),
-                Expression::ArrowFunctionExpression(f) => (Some(&f.params.items), true),
-                _ => (None, true),
+                Expression::ArrowFunctionExpression(f) => (&f.params.items[..], true),
+                _ => (&[][..], true),
             };
-            // A spread fills an unknown number of parameters, so no argument
-            // after it lines up with its parameter.
-            let args = it.arguments.iter().map_while(|a| a.as_expression());
-            for (param, arg) in params.into_iter().flatten().zip(args) {
-                let BindingPattern::BindingIdentifier(bind) = &param.pattern else {
+            // A spread fills any number of parameters, none included, so an
+            // argument after one may fill its own place less one for each
+            // spread before it, or any later one.
+            let mut spreads = 0;
+            for (at, arg) in it.arguments.iter().enumerate() {
+                let Some(arg) = arg.as_expression() else {
+                    spreads += 1;
                     continue;
                 };
-                let Some(sym) = bind.symbol_id.get() else {
-                    continue;
-                };
-                if self.scoping.symbol_is_mutated(sym) {
+                let values = self.values(arg);
+                if values.is_empty() {
                     continue;
                 }
-                let passed = if let Some(given) = self.is_window(arg) {
-                    Some((Passed::Window, given))
+                let first = at - spreads;
+                let last = if spreads == 0 {
+                    first + 1
                 } else {
-                    self.name(arg).map(|(n, given)| (Passed::Name(n), given))
+                    params.len()
                 };
-                if let Some((passed, given)) = passed {
-                    self.passed.insert(
-                        sym,
-                        Param {
-                            passed,
-                            sure: sure && given,
-                        },
-                    );
+                for param in params.get(first..last.max(first)).unwrap_or_default() {
+                    let BindingPattern::BindingIdentifier(bind) = &param.pattern else {
+                        continue;
+                    };
+                    let Some(sym) = bind.symbol_id.get() else {
+                        continue;
+                    };
+                    if self.scoping.symbol_is_mutated(sym) {
+                        continue;
+                    }
+                    let possible = self.passed.entry(sym).or_default();
+                    for (passed, given) in &values {
+                        possible.push(Param {
+                            passed: passed.clone(),
+                            sure: sure && *given && spreads == 0,
+                        });
+                    }
                 }
             }
             walk::walk_call_expression(self, it);
         }
 
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-            let name = match &it.left {
+            let names = match &it.left {
                 AssignmentTarget::StaticMemberExpression(m) => self
                     .is_window(&m.object)
-                    .map(|sure| (m.property.name.to_string(), sure)),
-                AssignmentTarget::ComputedMemberExpression(m) => {
-                    self.is_window(&m.object).and_then(|window| {
-                        self.name(&m.expression)
+                    .map(|sure| vec![(m.property.name.to_string(), sure)])
+                    .unwrap_or_default(),
+                AssignmentTarget::ComputedMemberExpression(m) => self
+                    .is_window(&m.object)
+                    .map(|window| {
+                        let names = self.names(&m.expression);
+                        names
+                            .into_iter()
                             .map(|(name, sure)| (name, window && sure))
+                            .collect()
                     })
-                }
-                _ => None,
+                    .unwrap_or_default(),
+                _ => Vec::new(),
             };
-            match name {
-                Some((name, true)) => {
+            for (name, sure) in names {
+                if sure {
                     self.out.insert(name);
-                }
-                Some((name, false)) => {
+                } else {
                     self.maybe.insert(name);
                 }
-                None => {}
             }
             walk::walk_assignment_expression(self, it);
         }

@@ -3293,9 +3293,10 @@ console.log(GoogleAnalyticsObject, Kept, Moved, Called);
 }
 
 /// A spread argument fills an unknown number of parameters, so the ones after
-/// it are not the arguments written beside them; and in a sloppy function with
-/// simple parameters `arguments[i] = v` writes the parameter itself. Neither
-/// parameter is known to be the window.
+/// it may or may not be the arguments written beside them; and in a sloppy
+/// function with simple parameters `arguments[i] = v` writes the parameter
+/// itself. Neither parameter is known to be the window: a name written
+/// through either may be set on the window or not.
 #[test]
 fn a_parameter_after_a_spread_or_written_through_arguments_is_not_the_window() {
     let resolver = FakeResolver::default();
@@ -3314,10 +3315,40 @@ console.log(Spread, Mapped, Arrow, Strict, Defaulted, Inner);
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
     let want = format!(
-        "console.log(Spread, {mapped}, {arrow}, Eldur.window.Strict, \
+        "console.log({spread}, {mapped}, {arrow}, Eldur.window.Strict, \
                 Eldur.window.Defaulted, Eldur.window.Inner)",
+        spread = maybe_window("Spread"),
         mapped = maybe_window("Mapped"),
         arrow = maybe_window("Arrow"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// An argument after a spread may fill any parameter from its own place, less
+/// one for each spread before it, onwards: the spread may pass nothing or
+/// any number of values. A name written through such a parameter, or named
+/// by one, may be set on the window; one before the spread is its argument.
+#[test]
+fn an_argument_after_a_spread_may_fill_a_later_parameter() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function (_, w) { w.SpreadAnswer = 42; })(...[0], window);
+(function (w, x, y) { w[y] = 1; })(window, ...[], "Shifted");
+(function (w, j, k) { w[k] = 1; w.Before = 2; })(window, ...[], "Either", "Or");
+(function (a, b) { a.NotWindow = 1; })(...[], {}, window);
+console.log(SpreadAnswer, Shifted, Either, Or, Before, NotWindow);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({spread}, {shifted}, {either}, {or}, Eldur.window.Before, NotWindow)",
+        spread = maybe_window("SpreadAnswer"),
+        shifted = maybe_window("Shifted"),
+        either = maybe_window("Either"),
+        or = maybe_window("Or"),
     );
     assert!(js.contains(&want), "{want} missing:\n{js}");
 }

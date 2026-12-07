@@ -178,3 +178,25 @@ log.push(window.Never);
         "ReferenceError,3,false,5,6",
     );
 }
+
+/// A parameter after a spread argument may be the window, as a spread may
+/// fill fewer parameters than its place: a name written through it is the
+/// window's property when that is what it was, else nothing sets it.
+#[test]
+fn a_name_written_through_a_parameter_after_a_spread_is_read_from_the_window() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "spread",
+        r##"
+var log = [];
+(function (_, w) { w.SpreadAnswer = 42; })(...[0], window);
+(function (_, w) { w.SpreadMissed = 1; })(...[0, {}], window);
+log.push(SpreadAnswer);
+try { log.push(SpreadMissed); } catch (e) { log.push(e.name); }
+"##,
+        // A browser: "42,ReferenceError".
+        "42,ReferenceError",
+    );
+}
