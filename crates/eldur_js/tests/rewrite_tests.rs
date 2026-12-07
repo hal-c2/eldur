@@ -4253,7 +4253,7 @@ const e = new DOMException("x", "NotFoundError");
     let out = run_rewrite_resolved(&[script], &resolver);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     let later;
     let both;
@@ -4291,7 +4291,7 @@ const kinds = [RTCDataChannel, RTCPeerConnectionIceEvent, RTCDataChannelEvent, R
 
     let out = run_rewrite_resolved(&[script], &resolver);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     let supported;
     let pc;
@@ -4331,7 +4331,7 @@ const kinds = [RTCRtpSender, RTCRtpReceiver, RTCRtpTransceiver, RTCTrackEvent];
 
     let out = run_rewrite_resolved(&[script], &resolver);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     let pc;
     let caps;
@@ -4376,7 +4376,7 @@ URL.revokeObjectURL(url);
     let out = run_rewrite_resolved(&[script], &resolver);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     let blob;
     let file;
@@ -4419,7 +4419,7 @@ const is = ev instanceof PromiseRejectionEvent;
     let out = run_rewrite_resolved(&[script], &resolver);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     let ev;
     let is;
