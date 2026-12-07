@@ -42,6 +42,10 @@ TestCase {
         const expected = @EXPECTED@
         for (let n = 0; n < expected.length; ++n) {
             if (n > 0) {
+                // A sample from before the step would match a step whose
+                // geometry is the last one's without the lines being laid
+                // out again: only one taken after it counts.
+                page.sizesNow = ""
                 page.stepForTest(n)
             }
             tryCompare(page, "sizesNow", expected[n], 2000, "after step " + n)
