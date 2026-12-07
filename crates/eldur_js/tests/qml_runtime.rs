@@ -9497,6 +9497,105 @@ Item {
 // § Events): nodes are records with a parent, the host makes each event and
 // its path and asks the realm to dispatch it, and records what the realm tells
 // it of each node's listeners.
+// What crosses into the realm is copied as structured clone copies it (HTML,
+// StructuredSerializeInternal), and so is what a page clones: a view keeps
+// its type, offset and length over a copy of its whole buffer, the views of
+// one buffer share one copy, and an array keeps its holes. Expected values
+// are V8's (`structuredClone` in node, run on the same `made()`).
+#[test]
+fn qml6_realm_copies_views_buffers_and_holes_as_structured_clone_does() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let dir = TempQmlDir::new("realm-copies");
+    let scripts = [ScriptInput {
+        source: r#"
+function describe(c, src) {
+    return [c.dv instanceof DataView, c.dv.byteOffset, c.dv.byteLength, c.dv.getUint8(0),
+            c.dv.buffer !== src.buf, c.dv.buffer.byteLength,
+            c.u16 instanceof Uint16Array, c.u16.byteOffset, c.u16.length, c.u16[0],
+            c.u16.buffer === c.dv.buffer, c.buf === c.dv.buffer,
+            c.holes.length, 1 in c.holes, c.holes[2]].join();
+}
+function made() {
+    var buf = new ArrayBuffer(8);
+    new Uint8Array(buf).set([1, 2, 3, 4, 5, 6, 7, 8]);
+    return { dv: new DataView(buf, 2, 4), u16: new Uint16Array(buf, 4, 2), buf: buf, holes: [1, , 3] };
+}
+function cloned() {
+    var src = made();
+    console.log("S clone=" + describe(structuredClone(src), src));
+}
+function crossed(c, src) {
+    console.log("S toRealm=" + describe(c, src));
+}
+"#
+        .to_string(),
+        name: "inline script #1".to_string(),
+        kind: ScriptKind::Classic,
+        line_offset: 1,
+        imports: Vec::new(),
+    }];
+    let analysis = analyze(&scripts);
+    let out = rewrite(&scripts, &analysis, &FakeResolver::default());
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    dir.write_file(
+        "eldur_runtime.js",
+        r#".pragma library
+var _receive = null;
+function portConnect(receive) { _receive = receive; }
+function portPage() { return 0; }
+function portEnter(page) { return true; }
+function portLeave() {}
+function portDescribe(v) {
+    if (typeof v === "function") { return "function"; }
+    if (Array.isArray(v)) { return "array"; }
+    return "copy";
+}
+function init(rootItem) {}
+function post(message) { _receive(message); }
+"#,
+    );
+    dir.write_file("page.js", &out.page_js);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "page.js" as Page
+import "eldur_realm.js" as Realm
+import "eldur_runtime.js" as Host
+
+Item {
+    id: root
+    Component.onCompleted: {
+        try {
+            if (Page.__eldur_init) {
+                Page.__eldur_init(root);
+            }
+            Page.cloned();
+            var src = Page.made();
+            Page.crossed(Realm.toRealm(src), src);
+            var back = Realm.toHost([1, , 3]);
+            console.log("S toHost=" + back.length + "," + (1 in back) + "," + back[2]);
+            console.log("ELDUR_DONE");
+        } finally {
+            Qt.quit();
+        }
+    }
+}
+"#,
+    );
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(output.contains("ELDUR_DONE"), "{output}");
+    for line in [
+        "S clone=true,2,4,3,true,8,true,4,2,1541,true,true,3,false,3",
+        "S toRealm=true,2,4,3,true,8,true,4,2,1541,true,true,3,false,3",
+        "S toHost=3,false,3",
+    ] {
+        assert!(output.contains(line), "{line} missing:\n{output}");
+    }
+    assert!(!output.contains("Error"), "{output}");
+}
+
 const PORT_AND_EVENTS_HOST: &str = r#".pragma library
 var PORT_SHELL = Symbol("shell");
 var PORT_HOME = Symbol("home");

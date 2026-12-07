@@ -226,7 +226,10 @@ function _copyList(v, memo, iface) {
     var out = new Array(v.length);
     memo.set(v, out);
     for (var i = 0; i < v.length; ++i) {
-        out[i] = _toRealmIn(v[i], memo);
+        // A hole stays one, as structured clone keeps it.
+        if (i in v) {
+            out[i] = _toRealmIn(v[i], memo);
+        }
     }
     if (iface) {
         var hidden = function(name, value) {
@@ -281,9 +284,9 @@ function _copyToRealm(v, memo) {
     } else if (v instanceof RegExp) {
         out = new RegExp(v.source, v.flags);
     } else if (ArrayBuffer.isView(v)) {
-        out = v.slice ? v.slice() : v;
+        out = _copyView(v, memo);
     } else if (v instanceof ArrayBuffer) {
-        out = v.slice(0);
+        out = _copyBuffer(v, memo);
     } else if (v instanceof Map) {
         out = new Map();
         memo.set(v, out);
@@ -305,6 +308,25 @@ function _copyToRealm(v, memo) {
     }
     memo.set(v, out);
     return out;
+}
+
+// A buffer and a view as structured clone copies them: a view keeps its
+// type, offset and length over a copy of its whole buffer, and the views of
+// one buffer share one copy, through `memo`.
+function _copyBuffer(b, memo) {
+    var out = memo.get(b);
+    if (out === undefined) {
+        out = b.slice(0);
+        memo.set(b, out);
+    }
+    return out;
+}
+
+function _copyView(v, memo) {
+    var buffer = _copyBuffer(v.buffer, memo);
+    return v instanceof DataView
+        ? new DataView(buffer, v.byteOffset, v.byteLength)
+        : new v.constructor(buffer, v.byteOffset, v.length);
 }
 
 // A page value as the host is handed it.
@@ -350,7 +372,9 @@ function _toHostSlow(v, memo) {
         out = new Array(v.length);
         memo.set(v, out);
         for (var i = 0; i < v.length; ++i) {
-            out[i] = _toHostIn(v[i], memo);
+            if (i in v) {
+                out[i] = _toHostIn(v[i], memo);
+            }
         }
         return out;
     }
@@ -3416,14 +3440,18 @@ function _cloneIn(v, memo) {
         v.forEach(function(val) { out.add(_cloneIn(val, memo)); });
         return out;
     } else if (ArrayBuffer.isView(v)) {
-        out = v.slice ? v.slice() : new v.constructor(v);
+        out = _copyView(v, memo);
+    } else if (v instanceof ArrayBuffer) {
+        out = _copyBuffer(v, memo);
     } else if (v instanceof Error) {
         out = new (v.constructor === Error || !(v.constructor && v.constructor.prototype instanceof Error) ? Error : v.constructor)(v.message);
     } else if (Array.isArray(v)) {
         out = new Array(v.length);
         memo.set(v, out);
         for (var i = 0; i < v.length; ++i) {
-            out[i] = _cloneIn(v[i], memo);
+            if (i in v) {
+                out[i] = _cloneIn(v[i], memo);
+            }
         }
         return out;
     } else {
