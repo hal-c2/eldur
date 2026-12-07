@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>@font-face</title><style>
+/* The face is fetched, written beside the QML and loaded by a FontLoader;
+   the family names it wherever the page does. */
+@font-face { font-family: "Page Box"; src: url(box.ttf) format("truetype") }
+/* No file: the next family of the list. */
+@font-face { font-family: Missing; src: url(missing.ttf) }
+/* Named by nothing: not written. */
+@font-face { font-family: Unused; src: url(box.ttf) }
+body { margin: 8px; font: 16px/1.25 sans-serif }
+h1 { font: 24px/1 "Page Box", serif }
+.missing { font-family: Missing, monospace }
+p.tag::after { content: " X"; font: 20px/1 'page box' }
+</style></head><body>
+<h1>Boxes</h1>
+<p class="missing">Falls back to monospace.</p>
+<p class="tag">Ends with a box</p>
+</body></html>

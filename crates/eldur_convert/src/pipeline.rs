@@ -249,6 +249,16 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
 
     let mut qml = eldur_qml::Document::default();
     let mut files = images.files;
+    // The root loads the page's web fonts. A script may name any face.
+    root.members.extend(crate::web_fonts::loaders(
+        &doc,
+        &styles,
+        &input.url,
+        !scripts.is_empty(),
+        resources,
+        &mut files,
+        &mut diags,
+    ));
 
     // 6: page.js, with the ids chosen in step 5.
     if !scripts.is_empty() {

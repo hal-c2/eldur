@@ -70,19 +70,101 @@ function _firstInstalled(candidates) {
 
 var _families = {};
 
+// The page's `@font-face` rules: each family's FontLoaders, one per source in
+// the order of its `src`, as the page's root registers them.
+var _webFaces = {};
+var _faceNotice = null;
+
+// What every binding that resolves a stack reads, so that it runs again when
+// a face is registered: Qt and Ljós complete the loaders after the first
+// bindings, and a face comes before an installed font of its name.
+function _faceGeneration() {
+    if (_faceNotice === null) {
+        _faceNotice = Qt.createQmlObject("import QtQuick; QtObject { property int generation: 0 }", Qt.application, "eldur_fonts");
+    }
+    return _faceNotice.generation;
+}
+
+// Registers `loader` (a FontLoader) as a source of the CSS family `name`.
+function addFace(name, loader) {
+    var key = String(name).toLowerCase();
+    if (_webFaces[key] === undefined) {
+        _webFaces[key] = [];
+    }
+    _webFaces[key].push(loader);
+    _families = {};
+    _faceGeneration();
+    // What resolved a stack once, as `EldurLines` does its runs', hears of the
+    // load too (`watchFaces`).
+    loader.statusChanged.connect(_faceNotice, _faceChanged);
+    loader.nameChanged.connect(_faceNotice, _faceChanged);
+    _faceChanged();
+}
+
+function _faceChanged() {
+    _faceNotice.generation += 1;
+}
+
+// Calls `handler` whenever a face is registered or one of its sources loads or
+// fails, for as long as `owner` lives.
+function watchFaces(owner, handler) {
+    _faceGeneration();
+    _faceNotice.generationChanged.connect(owner, handler);
+}
+
+// Whether `stack` names a face the page declares.
+function namesFace(stack) {
+    return _names(String(stack || "")).some(function(n) {
+        return _webFaces[n.toLowerCase()] !== undefined;
+    });
+}
+
+function _names(stack) {
+    return stack.split(",").map(function(n) { return n.trim().replace(/^["']|["']$/g, ""); })
+        .filter(function(n) { return n !== ""; });
+}
+
+// The family a loaded source of a page's face gives Qt; `undefined` for a name
+// no `@font-face` declares, `null` while none of its sources has loaded, which
+// leaves the name to the next one of the list, as CSS does with a face it
+// could not load. Reading the loaders' status and name makes the binding that
+// asked run again once one loads.
+function _webFace(name) {
+    var loaders = _webFaces[name.toLowerCase()];
+    if (loaders === undefined) {
+        return undefined;
+    }
+    for (var i = 0; i < loaders.length; ++i) {
+        if (loaders[i].status === 1 && loaders[i].name !== "") {
+            return loaders[i].name;
+        }
+    }
+    return null;
+}
+
 // The family to give Qt for a CSS stack: the first name the machine can show,
-// as Chromium skips a font it does not have. QML's `font` holds one family, so
-// the walk is done here. If nothing is there Qt's own fallback has the first name.
+// as Chromium skips a font it does not have. A face the page declares comes
+// before an installed font of the same name, as in CSS. QML's `font` holds one
+// family, so the walk is done here. If nothing is there Qt's own fallback has
+// the first name.
 function family(stack) {
+    _faceGeneration();
     var key = String(stack || "");
     var known = _families[key];
     if (known !== undefined) {
         return known;
     }
-    var names = key.split(",").map(function(n) { return n.trim().replace(/^["']|["']$/g, ""); })
-        .filter(function(n) { return n !== ""; });
+    var names = _names(key);
     var found = null;
+    // A stack that names a page face changes as its loaders do.
+    var live = false;
     for (var i = 0; i < names.length && found === null; ++i) {
+        var web = _webFace(names[i]);
+        if (web !== undefined) {
+            live = true;
+            found = web;
+            continue;
+        }
         var candidates = TABLE.families[names[i].toLowerCase()];
         if (candidates !== undefined) {
             found = _firstInstalled(candidates);
@@ -96,7 +178,9 @@ function family(stack) {
     if (found === null) {
         found = names.length > 0 ? names[0] : "serif";
     }
-    _families[key] = found;
+    if (!live) {
+        _families[key] = found;
+    }
     return found;
 }
 

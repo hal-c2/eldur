@@ -270,3 +270,4 @@ mod paint_values;
 mod pipeline;
 mod scripts;
 mod ua_rules;
+mod web_fonts;

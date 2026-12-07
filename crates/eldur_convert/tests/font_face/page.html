@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+@font-face { font-family: "Page Box"; src: url(box.ttf) }
+@font-face { font-family: Broken; src: url(broken.ttf) }
+@font-face { font-family: Missing; src: url(missing.ttf) }
+body { margin: 0; background: white; color: black }
+div { margin: 0 0 20px 10px }
+#face { font: 20px/1 "Page Box" }
+#broken { font: 20px/1 Broken, monospace }
+#missing { font: 20px/1 Missing, monospace }
+#inline { font: 10px/1 "Page Box" }
+#inline::after { content: "XX"; font: 20px/1 "page box"; color: blue }
+#gen { position: relative; width: 120px; height: 40px; background: red }
+#gen::after { position: absolute; top: 10px; left: 30px; content: "X"; background: fuchsia; color: white; font: 20px/1 "page box" }
+</style></head><body>
+<div id="face" data-pixel="10,18 30,2 50,10 70,10">XpX X</div>
+<div id="broken" data-pixel="30,10 30,16">Xp X</div>
+<div id="missing" data-pixel="30,10 30,16">pX X</div>
+<div id="inline" data-pixel="5,13 5,4 25,10 45,10 65,10">ab</div>
+<div id="gen" data-pixel="32,28 48,12 40,20"></div>
+</body></html>

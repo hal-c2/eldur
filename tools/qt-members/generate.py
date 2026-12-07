@@ -27,7 +27,7 @@ TYPES = {
                 "NumberAnimation", "ColorAnimation", "SequentialAnimation",
                 "ParallelAnimation", "PropertyAction", "PauseAnimation", "Behavior",
                 "State", "PropertyChanges", "Transition", "MouseArea", "Loader",
-                "TextInput", "TextEdit", "PathRectangle", "PathLine"],
+                "TextInput", "TextEdit", "PathRectangle", "PathLine", "FontLoader"],
     "QML": ["QtObject", "Component"],
     "QtQml": ["Connections", "Timer"],
     "QtQuick.Layouts": ["ColumnLayout", "RowLayout", "GridLayout"],

@@ -337,7 +337,7 @@ pub(crate) fn add_background_files(
 /// it, whose steps out are no folder of the output. When the resolver's
 /// path and the page's cannot be compared (one absolute, the other not),
 /// the reference as written names it.
-fn copy_name(written: &str, resolved: &str, file: &str, page: &str) -> String {
+pub(crate) fn copy_name(written: &str, resolved: &str, file: &str, page: &str) -> String {
     if resolved.contains("://") || file.contains("://") {
         return asset_name(written, resolved);
     }
@@ -443,7 +443,7 @@ pub fn percent_decoded(text: &str) -> String {
 
 /// `assets/` plus the path as written, without its query, fragment and
 /// any step outside the page's directory.
-fn asset_path(src: &str) -> PathBuf {
+pub(crate) fn asset_path(src: &str) -> PathBuf {
     let path = src.split(['?', '#']).next().unwrap_or(src);
     let mut out = PathBuf::from("assets");
     for part in path.split('/') {
@@ -459,7 +459,7 @@ fn asset_path(src: &str) -> PathBuf {
 }
 
 /// `path`, or `name-2.ext`, `name-3.ext`, … when another file has it.
-fn unique_path(path: PathBuf, files: &[OutputFile]) -> PathBuf {
+pub(crate) fn unique_path(path: PathBuf, files: &[OutputFile]) -> PathBuf {
     let taken = |p: &PathBuf| files.iter().any(|f| &f.path == p);
     if !taken(&path) {
         return path;
