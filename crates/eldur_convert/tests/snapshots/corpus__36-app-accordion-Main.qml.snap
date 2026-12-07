@@ -320,6 +320,7 @@ ApplicationWindow {
                         border.width: 1
                         border.color: "#cccccc"
                         objectName: "acc"
+                        Accessible.ignored: true
                         Layout.fillWidth: true
                         Layout.maximumWidth: 562
                         Layout.topMargin: 8 - h22.eldurCarry

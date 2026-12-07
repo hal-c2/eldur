@@ -242,3 +242,75 @@ struct Framed {
     parent_index: Option<usize>,
     parent: Parent,
 }
+
+/// A page whose taps reach their element along the DOM path (one of its
+/// listeners is on an inline element, so the runtime finds what was tapped by
+/// walking up from it) names every tapped element as one with a handler of
+/// its own is named: the path is how a tap is routed, not whether the element
+/// is in the accessibility tree. What a `tabindex` made focusable is the
+/// runtime's to focus on such a page, hearing the press and reading the
+/// `tabindex` off the item, so Qt is left neither a tab stop nor a handler
+/// for it.
+#[test]
+fn a_tap_that_reaches_its_element_by_path_still_says_what_it_is() {
+    let html = r#"<!doctype html><html><head><style>
+.i:focus { background: #def }
+</style></head><body>
+<div id=plainblock>Tap me</div>
+<div id=namedblock aria-label="Open">+</div>
+<div class=i id=held tabindex=-1 title="Menu">=</div>
+<button type=button id=btn>Add</button>
+<p>Text <span id=sp>inline</span></p>
+<script>
+function f() {}
+document.getElementById('plainblock').addEventListener('click', f);
+document.getElementById('namedblock').addEventListener('click', f);
+document.getElementById('btn').addEventListener('click', f);
+document.getElementById('sp').addEventListener('click', f);
+</script>
+</body></html>"#;
+    let out = convert_str(html, &Options::default());
+    let qml = out.main_qml().unwrap_or_default();
+    for f in &out.files {
+        if f.path.extension().is_some_and(|e| e == "qml") {
+            assert_described(
+                &f.path.display().to_string(),
+                &String::from_utf8_lossy(&f.contents),
+            );
+        }
+    }
+    let of = |id: &str| member_lines(qml, id);
+    // As Chromium names them: a `<div>` that only hears clicks has no name
+    // there either, and `aria-label` is one.
+    assert!(has(&of("plainblock"), "Accessible.ignored: true"), "{qml}");
+    assert!(has(&of("namedblock"), "Accessible.name: \"Open\""), "{qml}");
+    // A control answers the click itself and names itself with its text,
+    // as it does in Chromium: it is not spoken for.
+    assert!(!has(&of("btn"), "Accessible.ignored: true"), "{qml}");
+    assert!(
+        !of("btn").iter().any(|l| l.starts_with("Accessible.")),
+        "{qml}"
+    );
+    // `tabindex="-1"`: the runtime hears the press along the path and reads
+    // the `tabindex` from the item, so it takes the focus itself. Qt is left
+    // neither a tab stop -- a negative `tabindex` is none -- nor a handler
+    // that would take the focus a second time.
+    assert!(has(&of("held"), "Accessible.name: \"Menu\""), "{qml}");
+    assert!(
+        of("held")
+            .iter()
+            .any(|l| l.contains("eldurAttrs") && l.contains("\"tabindex\"")),
+        "{qml}"
+    );
+    assert!(!has(&of("held"), "activeFocusOnTab: true"), "{qml}");
+    let held = frames(qml)
+        .into_iter()
+        .position(|f| f.lines.iter().any(|l| l == "id: held"))
+        .expect("held");
+    let takes_focus = frames(qml)
+        .iter()
+        .filter(|f| f.parent_index == Some(held) && f.ty == "TapHandler")
+        .count();
+    assert_eq!(takes_focus, 0, "{qml}");
+    nameless_reported(&out, &["plainblock"]);
+}

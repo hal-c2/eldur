@@ -3,3 +3,5 @@ source: crates/eldur_convert/tests/corpus.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
 info[css]: index.html:42: <template id="row"> is `display: none` and used by a script: it is kept invisible, as a block when shown
+warning[html]: index.html:32: <ul id="list"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
+warning[html]: index.html:35: <div class="filters"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content

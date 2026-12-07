@@ -228,6 +228,7 @@ ApplicationWindow {
                             implicitWidth: Math.max(listText.implicitWidth, ulFlow.implicitWidth) + 0
                             implicitHeight: (listText.text === "" ? 0 : listText.implicitHeight) + ulFlow.implicitHeight + 0
                             objectName: "list"
+                            Accessible.ignored: true
                             Layout.fillWidth: true
                             Layout.topMargin: 12 - form.eldurCarry
                             Layout.preferredHeight: implicitHeight
@@ -316,6 +317,7 @@ ApplicationWindow {
 
                                 implicitWidth: filtersFlow.implicitWidth
                                 implicitHeight: filtersFlow.implicitHeight
+                                Accessible.ignored: true
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: Math.ceil(implicitWidth)
                                 Layout.alignment: Qt.AlignVCenter
