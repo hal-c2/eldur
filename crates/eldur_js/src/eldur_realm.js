@@ -2724,7 +2724,7 @@ var _TEST_HOOKS = ["_elementsMatched", "_elementsStyled", "_gMarginTool", "_gRep
     "_itemMeta", "_itemsClimbed", "_itemsMade", "_itemsSwept", "_itemsVisited", "_itemsWalked",
     "_kidsListed", "_linesDrawn", "_pageSettles", "_parentsWorkedOut", "_recordsLooked",
     "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked",
-    "_root", "_mediaState", "_gAttrUnseen"];
+    "_root", "_mediaState", "_gAttrUnseen", "_portTasksHeld"];
 
 function _hook(f) {
     return function() {

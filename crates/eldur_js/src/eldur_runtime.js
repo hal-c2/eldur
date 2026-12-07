@@ -1826,6 +1826,12 @@ function portTaskDrop(id) {
     delete _portTasks[id];
 }
 
+// How many of the host's tasks the realm has yet to run or drop (a test's
+// probe, `Eldur._portTasksHeld`).
+function _portTasksHeld() {
+    return Object.keys(_portTasks).length;
+}
+
 // The host's microtask checkpoint: the realm runs the page's jobs.
 function _microCheckpoint() {
     _portPost({ kind: "microtasks" });

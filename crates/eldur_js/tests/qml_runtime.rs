@@ -10512,6 +10512,52 @@ function later(c, up) {
     );
 }
 
+/// A task the host queued for a page that has gone before it came up runs
+/// none of the page's code, and the host lets go of it (and of the
+/// connection it holds) though another page is still up.
+#[test]
+fn qml6_a_gone_pages_host_task_is_let_go() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function begin(r) { Eldur.init(r); }
+var pcs = [];
+function offer(kill) {
+  var pc = new RTCPeerConnection();
+  pcs.push(pc);
+  // Told while `kill` is up: it goes before the task Ljós's answer queued
+  // for it comes up.
+  pc._rtc.q.resolved.connect(function () { kill.destroy(); });
+  pc.createOffer().then(function () { log("settled"); }, function () { log("failed"); });
+}
+function held() { log("held " + Eldur._portTasksHeld()); }
+"#;
+    let main = r#"Item {
+    id: root
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "C" }));
+        Page.offer(root.children[1]);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 300
+        onTriggered: { Page.held(); Qt.quit(); }
+    }
+}"#;
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    assert_eq!(
+        fapi_lines(&output),
+        ["held 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A page's peer connections and the tracks they send are its own, as its
 /// camera and microphone are: they stay up while it is covered by another
 /// page of the engine, and go with it when it goes, though it never closed
