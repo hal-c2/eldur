@@ -1620,13 +1620,16 @@ impl Emitter<'_, '_> {
             params: vec!["urls".to_owned()],
             body: vec![choose],
         });
-        // The runtime's files follow: a reset says nothing a script hears.
+        // A reset says nothing a script hears. On a page with scripts the
+        // runtime empties the input, the FileList a script kept with it,
+        // which a write to `eldurChosen` does not reach until `files` is read.
         if let Some(form) = form {
-            self.forms
-                .entry(form)
-                .or_default()
-                .reset
-                .push(format!("{id}.eldurChosen = [];"));
+            let reset = if self.scripted {
+                format!("Eldur.resetFiles({id});")
+            } else {
+                format!("{id}.eldurChosen = [];")
+            };
+            self.forms.entry(form).or_default().reset.push(reset);
         }
         obj
     }

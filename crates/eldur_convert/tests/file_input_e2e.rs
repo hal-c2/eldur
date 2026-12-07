@@ -414,10 +414,11 @@ body{margin:8px;font:16px Arial}
 </style></head><body>
 <form><input type="file" id="r"> <input type="reset" id="x"></form>
 <script>
-var r = document.querySelector("#r"); var log = [];
+var r = document.querySelector("#r"); var log = []; var kept = null;
 r.addEventListener("input", function(){ log.push("input"); });
-r.addEventListener("change", function(){ log.push("change"); });
+r.addEventListener("change", function(){ log.push("change"); kept = r.files; });
 function state() { return [r.files.length, JSON.stringify(r.value), log.join(",")].join(" "); }
+function keptState() { return [kept.length, kept === r.files, String(kept[0])].join(" "); }
 </script></body></html>"##;
 
 const RESET_TESTS: &str = r##"
@@ -426,8 +427,12 @@ const RESET_TESTS: &str = r##"
         // Chromium: "1 \"C:\\fakepath\\data.txt\" input,change".
         tryVerify(function() { return page.stateForTest() !== "0 \"\" " })
         compare(page.stateForTest(), "1 \"C:\\\\fakepath\\\\data.txt\" input,change")
+        compare(page.keptStateForTest(), "1 true [object File]")
         const reset = labelled("Reset")
         mouseClick(reset, reset.width / 2, reset.height / 2)
+        // Chromium: the FileList the change listener kept is emptied with
+        // the input's, before `files` is read again: "0 true undefined".
+        compare(page.keptStateForTest(), "0 true undefined")
         // Chromium: "0 \"\" input,change", no event of its own.
         compare(page.stateForTest(), "0 \"\" input,change")
         compare(drawn(named("r")), "Choose File|No file chosen")
@@ -572,7 +577,7 @@ fn a_reset_forgets_the_files() {
     if support::no_qt() {
         return;
     }
-    let text = run("reset", RESET, &["state"], RESET_TESTS, true);
+    let text = run("reset", RESET, &["state", "keptState"], RESET_TESTS, true);
     assert!(!text.contains("eldur:"), "{text}");
     assert!(!text.contains("Warning:"), "{text}");
 }
