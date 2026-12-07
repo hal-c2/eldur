@@ -1187,9 +1187,11 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     // clamps what it reads, and a file input's is its files':
                     // only the runtime knows either. A `<meter>`, a target of
                     // this kind too, may read back the text last written,
-                    // where both elements' `value` is a double.
+                    // where both elements' `value` is a double. Unary `+`
+                    // converts it as `Number` would, and no binding of the
+                    // script's can stand for it.
                     TargetKind::Progress if op != AssignmentOperator::Assign => {
-                        let read = format!("Number(Eldur.wrap({id}).value)");
+                        let read = format!("(+Eldur.wrap({id}).value)");
                         format_setter_call_assignment(&read, op, &rhs_str, |val| {
                             format!("Eldur.wrap({id}).value = {val}")
                         })

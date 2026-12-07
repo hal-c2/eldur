@@ -10891,3 +10891,36 @@ function verify() {
     );
     assert!(output.contains("ELDUR_PROGRESS_RAW 1 1 1 1"), "{output}");
 }
+
+/// The read of a compound assignment to a progress bar's or a meter's value
+/// converts it to a number, which a script's own binding named `Number` may
+/// not change: Chromium 158 gives `1 1` for a bar and a meter at 2 lowered by
+/// one in a function whose parameter `Number` returns 100.
+#[test]
+fn qml6_a_progress_compound_assignment_ignores_a_local_number() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("p", 1, "progP", TargetKind::Progress)
+        .with_id("m", 2, "meterM", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+var p = document.getElementById("p"), m = document.getElementById("m");
+function bump(Number) { p.value -= 1; m.value -= 1; return [p.value, m.value].join(" "); }
+function verify() { return bump(function() { return 100; }); }
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: progP; objectName: "p"; property string eldurTag: "progress"; property var eldurAttrs: ({ "max": "100", "value": "2" }); from: 0; to: 100; value: 2 }
+    ProgressBar { id: meterM; objectName: "m"; property string eldurTag: "meter"; property var eldurAttrs: ({ "max": "100", "value": "2" }); from: 0; to: 100; value: 2 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_BUMP " + Page.verify());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(output.contains("ELDUR_BUMP 1 1"), "{output}");
+}
