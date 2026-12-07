@@ -11139,7 +11139,10 @@ log("set");"#,
 /// derives it from the image's ratio. Chromium lays out a 3×2 PNG with
 /// `width: 50%` in a 200px box at 100×66.7; an unsized one named so at 3×2.
 /// An axis a script sized before the `src` is no longer auto: one given
-/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10.
+/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10,
+/// one given `style.width = "0"` 0×0. A CSS-wide keyword that computes to
+/// `auto` sizes nothing: `style.width = "initial"` and
+/// `style.height = "unset"` leave the image at 3×2, as Chromium does.
 #[test]
 fn qml6_an_image_names_the_axes_its_css_left_auto() {
     if !has_binary("qml6") {
@@ -11149,7 +11152,10 @@ fn qml6_an_image_names_the_axes_its_css_left_auto() {
         .with_id("w", 1, "w", TargetKind::Image)
         .with_id("a", 2, "a", TargetKind::Image)
         .with_id("sw", 3, "sw", TargetKind::Image)
-        .with_id("sh", 4, "sh", TargetKind::Image);
+        .with_id("sh", 4, "sh", TargetKind::Image)
+        .with_id("si", 5, "si", TargetKind::Image)
+        .with_id("su", 6, "su", TargetKind::Image)
+        .with_id("s0", 7, "s0", TargetKind::Image);
     let (said, output, out) = file_api_trace_with(
         &resolver,
         // A deadline only: the page quits once both images are loaded.
@@ -11163,7 +11169,10 @@ for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
 var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
 document.getElementById("sw").style.width = "30px";
 document.getElementById("sh").style.height = "10px";
-["w", "a", "sw", "sh"].forEach(function(id) { document.getElementById(id).src = url; });
+document.getElementById("si").style.width = "initial";
+document.getElementById("su").style.height = "unset";
+document.getElementById("s0").style.width = "0";
+["w", "a", "sw", "sh", "si", "su", "s0"].forEach(function(id) { document.getElementById(id).src = url; });
 log("set");"#,
         r#"Item {
         width: 200
@@ -11172,6 +11181,9 @@ log("set");"#,
     Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     Item { id: sw; objectName: "sw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     Item { id: sh; objectName: "sh"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: si; objectName: "si"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: su; objectName: "su"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: s0; objectName: "s0"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
     // An object URL loads asynchronously; the sizes are told once every
     // box's image is Ready (1) or in Error (3), whenever that is.
@@ -11181,9 +11193,9 @@ log("set");"#,
     }
     Timer {
         running: true; repeat: true; interval: 10
-        onTriggered: if ([w, a, sw, sh].every(settled)) {
+        onTriggered: if ([w, a, sw, sh, si, su, s0].every(settled)) {
             stop();
-            console.log("FAPI shown " + [w, a, sw, sh].map(shown).join(" | "));
+            console.log("FAPI shown " + [w, a, sw, sh, si, su, s0].map(shown).join(" | "));
             Qt.quit();
         }
     }"#,
@@ -11193,7 +11205,7 @@ log("set");"#,
         said,
         [
             "set",
-            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0"
+            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0 | si 3.0x2.0 | su 3.0x2.0 | s0 0.0x0.0"
         ],
         "{output}\npage.js:\n{}",
         out.page_js

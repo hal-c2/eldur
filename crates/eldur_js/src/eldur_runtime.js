@@ -13155,11 +13155,14 @@ function _imageDrawn(raw) {
     }
     // A size a script gave the box before its first `src` is no longer auto,
     // though the converter wrote that axis so: the image's ratio scales it
-    // into the other.
+    // into the other. A CSS-wide keyword sizes nothing: `width` does not
+    // inherit, so `initial` and `unset` are `auto`, and `revert` and
+    // `revert-layer` go back to the sheets the converter already read.
+    // `inherit` takes the parent's size, which is one.
     var styles = _meta(raw).styles;
     var sized = function(axis) {
-        var v = styles[axis];
-        return typeof v === "string" && v.trim() !== "" && v.trim().toLowerCase() !== "auto";
+        var v = typeof styles[axis] === "string" ? styles[axis].trim().toLowerCase() : "";
+        return v !== "" && !/^(auto|initial|unset|revert|revert-layer)$/.test(v);
     };
     autoWidth = autoWidth && !sized("width");
     autoHeight = autoHeight && !sized("height");
