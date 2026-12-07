@@ -143,6 +143,12 @@ fn copy(
     copied: &mut BTreeMap<String, ImageAsset>,
 ) -> Option<ImageAsset> {
     let resolved = eldur_css::resolve_url(cx.base_href, src);
+    // On the web, a reference resolves against `<base href>` (else the
+    // page) by the URL standard: `https:pic.png` on an `https` document is
+    // relative to it, which a reference read on its own would take for a
+    // host. A page on disk keeps its base: its resolver reads paths.
+    let web_base = web_base(cx.base, cx.base_href).map(String::from);
+    let base = web_base.as_deref().unwrap_or(cx.base);
     // Qt loads these itself; the layout uses the element's width and
     // height attributes. A remote one is copied when the resolver serves it
     // (a fetched page's does); one a resolver that fetches refused is not
@@ -164,7 +170,7 @@ fn copy(
     // long, or live), where the resolver lets Qt reach it. A relative one
     // is remote when the document is: what it is resolved against decides.
     if kind == File::Media
-        && let Some(absolute) = absolute_url(&resolved, cx.base)
+        && let Some(absolute) = absolute_url(&resolved, base)
     {
         if let Some(source) = cx.resources.stream(&absolute) {
             return Some(ImageAsset {
@@ -175,7 +181,7 @@ fn copy(
         not_found(&mut cx, src, kind);
         return None;
     }
-    let Some(resource) = cx.resources.read(&resolved, cx.base) else {
+    let Some(resource) = cx.resources.read(&resolved, base) else {
         if remote && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
@@ -222,22 +228,37 @@ fn not_found(cx: &mut CopyCx<'_, '_>, src: &str, kind: File) {
     );
 }
 
+/// The `http(s)` URL a document's references resolve against: `<base
+/// href>` resolved against the page's URL, else the page's URL, or an
+/// absolute `<base href>` of a page on disk. `None` when neither is on the
+/// web.
+fn web_base(page: &str, base_href: Option<&str>) -> Option<url::Url> {
+    let page = url::Url::parse(page.trim()).ok();
+    let href = base_href.map(str::trim);
+    let base = match (page, href) {
+        (Some(page), Some(href)) => page.join(href).unwrap_or(page),
+        (Some(page), None) => page,
+        (None, Some(href)) => url::Url::parse(href).ok()?,
+        (None, None) => return None,
+    };
+    matches!(base.scheme(), "http" | "https").then_some(base)
+}
+
 /// `reference` as an absolute URL other than `data:`, when it is one or the
-/// document's own URL (`base`) makes it one; `None` for a file path. A
-/// fragment is kept: a media fragment (`#t=10`) is the player's.
+/// document's base makes it one; `None` for a file path. A fragment is
+/// kept: a media fragment (`#t=10`) is the player's.
 fn absolute_url(reference: &str, base: &str) -> Option<String> {
-    let absolute = match url::Url::parse(reference) {
-        Ok(url) => url,
-        Err(url::ParseError::RelativeUrlWithoutBase) => {
-            let base = url::Url::parse(base.trim()).ok()?;
-            // A page read from disk names its files by path, which the
-            // resolver reads; only a document on the web makes one remote.
-            if !matches!(base.scheme(), "http" | "https") {
-                return None;
-            }
-            base.join(reference).ok()?
-        }
-        Err(_) => return None,
+    // Against a base on the web, as a browser resolves it, so that a
+    // reference with the base's scheme and no `//` stays relative; an
+    // absolute one comes out as it is.
+    let absolute = match url::Url::parse(base.trim())
+        .ok()
+        .filter(|b| matches!(b.scheme(), "http" | "https"))
+    {
+        Some(base) => base.join(reference).ok()?,
+        // A page read from disk names its files by path, which the
+        // resolver reads; only an absolute URL is remote.
+        None => url::Url::parse(reference).ok()?,
     };
     (absolute.scheme() != "data" && absolute.scheme() != "file" && absolute.has_host())
         .then(|| absolute.to_string())

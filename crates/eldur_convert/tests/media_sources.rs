@@ -144,6 +144,68 @@ fn the_resolver_says_where_a_stream_is_played_from() {
     );
 }
 
+#[test]
+fn a_reference_with_the_document_s_scheme_and_no_slashes_is_relative() {
+    // WHATWG URL: `https:movie.mp4` on an `https` document is relative to
+    // it, not a host named `movie.mp4`; against `<base href>` when there is
+    // one. A reference with `//` or another scheme stays as it is.
+    let mut web = Web::new(|url| Some(url.to_owned()));
+    convert(
+        r#"<video src="https:movie.mp4"></video><audio src="http:sound.ogg" controls></audio>
+<video src="https://media.example.com/a.mp4"></video>"#,
+        "https://example.org/films/page.html",
+        &mut web,
+    );
+    assert_eq!(
+        web.streamed,
+        [
+            "https://example.org/films/movie.mp4",
+            "http://sound.ogg/",
+            "https://media.example.com/a.mp4"
+        ]
+    );
+    let mut web = Web::new(|url| Some(url.to_owned()));
+    convert(
+        r#"<base href="https://cdn.example.net/v/"><video src="https:clip.webm#t=2"></video>"#,
+        "https://example.org/films/page.html",
+        &mut web,
+    );
+    assert_eq!(web.streamed, ["https://cdn.example.net/v/clip.webm#t=2"]);
+}
+
+#[test]
+fn an_image_with_the_document_s_scheme_and_no_slashes_is_read_against_base_href() {
+    // The resolver is given the reference and the base it resolves against:
+    // `<base href>`, not the page, as a browser has it.
+    struct Bases(Vec<(String, String)>);
+    impl Resources for Bases {
+        fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+            self.0.push((url.to_owned(), base.to_owned()));
+            None
+        }
+        fn fetches_web(&self) -> bool {
+            true
+        }
+    }
+    let mut bases = Bases(Vec::new());
+    convert(
+        r#"<base href="/v/"><img src="https:pic.png" width="4" height="4">"#,
+        "https://example.org/films/page.html",
+        &mut bases,
+    );
+    let read: Vec<String> = bases
+        .0
+        .iter()
+        .filter(|(url, _)| url.contains("pic"))
+        .map(|(url, base)| {
+            url::Url::parse(base)
+                .and_then(|b| b.join(url))
+                .map_or_else(|e| format!("{url} @ {base}: {e}"), |u| u.to_string())
+        })
+        .collect();
+    assert_eq!(read, ["https://example.org/v/pic.png"]);
+}
+
 /// A local resolver, which fetches nothing.
 struct Local;
 
