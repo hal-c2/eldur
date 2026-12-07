@@ -119,6 +119,8 @@ pub fn is_http_url(input: &str) -> bool {
 /// A reference that was not served, kept to report it.
 #[derive(Debug, Clone)]
 struct Failure {
+    /// The whole URL, as [`Resources::reported`] is asked for it; a long
+    /// `data:` URL is shortened only where it is shown.
     url: String,
     refusal: Refusal,
 }
@@ -916,14 +918,10 @@ impl Resources for HttpResources {
         match answer {
             Ok(resource) => Some(resource),
             Err(reason) => {
-                // A data: URL is named by its start: it can be the size of
-                // the file it holds.
-                let name = if target.scheme() == "data" {
-                    written.chars().take(64).collect()
-                } else {
-                    key
-                };
-                self.fail(name, reason);
+                // Kept under the whole URL, which `reported` looks up; a
+                // data: URL, which can be the size of the file it holds, is
+                // shown by its start (`diagnostics`).
+                self.fail(key, reason);
                 None
             }
         }

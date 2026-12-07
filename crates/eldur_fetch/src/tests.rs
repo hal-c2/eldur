@@ -1319,3 +1319,29 @@ fn what_was_not_served_is_reported_by_the_side_that_reported_it() {
     assert!(mixed.reported("../img/a.png", &sheet));
     assert!(mixed.remote.reported(&server.url("/img/a.png#y"), page));
 }
+
+#[test]
+fn a_long_data_url_it_refused_is_reported_and_shown_by_its_start() {
+    // The refusal is kept under the whole URL, which `reported` is asked
+    // with; only what is shown is shortened.
+    let mut http = local_http_with(Limits {
+        max_resource_bytes: 1,
+        ..Limits::default()
+    });
+    let long = format!("data:,{}", "a".repeat(80));
+    let base = "https://example.com/";
+    assert!(http.read(&long, base).is_none());
+    assert!(http.reported(&long, base));
+    let other = format!("data:,{}b", "a".repeat(80));
+    assert!(!http.reported(&other, base), "not asked for");
+    let shown: Vec<String> = http
+        .diagnostics()
+        .iter()
+        .map(|d| d.source.clone())
+        .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].starts_with("data:,aaa") && shown[0].chars().count() < 60,
+        "{shown:?}"
+    );
+}
