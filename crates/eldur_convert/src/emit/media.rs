@@ -202,9 +202,13 @@ impl Emitter<'_, '_> {
         // the sides CSS leaves, or the one its ratio derives. The clip's
         // ratio then wins over the attributes' (`aspect-ratio: auto w / h`).
         let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
-        // A percentage or `max-width` makes the width the layout's: the
-        // height follows it through the ratio, as an image's does.
-        let follows = height.is_none() && (percent_width || !matches!(style.max_width, Size::None));
+        // A percentage, `max-width` or `min-width` makes the width the
+        // layout's: the height follows it through the ratio, as an image's
+        // does (a 32×24 clip widened to `min-width: 100px` is 100×75 in
+        // Chromium, not 100×24). A zero minimum widens nothing.
+        let widens = matches!(&style.min_width, Size::Length(l) if l.as_px() != Some(0.0));
+        let follows =
+            height.is_none() && (percent_width || widens || !matches!(style.max_width, Size::None));
         let (iw, ih) = (insets.horizontal(), insets.vertical());
         let inner_width = if iw == 0.0 {
             "width".to_owned()
