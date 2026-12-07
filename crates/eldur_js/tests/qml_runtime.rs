@@ -108,6 +108,22 @@ impl TempQmlDir {
     }
 }
 
+/// `path` as a `file://` URL whose bytes outside the unreserved set and `/`
+/// are percent-encoded, so it can go in a QML or JS string literal and be a
+/// valid URL whatever the temporary directory is called (`TMPDIR` may hold a
+/// quote, a space, a `#` or a `%`).
+fn file_url(path: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
 impl Drop for TempQmlDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
@@ -7765,7 +7781,7 @@ fn qml6_a_file_inputs_files_follow_its_form() {
     let files = TempQmlDir::new("chosen");
     let a = files.write_file("a.txt", "hello");
     let b = files.write_file("b.txt", "xy");
-    let url = |p: &PathBuf| format!("file://{}", p.display());
+    let url = |p: &PathBuf| file_url(p);
     let resolver = FakeResolver::default()
         .with_id("f", 1, "formBox", TargetKind::Box)
         .with_id("up", 2, "fileIn", TargetKind::File);
@@ -10402,7 +10418,10 @@ function offer(tag, kill) {
     dc.onopen = function () { log(tag + " open " + Eldur._root.objectName); };
   }
   if (kill) {
-    // Told while `kill` is on top; it goes before the task runs.
+    // Told while `kill` is on top; it goes before the task runs, which the
+    // trace shows: `C gone` comes before the offer settles.
+    var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", kill, "seen");
+    seen.seen = function () { log("C gone"); };
     pc._rtc.q.resolved.connect(function () { kill.destroy(); });
   }
   pc.createOffer().then(function (o) { log(tag + " offer " + o.type + " " + Eldur._root.objectName); },
@@ -10445,10 +10464,16 @@ function later(c, up) {
     let (output, out) =
         run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
     let mut lines = fapi_lines(&output);
+    let at = |line: &str| lines.iter().position(|l| l == line).unwrap_or(usize::MAX);
+    assert!(
+        at("C gone") < at("second offer offer A") && at("second offer offer A") != usize::MAX,
+        "C must be gone before its offer settles: {lines:?}\n{output}"
+    );
     lines.sort();
     assert_eq!(
         lines,
         [
+            "C gone",
             "first offer offer A",
             "first open A",
             "second offer offer A",
@@ -11113,6 +11138,8 @@ log("set");"#,
 /// one: `eldurAutoAxes` names the axis CSS left auto, and the first `src`
 /// derives it from the image's ratio. Chromium lays out a 3×2 PNG with
 /// `width: 50%` in a 200px box at 100×66.7; an unsized one named so at 3×2.
+/// An axis a script sized before the `src` is no longer auto: one given
+/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10.
 #[test]
 fn qml6_an_image_names_the_axes_its_css_left_auto() {
     if !has_binary("qml6") {
@@ -11142,9 +11169,9 @@ log("set");"#,
         width: 200
         Item { id: w; objectName: "w"; property string eldurTag: "img"; property string eldurAutoAxes: "height"; implicitWidth: 0; implicitHeight: 0; width: parent.width * 0.5 }
     }
-/// An axis a script sized before the `src` is no longer auto: one given
-/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10.
     Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sw; objectName: "sw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sh; objectName: "sh"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
     // An object URL loads asynchronously; the sizes are told once every
     // box's image is Ready (1) or in Error (3), whenever that is.
@@ -11173,8 +11200,6 @@ log("set");"#,
     );
 }
 
-    Item { id: sw; objectName: "sw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
-    Item { id: sh; objectName: "sh"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
 /// A paused stream keeps the size of the last frame it showed, though a
 /// pause takes the output off the capture session, which on some backends
 /// clears its `sourceRect`; a new frame's size replaces it, and a new
@@ -11260,6 +11285,14 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
     Component { id: pageMaker; Item {} }
     Component.onCompleted: {
         a = pageMaker.createObject(root, { objectName: "A" });
+        // Qt runs a later child's `onDestruction` first, so a child made
+        // before `init`'s own watcher runs after it, in the same deletion
+        // of A: what it sees is the table as A's going left it, before any
+        // later task could empty it.
+        var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", a, "seen");
+        seen.seen = function () {
+            console.log("FAPI gone " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+        };
         (Page.__eldur_init || Eldur.init)(a);
         Page.make("a");
         var b = pageMaker.createObject(root, { objectName: "B" });
@@ -11285,17 +11318,9 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
     }
 }"#;
     let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
-        // Qt runs a later child's `onDestruction` first, so a child made
-        // before `init`'s own watcher runs after it, in the same deletion
-        // of A: what it sees is the table as A's going left it, before any
-        // later task could empty it.
-        var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", a, "seen");
-        seen.seen = function () {
-            console.log("FAPI gone " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
-        };
     assert_eq!(
         fapi_lines(&output),
-        ["made 2", "kept b"],
+        ["made 2", "gone b", "kept b"],
         "{output}\npage.js:\n{}",
         out.page_js
     );
@@ -11445,14 +11470,66 @@ function fire() {
     );
 }
 
-/// A reset button's generated handler empties a file input through the
-/// runtime, as `form.reset()` does: its files, the `FileList` a script
-/// kept, and the names it shows, with no event a script hears. Chromium
-/// 158.0.8127.18 (Playwright's, `--disable-gpu`) on `<form><input
-/// type=file id=up><button type=reset>`, `a.txt` set as the files and
-/// `up.files` kept before the button is clicked: `0 true []` after.
+/// A listener's exception is reported to the window of the page it ran in,
+/// though the listener made another page the document before it threw (HTML
+/// §8.1.4.6: report an exception is the global's of the script that threw):
+/// A's `error` listener hears it and cancels it, and B's hears nothing.
 #[test]
-fn qml6_a_reset_buttons_handler_empties_a_kept_file_list() {
+fn qml6_a_listener_that_makes_a_page_and_throws_is_reported_in_its_own() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var d;
+function start(makeB) {
+  d = document.getElementById("d");
+  window.addEventListener("error", function (e) { log("A heard " + e.error.message); e.preventDefault(); });
+  d.addEventListener("ping", function () {
+    makeB();
+    window.addEventListener("error", function (e) { log("B heard " + e.error.message); });
+    throw new Error("boom");
+  });
+}
+function fire() { d.dispatchEvent(new Event("ping")); log("on top " + Eldur._root.objectName); }
+"#;
+    let main = r#"Item {
+    id: root
+    objectName: "A"
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component { id: pageMaker; Item {} }
+    function makeB() {
+        (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+    }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start(root.makeB);
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["A heard boom", "on top B", "done"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(!output.contains("Uncaught Error: boom"), "{output}");
+}
+
+/// `Eldur.resetFiles`, what a reset button's generated handler calls on a
+/// page with scripts, empties a file input as `form.reset()` does: its
+/// files, the `FileList` a script kept, and the names it shows, with no
+/// `input` or `change` a script hears. Chromium 158.0.8127.18 (Playwright's,
+/// `--disable-gpu`) on `<form><input type=file id=up><button type=reset>`,
+/// `a.txt` set as the files and `up.files` kept before the button is
+/// clicked: `0 true []` after, and no event. That the converted button calls
+/// it is `eldur_convert`'s `file_input_e2e::a_reset_forgets_the_files`,
+/// which clicks one.
+#[test]
+fn qml6_reset_files_empties_a_kept_file_list_silently() {
     if !has_binary("qml6") {
         return;
     }
@@ -11461,7 +11538,13 @@ fn qml6_a_reset_buttons_handler_empties_a_kept_file_list() {
     let resolver = FakeResolver::default().with_id("up", 1, "fileIn", TargetKind::File);
     let script = r#"function log(s) { console.log("FAPI " + s); }
 var up, list;
-function keep() { up = document.getElementById("up"); list = up.files; log("kept " + list.length); }
+function keep() {
+  up = document.getElementById("up");
+  list = up.files;
+  log("kept " + list.length);
+  up.addEventListener("input", function () { log("heard input"); });
+  up.addEventListener("change", function () { log("heard change"); });
+}
 function after() { log("after " + list.length + " " + (list === up.files) + " [" + up.value + "]"); }
 "#;
     let main = format!(
