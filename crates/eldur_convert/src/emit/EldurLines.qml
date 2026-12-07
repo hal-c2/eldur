@@ -46,6 +46,10 @@ Item {
     // Boxes a script made block-level, which the converter wrote as boxes on
     // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
     property var _blockLevel: new Set()
+    // Lines inside these, on a line, with whether they wrap of their own
+    // (`white-space`): on a line they are kept to one, and that is theirs
+    // again once they are block-level, or gone.
+    property var _ownWrap: new Map()
     // The lines and block-level boxes the running layout has built so far,
     // each with its `top` once it is complete, and where the last of them
     // ends: `top`, and the margins `open` the next entry may collapse with
@@ -795,6 +799,14 @@ Item {
                 _blockLevel.delete(item);
             }
         }
+        for (const [item, own] of Array.from(_ownWrap)) {
+            if (children.indexOf(item) === -1) {
+                _ownWrap.delete(item);
+                if (item && typeof item.noWrap === "boolean") {
+                    item.noWrap = own;
+                }
+            }
+        }
         const wraps = !noWrap && width > 0;
         const room = wraps ? width : 1e6;
         const space = metrics.advanceWidth(" ");
@@ -844,6 +856,15 @@ Item {
                     }
                 }
                 const margin = item.Layout;
+                // Lines inside these are a block's: as wide as these past
+                // their margins, wrapping as they would.
+                if (typeof item.firstBaseline === "number") {
+                    if (_ownWrap.has(item)) {
+                        item.noWrap = _ownWrap.get(item);
+                        _ownWrap.delete(item);
+                    }
+                    item.width = Math.max(0, width - margin.leftMargin - margin.rightMargin);
+                }
                 _complete({ block: item, x: margin.leftMargin, empty: false });
                 line = _newLine();
                 pending = false;
@@ -857,6 +878,11 @@ Item {
             if (!_isText(item)) {
                 // A line a script put inside this one is as wide as its content.
                 if (typeof item.firstBaseline === "number") {
+                    // Kept to one line here, it wraps only as the script
+                    // has said since.
+                    if (!_ownWrap.has(item) || !item.noWrap) {
+                        _ownWrap.set(item, item.noWrap);
+                    }
                     item.noWrap = true;
                     item.width = Math.min(item.implicitWidth, room);
                 }

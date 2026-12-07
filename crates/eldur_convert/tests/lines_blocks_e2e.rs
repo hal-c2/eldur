@@ -807,3 +807,84 @@ function sizes() {
         expected: &["0.0 0.0 30.0 1.0", "0.0 0.0 30.0 41.0"],
     });
 }
+
+/// Lines a script put inside lines, as the runtime makes them of a created
+/// inline element given a box: on a line they are as wide as what they
+/// hold and do not wrap, whatever the element's own `white-space`. Made
+/// block-level, they are a block's again. Chromium 159 (Playwright's
+/// headless shell), 1280×800, for `<div style="width:300px">` at
+/// 16px/20px Arial holding text and then a span of "one " and a 60×40
+/// video: 45.0 tall with the span inline; with the span `display: block`,
+/// the span is at 0.0, 20.0, 300.0 wide and 45.0 tall, in a div 65.0
+/// tall, and once " two three … thirteen" is added to it, its text breaks
+/// as a block's does: 65.0 tall, in a div 85.0 tall. Made inline again,
+/// the lines are sized as they were inline before.
+#[test]
+fn lines_inside_lines_made_block_level_are_sized_as_a_block() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "nested",
+        r#"
+import QtQuick
+import QtQuick.Layouts
+import QtTest
+
+Item {
+    id: root
+    width: 300
+    height: 300
+    readonly property string geometry: [s.x, s.y, s.width, s.height, lines.implicitHeight]
+        .map(function(n) { return n.toFixed(1); }).join(" ")
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+
+        Text { font: lines.font; text: "before after" }
+        EldurLines {
+            id: s
+            property string eldurTag: "span"
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            font: lines.font
+            lineHeight: 20
+            noWrap: false
+
+            Text { font: s.font; text: "one " }
+            Rectangle {
+                property string eldurTag: "video"
+                width: 60; height: 40
+            }
+        }
+    }
+
+TestCase {
+    name: "LinesNested"
+    when: windowShown
+
+    function test_nested() {
+        tryCompare(lines, "implicitHeight", 45)
+        const inline = s.width
+        verify(inline < 300, "inline, the lines are as wide as what they hold: " + inline)
+        lines.setBlockLevel(s, true)
+        tryCompare(root, "geometry", "0.0 20.0 300.0 45.0 65.0")
+        lines.setBlockLevel(s, false)
+        tryCompare(lines, "implicitHeight", 45)
+        tryCompare(s, "width", inline)
+        compare(s.noWrap, true)
+        lines.setBlockLevel(s, true)
+        const tail = Qt.createQmlObject("import QtQuick; Text {}", s)
+        tail.font = s.font
+        tail.text = " two three four five six seven eight nine ten eleven twelve thirteen"
+        tryCompare(root, "geometry", "0.0 20.0 300.0 65.0 85.0")
+    }
+}
+}
+"#,
+    );
+}
