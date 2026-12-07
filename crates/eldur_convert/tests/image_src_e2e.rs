@@ -311,6 +311,93 @@ fn text_a_script_writes_into_an_image_is_kept_not_drawn() {
     run("text", TEXT, TEXT_TEST, &["write", "show", "size"]);
 }
 
+/// A rounded image is drawn by a background layer, which a new `src` must
+/// replace, not cover. `@SELECTOR@` is resolved statically (`img`, an
+/// untagged box) or at run time (`img[alt]`, a tagged one). Chromium, at
+/// (20, 20): red before `clear()`, white after it. The software backend the
+/// tests run on does not paint a `Shape`'s fill item, the layer's way of
+/// drawing, so the test reads which files the box shows instead of pixels:
+/// the red one, then the transparent one alone.
+const ROUNDED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#fff}img{display:block;width:40px;height:40px;border-radius:8px}</style></head><body>
+<img id="pic" alt="" src="data:image/png;base64,@RED@">
+<script>
+function clear() {
+  document.querySelector("@SELECTOR@").src = "data:image/png;base64,@CLEAR@";
+}
+</script></body></html>"##;
+
+const ROUNDED_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 800
+    height: 600
+
+TestCase {
+    name: "ImageRounded"
+    when: windowShown
+
+    function find(item, name) {
+        if (item.objectName === name)
+            return item
+        for (const kid of item.children) {
+            const found = find(kid, name)
+            if (found)
+                return found
+        }
+        return null
+    }
+    // The files drawn in `item`: an item that is not visible, or is inside
+    // one that is not, draws nothing.
+    function drawn(item, out) {
+        if (!item.visible)
+            return out
+        if (item.source !== undefined && String(item.source) !== "")
+            out.push(String(item.source))
+        for (const kid of item.children)
+            drawn(kid, out)
+        return out
+    }
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 800, height: 600 })
+        waitForRendering(page)
+        const pic = find(page, "pic")
+        verify(pic, "no image box")
+        compare(drawn(pic, []).join(" "), "@RED_URL@")
+        page.clearForTest()
+        waitForRendering(page)
+        compare(drawn(pic, []).join(" "), "@CLEAR_URL@")
+    }
+}
+}
+"##;
+
+#[test]
+fn a_rounded_image_draws_the_source_a_script_gives_in_place_of_its_own() {
+    if support::no_qt() {
+        return;
+    }
+    for (name, selector) in [("rounded", "img"), ("rounded-tagged", "img[alt]")] {
+        let page = ROUNDED
+            .replace("@SELECTOR@", selector)
+            .replace("@RED@", RED_PNG)
+            .replace("@CLEAR@", CLEAR_PNG);
+        let test = ROUNDED_TEST
+            .replace("@RED_URL@", &format!("data:image/png;base64,{RED_PNG}"))
+            .replace("@CLEAR_URL@", &format!("data:image/png;base64,{CLEAR_PNG}"));
+        run(name, &page, &test, &["clear"]);
+    }
+}
+
+/// 4×4 PNGs: opaque red, and fully transparent.
+const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC";
+const CLEAR_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADElEQVR4nGNgoBwAAABEAAHX40j9AAAAAElFTkSuQmCC";
+
 /// Converts `html`, gives its root a `<name>ForTest()` for each page function
 /// in `calls`, and runs `test` on it in qmltestrunner.
 fn run(name: &str, html: &str, test: &str, calls: &[&str]) {

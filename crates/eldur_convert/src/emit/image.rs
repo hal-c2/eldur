@@ -193,6 +193,18 @@ impl Emitter<'_, '_> {
                 if let Some(alt) = element.attr("alt").filter(|a| !a.is_empty()) {
                     drawn.set("Accessible.name", Value::string(alt.to_owned()));
                 }
+                if self.scripted {
+                    // A new `src` goes to this layer, which the runtime
+                    // cannot tell from a box's `background-image` without
+                    // being told.
+                    drawn.members.push(Member::PropertyDecl {
+                        ty: "bool".to_owned(),
+                        name: "eldurDrawsImage".to_owned(),
+                        value: Some(Value::Bool(true)),
+                        readonly: true,
+                        required: false,
+                    });
+                }
                 vec![drawn]
             }
             (None, Some(_)) => vec![image],

@@ -13149,15 +13149,21 @@ function _imageDrawn(raw) {
     return shown;
 }
 
-// What shows an element's `src`: the item itself, or the `Image` a page's
-// `<img>` is drawn with, filling the item that keeps its CSS size. The
-// converter does not always name that item's tag, so the `Image` it holds
-// alone tells it.
+// What shows an element's `src`: the item itself, the background layer a
+// rounded, scaled-down or placed `<img>` is drawn with (which the converter
+// marks `eldurDrawsImage`), or the `Image` a page's `<img>` is drawn with,
+// filling the item that keeps its CSS size. The converter does not always
+// name that item's tag, so the `Image` it holds alone tells it.
 function _sourceItem(raw) {
     if (raw.source !== undefined) {
         return raw;
     }
     var kids = raw.children || [];
+    for (var j = 0; j < kids.length; ++j) {
+        if (kids[j].eldurDrawsImage === true) {
+            return kids[j];
+        }
+    }
     var tagged = typeof raw.eldurTag === "string" && raw.eldurTag !== "";
     if (tagged ? raw.eldurTag !== "img" : kids.length !== 1) {
         return null;
