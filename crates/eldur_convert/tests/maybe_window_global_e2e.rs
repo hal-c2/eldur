@@ -28,8 +28,13 @@ const SETTER: &str = r##"<script>
 /// Converts a page of [`SETTER`] and `script`, whose `events()` the page
 /// returns, and checks in qmltestrunner that it comes to `want`.
 fn check(name: &str, script: &str, want: &str) {
+    check_page(name, "<p>probe</p>", script, want);
+}
+
+/// [`check`] of a page whose body starts with `html`.
+fn check_page(name: &str, html: &str, script: &str, want: &str) {
     let page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\n<p>probe</p>\n\
+        "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\n{html}\n\
          {SETTER}\n<script>\n{script}\nfunction events() {{ return log.join(\",\"); }}\n\
          </script></body></html>"
     );
@@ -220,5 +225,38 @@ log.push(EvalKept);
 "##,
         // A browser: "ReferenceError,2".
         "ReferenceError,2",
+    );
+}
+
+/// An element's id that a script may also have set on the window names the
+/// window property when the script set it, as the window's own properties
+/// come before named access, and the element when it did not.
+#[test]
+fn an_id_a_script_may_set_on_the_window_is_the_element_only_when_unset() {
+    if support::no_qt() {
+        return;
+    }
+    let element = "<div id=\"AliasProbe\">probe</div>";
+    check_page(
+        "alias-set",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; w.AliasProbe = 42; })(window);
+log.push(AliasProbe, typeof AliasProbe);
+"##,
+        // A browser: "42,number".
+        "42,number",
+    );
+    check_page(
+        "alias-unset",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; if (w.nothing) w.AliasProbe = 42; })(window);
+log.push(AliasProbe.id, typeof AliasProbe);
+"##,
+        // A browser: "AliasProbe,object".
+        "AliasProbe,object",
     );
 }

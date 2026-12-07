@@ -92,18 +92,11 @@ pub(crate) fn is_global_window(expr: &Expression<'_>, scoping: &Scoping) -> bool
 /// called where it is written passes them in too: a parameter it never
 /// assigns is its argument, the window or a string, as the analytics snippet
 /// `(function(i, …, r) { i[r] = … })(window, …, 'ga')` has them.
-pub(crate) fn collect_window_property_writes(
-    program: &Program<'_>,
-    scoping: &Scoping,
-    out: &mut HashSet<String>,
-) {
-    collect_window_property_writes_and_maybe(program, scoping, out, &mut HashSet::new());
-}
-
-/// [`collect_window_property_writes`], and to `maybe` the names written
+///
+/// Adds to `maybe` the names that may be set on the window or not: written
 /// through a parameter given the window or a name that its function may
-/// replace through its mapped `arguments` before the write: those may be
-/// set on the window or not.
+/// replace before the write (through its mapped `arguments` or a direct
+/// `eval`), or given after a spread, which leaves its place unknown.
 pub(crate) fn collect_window_property_writes_and_maybe(
     program: &Program<'_>,
     scoping: &Scoping,

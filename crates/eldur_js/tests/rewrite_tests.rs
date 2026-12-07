@@ -3888,6 +3888,45 @@ fn a_name_set_on_the_window_is_not_the_element_with_that_id() {
     );
 }
 
+/// A name a script may have set on the window, through a parameter its
+/// function may have replaced, is that window property when the script did
+/// set it and the element with that id when it did not: a use of it reads
+/// the window first. A call is made on the window, as a bare call of a window
+/// property is; a guard that starts a statement is not taken for a call on
+/// the line before. Where `window` is a local binding, `globalThis` names
+/// the window.
+#[test]
+fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
+    let mut scripts = [
+        classic(
+            "a.js",
+            "(function(w) { void arguments[1]; w.AliasProbe = 1; })(window);\n",
+        ),
+        classic(
+            "b.js",
+            "prepare()\nAliasProbe.hidden = true\n\
+             console.log(AliasProbe, typeof AliasProbe, { AliasProbe });\n\
+             AliasProbe();\nfunction f(window) { return AliasProbe; }\n",
+        ),
+    ];
+    let ids = ["AliasProbe"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    assert!(resolve_named_elements(&mut scripts, &ids, &analysis));
+    let el = "document.getElementById(\"AliasProbe\")";
+    let read = format!("(\"AliasProbe\" in window ? window.AliasProbe : {el})");
+    assert_eq!(
+        scripts[1].source,
+        format!(
+            "prepare()\n0, {read}.hidden = true\n\
+             console.log({read}, typeof (\"AliasProbe\" in window ? window.AliasProbe : \
+             ({el} || undefined)), {{ AliasProbe: {read} }});\n\
+             0, (\"AliasProbe\" in window ? window : {{ AliasProbe: {el} }}).AliasProbe();\n\
+             function f(window) {{ return (\"AliasProbe\" in globalThis ? \
+             globalThis.AliasProbe : {el}); }}\n"
+        )
+    );
+}
+
 /// When a script computes ids, any undeclared name could be an element's, but
 /// not one the browser's window has: bundles use streams and channels that
 /// the hand-kept list of globals never named.

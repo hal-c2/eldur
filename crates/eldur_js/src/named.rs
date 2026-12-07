@@ -6,14 +6,17 @@
 use std::collections::{BTreeSet, HashSet};
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Expression, IdentifierReference, ObjectProperty, UnaryExpression};
+use oxc_ast::ast::{
+    CallExpression, Expression, ExpressionStatement, IdentifierReference, ObjectProperty,
+    TaggedTemplateExpression, UnaryExpression,
+};
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 
 use crate::parse::{ParsedScript, parse_script};
-use crate::resolve::{collect_window_property_writes, unwrap_parens};
+use crate::resolve::{collect_window_property_writes_and_maybe, unwrap_parens};
 use crate::{Analysis, ScriptInput, ScriptKind};
 
 /// What the global object has before named access is asked: these win over an
@@ -102,31 +105,121 @@ pub(crate) const QML_GLOBAL_NAMES: &[&str] = &[
 struct NameUses<'s> {
     scoping: &'s Scoping,
     names: &'s HashSet<String>,
+    /// Those of `names` a script may have set on the window.
+    maybe: &'s HashSet<String>,
     edits: Vec<(Span, String)>,
     source: &'s str,
+    /// Where an expression statement starts.
+    statement_starts: HashSet<u32>,
+    /// Where a call's callee or a tag that is a name starts.
+    callees: HashSet<u32>,
+}
+
+/// How a name is used, which decides what stands for it.
+enum Use {
+    Value,
+    Callee,
+    Typeof,
 }
 
 fn lookup(name: &str) -> String {
     format!("document.getElementById(\"{name}\")")
 }
 
-impl<'a> Visit<'a> for NameUses<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if it.is_global_reference(self.scoping) && self.names.contains(it.name.as_str()) {
-            self.edits.push((it.span, lookup(&it.name)));
+impl NameUses<'_> {
+    fn names(&self, ident: &IdentifierReference<'_>) -> bool {
+        ident.is_global_reference(self.scoping) && self.names.contains(ident.name.as_str())
+    }
+
+    /// What stands for `ident`, a name meaning an element. One a script may
+    /// have set on the window is that property when the window has it, as
+    /// the window's own properties come before named access, and the element
+    /// otherwise; a call of it is made on the window, as a bare call of a
+    /// window property is.
+    fn text(&self, ident: &IdentifierReference<'_>, used: &Use) -> String {
+        let name = &ident.name;
+        let element = lookup(name);
+        let window = self
+            .maybe
+            .contains(name.as_str())
+            .then(|| self.window_at(ident))
+            .flatten();
+        let Some(window) = window else {
+            return match used {
+                // `typeof` of a name nothing answers to is "undefined", not
+                // "object".
+                Use::Typeof => format!("({element} || undefined)"),
+                Use::Value | Use::Callee => element,
+            };
+        };
+        let text = match used {
+            Use::Value => format!("(\"{name}\" in {window} ? {window}.{name} : {element})"),
+            Use::Callee => {
+                format!("(\"{name}\" in {window} ? {window} : {{ {name}: {element} }}).{name}")
+            }
+            Use::Typeof => {
+                format!("(\"{name}\" in {window} ? {window}.{name} : ({element} || undefined))")
+            }
+        };
+        // After a line without a semicolon, a statement starting with `(`
+        // would be a call of that line's value.
+        if self.statement_starts.contains(&ident.span.start) {
+            format!("0, {text}")
+        } else {
+            text
         }
     }
 
+    /// A name for the window that no binding hides where `ident` is.
+    fn window_at(&self, ident: &IdentifierReference<'_>) -> Option<&'static str> {
+        let scope = self
+            .scoping
+            .get_reference(ident.reference_id.get()?)
+            .scope_id();
+        ["window", "globalThis", "self"]
+            .into_iter()
+            .find(|w| self.scoping.find_binding(scope, (*w).into()).is_none())
+    }
+}
+
+impl<'a> Visit<'a> for NameUses<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if self.names(it) {
+            let used = if self.callees.contains(&it.span.start) {
+                Use::Callee
+            } else {
+                Use::Value
+            };
+            self.edits.push((it.span, self.text(it, &used)));
+        }
+    }
+
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        self.statement_starts.insert(it.span.start);
+        walk::walk_expression_statement(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Expression::Identifier(ident) = unwrap_parens(&it.callee) {
+            self.callees.insert(ident.span.start);
+        }
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        if let Expression::Identifier(ident) = unwrap_parens(&it.tag) {
+            self.callees.insert(ident.span.start);
+        }
+        walk::walk_tagged_template_expression(self, it);
+    }
+
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-        // `typeof` of a name nothing answers to is "undefined", not "object".
         if it.operator == UnaryOperator::Typeof
             && let Expression::Identifier(ident) = unwrap_parens(&it.argument)
-            && ident.is_global_reference(self.scoping)
-            && self.names.contains(ident.name.as_str())
+            && self.names(ident)
         {
             let inner = it.argument.span();
-            self.edits
-                .push((inner, format!("({} || undefined)", lookup(&ident.name))));
+            self.edits.push((inner, self.text(ident, &Use::Typeof)));
             return;
         }
         walk::walk_unary_expression(self, it);
@@ -135,13 +228,12 @@ impl<'a> Visit<'a> for NameUses<'_> {
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
         if it.shorthand
             && let Expression::Identifier(ident) = &it.value
-            && ident.is_global_reference(self.scoping)
-            && self.names.contains(ident.name.as_str())
+            && self.names(ident)
         {
             let span = ident.span;
             let key = &self.source[span.start as usize..span.end as usize];
             self.edits
-                .push((span, format!("{key}: {}", lookup(&ident.name))));
+                .push((span, format!("{key}: {}", self.text(ident, &Use::Value))));
             return;
         }
         walk::walk_object_property(self, it);
@@ -155,6 +247,8 @@ impl<'a> Visit<'a> for NameUses<'_> {
 /// such property (its own or one a script sets), and an element can have it as an id: `ids` is what the page
 /// wrote, and the script may write more. When a script computes an id, any such
 /// name can be one, so an undeclared name reads as null rather than throwing.
+/// A name a script may have set on the window, or not, is read from the
+/// window when it has it and is the element otherwise.
 pub fn resolve_named_elements(
     scripts: &mut [ScriptInput],
     ids: &BTreeSet<String>,
@@ -172,6 +266,7 @@ pub fn resolve_named_elements(
         .map(str::to_owned)
         .collect();
     let mut free: HashSet<String> = HashSet::new();
+    let mut maybe: HashSet<String> = HashSet::new();
     for (script, parsed) in scripts.iter().zip(&parsed) {
         let Some(parsed) = parsed else { continue };
         let scoping = &parsed.scoping;
@@ -187,7 +282,7 @@ pub fn resolve_named_elements(
             }
         }
         // The window's own properties come before named access.
-        collect_window_property_writes(&parsed.program, scoping, &mut taken);
+        collect_window_property_writes_and_maybe(&parsed.program, scoping, &mut taken, &mut maybe);
     }
     let names: HashSet<String> = free
         .into_iter()
@@ -211,8 +306,11 @@ pub fn resolve_named_elements(
         let mut uses = NameUses {
             scoping: &parsed.scoping,
             names: &names,
+            maybe: &maybe,
             edits: Vec::new(),
             source: &script.source,
+            statement_starts: HashSet::new(),
+            callees: HashSet::new(),
         };
         uses.visit_program(&parsed.program);
         uses.edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
