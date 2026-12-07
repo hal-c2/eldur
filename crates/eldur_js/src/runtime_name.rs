@@ -14,6 +14,7 @@ use oxc_ast::ast::{
     ImportSpecifier, ModuleExportName, ObjectProperty,
 };
 use oxc_ast_visit::{Visit, walk};
+use oxc_ecmascript::BoundNames;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 
@@ -137,21 +138,16 @@ impl<'a> Visit<'a> for Renames<'_> {
     /// each name it declares.
     fn visit_export_declaration(&mut self, it: &ExportDeclaration<'a>) {
         let declared = it.declaration.span();
-        let root = self.scoping.root_scope_id();
-        let mut names: Vec<(u32, String)> = self
-            .scoping
-            .iter_bindings_in(root)
-            .filter_map(|symbol| {
-                let at = self.scoping.symbol_span(symbol);
-                (declared.start <= at.start && at.end <= declared.end)
-                    .then(|| (at.start, self.scoping.symbol_name(symbol).to_owned()))
-            })
-            .collect();
-        if names.iter().any(|(_, name)| name == RUNTIME) {
-            names.sort();
+        // The names this declaration binds, in its own order: a `var` may
+        // have been declared before, so the symbol's first span can be
+        // outside it.
+        let mut names: Vec<String> = Vec::new();
+        it.declaration
+            .bound_names(&mut |ident| names.push(ident.name.to_string()));
+        if names.iter().any(|name| name == RUNTIME) {
             let list: Vec<String> = names
                 .into_iter()
-                .map(|(_, name)| {
+                .map(|name| {
                     if name == RUNTIME {
                         format!("{} as {RUNTIME}", self.fresh)
                     } else {

@@ -5532,6 +5532,10 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
             "export const { Eldur, b = Eldur } = o;\nexport class C {}\n",
         ),
         imported("l.js", "export class Eldur { m() { return Eldur; } }\n"),
+        // A `var` declared again: its first declaration is outside the
+        // export, which still exports every name it declares.
+        imported("m.js", "var Eldur; export var Eldur = 7, other = 2;\n"),
+        imported("n.js", "var other; export var Eldur = 7, other = 2;\n"),
     ];
     assert!(free_runtime_name(&mut modules));
     let sources: Vec<&str> = modules.iter().map(|m| m.source.as_str()).collect();
@@ -5548,6 +5552,8 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
             "const { Eldur: Eldur_, b = Eldur_ } = o; export { Eldur_ as Eldur, b };\n\
              export class C {}\n",
             "class Eldur_ { m() { return Eldur_; } } export { Eldur_ as Eldur };\n",
+            "var Eldur_; var Eldur_ = 7, other = 2; export { Eldur_ as Eldur, other };\n",
+            "var other; var Eldur_ = 7, other = 2; export { Eldur_ as Eldur, other };\n",
         ]
     );
     // Written with an escape, the name is still the runtime's.
