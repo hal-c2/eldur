@@ -2997,8 +2997,8 @@ var _TARGET_ON_TYPES = {
 };
 
 // The window's events with no QML signal: the runtime fires them
-// (`_rejFire`), and the realm's Window has their handlers.
-var _WINDOW_ON_EVENT_TYPES = ["unhandledrejection", "rejectionhandled"];
+// (`_rejFire`, `_reportException`), and the realm's Window has their handlers.
+var _WINDOW_ON_EVENT_TYPES = ["unhandledrejection", "rejectionhandled", "error"];
 
 // An event target of the host's: the realm's interface it is is its
 // `__eldurIface` (`portDescribe`), a statement beside each, which goes with

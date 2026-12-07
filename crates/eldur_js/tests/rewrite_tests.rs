@@ -3366,13 +3366,13 @@ fn a_parameter_of_a_function_that_calls_eval_may_not_be_the_window() {
         "probe.js",
         r#"
 (function (w) { var arguments = eval("arguments"); arguments[0] = {}; w.Aliased = 1; })(window);
-(function (w) { eval("arguments[0] = {}"); w.Element = 1; })(window);
+(function (w) { eval("arguments[0] = {}"); w.Indexed = 1; })(window);
 (function (w) { (eval)("w = {}"); w.Parens = 1; })(window);
 (function (w) { function inner() { eval("w = {}"); } inner(); w.Nested = 1; })(window);
 ((w) => { eval("w = {}"); w.Arrow = 1; })(window);
 (function (w) { 'use strict'; eval("w = {}"); w.Strict = 1; })(window);
 (function (w) { eval?.("0"); (0, eval)("0"); w.Indirect = 1; })(window);
-console.log(Aliased, Element, Parens, Nested, Arrow, Strict, Indirect);
+console.log(Aliased, Indexed, Parens, Nested, Arrow, Strict, Indirect);
 "#,
     );
     let out = run_rewrite(&[snippet], &resolver);
@@ -3380,7 +3380,7 @@ console.log(Aliased, Element, Parens, Nested, Arrow, Strict, Indirect);
     let want = format!(
         "console.log({}, {}, {}, {}, {}, {}, Eldur.window.Indirect)",
         maybe_window("Aliased"),
-        maybe_window("Element"),
+        maybe_window("Indexed"),
         maybe_window("Parens"),
         maybe_window("Nested"),
         maybe_window("Arrow"),
@@ -3400,7 +3400,7 @@ fn a_parameter_beside_arguments_only_read_is_still_the_window() {
         "probe.js",
         r#"
 (function(w) { void arguments.length; w.Length = 1; })(window);
-(function(w) { var n = arguments[0]; w.Element = n; })(window);
+(function(w) { var n = arguments[0]; w.Indexed = n; })(window);
 (function(w) { var f = () => arguments.length; f(); w.ArrowRead = 1; })(window);
 (function(w) { arguments[0].deep = 1; w.Deep = 1; })(window);
 (function(w) { keep(arguments); w.Escaped = 1; })(window);
@@ -3408,13 +3408,13 @@ fn a_parameter_beside_arguments_only_read_is_still_the_window() {
 (function(w) { arguments[0]++; w.Bumped = 1; })(window);
 (function(w) { [arguments[0]] = [{}]; w.Destructured = 1; })(window);
 (function(w) { arguments[1](); w.Called = 1; })(window, function() { this[0] = {}; });
-console.log(Length, Element, ArrowRead, Deep, Escaped, Aliased, Bumped, Destructured, Called);
+console.log(Length, Indexed, ArrowRead, Deep, Escaped, Aliased, Bumped, Destructured, Called);
 "#,
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
     let want = format!(
-        "console.log(Eldur.window.Length, Eldur.window.Element, \
+        "console.log(Eldur.window.Length, Eldur.window.Indexed, \
                 Eldur.window.ArrowRead, Eldur.window.Deep, {escaped}, {aliased}, {bumped}, \
                 {destructured}, {called})",
         escaped = maybe_window("Escaped"),
@@ -5043,7 +5043,7 @@ preview.src += "?v=2";
     let out = run_rewrite_resolved(&[script], &resolver);
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     insta::assert_snapshot!(out.page_js, @r#"
-    .import "eldur_runtime.js" as Eldur
+    .import "eldur_realm.js" as Eldur
 
     function __eldur_init(rootItem) {
         Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));

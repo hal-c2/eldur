@@ -2723,7 +2723,8 @@ var _TEST_HOOKS = ["_elementsMatched", "_elementsStyled", "_gMarginTool", "_gRep
     "_gSettleNext", "_gSettleSome", "_in", "_inFocusChanged", "_inInlineHolder", "_inLater",
     "_itemMeta", "_itemsClimbed", "_itemsMade", "_itemsSwept", "_itemsVisited", "_itemsWalked",
     "_kidsListed", "_linesDrawn", "_pageSettles", "_parentsWorkedOut", "_recordsLooked",
-    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked"];
+    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked",
+    "_root", "_mediaState", "_gAttrUnseen"];
 
 function _hook(f) {
     return function() {
@@ -4222,8 +4223,9 @@ function _setOnSlot(home, type, handler) {
     if (isFn && !m.onSlots[type]) {
         m.onSlots[type] = function(domEv) {
             // HTML §8.1.8.1: the window's `onerror` takes a reported
-            // exception's parts, and `true` cancels it.
-            if (home === window && type === "error" && _reportedError(domEv)) {
+            // exception's parts, and `true` cancels it. Such an event is
+            // fired at the window alone, so no other target hears it.
+            if (type === "error" && _reportedError(domEv)) {
                 if (m.onHandlers[type].call(this, domEv.message, domEv.filename, domEv.lineno, domEv.colno,
                     domEv.error) === true) {
                     domEv.preventDefault();

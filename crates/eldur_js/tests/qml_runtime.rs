@@ -7234,6 +7234,9 @@ const FILE_API_PRELUDE: &str = r#"function log(s) { console.log("FAPI " + s); }
 function codes(s) { var o = []; for (var i = 0; i < s.length; i++) { o.push(s.charCodeAt(i).toString(16)); } return o.join(","); }
 function bytes(x) { return Array.prototype.slice.call(new Uint8Array(x)).join(","); }
 function err(e) { return e.name + ": " + e.message; }
+// The realm's init, which a converted page's `__eldur_init` calls: it is what
+// gives the page the runtime's test hooks (`Eldur._mediaState`).
+function begin(r) { Eldur.init(r); }
 "#;
 
 /// What a File API case logged with `log(…)`, in order, and each `Uncaught`
@@ -7312,7 +7315,7 @@ fn file_api_trace_with(
     Component.onCompleted: {{
         // Started first, so a page that throws still quits.
         done.start();
-        (Page.__eldur_init || Eldur.init)(root);
+        (Page.__eldur_init || Page.begin)(root);
         Page.start();
     }}
     Timer {{
@@ -10409,6 +10412,7 @@ fn qml6_a_peer_connections_callbacks_run_in_its_page() {
         return;
     }
     let script = r#"function log(s) { console.log("FAPI " + s); }
+function begin(r) { Eldur.init(r); }
 var pcs = [];
 function offer(tag, kill) {
   var pc = new RTCPeerConnection();
@@ -10436,14 +10440,14 @@ function later(c, up) {
     id: root
     property var b
     Component { id: pageMaker; Item {} }
-    function up(c) { (Page.__eldur_init || Eldur.init)(c); }
+    function up(c) { (Page.__eldur_init || Page.begin)(c); }
     Component.onCompleted: {
-        (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "A" }));
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
         Page.offer("first", null);
         // A's, told while C is on top.
         Page.later(pageMaker.createObject(root, { objectName: "C" }), root.up);
         root.b = pageMaker.createObject(root, { objectName: "B" });
-        (Page.__eldur_init || Eldur.init)(root.b);
+        (Page.__eldur_init || Page.begin)(root.b);
         step.start();
     }
     Timer {
@@ -10759,6 +10763,7 @@ fn qml6_whether_a_rule_sees_a_bars_value_is_the_pages_own() {
         return;
     }
     let script = r#"function seen(tag, bar) { console.log("FAPI " + tag + " " + !Eldur._gAttrUnseen(bar, "value")); }
+function begin(r) { Eldur.init(r); }
 "#;
     let main = r#"Item {
     id: root
@@ -10772,11 +10777,11 @@ fn qml6_whether_a_rule_sees_a_bars_value_is_the_pages_own() {
     Component.onCompleted: {
         var a = pageMaker.createObject(root, { objectName: "A",
             eldurCascadeRules: '[{"sel":"span","spec":[0,0,1],"ua":false,"layer":0,"decls":[["color","blue"]]}]' });
-        (Page.__eldur_init || Eldur.init)(a);
+        (Page.__eldur_init || Page.begin)(a);
         Page.seen("A", a.children[0]);
         var b = pageMaker.createObject(root, { objectName: "B",
             eldurCascadeRules: '[{"sel":"progress[value=3] + span","spec":[0,1,2],"ua":false,"layer":0,"decls":[["color","red"]]}]' });
-        (Page.__eldur_init || Eldur.init)(b);
+        (Page.__eldur_init || Page.begin)(b);
         Page.seen("B", b.children[0]);
         Eldur._asPage(a, function () { Page.seen("A covered", a.children[0]); });
         Page.seen("B again", b.children[0]);
