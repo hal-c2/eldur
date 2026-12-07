@@ -3749,7 +3749,10 @@ Never = 3;
         format!("0, {place}++;"),
         format!("--{place};"),
         format!("0, {place} += f();"),
-        format!("0, {place} || ({place} = 2);"),
+        format!(
+            "0, ((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = 2))({});",
+            place.strip_suffix(".Never").expect("a place of Never")
+        ),
         "Eldur.window.Never = 3;".to_string(),
         "[Eldur.window.Never] = [4];".to_string(),
     ] {
@@ -3806,26 +3809,23 @@ function sloppy() {
 /// an argument of the call the statement is lowered to.
 #[test]
 fn a_lowered_statement_that_starts_with_a_parenthesis_does_not_continue_the_line_before() {
-    let resolver = FakeResolver::default()
-        .with_id("prog", 1, "loadBar", TargetKind::Progress)
-        .with_id("role", 2, "roleCombo", TargetKind::ComboBox);
+    let resolver = FakeResolver::default().with_id("role", 2, "roleCombo", TargetKind::ComboBox);
     let snippet = classic(
         "probe.js",
         r#"
 (function(w) { void arguments[1]; w.Answer = 1; })(window);
-var p = document.getElementById("prog");
 var r = document.getElementById("role");
 function prepare() {}
 function run() {
   prepare()
-  p.value -= 0.1
+  r.value += "a"
   prepare()
   r.value ||= "b"
   prepare()
   Answer.textContent = "t"
   prepare()
-  var kept = (p.value -= 0.2)
-  ;(p.value += 0.3)
+  var kept = (r.value += "c")
+  ;(r.value += "d")
 }
 "#,
     );
@@ -3833,10 +3833,10 @@ function run() {
     let js = &out.page_js;
     let answer = maybe_window("Answer");
     for want in [
-        "prepare()\n  0, ((__v) => (Eldur.wrap(loadBar).value = __v, __v))((+Eldur.wrap(loadBar).value) - (0.1))\n".to_string(),
+        "prepare()\n  0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (\"a\"))\n".to_string(),
         "prepare()\n  roleCombo.currentValue || ((__v) =>".to_string(),
         format!("prepare()\n  0, ((__v) => (Eldur.setText({answer}, __v), __v))(\"t\")\n"),
-        "var kept = (((__v) => (Eldur.wrap(loadBar).value = __v, __v))((+Eldur.wrap(loadBar).value) - (0.2)))\n".to_string(),
+        "var kept = (((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (\"c\")))\n".to_string(),
         "  ;(((__v) =>".to_string(),
     ] {
         assert!(js.contains(&want), "{want} missing:\n{js}");
@@ -5458,6 +5458,29 @@ const C = class { static seen = __eldurCls_0 + __eldurCls_1 + __eldurCls_2; };
     assert!(js.contains("return __eldur_err;"), "{js}");
 }
 
+/// A classic script's top-level `Eldur`, renamed off the runtime's name, is
+/// still the window's `Eldur`: the window reads and writes the renamed binding
+/// under the name the page gave it.
+#[test]
+fn a_renamed_global_eldur_is_still_the_windows_eldur() {
+    let resolver = FakeResolver::default();
+    let mut scripts = vec![classic(
+        "a.js",
+        "var Eldur = 7; console.log(window.Eldur); window.Eldur = 9; console.log(Eldur);\n",
+    )];
+    let freed = free_runtime_name(&mut scripts);
+    assert_eq!(freed.global.as_deref(), Some("Eldur_"));
+    let mut analysis = analyze(&scripts);
+    analysis.renamed_runtime_global = freed.global;
+    let js = rewrite(&scripts, &analysis, &resolver).page_js;
+    let want = "    Eldur: function (__eldurValue) { if (arguments.length) { Eldur_ = __eldurValue; } return Eldur_; }";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+    assert!(
+        !js.contains("    Eldur_: function"),
+        "the window has no Eldur_:\n{js}"
+    );
+}
+
 /// The lowering names the runtime `Eldur`, so a page's own binding of that
 /// name would stand in for it wherever it is in scope. Every such binding, in
 /// a classic script or a module at any depth, takes a name no script uses,
@@ -5484,7 +5507,9 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
             "const Eldur = 2;\nfunction inner() { let Eldur = 3; return Eldur; }\nexport { Eldur };\n",
         ),
     ];
-    assert!(free_runtime_name(&mut scripts));
+    let freed = free_runtime_name(&mut scripts);
+    assert!(freed.changed);
+    assert_eq!(freed.global.as_deref(), Some("Eldur_2"));
     assert_eq!(
         scripts[0].source,
         "var Eldur_ = 0;\nfunction read(window, Eldur_2) { return [Eldur_2, { Eldur: Eldur_2 }, Eldur_2.x]; }\n\
@@ -5537,7 +5562,10 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
         imported("m.js", "var Eldur; export var Eldur = 7, other = 2;\n"),
         imported("n.js", "var other; export var Eldur = 7, other = 2;\n"),
     ];
-    assert!(free_runtime_name(&mut modules));
+    let freed = free_runtime_name(&mut modules);
+    assert!(freed.changed);
+    // No classic script declares one: the window has no `Eldur` of the page's.
+    assert_eq!(freed.global, None);
     let sources: Vec<&str> = modules.iter().map(|m| m.source.as_str()).collect();
     assert_eq!(
         sources,
@@ -5561,12 +5589,12 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
         "g.js",
         "function f(\\u0045ldur) { window.q = 1; return \\u{45}ldur; }\n",
     )];
-    assert!(free_runtime_name(&mut escaped));
+    assert!(free_runtime_name(&mut escaped).changed);
     assert_eq!(
         escaped[0].source,
         "function f(Eldur_) { window.q = 1; return Eldur_; }\n"
     );
     let mut none = [classic("e.js", "var Eldur2 = 1; window.Eldur = 2;\n")];
-    assert!(!free_runtime_name(&mut none));
+    assert!(!free_runtime_name(&mut none).changed);
     assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
 }

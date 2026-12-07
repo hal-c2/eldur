@@ -175,13 +175,24 @@ impl<'a> Visit<'a> for Renames<'_> {
     }
 }
 
+/// What [`free_runtime_name`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FreedRuntimeName {
+    /// Whether any script's source changed.
+    pub changed: bool,
+    /// The name a classic script's top-level `Eldur` has now. It is still the
+    /// window's `Eldur`, which the converter hands the rewrite as
+    /// [`Analysis::renamed_runtime_global`](crate::Analysis::renamed_runtime_global).
+    pub global: Option<String>,
+}
+
 /// Gives every binding a page's scripts declare as `Eldur`, and each use of
-/// it, a name no script uses; says whether any source changed. A classic
+/// it, a name no script uses; says what changed. A classic
 /// script's top-level `Eldur` is one global, so a bare `Eldur` in another
 /// script follows it. A module's top-level `Eldur` is renamed too, as a
 /// runtime reference a later pass writes there would otherwise read it; what
 /// the module imports and exports keeps its name.
-pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
+pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> FreedRuntimeName {
     // Parsing is skipped only where no identifier can be `Eldur`. One may be
     // spelled with escapes anywhere in it, `\u0045ldur` or `Eld\u{75}r`, and
     // each has a `\u`.
@@ -189,7 +200,7 @@ pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
         .iter()
         .any(|s| s.source.contains(RUNTIME) || s.source.contains("\\u"))
     {
-        return false;
+        return FreedRuntimeName::default();
     }
     let allocator = Allocator::default();
     let parsed: Vec<Option<ParsedScript<'_>>> = scripts
@@ -255,5 +266,8 @@ pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
             changed = true;
         }
     }
-    changed
+    FreedRuntimeName {
+        changed,
+        global: (changed && global_renamed).then_some(fresh),
+    }
 }

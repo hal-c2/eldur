@@ -155,6 +155,32 @@ log.push("Answer" in window);
     );
 }
 
+/// A logical assignment resolves its name once: a window getter that deletes
+/// its own property and returns 0 still has `Probe ||= 7` write the window's
+/// property, where resolving it again would find nothing and throw.
+#[test]
+fn a_logical_assignment_chooses_the_window_once() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "logical-once",
+        r##"
+var log = [];
+Object.defineProperty(window, "Probe", {
+    configurable: true,
+    get: function() { delete window.Probe; return 0; }
+});
+try { Probe ||= 7; } catch (e) { log.push(e.name); }
+log.push(window.Probe);
+Probe &&= 8;
+log.push(window.Probe);
+"##,
+        // A browser: "7,8".
+        "7,8",
+    );
+}
+
 /// A simple assignment in strict code of a name nothing set throws
 /// ReferenceError after its right-hand side runs and sets no property; of
 /// one a script set, it sets the window's property. In sloppy code it sets
@@ -356,6 +382,19 @@ log.push(f(7), q, Eldur, typeof Eldur);
 "##,
         // A browser: "7 probe number,7,mine,string".
         "7 probe number,7,mine,string",
+    );
+    // A classic script's top-level `Eldur` is the window's `Eldur` too.
+    check(
+        "runtime-name-window",
+        r##"
+var log = [];
+var Eldur = 7;
+log.push(window.Eldur);
+window.Eldur = 9;
+log.push(Eldur);
+"##,
+        // A browser: "7,9".
+        "7,9",
     );
     // Written with an escape, the name is the same binding.
     check_page(

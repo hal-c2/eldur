@@ -121,6 +121,9 @@ struct PageBuilder<'a> {
     /// The classic scripts' top-level `var` and `function` names, which the
     /// window reaches by an accessor page.js registers.
     window_declarations: BTreeSet<String>,
+    /// The binding the window's `Eldur` is, renamed off the runtime's name
+    /// ([`Analysis::renamed_runtime_global`]).
+    renamed_runtime_global: Option<String>,
     /// Module index -> the top-level function returning its namespace, for
     /// `import()` of a module the page inlines.
     module_namespaces: HashMap<usize, String>,
@@ -419,6 +422,7 @@ pub(crate) fn rewrite(
         module_runs: HashMap::new(),
         cycle_placeholders: HashMap::new(),
         window_declarations,
+        renamed_runtime_global: analysis.renamed_runtime_global.clone(),
         diagnostics,
     };
 
@@ -1413,8 +1417,13 @@ impl<'a> PageBuilder<'a> {
                 .window_declarations
                 .iter()
                 .map(|name| {
+                    let key = if self.renamed_runtime_global.as_ref() == Some(name) {
+                        "Eldur"
+                    } else {
+                        name
+                    };
                     format!(
-                        "    {name}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
+                        "    {key}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
                     )
                 })
                 .collect();

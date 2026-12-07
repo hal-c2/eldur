@@ -355,7 +355,7 @@ pub(crate) fn collect(
 
     // Before anything is read off the scripts: each pass after writes the
     // runtime's name into them.
-    eldur_js::free_runtime_name(&mut inputs);
+    let freed = eldur_js::free_runtime_name(&mut inputs);
     let mut analysis = eldur_js::analyze(&inputs);
     let ids: std::collections::BTreeSet<String> = doc
         .descendants(doc.root())
@@ -364,6 +364,7 @@ pub(crate) fn collect(
     if eldur_js::resolve_named_elements(&mut inputs, &ids, &analysis) {
         analysis = eldur_js::analyze(&inputs);
     }
+    analysis.renamed_runtime_global = freed.global;
     note_inline_listeners(doc, &mut analysis);
     // Its controls are held by the attribute, which only the runtime turns back.
     if doc.descendants(doc.root()).any(|node| {

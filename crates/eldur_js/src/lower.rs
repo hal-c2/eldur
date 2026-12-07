@@ -1276,17 +1276,10 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     }
                     // A `<progress>` keeps what was written in its attribute and
                     // clamps what it reads, and a file input's is its files':
-                    // only the runtime knows either. A `<meter>`, a target of
-                    // this kind too, may read back the text last written,
-                    // where both elements' `value` is a double. Unary `+`
-                    // converts it as `Number` would, and no binding of the
-                    // script's can stand for it.
-                    TargetKind::Progress if op != AssignmentOperator::Assign => {
-                        let read = format!("(+Eldur.wrap({id}).value)");
-                        format_setter_call_assignment(&read, op, &rhs_str, |val| {
-                            format!("Eldur.wrap({id}).value = {val}")
-                        })
-                    }
+                    // only the runtime knows either. A `<progress>`'s and a
+                    // `<meter>`'s (a target of this kind too) read as a
+                    // double, so a compound assignment needs no conversion,
+                    // and one to an own `value` a script defined sees that.
                     TargetKind::Progress | TargetKind::File => {
                         format_assignment(&format!("Eldur.wrap({id}).value"), op, &rhs_str)
                     }
@@ -1793,7 +1786,13 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let lhs_str = self.editor.extract_and_consume(it.left.span());
             self.visit_expression(&it.right);
             let rhs_str = self.editor.extract_and_consume(it.right.span());
-            let rep = format_assignment(&lhs_str, it.operator, &rhs_str);
+            let rep = match &it.left {
+                AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                    maybe_window_logical(&lhs_str, &id.name, it.operator, &rhs_str)
+                }
+                _ => None,
+            }
+            .unwrap_or_else(|| format_assignment(&lhs_str, it.operator, &rhs_str));
             self.editor.replace(it.span, rep);
             return;
         }
@@ -3019,6 +3018,30 @@ fn maybe_window_place(name: &str) -> String {
         "(\"{name}\" in Eldur.window ? Eldur.window : \
          {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
     )
+}
+
+/// A logical assignment to a [`maybe_window_place`]: the object is chosen
+/// once, as the name is resolved once (ECMA-262 §13.15.2), so a getter that
+/// deletes the window's property still has the write land on the window.
+/// A right-hand side that awaits or yields cannot move into the arrow that
+/// holds the object, and keeps choosing it twice.
+fn maybe_window_logical(
+    lhs: &str,
+    name: &str,
+    op: AssignmentOperator,
+    rhs: &str,
+) -> Option<String> {
+    let logic = logical_binary_op(op)?;
+    let object = lhs.strip_suffix(&format!(".{name}"))?;
+    if format!("{object}.{name}") != maybe_window_place(name)
+        || rhs.contains("await")
+        || rhs.contains("yield")
+    {
+        return None;
+    }
+    Some(format!(
+        "((__eldurPlace) => __eldurPlace.{name} {logic} (__eldurPlace.{name} = {rhs}))({object})"
+    ))
 }
 
 fn compound_binary_op(op: AssignmentOperator) -> Option<&'static str> {
