@@ -276,8 +276,7 @@ fn strict_number(raw: &str) -> Option<String> {
         return None;
     }
     if bytes.iter().all(|b| (b'0'..=b'7').contains(b)) {
-        let value = u64::from_str_radix(raw, 8).ok()?;
-        return Some(value.to_string());
+        return Some(octal_value(raw));
     }
     let trimmed = raw.trim_start_matches('0');
     Some(if trimmed.is_empty() || trimmed.starts_with('.') {
@@ -285,6 +284,39 @@ fn strict_number(raw: &str) -> Option<String> {
     } else {
         trimmed.to_string()
     })
+}
+
+/// Octal digits as the number JavaScript reads them: the exact value when
+/// it is an integer `u128` holds, which a decimal literal gives back
+/// exactly, and otherwise that value rounded once to the nearest double.
+fn octal_value(digits: &str) -> String {
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return "0".to_owned();
+    }
+    if let Ok(value) = u128::from_str_radix(digits, 8) {
+        return value.to_string();
+    }
+    // 42 digits are at most 126 bits and, the first not being 0, at least
+    // 124: the bits the double keeps and the one that rounds it are all
+    // in `head`, and a 1 in its lowest bit for any digit past it stands
+    // for what lies beyond, so a value only past a half rounds up.
+    const HEAD: usize = 42;
+    let (head, past) = digits.split_at(HEAD);
+    let mut head = u128::from_str_radix(head, 8).unwrap_or(u128::MAX);
+    if past.bytes().any(|b| b != b'0') {
+        head |= 1;
+    }
+    // Scaling by a power of two is exact until it overflows, and a
+    // double's exponent ends at 1024 bits however many digits are left.
+    let shift = (past.len() * 3).min(1100) as i32;
+    let value = head as f64 * 2f64.powi(shift);
+    if value.is_infinite() {
+        // Infinity as a literal: no name a page could have bound.
+        "1e999".to_owned()
+    } else {
+        format!("{value:e}")
+    }
 }
 
 #[cfg(test)]
@@ -354,5 +386,36 @@ mod tests {
         assert_eq!(strict_number("0.5"), None);
         assert_eq!(strict_number("0x10"), None);
         assert_eq!(strict_number("10"), None);
+    }
+
+    /// A legacy octal literal past `u64` is still a number: its exact value
+    /// rounded to the nearest double, ties to even, as V8 reads it
+    /// (`node -e 'console.log(0400…001)'` for each expected value).
+    #[test]
+    fn legacy_octal_numbers_of_any_length_become_decimal() {
+        let as_js = |raw: &str| {
+            let text = strict_number(raw).expect("rewritten");
+            assert!(
+                text.bytes()
+                    .all(|b| b.is_ascii_digit() || b == b'e' || b == b'.'),
+                "{text}"
+            );
+            text.parse::<f64>().expect("a decimal literal")
+        };
+        assert_eq!(strict_number("00").as_deref(), Some("0"));
+        assert_eq!(strict_number("000017").as_deref(), Some("15"));
+        // 2^64 + 1: an integer, so written exactly.
+        assert_eq!(
+            strict_number("02000000000000000000001").as_deref(),
+            Some("18446744073709551617")
+        );
+        assert_eq!(as_js("0777777777777777777777777"), 4.722366482869645e21);
+        // (2^53 + 1) * 2^135: halfway between two doubles, so to the even one;
+        // with a 1 in the last digit, past the half, so up.
+        let halfway = format!("0{}{}", "400000000000000001", "0".repeat(45));
+        assert_eq!(as_js(&halfway), 3.9231885846166755e56);
+        let past = format!("0{}{}1", "400000000000000001", "0".repeat(44));
+        assert_eq!(as_js(&past), 3.923188584616676e56);
+        assert_eq!(as_js(&format!("0{}", "7".repeat(400))), f64::INFINITY);
     }
 }
