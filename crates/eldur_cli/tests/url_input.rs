@@ -921,6 +921,40 @@ fn the_limits_are_given_as_sizes_and_seconds_on_the_command_line() {
     }
 }
 
+/// Raising only the per-file limit is enough for a page with one large
+/// file: the total it was not given is at least that limit, so the file is
+/// not refused by a default total it alone passes.
+#[test]
+fn a_raised_file_limit_raises_a_total_not_given() {
+    use clap::Parser as _;
+    let limits_of = |extra: &[&str]| {
+        let cli = eldur_cli::Cli::try_parse_from(
+            ["eldur", "convert", "https://example.com/"]
+                .into_iter()
+                .chain(extra.iter().copied()),
+        )
+        .expect("parse");
+        let eldur_cli::Command::Convert(args) = cli.command else {
+            panic!("convert");
+        };
+        args.fetch_limits()
+    };
+    let default_total = eldur_fetch::Limits::default().max_total_bytes;
+    assert_eq!(
+        limits_of(&["--max-resource-size", "200M"]).max_total_bytes,
+        200 * MIB
+    );
+    assert_eq!(
+        limits_of(&["--max-resource-size", "1M"]).max_total_bytes,
+        default_total
+    );
+    // A total given is the total, even one below the file limit.
+    assert_eq!(
+        limits_of(&["--max-resource-size", "200M", "--max-total-size", "100M"]).max_total_bytes,
+        100 * MIB
+    );
+}
+
 #[test]
 fn a_file_the_fetcher_refused_is_reported_once() {
     let page = Server::start(BTreeMap::from([(

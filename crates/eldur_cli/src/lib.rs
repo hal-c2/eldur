@@ -122,9 +122,9 @@ pub struct ConvertArgs {
     pub max_resource_size: Option<u64>,
 
     /// For a URL: the most bytes all of the page's fetches together may
-    /// bring; a fetch that would pass it is not made (a warning). Raise it
-    /// with `--max-resource-size` for a page with one large file. In bytes,
-    /// or with a unit as `--max-resource-size` takes. Default `64M`.
+    /// bring; a fetch that would pass it is not made (a warning). In bytes,
+    /// or with a unit as `--max-resource-size` takes. Default `64M`, or
+    /// `--max-resource-size` when that is larger.
     #[arg(long = "max-total-size", value_name = "SIZE", value_parser = parse_size)]
     pub max_total_size: Option<u64>,
 
@@ -244,9 +244,12 @@ impl ConvertArgs {
         if let Some(bytes) = self.max_resource_size {
             limits.max_resource_bytes = bytes;
         }
-        if let Some(bytes) = self.max_total_size {
-            limits.max_total_bytes = bytes;
-        }
+        // A total not given leaves room for one file of the size allowed, so
+        // raising the file limit alone is enough for a page with one large
+        // file.
+        limits.max_total_bytes = self
+            .max_total_size
+            .unwrap_or(limits.max_total_bytes.max(limits.max_resource_bytes));
         if let Some(seconds) = self.fetch_timeout {
             limits.timeout = std::time::Duration::from_secs(seconds);
         }

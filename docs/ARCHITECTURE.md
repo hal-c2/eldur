@@ -70,7 +70,9 @@ and `<img src>`.
   a cap on the number of requests, each redirect hop one (by default
   30 s, 16 MiB, 64 MiB and 256). `eldur convert` sets the first three with
   `--fetch-timeout`, `--max-resource-size` and `--max-total-size`; a large
-  file is still one request, so the count has no option. A reference
+  file is still one request, so the count has no option. A total not
+  given is at least the file limit, so raising that alone lets one large
+  file through. A reference
   that fails or is refused is a `warning[fetch]` naming its URL, and one a
   bound refused names the bound (`Limit`), which the CLI follows with the
   option that raises it (`HttpResources::diagnostics_with`); only the
