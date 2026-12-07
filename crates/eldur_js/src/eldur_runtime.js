@@ -662,6 +662,8 @@ function _resetPageState() {
     _timerTurnQueued = false;
     // A job the last page queued would run in this one's document.
     _portPost({ kind: "reset" });
+    // The realm dropped every timer and job that would have run these.
+    _portTasks = {};
     _mo = _moFresh();
     _obs = _obsFresh();
     _pageGen += 1;
@@ -1816,6 +1818,12 @@ function portTask(id) {
     if (fn) {
         fn();
     }
+}
+
+// A task whose page is gone is let go without running: what it holds (a
+// connection's state, say) would stay for as long as another page is up.
+function portTaskDrop(id) {
+    delete _portTasks[id];
 }
 
 // The host's microtask checkpoint: the realm runs the page's jobs.
@@ -9971,6 +9979,13 @@ function _logicalParent(raw) {
     if (_isAnonLines(p)) {
         return _logicalParent(p);
     }
+    // The item placing it by margin goes with it when it is taken out or
+    // moved (`_insertRawNodesBefore`), off a line too: its parent is the
+    // wrapper's, none once detached.
+    if (p.eldurPlacesBox === true && !p.objectName && !pm.createdTag && typeof p.eldurTag !== "string"
+        && _placedBox(p) === raw) {
+        return _logicalParent(p);
+    }
     var floatGroup = _floatGroupAbove(p);
     if (floatGroup) {
         return _logicalParent(floatGroup);
@@ -12895,11 +12910,22 @@ function _progressValue(raw) {
         return 0;
     }
     var attr = getAttribute(raw, "value");
-    var n = attr === null ? raw.value : _htmlFloat(attr);
+    var n = attr === null ? _progressConverted(raw) : _htmlFloat(attr);
     if (n === null || n < 0) {
         return 0;
     }
     return Math.min(n, _progressMax(raw));
+}
+
+// A bar converted without its attributes drew its `value` attribute as
+// its `value`. A clamp to a smaller `max` changes what the bar draws, not
+// that attribute, so the number is kept aside before the first clamp.
+function _progressConverted(raw) {
+    var m = _meta(raw);
+    if (m.progressConverted === undefined) {
+        m.progressConverted = raw.value;
+    }
+    return m.progressConverted;
 }
 
 // The reflected attributes are doubles, and WebIDL refuses a non-finite one.
@@ -12994,6 +13020,8 @@ function _meterSync(raw, name) {
 }
 
 function _progressSync(raw, valueRemoved) {
+    // Read before `to` moves: a smaller `to` clamps the bar's own value.
+    var converted = _progressConverted(raw);
     var max = _progressMax(raw);
     raw.to = max;
     if (getAttribute(raw, "value") !== null) {
@@ -13003,7 +13031,7 @@ function _progressSync(raw, valueRemoved) {
         raw.indeterminate = true;
         raw.value = 0;
     } else {
-        raw.value = Math.min(Math.max(raw.value, 0), max);
+        raw.value = Math.min(Math.max(converted, 0), max);
     }
 }
 
@@ -13148,7 +13176,11 @@ function _attributeSet(raw, m, name, val, given) {
 // ([top, right, bottom, left]): the image fills the content box inside them
 // and the auto axes are its size plus them, as the box's own size is.
 function _imageDrawn(raw) {
-    var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent }", raw, "eldur_img");
+    // The converter names the box's `object-fit` in `eldurImageFit` as the
+    // `Image` fill mode it was converted to; `fill` is the default `Stretch`.
+    var fit = typeof raw.eldurImageFit === "string" && /^(PreserveAspectFit|PreserveAspectCrop|Pad)$/.test(raw.eldurImageFit)
+        ? "; fillMode: Image." + raw.eldurImageFit : "";
+    var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent" + fit + " }", raw, "eldur_img");
     var inset = Array.isArray(raw.eldurImageInsets) ? raw.eldurImageInsets : [0, 0, 0, 0];
     shown.anchors.topMargin = inset[0];
     shown.anchors.rightMargin = inset[1];
@@ -13170,11 +13202,18 @@ function _imageDrawn(raw) {
     // into the other. A CSS-wide keyword sizes nothing: `width` does not
     // inherit, so `initial` and `unset` are `auto`, and `revert` and
     // `revert-layer` go back to the sheets the converter already read.
-    // `inherit` takes the parent's size, which is one.
+    // `inherit` takes the parent's size, which is one. So does a `width` or
+    // `height` attribute the page wrote (`img.width = 100` writes one): a
+    // presentational hint for that axis, a written 0 too.
     var styles = _meta(raw).styles;
+    var converted = raw.eldurAttrs || {};
     var sized = function(axis) {
         var v = typeof styles[axis] === "string" ? styles[axis].trim().toLowerCase() : "";
-        return v !== "" && !/^(auto|initial|unset|revert|revert-layer)$/.test(v);
+        if (v !== "" && !/^(auto|initial|unset|revert|revert-layer)$/.test(v)) {
+            return true;
+        }
+        var attr = getAttribute(raw, axis);
+        return attr !== null && attr !== converted[axis] && /^\s*\.?\d/.test(attr);
     };
     autoWidth = autoWidth && !sized("width");
     autoHeight = autoHeight && !sized("height");

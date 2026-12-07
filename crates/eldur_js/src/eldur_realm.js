@@ -3572,6 +3572,9 @@ function _timerRunOne() {
     // A gone page's timer has nothing to run for: an interval put back would
     // wake the engine on its beat for as long as another page is up.
     var gone = !Host.portLive(t.page);
+    if (gone && t.drop) {
+        t.drop();
+    }
     if (t.repeat && !gone) {
         // Late intervals keep their beat against other timers, without a burst to catch up.
         t.due = Math.max(t.due + t.ms, Date.now());
@@ -5454,9 +5457,15 @@ function _receiveKind(message) {
 // `page`, when the host names one, is the page whose task it is, which need
 // not be the page on top.
 function _hostTask(id, ms, page) {
-    _scheduleTimer(function() {
+    var timer = _scheduleTimer(function() {
         _hostRuns(Host.portTask, Host, [id]);
     }, ms || 0, false, [], page);
+    for (var i = 0; i < _timers.length; ++i) {
+        if (_timers[i].id === timer) {
+            _timers[i].drop = function() { Host.portTaskDrop(id); };
+            break;
+        }
+    }
 }
 
 Host.portConnect(_receive);

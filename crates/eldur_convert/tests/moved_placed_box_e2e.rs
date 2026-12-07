@@ -4,7 +4,10 @@
 //! `none`, and its margin goes with it. The expected values are Chromium's:
 //! Playwright's Chromium 158.0.8127.18, launched with `--disable-gpu`,
 //! loading the same page and calling `before()`, `step(1)`, `moved()`,
-//! `step(2)` and `shown()`: "108 108", "none 0 0 0 10", "10 88".
+//! `step(2)` and `shown()`: "108 108", "none 0 0 0 10", "10 88". Its
+//! parent is the one the script gave it, not the item: `parents()` gives
+//! "true true true removed" (a box taken off its line has none, and one
+//! moved can be taken out of where it went).
 
 mod support;
 
@@ -16,6 +19,7 @@ p{margin:0}
 </style></head><body>
 <p id="line"><input id="i" style="margin:0 10px;width:80px"><span id="after">X</span></p>
 <p id="line2"><input id="j" style="margin:0 10px;width:80px"><span id="after2">Y</span></p>
+<p id="line3"><input id="k" style="margin:0 10px;width:80px"><span>Z</span></p>
 <div id="dest"></div>
 <script>
 var i = document.getElementById("i"), j = document.getElementById("j");
@@ -32,6 +36,13 @@ function step(n) {
 function moved() {
   return [i.style.display, i.getBoundingClientRect().width, leftOf("after", "line"),
     leftOf("after2", "line2"), leftOf("j", "dest")].join(" ");
+}
+function parents() {
+  var k = document.getElementById("k");
+  k.remove();
+  var out = [i.parentNode === dest, j.parentNode === dest, k.parentNode === null];
+  try { dest.removeChild(j); out.push("removed"); } catch (e) { out.push(e.name); }
+  return out.join(" ");
 }
 function shown() { return [leftOf("i", "dest"), Math.round(i.getBoundingClientRect().width)].join(" "); }
 </script></body></html>"##;
@@ -70,6 +81,7 @@ TestCase {
         const now = page.callForTest("shown").split(" ").map(Number)
         compare(now[0], 10, "its left margin")
         compare(now[1], was[0] - 20, "its own width")
+        compare(page.callForTest("parents"), "true true true removed")
     }
 }
 }

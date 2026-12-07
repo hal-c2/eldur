@@ -10900,7 +10900,8 @@ setTimeout(function () { log("events " + events.join(",")); }, 50);"#,
 /// maximum again, 1, and its value clamped to it, as Chromium 158 has it
 /// (`max` 1, `value` 1, `position` 1). The bar's `to` stands for a `max`
 /// only until the page writes or removes one: a bar converted without its
-/// attributes (`d`) reads its `to` before that, and the default after.
+/// attributes (`d`) reads its `to` before that, and the default after. A
+/// `max` of 20 again gives back the value of 10 the attribute still says.
 #[test]
 fn qml6_a_progress_bar_without_its_max_has_the_default_again() {
     if !has_binary("qml6") {
@@ -10918,6 +10919,9 @@ function verify() {
     b.removeAttribute("max");
     d.removeAttribute("max");
     lines.push("removed " + b.max + " " + b.value + " " + b.position + " " + d.max + " " + d.value + " " + d.position);
+    b.setAttribute("max", "20");
+    d.setAttribute("max", "20");
+    lines.push("restored " + b.max + " " + b.value + " " + d.max + " " + d.value);
     return lines.join("\n");
 }
 "##,
@@ -10934,10 +10938,15 @@ function verify() {
 }"#,
     );
     assert!(
-        output.contains("ELDUR_PROGRESS\ninit 20 10 20 10\nremoved 1 1 1 1 1 1"),
+        output.contains(
+            "ELDUR_PROGRESS\ninit 20 10 20 10\nremoved 1 1 1 1 1 1\nrestored 20 10 20 10"
+        ),
         "{output}"
     );
-    assert!(output.contains("ELDUR_PROGRESS_RAW 1 1 1 1"), "{output}");
+    assert!(
+        output.contains("ELDUR_PROGRESS_RAW 20 10 20 10"),
+        "{output}"
+    );
 }
 
 /// The read of a compound assignment to a progress bar's or a meter's value
@@ -11147,7 +11156,10 @@ log("set");"#,
 /// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10,
 /// one given `style.width = "0"` 0×0. A CSS-wide keyword that computes to
 /// `auto` sizes nothing: `style.width = "initial"` and
-/// `style.height = "unset"` leave the image at 3×2, as Chromium does.
+/// `style.height = "unset"` leave the image at 3×2, as Chromium does. A
+/// `width` attribute the page wrote sizes that axis too: `img.width = 30` is
+/// 30×20. A 100×100 box converted with `object-fit: contain` draws it
+/// 100×66.7.
 #[test]
 fn qml6_an_image_names_the_axes_its_css_left_auto() {
     if !has_binary("qml6") {
@@ -11160,7 +11172,9 @@ fn qml6_an_image_names_the_axes_its_css_left_auto() {
         .with_id("sh", 4, "sh", TargetKind::Image)
         .with_id("si", 5, "si", TargetKind::Image)
         .with_id("su", 6, "su", TargetKind::Image)
-        .with_id("s0", 7, "s0", TargetKind::Image);
+        .with_id("s0", 7, "s0", TargetKind::Image)
+        .with_id("aw", 8, "aw", TargetKind::Image)
+        .with_id("fit", 9, "fit", TargetKind::Image);
     let (said, output, out) = file_api_trace_with(
         &resolver,
         // A deadline only: the page quits once both images are loaded.
@@ -11177,7 +11191,8 @@ document.getElementById("sh").style.height = "10px";
 document.getElementById("si").style.width = "initial";
 document.getElementById("su").style.height = "unset";
 document.getElementById("s0").style.width = "0";
-["w", "a", "sw", "sh", "si", "su", "s0"].forEach(function(id) { document.getElementById(id).src = url; });
+document.getElementById("aw").width = 30;
+["w", "a", "sw", "sh", "si", "su", "s0", "aw", "fit"].forEach(function(id) { document.getElementById(id).src = url; });
 log("set");"#,
         r#"Item {
         width: 200
@@ -11189,6 +11204,8 @@ log("set");"#,
     Item { id: si; objectName: "si"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     Item { id: su; objectName: "su"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     Item { id: s0; objectName: "s0"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: aw; objectName: "aw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: fit; objectName: "fit"; property string eldurTag: "img"; property string eldurAutoAxes: ""; readonly property string eldurImageFit: "PreserveAspectFit"; implicitWidth: 100; implicitHeight: 100 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
     // An object URL loads asynchronously; the sizes are told once every
     // box's image is Ready (1) or in Error (3), whenever that is.
@@ -11198,9 +11215,10 @@ log("set");"#,
     }
     Timer {
         running: true; repeat: true; interval: 10
-        onTriggered: if ([w, a, sw, sh, si, su, s0].every(settled)) {
+        onTriggered: if ([w, a, sw, sh, si, su, s0, aw, fit].every(settled)) {
             stop();
-            console.log("FAPI shown " + [w, a, sw, sh, si, su, s0].map(shown).join(" | "));
+            console.log("FAPI shown " + [w, a, sw, sh, si, su, s0, aw].map(shown).join(" | ")
+                + " | fit " + fit.children[0].paintedWidth.toFixed(1) + "x" + fit.children[0].paintedHeight.toFixed(1));
             Qt.quit();
         }
     }"#,
@@ -11210,7 +11228,7 @@ log("set");"#,
         said,
         [
             "set",
-            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0 | si 3.0x2.0 | su 3.0x2.0 | s0 0.0x0.0"
+            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0 | si 3.0x2.0 | su 3.0x2.0 | s0 0.0x0.0 | aw 30.0x20.0 | fit 100.0x66.7"
         ],
         "{output}\npage.js:\n{}",
         out.page_js

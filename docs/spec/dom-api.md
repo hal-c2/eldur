@@ -102,7 +102,7 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
   - The attributes are the state; the `ProgressBar`'s `to`, `value` and `indeterminate` follow every write or removal of either attribute.
   - `max` is the attribute parsed by HTML's rules for floating-point numbers (leading whitespace skipped, trailing text ignored) when that is above 0, otherwise 1. `value` is its attribute parsed the same way, 0 when absent or invalid, clamped to `[0, max]`; the attribute keeps what was written (`value = 2000` with `max` 1000 reads 1000, `getAttribute("value")` is `"2000"`). `position` is -1 without a `value` attribute, otherwise `value / max`.
   - Setting `max` to 0 or less does nothing; setting `value` below 0 writes `"0"`; a non-finite number for either throws Chromium's `TypeError`.
-  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not.
+  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not, and `value` 10 again once its `max` is 20 again.
 - **`<meter>` `value` / `min` / `max` / `low` / `high` / `optimum`** (HTML §4.10.14):
   - Each reads as a double: its attribute parsed as a float, else its default (`min` 0, `max` 1, `value` 0, `low` `min`, `high` `max`, `optimum` halfway), then clamped in the spec's order: `max` no less than `min`; `value`, `low` and `optimum` within `[min, max]`; `high` within `[low, max]`. `<meter min=10 max=5 value=20>` reads 10 for all six. So `m.value += 1` adds numbers.
   - Setting one writes the number to its attribute unclamped (`value = 250` with `max` 100 reads 100, `getAttribute("value")` is `"250"`); a non-finite number throws Chromium's `TypeError`. The `ProgressBar`'s `from`, `to` and `value` follow every write or removal.
@@ -709,7 +709,8 @@ caused them: `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`,
 A `src` attribute written by `setAttribute("src")` or `src = url` loads that
 source (`emptied`, then the player's events), unless a `srcObject` is set,
 which wins until it is cleared; setting `srcObject` to null runs the load
-algorithm (§4.8.11.2), so the `src` it hid plays. `currentSrc` changes at
+algorithm (§4.8.11.2), so the `src` it hid is loaded, and plays when
+`autoplay` is set. `currentSrc` changes at
 the write, where a browser changes it in the load's asynchronous part. A
 player that loaded before the page first asked of its element reads as
 ready (`readyState` from the player's status, `duration`), and the events
@@ -753,7 +754,8 @@ last. A device belongs to the page that asked for it: it runs on while that
 page is covered, and is closed when the page goes, stopped or not. Setting a stream as
 `srcObject` binds its camera to the element's `VideoOutput` through a
 `CaptureSession` (and its microphone to an `AudioOutput`), replacing the
-player; `videoWidth`/`videoHeight` are the camera's format. A stream an
+player; `videoWidth`/`videoHeight` are the size of the last frame the
+camera delivered (0 before the first, which fires `loadedmetadata`). A stream an
 `RTCPeerConnection` received shows its live video track in the element's
 `VideoOutput` (`Ljos.WebRtc`'s `MediaTrack.videoOutput`, §16); its audio is
 not played.

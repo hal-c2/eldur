@@ -232,6 +232,17 @@ impl Emitter<'_, '_> {
                 readonly: false,
                 required: false,
             });
+            // Its `object-fit` is the `Image`'s fill mode, which the
+            // runtime creates only with that source.
+            if let Some(mode) = fill_mode {
+                obj.members.push(Member::PropertyDecl {
+                    ty: "string".to_owned(),
+                    name: "eldurImageFit".to_owned(),
+                    value: Some(Value::string(mode.trim_start_matches("Image.").to_owned())),
+                    readonly: true,
+                    required: false,
+                });
+            }
             // Its padding and border stay around that source, which the
             // runtime only sees as the box's whole size.
             if insets.horizontal() != 0.0 || insets.vertical() != 0.0 {
