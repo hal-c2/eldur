@@ -827,6 +827,49 @@ fn a_media_file_past_the_default_size_is_copied_once_the_limit_is_raised() {
 }
 
 #[test]
+fn a_file_at_a_raised_limit_is_fetched_beside_the_page_and_its_other_files() {
+    // Only `--max-resource-size` is raised, to the video's size and past
+    // the default total: the total not given leaves room for the page and
+    // its image beside the video.
+    let video = vec![7; usize::try_from(65 * MIB).expect("fits")];
+    let server = Server::start(BTreeMap::from([
+        (
+            "/page.html",
+            (
+                "text/html",
+                br#"<!doctype html><html><body><img src="dot.png" alt="">
+<video src="big.mp4" autoplay></video></body></html>"#
+                    .to_vec(),
+            ),
+        ),
+        ("/dot.png", ("image/png", black_dot())),
+        ("/big.mp4", ("video/mp4", video.clone())),
+    ]));
+    // The page's credentials make its media a copy (`Reach::Any`).
+    let url = server
+        .url("/page.html")
+        .replacen("http://", "http://user:sesame@", 1);
+    let td = TempDir::new("room");
+    let out = td.0.join("out");
+    let mut args = ConvertArgs::new(&url);
+    args.max_resource_size = Some(65 * MIB);
+    let outcome = convert_with(&mut args, &out);
+    assert!(
+        !outcome
+            .diagnostics
+            .iter()
+            .any(|d| d.starts_with("warning[fetch]")),
+        "{:#?}",
+        outcome.diagnostics
+    );
+    assert_eq!(
+        fs::read(out.join("assets/big.mp4")).expect("the video is copied"),
+        video
+    );
+    assert!(out.join("assets/dot.png").exists(), "the image is copied");
+}
+
+#[test]
 fn a_media_file_past_the_total_size_names_the_option_that_raises_it() {
     let (server, url) = page_with_video(vec![7; 2 * 1024 * 1024]);
     let td = TempDir::new("total");
@@ -921,9 +964,9 @@ fn the_limits_are_given_as_sizes_and_seconds_on_the_command_line() {
     }
 }
 
-/// Raising only the per-file limit is enough for a page with one large
-/// file: the total it was not given is at least that limit, so the file is
-/// not refused by a default total it alone passes.
+/// Raising only the per-file limit leaves the page and its other files the
+/// default total beside one file at the raised limit: the total not given
+/// is the default plus that limit, since the page counts toward it too.
 #[test]
 fn a_raised_file_limit_raises_a_total_not_given() {
     use clap::Parser as _;
@@ -942,7 +985,11 @@ fn a_raised_file_limit_raises_a_total_not_given() {
     let default_total = eldur_fetch::Limits::default().max_total_bytes;
     assert_eq!(
         limits_of(&["--max-resource-size", "200M"]).max_total_bytes,
-        200 * MIB
+        default_total + 200 * MIB
+    );
+    assert_eq!(
+        limits_of(&["--max-resource-size", "17M"]).max_total_bytes,
+        default_total + 17 * MIB
     );
     assert_eq!(
         limits_of(&["--max-resource-size", "1M"]).max_total_bytes,

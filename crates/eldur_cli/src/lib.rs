@@ -122,9 +122,11 @@ pub struct ConvertArgs {
     pub max_resource_size: Option<u64>,
 
     /// For a URL: the most bytes all of the page's fetches together may
-    /// bring; a fetch that would pass it is not made (a warning). In bytes,
-    /// or with a unit as `--max-resource-size` takes. Default `64M`, or
-    /// `--max-resource-size` when that is larger.
+    /// bring, the page's own included; a fetch that would pass it is not
+    /// made (a warning). In bytes, or with a unit as `--max-resource-size`
+    /// takes. Default `64M`; with `--max-resource-size` raised past its
+    /// `16M`, `64M` plus that limit, so that the page and its other files
+    /// have room beside one file at the limit.
     #[arg(long = "max-total-size", value_name = "SIZE", value_parser = parse_size)]
     pub max_total_size: Option<u64>,
 
@@ -240,16 +242,25 @@ impl ConvertArgs {
     /// `--fetch-timeout` set.
     #[must_use]
     pub fn fetch_limits(&self) -> eldur_fetch::Limits {
-        let mut limits = eldur_fetch::Limits::default();
+        let defaults = eldur_fetch::Limits::default();
+        let mut limits = defaults;
         if let Some(bytes) = self.max_resource_size {
             limits.max_resource_bytes = bytes;
         }
-        // A total not given leaves room for one file of the size allowed, so
-        // raising the file limit alone is enough for a page with one large
-        // file.
-        limits.max_total_bytes = self
-            .max_total_size
-            .unwrap_or(limits.max_total_bytes.max(limits.max_resource_bytes));
+        // The page and its other files count toward the total too: a total
+        // that was only the raised file limit refused a file at that limit
+        // once the page had been fetched. A total not given therefore adds
+        // the raised limit to the default, which leaves the page and the
+        // rest the room they have by default beside one file that large.
+        limits.max_total_bytes = self.max_total_size.unwrap_or(
+            if limits.max_resource_bytes > defaults.max_resource_bytes {
+                defaults
+                    .max_total_bytes
+                    .saturating_add(limits.max_resource_bytes)
+            } else {
+                defaults.max_total_bytes
+            },
+        );
         if let Some(seconds) = self.fetch_timeout {
             limits.timeout = std::time::Duration::from_secs(seconds);
         }

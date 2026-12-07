@@ -6,7 +6,7 @@
 #USAGE flag "--site-root <dir>" help="Directory root-relative URLs (/css/site.css) resolve under"
 #USAGE flag "--allow-private-hosts" help="For a URL: reach localhost and private networks too (a development server, an intranet)"
 #USAGE flag "--max-resource-size <size>" help="For a URL: the largest file one fetch may bring, a copied video or audio file included (bytes, or 512K, 256M, 1G; default 16M)"
-#USAGE flag "--max-total-size <size>" help="For a URL: the most bytes all of the page's fetches together may bring (default 64M, or --max-resource-size when larger)"
+#USAGE flag "--max-total-size <size>" help="For a URL: the most bytes all of the page's fetches together may bring, the page included (default 64M; 64M plus --max-resource-size when that is raised past 16M)"
 #USAGE flag "--fetch-timeout <seconds>" help="For a URL: the most one fetch may take, its whole body included (default 30)"
 #USAGE flag "--root <kind>" help="Root QML element: window (runnable ApplicationWindow, the default) or item (embeddable Item)" {
 #USAGE   choices "window" "item"
