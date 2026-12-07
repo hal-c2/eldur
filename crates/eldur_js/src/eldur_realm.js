@@ -4328,6 +4328,10 @@ function _runListeners(message, ev, domEv, at, key, phase) {
         // (a file input's chooser), and `dispatchEvent` still returns.
         var threw = false;
         var thrown;
+        // The page the listener runs in: one that makes another page with
+        // `init` and then throws has its exception heard by its own window,
+        // not by the page that is the document now.
+        var page = Host.portPage();
         try {
             fn.call(self, domEv);
         } catch (err) {
@@ -4339,12 +4343,22 @@ function _runListeners(message, ev, domEv, at, key, phase) {
             _microDrain();
         }
         if (threw) {
-            _hostRuns(Host._reportException, Host, [thrown]);
+            _reportListenerError(page, thrown);
         }
         ev._passive = false;
         if (ev._immediateStopped) {
             break;
         }
+    }
+}
+
+// A host that is only the port has no window to fire `error` at: the
+// console has the exception alone.
+function _reportListenerError(page, err) {
+    if (typeof Host.portReport === "function") {
+        _hostRuns(Host.portReport, Host, [page, err]);
+    } else {
+        console.error("Uncaught " + String(err));
     }
 }
 

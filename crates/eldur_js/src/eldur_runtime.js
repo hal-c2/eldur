@@ -1870,6 +1870,11 @@ function portLive(id) {
     return !id || _live(_portPages[id - 1]);
 }
 
+// Reports `err`, which a listener of page `id` threw, in that page.
+function portReport(id, err) {
+    _reportInPage(id ? _portPages[id - 1] : _root, err);
+}
+
 // Settles a covered page's pending cascade work in that page, and an error in
 // it does not keep the page on top from coming back. Its own function: an
 // inline `try` in `_asPage`'s `finally`, after the `try` returned, ends that
@@ -13148,6 +13153,16 @@ function _imageDrawn(raw) {
         autoWidth = raw.implicitWidth === 0;
         autoHeight = raw.implicitHeight === 0;
     }
+    // A size a script gave the box before its first `src` is no longer auto,
+    // though the converter wrote that axis so: the image's ratio scales it
+    // into the other.
+    var styles = _meta(raw).styles;
+    var sized = function(axis) {
+        var v = styles[axis];
+        return typeof v === "string" && v.trim() !== "" && v.trim().toLowerCase() !== "auto";
+    };
+    autoWidth = autoWidth && !sized("width");
+    autoHeight = autoHeight && !sized("height");
     if (autoWidth && autoHeight) {
         raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth + across; });
         raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight + down; });
@@ -14500,16 +14515,6 @@ function _reportException(err) {
     }
 }
 
-function _reportUncaught(head, err) {
-    var text;
-    try {
-        text = head + " " + String(err) + (err && err.stack ? "\n" + err.stack : "");
-    } catch (formatError) {
-        // A value whose toString or stack getter throws is still reported.
-        text = head + " exception (value could not be formatted)";
-    }
-    console.error(text);
-}
 // Reports `err` through `page`'s window. A page gone meanwhile has no window
 // left to hear it, and the console still has it.
 function _reportInPage(page, err) {
@@ -14522,6 +14527,16 @@ function _reportInPage(page, err) {
     }
 }
 
+function _reportUncaught(head, err) {
+    var text;
+    try {
+        text = head + " " + String(err) + (err && err.stack ? "\n" + err.stack : "");
+    } catch (formatError) {
+        // A value whose toString or stack getter throws is still reported.
+        text = head + " exception (value could not be formatted)";
+    }
+    console.error(text);
+}
 
 function _ceCall(raw, method, args) {
     // Held by its record: a callback run before it may restyle the element
@@ -37440,6 +37455,13 @@ function _gShowUnslotted(raw, display) {
 var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
 
 function _linesBlockLevel(raw, display) {
+    // A `var()` is placed by what it resolves to, as `_displayHides` hides by
+    // it; one that does not resolve is invalid then, and `display` falls back
+    // to its initial `inline`.
+    if (/var\(/i.test(display)) {
+        var got = _gSubstitute(display, _ownVars(raw), []);
+        display = got === null ? "inline" : got.trim().toLowerCase();
+    }
     if (display === "none") {
         return;
     }
@@ -37466,13 +37488,6 @@ function _gShownInline(raw, inline) {
         _gFillHelper(raw).fill(raw, false);
     } else if (!inline && m.gShownInline) {
         m.gShownInline = false;
-    // A `var()` is placed by what it resolves to, as `_displayHides` hides by
-    // it; one that does not resolve is invalid then, and `display` falls back
-    // to its initial `inline`.
-    if (/var\(/i.test(display)) {
-        var got = _gSubstitute(display, _ownVars(raw), []);
-        display = got === null ? "inline" : got.trim().toLowerCase();
-    }
         _gFillHelper(raw).fill(raw, true);
     }
 }

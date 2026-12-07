@@ -11478,7 +11478,7 @@ function after() { log("after " + list.length + " " + (list === up.files) + " ["
     }}
     Component.onCompleted: {{
         (Page.__eldur_init || Eldur.init)(root);
-        fileIn.eldurChoose(["file://{a}"]);
+        fileIn.eldurChoose(["{a}"]);
         step.start();
         deadline.start();
     }}
@@ -11511,7 +11511,7 @@ function after() { log("after " + list.length + " " + (list === up.files) + " ["
         }}
     }}
 }}"#,
-        a = a.display(),
+        a = file_url(&a),
     );
     let (output, out) = run_page_with_env(
         &resolver,
