@@ -232,6 +232,18 @@ impl Emitter<'_, '_> {
                 readonly: false,
                 required: false,
             });
+            // Its padding and border stay around that source, which the
+            // runtime only sees as the box's whole size.
+            if insets.horizontal() != 0.0 || insets.vertical() != 0.0 {
+                let sides = [insets.top, insets.right, insets.bottom, insets.left];
+                obj.members.push(Member::PropertyDecl {
+                    ty: "var".to_owned(),
+                    name: "eldurImageInsets".to_owned(),
+                    value: Some(Value::List(sides.into_iter().map(number).collect())),
+                    readonly: true,
+                    required: false,
+                });
+            }
         }
         if follows && let Some(r) = ratio {
             let inner = if insets.horizontal() == 0.0 {

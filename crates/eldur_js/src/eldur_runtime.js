@@ -13125,9 +13125,18 @@ function _attributeSet(raw, m, name, val, given) {
 // width is relative is written 0 wide with a width of its own, which the
 // implicit sizes cannot tell from an unsized one: the converter names the
 // axes CSS left auto in `eldurAutoAxes` ("width", "height", "width height"
-// or "").
+// or ""). A box with padding or a border names them in `eldurImageInsets`
+// ([top, right, bottom, left]): the image fills the content box inside them
+// and the auto axes are its size plus them, as the box's own size is.
 function _imageDrawn(raw) {
     var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent }", raw, "eldur_img");
+    var inset = Array.isArray(raw.eldurImageInsets) ? raw.eldurImageInsets : [0, 0, 0, 0];
+    shown.anchors.topMargin = inset[0];
+    shown.anchors.rightMargin = inset[1];
+    shown.anchors.bottomMargin = inset[2];
+    shown.anchors.leftMargin = inset[3];
+    var across = inset[1] + inset[3];
+    var down = inset[0] + inset[2];
     var autoWidth, autoHeight;
     if (typeof raw.eldurAutoAxes === "string") {
         var axes = raw.eldurAutoAxes.split(" ");
@@ -13138,15 +13147,17 @@ function _imageDrawn(raw) {
         autoHeight = raw.implicitHeight === 0;
     }
     if (autoWidth && autoHeight) {
-        raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth; });
-        raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight; });
+        raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth + across; });
+        raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight + down; });
     } else if (autoHeight) {
         raw.implicitHeight = Qt.binding(function() {
-            return shown.implicitWidth > 0 ? raw.width * shown.implicitHeight / shown.implicitWidth : 0;
+            var w = Math.max(0, raw.width - across);
+            return (shown.implicitWidth > 0 ? w * shown.implicitHeight / shown.implicitWidth : 0) + down;
         });
     } else if (autoWidth) {
         raw.implicitWidth = Qt.binding(function() {
-            return shown.implicitHeight > 0 ? raw.height * shown.implicitWidth / shown.implicitHeight : 0;
+            var h = Math.max(0, raw.height - down);
+            return (shown.implicitHeight > 0 ? h * shown.implicitWidth / shown.implicitHeight : 0) + across;
         });
     }
     return shown;

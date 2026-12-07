@@ -161,6 +161,50 @@ fn an_image_sized_on_one_axis_takes_the_other_from_the_source_a_script_gives() {
     run("axes", AXES, AXES_TEST, &["show", "size"]);
 }
 
+/// The images above with padding and a border, which the box adds around the
+/// content the source a script gives fills: a source-less image without them
+/// still takes the source's 3×2 (`bare`). Chromium (as above), border boxes:
+/// before `show()`, then 300 ms after it.
+const INSETS: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>body{margin:8px}div{width:200px}img{display:block}</style></head><body>
+<div><img id="half" alt="" style="width:50%;padding:5px"></div>
+<div><img id="tall" alt="" style="height:30px;padding:4px;border:1px solid red"></div>
+<div><img id="wide" alt="" style="width:60px;padding:0 10px 6px 0"></div>
+<div><img id="free" alt="" style="padding:5px"></div>
+<div><img id="bare" alt=""></div>
+<script>
+var ids = ["half", "tall", "wide", "free", "bare"];
+function show() {
+  ids.forEach(function(id) {
+    document.getElementById(id).src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+  });
+}
+function size() {
+  return ids.map(function(id) {
+    var r = document.getElementById(id).getBoundingClientRect();
+    return id + " " + r.width.toFixed(1) + "x" + r.height.toFixed(1);
+  }).join(" ");
+}
+</script></body></html>"##;
+
+#[test]
+fn an_image_without_a_source_keeps_its_insets_around_the_one_a_script_gives() {
+    if support::no_qt() {
+        return;
+    }
+    let test = AXES_TEST
+        .replace("ImageAxes", "ImageInsets")
+        .replace(
+            "half 100.0x0.0 tall 0.0x30.0 wide 60.0x0.0 free 0.0x0.0",
+            "half 110.0x10.0 tall 10.0x40.0 wide 70.0x6.0 free 10.0x10.0 bare 0.0x0.0",
+        )
+        .replace(
+            "half 100.0x66.7 tall 45.0x30.0 wide 60.0x40.0 free 3.0x2.0",
+            "half 110.0x76.7 tall 55.0x40.0 wide 70.0x46.0 free 13.0x12.0 bare 3.0x2.0",
+        );
+    assert!(test.contains("free 10.0x10.0") && test.contains("free 13.0x12.0"));
+    run("insets", INSETS, &test, &["show", "size"]);
+}
+
 /// Images a selector matches, only one of them with an id. Chromium:
 /// `2 "first",""`.
 const UNNAMED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>body{margin:8px}img{display:block}</style></head><body>
