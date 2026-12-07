@@ -353,6 +353,9 @@ pub(crate) fn collect(
 
     read_imported_modules(&mut inputs, &mut files, url, resources);
 
+    // Before anything is read off the scripts: each pass after writes the
+    // runtime's name into them.
+    eldur_js::free_runtime_name(&mut inputs);
     let mut analysis = eldur_js::analyze(&inputs);
     let ids: std::collections::BTreeSet<String> = doc
         .descendants(doc.root())

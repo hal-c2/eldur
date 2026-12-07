@@ -522,6 +522,7 @@ pub fn is_path_specifier(specifier: &str) -> bool {
 }
 
 pub use named::resolve_named_elements;
+pub use runtime_name::free_runtime_name;
 pub use shake::{library_names, shake_library};
 pub use write::written_markup;
 
@@ -546,5 +547,6 @@ mod named;
 mod parse;
 mod resolve;
 mod rewrite;
+mod runtime_name;
 mod shake;
 mod write;

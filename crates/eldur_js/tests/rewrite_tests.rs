@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use eldur_js::{
     DomQuery, DomResolver, ElementKey, EventBinding, JsOutput, QmlTarget, ScriptInput, ScriptKind,
-    Severity, TargetKind, analyze, resolve_named_elements, rewrite,
+    Severity, TargetKind, analyze, free_runtime_name, resolve_named_elements, rewrite,
 };
 
 #[derive(Default)]
@@ -5426,4 +5426,52 @@ const C = class { static seen = __eldurCls_0 + __eldurCls_1 + __eldurCls_2; };
         );
     }
     assert!(js.contains("return __eldur_err;"), "{js}");
+}
+
+/// The lowering names the runtime `Eldur`, so a page's own binding of that
+/// name would stand in for it wherever it is in scope. Every such binding, in
+/// a classic script at any depth and in a module below its top level (whose
+/// own names the bundler renames), takes a name no script uses, and so does
+/// each reference to it: shorthand properties keep their key, and a bare name
+/// a classic script's top-level `Eldur` answers follows it.
+#[test]
+fn a_page_binding_named_like_the_runtime_is_renamed() {
+    let mut scripts = [
+        classic(
+            "a.js",
+            "var Eldur_ = 0;\nfunction read(window, Eldur) { return [Eldur, { Eldur }, Eldur.x]; }\n\
+             function take({ Eldur }, [Eldur2]) { ({ Eldur } = Eldur); }\n\
+             function dflt({ Eldur = 1 }) { ({ Eldur = 2 } = {}); return Eldur; }\n\
+             try {} catch (Eldur) { Eldur; }\nclass C { Eldur() { return this.Eldur; } }\n",
+        ),
+        classic("b.js", "var Eldur = 1;\n"),
+        classic(
+            "c.js",
+            "Eldur += 1; console.log(typeof Eldur, window.Eldur);\n",
+        ),
+        module_script(
+            "d.js",
+            "const Eldur = 2;\nfunction inner() { let Eldur = 3; return Eldur; }\nexport { Eldur };\n",
+        ),
+    ];
+    assert!(free_runtime_name(&mut scripts));
+    assert_eq!(
+        scripts[0].source,
+        "var Eldur_ = 0;\nfunction read(window, Eldur_2) { return [Eldur_2, { Eldur: Eldur_2 }, Eldur_2.x]; }\n\
+         function take({ Eldur: Eldur_2 }, [Eldur2]) { ({ Eldur: Eldur_2 } = Eldur_2); }\n\
+         function dflt({ Eldur: Eldur_2 = 1 }) { ({ Eldur: Eldur_2 = 2 } = {}); return Eldur_2; }\n\
+         try {} catch (Eldur_2) { Eldur_2; }\nclass C { Eldur() { return this.Eldur; } }\n"
+    );
+    assert_eq!(scripts[1].source, "var Eldur_2 = 1;\n");
+    assert_eq!(
+        scripts[2].source,
+        "Eldur_2 += 1; console.log(typeof Eldur_2, window.Eldur);\n"
+    );
+    assert_eq!(
+        scripts[3].source,
+        "const Eldur = 2;\nfunction inner() { let Eldur_2 = 3; return Eldur_2; }\nexport { Eldur };\n"
+    );
+    let mut none = [classic("e.js", "var Eldur2 = 1; window.Eldur = 2;\n")];
+    assert!(!free_runtime_name(&mut none));
+    assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
 }

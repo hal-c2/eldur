@@ -270,5 +270,42 @@ log.push(read(null, null, null));
 "##,
         // A browser: "42".
         "42",
+    ); // A parameter named like the runtime hides none of it.
+    check_page(
+        "alias-runtime-name",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; w.AliasProbe = 42; })(window);
+function read(window, globalThis, self, Eldur) { return AliasProbe; }
+log.push(read(null, null, null, null));
+"##,
+        // A browser: "42".
+        "42",
+    );
+}
+
+/// A page's own binding named `Eldur`, which the runtime is called in the
+/// lowered script, is the page's: it holds what the page puts in it, and code
+/// in its scope still reaches the window and the document.
+#[test]
+fn a_page_binding_named_like_the_runtime_is_the_page_s() {
+    if support::no_qt() {
+        return;
+    }
+    check_page(
+        "runtime-name",
+        "<div id=\"x\">probe</div>",
+        r##"
+var log = [];
+var Eldur = "mine";
+function f(Eldur) {
+  window.q = Eldur;
+  return [Eldur, document.getElementById("x").textContent, typeof innerWidth].join(" ");
+}
+log.push(f(7), q, Eldur, typeof Eldur);
+"##,
+        // A browser: "7 probe number,7,mine,string".
+        "7 probe number,7,mine,string",
     );
 }
