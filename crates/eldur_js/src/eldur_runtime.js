@@ -11668,6 +11668,9 @@ function _setStyleAt(item, prop, value) {
                 _setShown(raw, !_displayHides(raw, str) && !_gFoldedAway(raw));
                 _gShownInline(raw, str === "inline");
             }
+            if (!_gHasCascade()) {
+                _linesBlockLevel(raw, str);
+            }
         }
     } else if (name === "visibility" || name === "opacity") {
         _inlineOpacity(raw, m);
@@ -37389,6 +37392,19 @@ function _gShowUnslotted(raw, display) {
 
 // The converter made a hidden element a box, not knowing what it would display
 // as: an inline one is as wide as its text and as tall as its font.
+// A box the converter put among a block's lines is inline-level there, as
+// its own `display` was; a script's block-level one gives it a line of its
+// own, and clearing it, or an inline-level one, puts it back on the lines.
+// `none` leaves it where it is, hidden.
+var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
+
+function _linesBlockLevel(raw, display) {
+    var lines = raw.parent;
+    if (display !== "none" && lines && typeof lines.setBlockLevel === "function") {
+        lines.setBlockLevel(raw, _BLOCK_LEVEL.test(display));
+    }
+}
+
 function _gShownInline(raw, inline) {
     if (!_vInlineTag(_nodeTag(raw)) || _meta(raw).createdTag) {
         return;

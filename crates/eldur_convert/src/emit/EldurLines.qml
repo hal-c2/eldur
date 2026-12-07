@@ -39,6 +39,9 @@ Item {
     // The fractional CSS size, where the font's own is rounded to a whole one.
     property real cssSize: 0
     property var _ownLeading: new Map()
+    // Boxes a script made block-level, which the converter wrote as boxes on
+    // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
+    property var _blockLevel: new Set()
     property bool _running: false
     property bool _scheduled: false
     property bool _laidOut: false
@@ -125,6 +128,18 @@ Item {
     // again: the room they take at the run's ends, in place of the converter's
     // `eldurMarginLeft`/`eldurMarginRight`, and the `EldurInlineBox`es that
     // paint them on the run's lines.
+    function setBlockLevel(item, on) {
+        if (on === _blockLevel.has(item)) {
+            return;
+        }
+        if (on) {
+            _blockLevel.add(item);
+        } else {
+            _blockLevel.delete(item);
+        }
+        schedule();
+    }
+
     function setRunBox(item, left, right, paints) {
         _boxes.set(item, { left: left, right: right, paints: paints });
         schedule();
@@ -529,6 +544,8 @@ Item {
         let inWord = false;
         let natural = 0;
         let naturalPending = false;
+        // The widest of the stretches block-level boxes part.
+        let naturalWidest = 0;
         const runs = new Map();
         // The room on the line being filled, past what the floats take.
         const roomAt = function(index) {
@@ -539,6 +556,24 @@ Item {
         for (const item of children) {
             _watch(item);
             if (!item.visible) {
+                continue;
+            }
+            if (!_isText(item) && _blockLevel.has(item)) {
+                // What came before ends its line, and a space either side of
+                // the box collapses away as one at a line's edge does.
+                if (!line.empty || line.blanks.length > 0) {
+                    built.push(line);
+                }
+                const margin = item.Layout;
+                built.push({ block: item, x: margin.leftMargin, top: margin.topMargin,
+                             bottom: margin.bottomMargin, empty: false });
+                line = _newLine();
+                pending = false;
+                inWord = false;
+                naturalWidest = Math.max(naturalWidest, natural,
+                    (item.implicitWidth || item.width) + margin.leftMargin + margin.rightMargin);
+                natural = 0;
+                naturalPending = false;
                 continue;
             }
             if (!_isText(item)) {
@@ -709,6 +744,13 @@ Item {
         let top = 0;
         let baseline = 0;
         built.forEach(function(l, index) {
+            // A block-level box is no line box: no strut, no alignment.
+            if (l.block) {
+                l.block.x = l.x;
+                l.block.y = top + l.top;
+                top += l.top + l.block.height + l.bottom;
+                return;
+            }
             // A line with nothing on it has no strut (CSS 2.2 §9.4.2).
             if (l.empty) {
                 for (const blank of l.blanks) {
@@ -916,7 +958,7 @@ Item {
             }
         });
         implicitHeight = top;
-        implicitWidth = natural;
+        implicitWidth = Math.max(naturalWidest, natural);
         _running = false;
     }
 

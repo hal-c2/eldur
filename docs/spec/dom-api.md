@@ -144,6 +144,8 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
 
 On a page with cascade rules a script's `el.style.<prop>` holds over the class bindings until it is cleared. `style.display` goes through `Eldur.setStyle`, not `visible`, and a write that a static property cannot show adopts the element to the runtime path (`touches_inline_style`, `adopts_for_inline`). `el.hidden` reads and writes the attribute: revealing an element with inline `display:none` leaves it hidden, as in Chromium.
 
+On a page without cascade rules a box the converter laid out among a block's lines (`EldurLines`, as a hidden `<video>` between text nodes is) takes a line of its own while a script's `style.display` is block-level (`block`, `flex`, `grid`, `table`, `list-item`, `flow-root`), and goes back on the lines when it is inline-level or cleared: `EldurLines.setBlockLevel`. Its vertical margins do not collapse with the lines'.
+
 ### 4.1 Static Property Lowering (when `el` is a resolved `QmlTarget`)
 
 | `el.style.<prop>` | QML Property on `<id>` | Conversion Helper |
