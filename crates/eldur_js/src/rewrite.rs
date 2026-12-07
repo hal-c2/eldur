@@ -328,7 +328,9 @@ pub(crate) fn rewrite(
         collect_setter_names(&v.parsed.program, &mut shared.setter_names);
         // A sloppy script's assignment to a name nothing declares makes it a
         // property of the window; QML's global object takes no new names. A
-        // module's is strict, and throws.
+        // module's is strict, and throws. Only once the assignment has run:
+        // a read before it throws ReferenceError, so the name may be on the
+        // window, and a plain write sets it there.
         let scoping = &v.parsed.scoping;
         let sloppy = !matches!(
             v.input.kind,
@@ -336,7 +338,7 @@ pub(crate) fn rewrite(
         );
         for (name, refs) in scoping.root_unresolved_references() {
             if sloppy && refs.iter().any(|&r| scoping.get_reference(r).is_write()) {
-                shared.window_globals.insert(name.to_string());
+                shared.maybe_window_globals.insert(name.to_string());
             }
         }
         if matches!(v.input.kind, ScriptKind::Classic) {

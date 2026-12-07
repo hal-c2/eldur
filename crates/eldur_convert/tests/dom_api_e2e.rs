@@ -223,6 +223,12 @@ fn implicit_globals() {
     check("implicit_globals");
 }
 
+/// The name is the window's only once the assignment has run.
+#[test]
+fn implicit_global_early() {
+    check("implicit_global_early");
+}
+
 #[test]
 fn style_attribute() {
     check("style_attribute");

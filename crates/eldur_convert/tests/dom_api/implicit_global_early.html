@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>Implicit global read early</title></head>
+<body>
+<script>
+// A name a sloppy script assigns without declaring it is the window's only
+// once the assignment has run: before it, a bare read throws.
+function name(e) { return e instanceof ReferenceError ? 'ReferenceError' : String(e); }
+try { console.log('T read before ' + early); } catch (e) { console.log('T read before threw ' + name(e)); }
+try { early += 1; console.log('T update before ' + early); } catch (e) { console.log('T update before threw ' + name(e)); }
+console.log('T before ' + typeof early + ' ' + ('early' in window));
+function set() { early = 'set'; }
+set();
+console.log('T after ' + early + ' ' + window.early + ' ' + ('early' in window));
+early += '!';
+console.log('T updated ' + early);
+</script>
+<script>
+console.log('T next script ' + early);
+console.log('T done');
+</script></body></html>

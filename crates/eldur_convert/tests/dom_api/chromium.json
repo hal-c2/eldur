@@ -209,6 +209,15 @@
     "T removed false",
     "T done"
   ],
+  "implicit_global_early": [
+    "T read before threw ReferenceError",
+    "T update before threw ReferenceError",
+    "T before undefined false",
+    "T after set set true",
+    "T updated set!",
+    "T next script set!",
+    "T done"
+  ],
   "implicit_globals": [
     "T in a function 1 true",
     "T top level 3 3 true",
