@@ -395,15 +395,21 @@ impl HttpResources {
     fn request_url(&self, at: &Url) -> Url {
         let mut request = at.clone();
         request.set_fragment(None);
-        if let Some((origin, user, password)) = &self.credentials
-            && at.origin() == *origin
-            && at.username().is_empty()
-            && at.password().is_none()
+        if let Some((_, user, password)) = &self.credentials
+            && self.sends_credentials(at)
         {
             let _ = request.set_username(user);
             let _ = request.set_password(password.as_deref());
         }
         request
+    }
+
+    /// Whether a request to `at` carries the page's credentials: it is the
+    /// page's origin and gives none of its own.
+    fn sends_credentials(&self, at: &Url) -> bool {
+        self.credentials.as_ref().is_some_and(|(origin, ..)| {
+            at.origin() == *origin && at.username().is_empty() && at.password().is_none()
+        })
     }
 
     fn fetch(&mut self, target: &Url) -> Result<Resource, String> {
@@ -856,9 +862,14 @@ impl Resources for HttpResources {
     /// Under [`Reach::Public`], every media file: the player follows
     /// redirects and resolves names again at run time, where no check of
     /// this resolver holds, so the bytes it plays are the ones fetched here,
-    /// each hop checked and counted against [`Limits`].
-    fn copies_media(&self, _url: &str) -> bool {
-        self.reach == Reach::Public
+    /// each hop checked and counted against [`Limits`]. Under [`Reach::Any`],
+    /// a file of the page's origin when the page's URL gave credentials,
+    /// which the player does not have and no URL handed to it may carry.
+    fn copies_media(&self, url: &str) -> bool {
+        match self.reach {
+            Reach::Public => true,
+            Reach::Any => Url::parse(url.trim()).is_ok_and(|at| self.sends_credentials(&at)),
+        }
     }
 
     /// Under [`Reach::Public`], the stream's URL is checked as a reference

@@ -26,6 +26,8 @@ struct Reply {
     /// The `Content-Length` sent, when it is not the body's: a body that
     /// breaks off.
     length: Option<usize>,
+    /// The `Authorization` a request must carry, else it is answered 401.
+    authorization: Option<&'static str>,
 }
 
 fn ok(body: &[u8]) -> Reply {
@@ -34,6 +36,7 @@ fn ok(body: &[u8]) -> Reply {
         headers: Vec::new(),
         body: body.to_vec(),
         length: None,
+        authorization: None,
     }
 }
 
@@ -43,6 +46,15 @@ fn redirect(to: &str) -> Reply {
         headers: vec![("Location".to_owned(), to.to_owned())],
         body: Vec::new(),
         length: None,
+        authorization: None,
+    }
+}
+
+/// `ok(body)` only for a request with the `u:p` user and password.
+fn ok_for_u_p(body: &[u8]) -> Reply {
+    Reply {
+        authorization: Some("Basic dTpw"),
+        ..ok(body)
     }
 }
 
@@ -87,12 +99,19 @@ fn serve(
     if reader.read_line(&mut request_line).is_err() {
         return;
     }
+    let mut authorization = None;
     loop {
         let mut header = String::new();
         match reader.read_line(&mut header) {
             Ok(0) | Err(_) => break,
             Ok(_) if header == "\r\n" || header == "\n" => break,
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some((name, value)) = header.split_once(':')
+                    && name.eq_ignore_ascii_case("authorization")
+                {
+                    authorization = Some(value.trim().to_owned());
+                }
+            }
         }
     }
     let path = request_line
@@ -101,12 +120,24 @@ fn serve(
         .unwrap_or("/")
         .to_owned();
     asked.lock().expect("lock asked").push(path.clone());
-    let reply = replies.get(path.as_str()).cloned().unwrap_or(Reply {
-        status: "404 Not Found",
+    let not = |status, body: &[u8]| Reply {
+        status,
         headers: Vec::new(),
-        body: b"not found".to_vec(),
+        body: body.to_vec(),
         length: None,
-    });
+        authorization: None,
+    };
+    let reply = match replies.get(path.as_str()) {
+        Some(reply)
+            if reply
+                .authorization
+                .is_some_and(|want| authorization.as_deref() != Some(want)) =>
+        {
+            not("401 Unauthorized", b"who are you")
+        }
+        Some(reply) => reply.clone(),
+        None => not("404 Not Found", b"not found"),
+    };
     let mut head = format!("HTTP/1.1 {}\r\n", reply.status);
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -1139,6 +1170,43 @@ fn a_public_page_s_media_counts_toward_its_limits() {
             && warnings[0].contains(&format!("past {} bytes in all", page + 60)),
         "{warnings:#?}"
     );
+}
+
+#[test]
+fn a_page_s_media_is_fetched_with_its_credentials_and_none_reach_the_qml() {
+    // Qt's player has none of the page's credentials: a same-origin file is
+    // fetched with them and copied, under any reach. Another origin's is
+    // streamed under `Reach::Any`, and is sent none.
+    let server = Server::start(BTreeMap::from([
+        (
+            "/films/page.html",
+            ok_for_u_p(br#"<video src="movie.mp4"></video><video src="__OTHER__"></video>"#),
+        ),
+        ("/films/movie.mp4", ok_for_u_p(b"movie bytes")),
+    ]));
+    let other = server
+        .url("/films/other.mp4")
+        .replace("127.0.0.1", "localhost");
+    let mut http = local_http();
+    let page = server
+        .url("/films/page.html")
+        .replace("http://", "http://u:p@");
+    let input = http.fetch_page(&page).expect("the page");
+    let input = Input {
+        html: input.html.replace("__OTHER__", &other),
+        ..input
+    };
+    let output = eldur_convert::convert(&input, &Options::default(), &mut http);
+    let qml = output.main_qml().expect("Main.qml");
+    assert_eq!(
+        copied(&output.files, "assets/films/movie.mp4"),
+        Some(&b"movie bytes"[..])
+    );
+    assert!(qml.contains(r#"source: "assets/films/movie.mp4""#), "{qml}");
+    assert!(qml.contains(&format!(r#"source: "{other}""#)), "{qml}");
+    assert!(!qml.contains("u:p") && !qml.contains("u@"), "{qml}");
+    assert!(messages(&http).is_empty(), "{:#?}", messages(&http));
+    assert_eq!(server.asked(), ["/films/page.html", "/films/movie.mp4"]);
 }
 
 #[test]

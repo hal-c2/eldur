@@ -84,18 +84,21 @@ and `<img src>`.
   (one past them is a `warning[fetch]` naming its URL and the limit, and
   its element has no source): Qt's player follows redirects and looks
   names up again at run time, where no check of the resolver's holds, so
-  it plays the copy and makes no request (`Resources::copies_media`).
-  Under `Reach::Any` media is streamed (`Resources::stream`).
-  `MixedResources` puts it beside a local resolver for a library user
-  whose local page references the web; everything in a
-  fetched document or sheet goes to the web side, and a background whose
-  sheet is unknown is tried against the fetched bases only once one is
-  among them, so fetched content never reads local files. `convert_url`
-  is the whole round. The files of each `@font-face` the page's styles
-  name (every face, on a page with scripts) are read the same way, in the
-  order of `src` up to the first TrueType or OpenType one, written under
-  `assets/`, and loaded by a `FontLoader` on the root, which registers
-  itself with `eldur_fonts.js` (`crates/eldur_convert/src/web_fonts.rs`).
+  it plays the copy and makes no request. Under `Reach::Any` media is
+  streamed (`Resources::stream`), but for a file of the page's origin when
+  the page's URL gave credentials: the player has none, and no URL handed
+  to it may carry them, so that file is fetched with them and copied
+  (`Resources::copies_media`). `MixedResources` puts it beside a local
+  resolver for a library user whose local page references the web;
+  everything in a fetched document or sheet goes to the web side, and a
+  background whose sheet is unknown is tried against the fetched bases
+  only once one is among them, so fetched content never reads local
+  files. `convert_url` is the whole round. The files of each `@font-face`
+  the page's styles name (every face, on a page with scripts) are read the
+  same way, in the order of `src` up to the first TrueType or OpenType one,
+  written under `assets/`, and loaded by a `FontLoader` on the root, which
+  registers itself with `eldur_fonts.js`
+  (`crates/eldur_convert/src/web_fonts.rs`).
 
 `eldur convert <url>` takes only an input spelled `http://` or `https://`
 (`https:report.html` is a file). It writes to `<host>-<last path
