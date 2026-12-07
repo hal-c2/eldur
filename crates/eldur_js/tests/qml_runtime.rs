@@ -10924,3 +10924,69 @@ function verify() { return bump(function() { return 100; }); }
     );
     assert!(output.contains("ELDUR_BUMP 1 1"), "{output}");
 }
+
+/// A binding declared at the top of its scope because a closure names it
+/// first stays uninitialized until its own declaration runs: a closure
+/// reading, `typeof`-ing or writing it before then throws `ReferenceError`,
+/// each loop iteration's binding starts uninitialized again, and after its
+/// declaration it holds what it was given, `undefined` too. Expected:
+/// Playwright's Chromium 158.0.8127.18, launched with `--disable-gpu`,
+/// calling `[run(), more()].join(" | ")` on the same script.
+#[test]
+fn qml6_a_binding_declared_early_is_uninitialized_until_its_declaration() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("button", 1, "buttonItem", TargetKind::Button);
+    let (output, out) = run_page(
+        &resolver,
+        r##"
+function run() {
+  const button = document.getElementById("button");
+  const read = () => x;
+  try { return read(); } catch (e) { return e.name; }
+  const x = 1;
+}
+function more() {
+  var out = [];
+  const read = () => x;
+  const kind = () => typeof x;
+  const write = v => { y = v; };
+  const bump = () => { y += 1; };
+  try { out.push(read()); } catch (e) { out.push("read " + e.name); }
+  try { out.push(kind()); } catch (e) { out.push("typeof " + e.name); }
+  try { write(5); } catch (e) { out.push("write " + e.name); }
+  try { bump(); } catch (e) { out.push("bump " + e.name); }
+  const x = undefined;
+  let y = 2;
+  out.push(read(), kind());
+  write(7); bump(); out.push(y);
+  for (let i = 0; i < 2; i++) {
+    const show = () => step;
+    try { out.push(show()); } catch (e) { out.push("loop " + e.name); }
+    const step = "s" + i;
+    out.push(show());
+  }
+  return out.join(",");
+}
+"##,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_TDZ " + [Page.run(), Page.more()].join(" | "));
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains(
+            "ELDUR_TDZ ReferenceError | read ReferenceError,typeof ReferenceError,\
+             write ReferenceError,bump ReferenceError,,undefined,8,loop ReferenceError,s0,\
+             loop ReferenceError,s1"
+        ),
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(!output.contains("is used before"), "{output}");
+}

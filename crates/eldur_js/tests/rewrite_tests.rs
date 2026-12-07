@@ -4651,9 +4651,11 @@ function nested(flag) {
     let out = run_rewrite(&[script], &resolver);
     let js = &out.page_js;
     for expected in [
-        "let x; const read = () => x;",
+        "let x = __eldur_tdz; const read = () => \
+         (x === __eldur_tdz ? __eldur_tdz_error(\"x\") : x);",
         "x = 1;",
-        "let step; const show = () => step;",
+        "let step = __eldur_tdz; const show = () => \
+         (step === __eldur_tdz ? __eldur_tdz_error(\"step\") : step);",
         "step = \"s\";",
     ] {
         assert!(js.contains(expected), "{expected:?} missing from\n{js}");
@@ -4697,14 +4699,15 @@ async function load() {
     let out = run_rewrite(&[script], &resolver);
     let js = &out.page_js;
     for expected in [
-        "\"use strict\";\n  let readSlice; var counter; const onLoad",
+        "\"use strict\";\n  let readSlice = __eldur_tdz; var counter; const onLoad",
         "readSlice = o => o;",
         "counter = 1;",
-        "{\n    let step; const show = () => step;\n    step = \"s\";",
+        "{\n    let step = __eldur_tdz; const show = () => \
+         (step === __eldur_tdz ? __eldur_tdz_error(\"step\") : step);\n    step = \"s\";",
         "const tooSoon = () => 1;",
         "const plain = 2;",
         "const later = () => 1;",
-        "let after; const run",
+        "let after = __eldur_tdz; const run",
     ] {
         assert!(js.contains(expected), "{expected:?} missing from\n{js}");
     }

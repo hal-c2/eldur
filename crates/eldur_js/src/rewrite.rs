@@ -3092,6 +3092,7 @@ fn lazy_module_tdz_bindings(
                     TdzBinding {
                         kind,
                         declared_at: Some(end),
+                        local: None,
                     },
                 );
             }
@@ -3171,6 +3172,7 @@ fn lazy_module_tdz_bindings(
                 TdzBinding {
                     kind: TdzKind::Import,
                     declared_at: None,
+                    local: None,
                 },
             );
         }

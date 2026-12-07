@@ -122,10 +122,15 @@ pub(crate) enum TdzKind {
 #[derive(Clone, Copy)]
 pub(crate) struct TdzBinding {
     pub kind: TdzKind,
-    /// Where its module's own top-level declaration of it ends: code at the
-    /// top level after it, outside any function or class, always finds it
-    /// initialized, and reads it unchecked.
+    /// Where its own declaration ends: code after it in the function (or
+    /// module top level) it is declared in, outside any nested function or
+    /// class, always finds it initialized, and reads it unchecked.
     pub declared_at: Option<u32>,
+    /// The function and class depth of a binding
+    /// [`AstLowerer::declare_late_bindings_early`] declared at the top of its
+    /// scope; `None` for a lazy module's, at its top level. Its page name is
+    /// local, so it is not one of [`SharedRewriteState::tdz_names`].
+    pub local: Option<(u32, u32)>,
 }
 
 impl SharedRewriteState {
@@ -537,15 +542,31 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             .map_or_else(|| id.name.to_string(), Clone::clone)
     }
 
-    /// Whether `id` can find its binding uninitialized: anywhere but the top
-    /// level of its own module after its declaration.
+    /// Whether `id` can find its binding uninitialized: anywhere but the
+    /// function (or module top level) declaring it after its declaration.
     fn tdz_check(&self, id: &IdentifierReference<'_>) -> bool {
         let Some(binding) = self.tdz_binding(id) else {
             return false;
         };
-        !(self.fn_depth == 0
-            && self.class_depth == 0
+        let (fn_depth, class_depth) = binding.local.unwrap_or((0, 0));
+        !(self.fn_depth == fn_depth
+            && self.class_depth == class_depth
             && binding.declared_at.is_some_and(|end| id.span.start >= end))
+    }
+
+    /// `id`'s binding, named `emitted` in the page, read so that it throws
+    /// while uninitialized; `None` if it never is.
+    fn tdz_read(&self, id: &IdentifierReference<'_>, emitted: &str) -> Option<String> {
+        if self.tdz_binding(id)?.local.is_none() {
+            return self.shared.tdz_read(emitted, &id.name);
+        }
+        let helpers = self.shared.tdz.as_ref()?;
+        Some(format!(
+            "({emitted} === {} ? {}({:?}) : {emitted})",
+            helpers.sentinel,
+            helpers.error,
+            id.name.as_str()
+        ))
     }
 
     /// `id op rhs`, `rhs` already lowered, for a binding that may be
@@ -563,7 +584,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         let source = id.name.as_str();
         let check = self.tdz_check(id);
         let read = if check {
-            self.shared.tdz_read(&name, source)
+            self.tdz_read(id, &name)
         } else {
             None
         }
@@ -644,7 +665,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             format!("{name}{op}")
         };
         let read = if check {
-            self.shared.tdz_read(&name, source)
+            self.tdz_read(id, &name)
         } else {
             None
         };
@@ -912,11 +933,23 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
     /// and its declaration left an assignment. A binding used before its
     /// declaration outside a nested function keeps it: that use is an error.
     /// A `var` moves only from the function body itself, which is its scope.
+    ///
+    /// A moved `let` or `const` keeps its temporal dead zone: it is declared
+    /// holding [`TdzHelpers::sentinel`], and joins [`Self::tdz`], so every
+    /// reference that may run before its declaration (any in a nested
+    /// function or class) is checked as a lazy module's binding is, and
+    /// throws `ReferenceError` until the assignment its declaration became
+    /// has run. References after it in its own function are left plain.
     fn declare_late_bindings_early(&mut self, stmts: &[Statement<'a>], at: u32, is_body: bool) {
         if self.fn_depth == 0 {
             return;
         }
-        let mut candidates: Vec<(SymbolId, u32, &BindingIdentifier<'a>, bool)> = Vec::new();
+        let mut candidates: Vec<(
+            SymbolId,
+            Span,
+            &BindingIdentifier<'a>,
+            VariableDeclarationKind,
+        )> = Vec::new();
         for stmt in stmts {
             let Statement::VariableDeclaration(decl) = stmt else {
                 continue;
@@ -952,7 +985,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             {
                 continue;
             }
-            candidates.push((symbol, decl.span.start, id, is_var));
+            candidates.push((symbol, decl.span, id, decl.kind));
         }
         if candidates.is_empty() {
             return;
@@ -977,22 +1010,35 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         }
         let mut lexical = Vec::new();
         let mut vars = Vec::new();
-        for (symbol, start, id, is_var) in candidates {
+        for (symbol, span, id, kind) in candidates {
             let mut early = uses
                 .uses
                 .iter()
-                .filter(|(s, at, _)| *s == symbol && *at < start)
+                .filter(|(s, at, _)| *s == symbol && *at < span.start)
                 .peekable();
             if early.peek().is_none() || !early.all(|(_, _, nested)| *nested) {
                 continue;
             }
-            self.late_declarations.insert(start);
+            self.late_declarations.insert(span.start);
             let name = self.bound_name(id).to_string();
-            if is_var {
+            if kind == VariableDeclarationKind::Var {
                 vars.push(name);
-            } else {
-                lexical.push(name);
+                continue;
             }
+            let sentinel = self.shared.tdz_helpers().sentinel;
+            lexical.push(format!("{name} = {sentinel}"));
+            self.tdz.insert(
+                symbol,
+                TdzBinding {
+                    kind: if kind == VariableDeclarationKind::Const {
+                        TdzKind::Const
+                    } else {
+                        TdzKind::Let
+                    },
+                    declared_at: Some(span.end),
+                    local: Some((self.fn_depth, self.class_depth)),
+                },
+            );
         }
         let mut declared = String::new();
         if !lexical.is_empty() {
@@ -1427,7 +1473,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 // assignment or an update is checked as a whole.
                 self.tdz_target(it)
             } else if reference.is_read() && self.tdz_check(it) {
-                self.shared.tdz_read(&name, &it.name)
+                self.tdz_read(it, &name)
             } else {
                 None
             };
