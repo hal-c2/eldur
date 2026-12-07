@@ -8989,6 +8989,16 @@ QtObject {
     property var videoOutput: null
     property var audioInput: null
     property var audioOutput: null
+    // An output taken off the session loses its frame's `sourceRect`, as
+    // on the backends that clear it, so a case sees what the runtime kept
+    // of the size before then, not what the output happens to still hold.
+    property var shown: null
+    onVideoOutputChanged: {
+        if (shown && shown !== videoOutput) {
+            shown.sourceRect = Qt.rect(0, 0, 0, 0);
+        }
+        shown = videoOutput;
+    }
 }
 "#,
     ),
@@ -11252,7 +11262,8 @@ log("set");"#,
 
 /// A paused stream keeps the size of the last frame it showed, though a
 /// pause takes the output off the capture session, which on some backends
-/// clears its `sourceRect`; a new frame's size replaces it, and a new
+/// clears its `sourceRect` (the fake session does, so the size must have
+/// been kept before the pause); a new frame's size replaces it, and a new
 /// `srcObject` forgets it. Chromium 158.0.8127.18 (Playwright's,
 /// `--disable-gpu`, a fake 640×480 camera): `640x480` at
 /// `loadedmetadata`, `640x480` paused, `0x0` once `srcObject = null`.
@@ -11273,13 +11284,11 @@ navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
   size("meta");
   return video.play().then(function () {
     video.pause();
-    out.sourceRect = Qt.rect(0, 0, 0, 0);
     size("paused");
     return video.play();
   }).then(function () {
     out.sourceRect = Qt.rect(0, 0, 320, 240);
     video.pause();
-    out.sourceRect = Qt.rect(0, 0, 0, 0);
     size("resized");
     video.srcObject = null;
     size("cleared");
