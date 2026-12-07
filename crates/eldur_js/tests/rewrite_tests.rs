@@ -3372,9 +3372,12 @@ console.log(Getter, Unpassed, Indexed, Keyed, Own);
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 
-/// A parameter or variable named `arguments` is an ordinary binding, not the
-/// mapped object, so writing its elements leaves the other parameters as
-/// passed.
+/// A parameter named `arguments` is an ordinary binding, not the mapped
+/// object, so writing its elements leaves the other parameters as passed. A
+/// `var arguments` adds no binding of its own: it is the mapped object
+/// (ECMA-262 FunctionDeclarationInstantiation) until something else is
+/// assigned to it, and as the resolver does not follow what is assigned, a
+/// write through it may still change `w`.
 #[test]
 fn a_binding_named_arguments_does_not_map_the_parameters() {
     let resolver = FakeResolver::default();
@@ -3389,7 +3392,77 @@ console.log(Answer, Declared, Mapped);
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Eldur.window.Answer, Eldur.window.Declared, Mapped)";
+    let want = "console.log(Eldur.window.Answer, Declared, Mapped)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
+/// `arguments` is the function's mapped object only where no other binding
+/// of that name is in scope: a parameter, a top-level `let` or function
+/// declaration named `arguments` leaves the function none (ECMA-262
+/// FunctionDeclarationInstantiation), and one declared in a block or an
+/// arrow's parameters hides it there. A `var arguments` is the mapped object
+/// itself, and a function's own name or a binding outside it is hidden by it.
+#[test]
+fn a_parameter_beside_another_binding_named_arguments_is_still_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+var arguments = [];
+(function(w, arguments) { arguments[0] = {}; w.Answer = 42; })(window, []);
+(function(w) { let arguments = []; arguments[0] = {}; w.Lexical = 1; })(window);
+(function(w) { function arguments() {} arguments[0] = {}; w.Declared = 1; })(window);
+(function(w) { { let arguments = []; arguments[0] = {}; } w.Block = 1; })(window);
+(function(w) { var f = (arguments) => { arguments[0] = {}; }; f([]); w.ArrowParam = 1; })(window);
+(function(w) { var arguments; arguments[0] = {}; w.VarMapped = 1; })(window);
+(function arguments(w) { arguments[0] = {}; w.Named = 1; })(window);
+(function(w) { arguments[0] = {}; w.Outer = 1; })(window);
+(function(w) { { let arguments = []; } arguments[0] = {}; w.BesideBlock = 1; })(window);
+console.log(Answer, Lexical, Declared, Block, ArrowParam, VarMapped, Named, Outer, BesideBlock);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Eldur.window.Answer, Eldur.window.Lexical, \
+                Eldur.window.Declared, Eldur.window.Block, Eldur.window.ArrowParam, \
+                VarMapped, Named, Outer, BesideBlock)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
+/// A member of `arguments` that is not its own data property is read from
+/// its prototype, where a getter gets `arguments` as `this` and can replace
+/// a mapped parameter. Its `length`, `callee` and the elements passed are
+/// its own; any other name, an element past those passed, a key not known
+/// until run time, or one deleted first may be a getter's.
+#[test]
+fn a_parameter_beside_an_inherited_arguments_member_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+Object.defineProperty(Object.prototype, "swap", {
+  configurable: true,
+  get: function() { this[0] = {}; }
+});
+(function(w) { void arguments.swap; w.Phantom = 42; })(window);
+(function(w) { void arguments["swap"]; w.Keyed = 1; })(window);
+(function(w, k) { void arguments[k]; w.Computed = 1; })(window, "swap");
+(function(w) { void arguments[1]; w.Beyond = 1; })(window);
+(function(w) { delete arguments.length; void arguments.length; w.Deleted = 1; })(window);
+(function(w) { void arguments?.swap; w.Optional = 1; })(window);
+(function(w) { void arguments.callee; w.Callee = 1; })(window);
+(function(w) { void arguments["length"]; w.KeyedLength = 1; })(window);
+(function(w, x) { void arguments[1]; w.Second = 1; })(window, 2);
+(function(w) { void arguments["0"]; w.KeyedElement = 1; })(window);
+delete Object.prototype.swap;
+console.log(Phantom, Keyed, Computed, Beyond, Deleted, Optional, Callee, KeyedLength, Second, KeyedElement);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Phantom, Keyed, Computed, Beyond, Deleted, Optional, \
+                Eldur.window.Callee, Eldur.window.KeyedLength, Eldur.window.Second, \
+                Eldur.window.KeyedElement)";
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 

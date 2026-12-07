@@ -4,10 +4,11 @@ use oxc_ast::ast::{
     AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Class,
     ComputedMemberExpression, Expression, ForOfStatement, ForStatementLeft, Function,
     IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-    TaggedTemplateExpression, VariableDeclarator,
+    TaggedTemplateExpression, UnaryExpression, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
+use oxc_semantic::{IsGlobalReference, ScopeId, Scoping, SymbolId};
+use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::parse::ParsedScript;
@@ -201,23 +202,68 @@ fn given(args: &[oxc_ast::ast::Argument<'_>]) -> usize {
 /// Whether `f` has a mapped `arguments` object through which its parameters
 /// may change: a sloppy function with simple parameters whose body (arrow
 /// functions included, as they share it) writes an element of `arguments`,
-/// calls through one (the callee's `this` is `arguments`), reads a member
-/// that may be an accessor, or lets `arguments` itself go anywhere but a
-/// member read. `given` is how many arguments the call surely passes.
-fn arguments_maps_parameters(f: &Function<'_>, given: usize, scoping: &Scoping) -> bool {
+/// calls through one (the callee's `this` is `arguments`), reads or deletes
+/// a member that may not be its own (a getter it inherits gets `arguments`
+/// as `this`), or lets `arguments` itself go anywhere but a member read.
+/// `passed` is how many arguments the call surely passes.
+fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping) -> bool {
     struct Mentions<'s> {
         scoping: &'s Scoping,
-        given: usize,
+        scope: ScopeId,
+        name: Option<SymbolId>,
+        passed: usize,
         found: bool,
     }
     impl Mentions<'_> {
-        // Only the implicit object maps parameters; a parameter or variable
-        // named `arguments` is an ordinary binding, and resolves to it.
-        fn implicit(&self, id: &IdentifierReference<'_>) -> bool {
-            id.name == "arguments" && id.is_global_reference(self.scoping)
+        /// Whether `key` is an own data property of a mapped `arguments`
+        /// object (ECMA-262 CreateMappedArgumentsObject): its `length`, its
+        /// `callee` and an element passed, which nothing here deletes or
+        /// redefines. Any other is looked up on its prototype chain.
+        fn own_key(&self, key: &str) -> bool {
+            key == "length"
+                || key == "callee"
+                || key
+                    .parse::<usize>()
+                    .is_ok_and(|i| i < self.passed && i.to_string() == key)
+        }
+        fn own_computed_key(&self, key: &Expression<'_>) -> bool {
+            match unwrap_parens(key) {
+                Expression::NumericLiteral(n) => {
+                    n.value >= 0.0 && n.value.fract() == 0.0 && n.value < self.passed as f64
+                }
+                key => extract_string_literal(key).is_some_and(|k| self.own_key(&k)),
+            }
+        }
+        /// Whether `id` is `f`'s own `arguments` object. oxc binds no symbol
+        /// to it, so a reference that resolves to a binding outside `f`, or
+        /// to `f`'s own name, still names it: inside `f` that binding is
+        /// hidden. A `var arguments` in `f` is that object too, as it adds no
+        /// binding of its own (ECMA-262 FunctionDeclarationInstantiation).
+        /// A function or lexical declaration of that name in `f` leaves `f`
+        /// none, and one in a block or an arrow's parameters hides it there.
+        fn is_arguments(&self, id: &IdentifierReference<'_>) -> bool {
+            if id.name != "arguments" {
+                return false;
+            }
+            let Some(symbol) = id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+            else {
+                return true;
+            };
+            if Some(symbol) == self.name {
+                return true;
+            }
+            let declared = self.scoping.symbol_scope_id(symbol);
+            if declared == self.scope {
+                let flags = self.scoping.symbol_flags(symbol);
+                return !(flags.is_function() || flags.is_block_scoped() || flags.is_class());
+            }
+            !self.scoping.scope_is_descendant_of(declared, self.scope)
         }
         fn on_arguments(&self, e: &Expression<'_>) -> bool {
-            matches!(unwrap_parens(e), Expression::Identifier(id) if self.implicit(id))
+            matches!(unwrap_parens(e), Expression::Identifier(id) if self.is_arguments(id))
         }
         fn member_of_arguments(&self, e: &Expression<'_>) -> bool {
             match unwrap_parens(e) {
@@ -233,35 +279,22 @@ fn arguments_maps_parameters(f: &Function<'_>, given: usize, scoping: &Scoping) 
                 _ => false,
             }
         }
-        // A read of a property `arguments` does not own runs a getter with
-        // `this` bound to it (one on `Object.prototype`, say), and that getter
-        // may write an element. Its own data properties are `length`,
-        // `callee` and the elements the call passed.
-        fn own_data(&self, key: &Expression<'_>) -> bool {
-            match unwrap_parens(key) {
-                Expression::NumericLiteral(n) => {
-                    n.value.fract() == 0.0 && n.value >= 0.0 && n.value < self.given as f64
-                }
-                Expression::StringLiteral(s) => matches!(s.value.as_str(), "length" | "callee"),
-                _ => false,
-            }
-        }
     }
     impl<'a> Visit<'a> for Mentions<'_> {
         // Reached only where `arguments` is not the object of a member read.
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.found |= self.implicit(it);
+            self.found |= self.is_arguments(it);
         }
         fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
             if self.on_arguments(&it.object) {
-                self.found |= !matches!(it.property.name.as_str(), "length" | "callee");
+                self.found |= !self.own_key(&it.property.name);
             } else {
                 walk::walk_static_member_expression(self, it);
             }
         }
         fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
             if self.on_arguments(&it.object) {
-                self.found |= !self.own_data(&it.expression);
+                self.found |= !self.own_computed_key(&it.expression);
                 self.visit_expression(&it.expression);
             } else {
                 walk::walk_computed_member_expression(self, it);
@@ -281,6 +314,12 @@ fn arguments_maps_parameters(f: &Function<'_>, given: usize, scoping: &Scoping) 
             self.found |= self.member_of_arguments(&it.tag);
             walk::walk_tagged_template_expression(self, it);
         }
+        // An own member deleted is read from the prototype from then on.
+        fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+            self.found |=
+                it.operator == UnaryOperator::Delete && self.member_of_arguments(&it.argument);
+            walk::walk_unary_expression(self, it);
+        }
         // A nested function has its own `arguments`.
         fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
     }
@@ -292,15 +331,22 @@ fn arguments_maps_parameters(f: &Function<'_>, given: usize, scoping: &Scoping) 
         && f.params.items.iter().all(|p| {
             p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
         });
-    if strict || !simple {
-        return false;
-    }
-    let Some(body) = &f.body else {
+    // A parameter named `arguments` leaves the function no `arguments`
+    // object: that name is the parameter.
+    let named_param = f.params.items.iter().any(
+        |p| matches!(&p.pattern, BindingPattern::BindingIdentifier(b) if b.name == "arguments"),
+    );
+    let (Some(body), Some(scope)) = (&f.body, f.scope_id.get()) else {
         return false;
     };
+    if strict || !simple || named_param {
+        return false;
+    }
     let mut mentions = Mentions {
         scoping,
-        given,
+        scope,
+        name: f.id.as_ref().and_then(|id| id.symbol_id.get()),
+        passed,
         found: false,
     };
     mentions.visit_function_body(body);
