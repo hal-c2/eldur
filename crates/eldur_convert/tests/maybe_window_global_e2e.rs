@@ -296,6 +296,42 @@ log.push(read(null, null, null, null, null));
         // A browser: "AliasProbe".
         "AliasProbe",
     );
+    // A `delete` of it deletes the window's property, and the name is the
+    // element again; with nothing set, it deletes nothing.
+    check_page(
+        "alias-delete",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; w.AliasProbe = 42; })(window);
+log.push(AliasProbe, delete AliasProbe, AliasProbe.id, typeof AliasProbe);
+"##,
+        // Chromium 159.0.8154.6: "42,true,AliasProbe,object".
+        "42,true,AliasProbe,object",
+    );
+    check_page(
+        "alias-delete-unset",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; if (false) w.AliasProbe = 42; })(window);
+log.push(delete AliasProbe, AliasProbe.id, typeof AliasProbe);
+"##,
+        // Chromium 159.0.8154.6: "true,AliasProbe,object".
+        "true,AliasProbe,object",
+    );
+    check_page(
+        "alias-delete-shadowed",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; w.AliasProbe = 42; })(window);
+function d(window, globalThis, self) { return delete (AliasProbe); }
+log.push(d(null, null, null), AliasProbe.id);
+"##,
+        // Chromium 159.0.8154.6: "true,AliasProbe".
+        "true,AliasProbe",
+    );
 }
 
 /// A page's own binding named `Eldur`, which the runtime is called in the

@@ -3895,7 +3895,8 @@ fn a_name_set_on_the_window_is_not_the_element_with_that_id() {
 /// property is; a guard that starts a statement is not taken for a call on
 /// the line before. Where `window` is a local binding, `globalThis` names
 /// the window, and where all three of its names are, the runtime's; where
-/// `document` is one, the element is the runtime's document's.
+/// `document` is one, the element is the runtime's document's. A `delete`
+/// of it deletes the window's property, leaving the element.
 #[test]
 fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
     let mut scripts = [
@@ -3909,7 +3910,8 @@ fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
              console.log(AliasProbe, typeof AliasProbe, { AliasProbe });\n\
              AliasProbe();\nfunction f(window) { return AliasProbe; }\n\
              function g(window, globalThis, self) { return AliasProbe; }\n\
-             function h(document) { return AliasProbe; }\n",
+             function h(document) { return AliasProbe; }\n\
+             delete AliasProbe;\nfunction k(window) { return delete (AliasProbe); }\n",
         ),
     ];
     let ids = ["AliasProbe"].map(str::to_owned).into_iter().collect();
@@ -3929,7 +3931,9 @@ fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
              function g(window, globalThis, self) {{ return (\"AliasProbe\" in Eldur.window ? \
              Eldur.window.AliasProbe : {el}); }}\n\
              function h(document) {{ return (\"AliasProbe\" in window ? window.AliasProbe : \
-             Eldur.document.getElementById(\"AliasProbe\")); }}\n"
+             Eldur.document.getElementById(\"AliasProbe\")); }}\n\
+             delete window.AliasProbe;\n\
+             function k(window) {{ return delete globalThis.AliasProbe; }}\n"
         )
     );
 }

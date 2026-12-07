@@ -120,6 +120,7 @@ enum Use {
     Value,
     Callee,
     Typeof,
+    Delete,
 }
 
 impl NameUses<'_> {
@@ -144,7 +145,9 @@ impl NameUses<'_> {
                 // `typeof` of a name nothing answers to is "undefined", not
                 // "object".
                 Use::Typeof => format!("({element} || undefined)"),
-                Use::Value | Use::Callee => element,
+                // Named access gives no own property of the window, so its
+                // `delete` deletes nothing; the lookup still answers `true`.
+                Use::Value | Use::Callee | Use::Delete => element,
             };
         };
         let text = match used {
@@ -155,6 +158,9 @@ impl NameUses<'_> {
             Use::Typeof => {
                 format!("(\"{name}\" in {window} ? {window}.{name} : ({element} || undefined))")
             }
+            // The window's own property goes, and the name is the element
+            // again; without one, nothing goes, as in a browser.
+            Use::Delete => format!("{window}.{name}"),
         };
         // After a line without a semicolon, a statement starting with `(`
         // would be a call of that line's value.
@@ -228,12 +234,17 @@ impl<'a> Visit<'a> for NameUses<'_> {
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-        if it.operator == UnaryOperator::Typeof
+        let used = match it.operator {
+            UnaryOperator::Typeof => Some(Use::Typeof),
+            UnaryOperator::Delete => Some(Use::Delete),
+            _ => None,
+        };
+        if let Some(used) = used
             && let Expression::Identifier(ident) = unwrap_parens(&it.argument)
             && self.names(ident)
         {
             let inner = it.argument.span();
-            self.edits.push((inner, self.text(ident, &Use::Typeof)));
+            self.edits.push((inner, self.text(ident, &used)));
             return;
         }
         walk::walk_unary_expression(self, it);
