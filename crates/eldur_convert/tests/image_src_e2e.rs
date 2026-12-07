@@ -215,6 +215,45 @@ fn a_selector_finds_every_image_with_or_without_an_id() {
     run("unnamed", UNNAMED, UNNAMED_TEST, &["found"]);
 }
 
+const UNNAMED_SHOWN_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ImageUnnamedShown"
+    when: windowShown
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        page.showForTest()
+        // Chromium: "3x2 3x2".
+        for (let i = 0; i < 40 && page.sizeForTest() !== "3x2 3x2"; ++i) {
+            wait(50)
+        }
+        compare(page.sizeForTest(), "3x2 3x2")
+    }
+}
+}
+"##;
+
+/// The page above has no run-time DOM, so its images carry no tag: each is
+/// still an image a source is drawn in.
+#[test]
+fn an_untagged_image_without_a_source_draws_the_one_a_script_gives() {
+    if support::no_qt() {
+        return;
+    }
+    run("unnamed-shown", UNNAMED, UNNAMED_SHOWN_TEST, &["show", "size"]);
+}
+
 /// Converts `html`, gives its root a `<name>ForTest()` for each page function
 /// in `calls`, and runs `test` on it in qmltestrunner.
 fn run(name: &str, html: &str, test: &str, calls: &[&str]) {

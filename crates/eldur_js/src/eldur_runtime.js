@@ -10015,7 +10015,9 @@ function _inferTagName(raw) {
     if (typeof raw.readOnly === "boolean" && typeof raw.placeholderText === "string") {
         return raw.textFormat !== undefined ? "TEXTAREA" : "INPUT";
     }
-    if (raw.source !== undefined) {
+    // An `<img>` converted without a source is an empty box, untagged on a
+    // page without a run-time DOM; only it names its auto axes.
+    if (raw.source !== undefined || typeof raw.eldurAutoAxes === "string") {
         return "IMG";
     }
     if (typeof raw.text === "string") {
