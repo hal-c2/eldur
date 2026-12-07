@@ -321,6 +321,35 @@ fn a_line_after_a_zero_height_block_level_box_stays_beside_the_float() {
     });
 }
 
+/// Chromium 159 (Playwright's headless shell), 1280×800: a 100px
+/// inline-block makes the first line 105.0 tall, so "after", on the line
+/// after the zero-height video made block-level, starts at 106.0, past the
+/// 30px float, and at 0.0, not beside it at 30.0. The float is measured
+/// against the lines' real heights, not the strut's.
+#[test]
+fn a_line_after_a_tall_line_and_a_block_level_box_is_past_the_float() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "tall",
+        page: "<div id=\"d\"><span style=\"float:left;width:30px;height:30px;background:#ccc\"></span>\
+               <span style=\"display:inline-block;width:10px;height:100px;background:#f00\"></span>\
+               <video id=\"v\" style=\"display:none;height:0\"></video><span id=\"t\">after</span></div>\
+               <script>\
+               function step(n) { document.getElementById('v')['style'].display = 'block'; }\
+               function sizes() {\
+                 var t = document.getElementById('t').getBoundingClientRect();\
+                 var d = document.getElementById('d').getBoundingClientRect();\
+                 return [t.left, t.top, d.height].map(function(n) { return n.toFixed(1); }).join(' ');\
+               }\
+               </script>"
+            .to_owned(),
+        qml: "",
+        expected: &["40.0 86.0 105.0", "0.0 106.0 125.0"],
+    });
+}
+
 /// Chromium 159 (Playwright's headless shell), 1280×800: an inline-block
 /// whose only child is made block-level has no line box left, so it sits on
 /// the line by its bottom margin edge (CSS 2.2 §10.8.1): its top is 0.0 and
