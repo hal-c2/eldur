@@ -14510,6 +14510,18 @@ function _reportUncaught(head, err) {
     }
     console.error(text);
 }
+// Reports `err` through `page`'s window. A page gone meanwhile has no window
+// left to hear it, and the console still has it.
+function _reportInPage(page, err) {
+    if (page === _root) {
+        _reportException(err);
+    } else if (_live(page) && _pageCaches.has(page) && _roots.indexOf(page) !== -1) {
+        _asPage(page, _reportException, null, [err]);
+    } else {
+        _reportUncaught("Uncaught", err);
+    }
+}
+
 
 function _ceCall(raw, method, args) {
     // Held by its record: a callback run before it may restyle the element

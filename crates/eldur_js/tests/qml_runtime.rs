@@ -11120,7 +11120,9 @@ fn qml6_an_image_names_the_axes_its_css_left_auto() {
     }
     let resolver = FakeResolver::default()
         .with_id("w", 1, "w", TargetKind::Image)
-        .with_id("a", 2, "a", TargetKind::Image);
+        .with_id("a", 2, "a", TargetKind::Image)
+        .with_id("sw", 3, "sw", TargetKind::Image)
+        .with_id("sh", 4, "sh", TargetKind::Image);
     let (said, output, out) = file_api_trace_with(
         &resolver,
         // A deadline only: the page quits once both images are loaded.
@@ -11132,12 +11134,16 @@ fn qml6_an_image_names_the_axes_its_css_left_auto() {
 var arr = new Uint8Array(png.length);
 for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
 var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
-["w", "a"].forEach(function(id) { document.getElementById(id).src = url; });
+document.getElementById("sw").style.width = "30px";
+document.getElementById("sh").style.height = "10px";
+["w", "a", "sw", "sh"].forEach(function(id) { document.getElementById(id).src = url; });
 log("set");"#,
         r#"Item {
         width: 200
         Item { id: w; objectName: "w"; property string eldurTag: "img"; property string eldurAutoAxes: "height"; implicitWidth: 0; implicitHeight: 0; width: parent.width * 0.5 }
     }
+/// An axis a script sized before the `src` is no longer auto: one given
+/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10.
     Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
     // An object URL loads asynchronously; the sizes are told once every
@@ -11148,9 +11154,9 @@ log("set");"#,
     }
     Timer {
         running: true; repeat: true; interval: 10
-        onTriggered: if ([w, a].every(settled)) {
+        onTriggered: if ([w, a, sw, sh].every(settled)) {
             stop();
-            console.log("FAPI shown " + [w, a].map(shown).join(" | "));
+            console.log("FAPI shown " + [w, a, sw, sh].map(shown).join(" | "));
             Qt.quit();
         }
     }"#,
@@ -11158,12 +11164,17 @@ log("set");"#,
     );
     assert_eq!(
         said,
-        ["set", "shown w 100.0x66.7 | a 3.0x2.0"],
+        [
+            "set",
+            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0"
+        ],
         "{output}\npage.js:\n{}",
         out.page_js
     );
 }
 
+    Item { id: sw; objectName: "sw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sh; objectName: "sh"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
 /// A paused stream keeps the size of the last frame it showed, though a
 /// pause takes the output off the capture session, which on some backends
 /// clears its `sourceRect`; a new frame's size replaces it, and a new
@@ -11274,6 +11285,14 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
     }
 }"#;
     let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+        // Qt runs a later child's `onDestruction` first, so a child made
+        // before `init`'s own watcher runs after it, in the same deletion
+        // of A: what it sees is the table as A's going left it, before any
+        // later task could empty it.
+        var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", a, "seen");
+        seen.seen = function () {
+            console.log("FAPI gone " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+        };
     assert_eq!(
         fapi_lines(&output),
         ["made 2", "kept b"],
