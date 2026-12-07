@@ -264,18 +264,64 @@ fn copy(
 }
 
 /// Whether `bytes` are a list of other files a player opens in turn: an HLS
-/// or a DASH manifest, or FFmpeg's concat list.
+/// or a DASH manifest, FFmpeg's concat list, an SDP description (whose
+/// streams the player connects to) or an IMF composition playlist.
+///
+/// FFmpeg's probes read their signatures as C strings, which end at the
+/// first NUL byte, and a DASH or IMF one anywhere before it: so the text is
+/// what comes before the first NUL, however long a prolog or comment it
+/// opens with, and a file that has a NUL before any signature is a
+/// container's bytes, not a list. The player also picks a demuxer by the
+/// file's extension, and the XML ones read UTF-16 as well, so a file in
+/// UTF-16 is read as that text too.
 fn is_playlist(bytes: &[u8]) -> bool {
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())];
+    names_files(text) || utf16(bytes).is_some_and(|text| names_files(text.as_bytes()))
+}
+
+fn names_files(text: &[u8]) -> bool {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
     let start = text
         .iter()
         .position(|b| !b.is_ascii_whitespace())
         .unwrap_or(text.len());
-    let text = &text[start..];
-    let head = &text[..text.len().min(1024)];
-    text.starts_with(b"#EXTM3U")
-        || text.starts_with(b"ffconcat version")
-        || (text.starts_with(b"<") && head.windows(4).any(|w| w == b"<MPD"))
+    let head = &text[start..];
+    let has = |needle: &[u8]| {
+        text.windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+    };
+    head.starts_with(b"#EXTM3U")
+        || head.starts_with(b"ffconcat version")
+        || has(b"<mpd")
+        || has(b"<compositionplaylist")
+        || text.split(|&b| b == b'\n').any(|line| {
+            let line = line.trim_ascii_start();
+            line.starts_with(b"c=IN IP")
+        })
+}
+
+/// `bytes` as text when they are UTF-16, as an XML parser takes them: with
+/// a byte order mark, or opening with a `<` either way round.
+fn utf16(bytes: &[u8]) -> Option<String> {
+    let (little, body) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (true, rest),
+        [0xFE, 0xFF, rest @ ..] => (false, rest),
+        [b'<', 0, ..] => (true, bytes),
+        [0, b'<', ..] => (false, bytes),
+        _ => return None,
+    };
+    let units = body.as_chunks::<2>().0.iter().map(|&pair| {
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    Some(
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
 }
 
 fn not_found(cx: &mut CopyCx<'_, '_>, src: &str, kind: File) {

@@ -383,6 +383,71 @@ fn a_playlist_the_resolver_would_copy_is_left_out() {
     );
 }
 
+/// A list is found however it opens: a DASH manifest after a prolog longer
+/// than a probe's first look, one in UTF-16, an SDP description and an IMF
+/// composition playlist are left out. A container that has `<MPD` only after
+/// a NUL byte is a container, as FFmpeg's probes read it, and is copied.
+#[test]
+fn a_playlist_is_found_past_its_prolog() {
+    let long = format!(
+        "<?xml version=\"1.0\"?>\n<!-- {} -->\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"></MPD>",
+        "x".repeat(4096)
+    );
+    let utf16: Vec<u8> = "\u{feff}<?xml version=\"1.0\" encoding=\"UTF-16\"?><MPD></MPD>"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut container = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+    container.extend_from_slice(b"<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\">");
+    // `Copying` serves what lives as long as the test binary.
+    let leak = |b: Vec<u8>| -> &'static [u8] { Box::leak(b.into_boxed_slice()) };
+    let served: Vec<(&str, &[u8])> = vec![
+            ("https://example.org/films/long.mpd", leak(long.into_bytes())),
+            ("https://example.org/films/wide.mpd", leak(utf16)),
+            (
+                "https://example.org/films/live.sdp",
+                b"v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=live\r\nc=IN IP4 127.0.0.1\r\nm=video 5004 RTP/AVP 96\r\n",
+            ),
+            (
+                "https://example.org/films/cpl.xml",
+                b"<?xml version=\"1.0\"?>\n<CompositionPlaylist xmlns=\"http://www.smpte-ra.org/schemas/2067-3/2016\"></CompositionPlaylist>",
+            ),
+            ("https://example.org/films/movie.mp4", leak(container)),
+    ];
+    let mut copying = Copying {
+        served: Box::leak(served.into_boxed_slice()),
+        read: Vec::new(),
+        streamed: Vec::new(),
+    };
+    let out = eldur_convert::convert(
+        &Input {
+            html: r#"<video src="long.mpd"></video><video src="wide.mpd"></video>
+<video src="live.sdp"></video><video src="cpl.xml"></video><video src="movie.mp4"></video>"#
+                .to_owned(),
+            url: "https://example.org/films/page.html".to_owned(),
+        },
+        &Options::default(),
+        &mut copying,
+    );
+    let copied: Vec<_> = out
+        .files
+        .iter()
+        .filter(|f| f.path.starts_with("assets"))
+        .map(|f| f.path.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(copied, ["assets/films/movie.mp4"]);
+    let warnings: Vec<String> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity >= Severity::Warning)
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        warnings.len() == 4 && warnings.iter().all(|w| w.contains("is a playlist")),
+        "{warnings:#?}"
+    );
+}
+
 /// A local resolver, which fetches nothing.
 struct Local;
 
