@@ -67,8 +67,13 @@ and `<img src>`.
   It follows redirects itself (at most 10, to http or https only). It is
   bounded by `Limits`: a timeout per request, a size cap per resource and
   in total (decoded `data:` URLs and bodies that break off included), and
-  a cap on the number of requests, each redirect hop one. A reference
-  that fails or is refused is a `warning[fetch]` naming its URL; only the
+  a cap on the number of requests, each redirect hop one (by default
+  30 s, 16 MiB, 64 MiB and 256). `eldur convert` sets the first three with
+  `--fetch-timeout`, `--max-resource-size` and `--max-total-size`; a large
+  file is still one request, so the count has no option. A reference
+  that fails or is refused is a `warning[fetch]` naming its URL, and one a
+  bound refused names the bound (`Limit`), which the CLI follows with the
+  option that raises it (`HttpResources::diagnostics_with`); only the
   page failing is an error. Credentials in the page's URL go to its origin
   only and are in no URL it reports. It reaches only the public
   internet (`Reach::Public`): the page, a reference or a redirect hop that

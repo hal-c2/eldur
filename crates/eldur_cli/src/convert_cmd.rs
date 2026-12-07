@@ -341,8 +341,7 @@ fn execute_convert_url(
     } else {
         eldur_fetch::Reach::Public
     };
-    let mut resources =
-        eldur_fetch::HttpResources::with_reach(eldur_fetch::Limits::default(), reach);
+    let mut resources = eldur_fetch::HttpResources::with_reach(args.fetch_limits(), reach);
     let conv_input = resources.fetch_page(url).map_err(|err| match err {
         eldur_fetch::FetchError::NotHttp { .. } => anyhow!("{shown} is not an http(s) URL"),
         eldur_fetch::FetchError::Failed { reason, .. } => {
@@ -351,7 +350,7 @@ fn execute_convert_url(
     })?;
     let output = converter.convert(&conv_input, &options, &mut resources);
 
-    let fetched = resources.diagnostics();
+    let fetched = resources.diagnostics_with(raised_by);
     let records: Vec<DiagnosticRecord> = output
         .diagnostics
         .iter()
@@ -392,6 +391,19 @@ fn execute_convert_url(
         dependencies: Vec::new(),
         elapsed,
     })
+}
+
+/// The option that raises a bound of [`eldur_fetch::Limits`], named in the
+/// warning for what it refused. The request count has none: a page's
+/// files are what it counts, and a large one is still one request.
+fn raised_by(limit: eldur_fetch::Limit) -> Option<String> {
+    let option = match limit {
+        eldur_fetch::Limit::Timeout => "--fetch-timeout",
+        eldur_fetch::Limit::ResourceBytes => "--max-resource-size",
+        eldur_fetch::Limit::TotalBytes => "--max-total-size",
+        eldur_fetch::Limit::Fetches => return None,
+    };
+    Some(format!("{option} raises it"))
 }
 
 pub(crate) fn validate_relative_output_path(rel: &Path) -> anyhow::Result<()> {

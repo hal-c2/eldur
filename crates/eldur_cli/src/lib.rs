@@ -113,6 +113,31 @@ pub struct ConvertArgs {
     #[arg(long = "allow-private-hosts")]
     pub allow_private_hosts: bool,
 
+    /// For a URL: the largest body one fetch may bring: the page, a style
+    /// sheet, a script, an image, or a `<video>` or `<audio>` file, which is
+    /// copied beside the page unless `--allow-private-hosts` lets it stream.
+    /// A larger one is not fetched (a warning). In bytes, or with a unit:
+    /// `512K`, `256M`, `1G` (KiB, MiB, GiB). Default `16M`.
+    #[arg(long = "max-resource-size", value_name = "SIZE", value_parser = parse_size)]
+    pub max_resource_size: Option<u64>,
+
+    /// For a URL: the most bytes all of the page's fetches together may
+    /// bring; a fetch that would pass it is not made (a warning). Raise it
+    /// with `--max-resource-size` for a page with one large file. In bytes,
+    /// or with a unit as `--max-resource-size` takes. Default `64M`.
+    #[arg(long = "max-total-size", value_name = "SIZE", value_parser = parse_size)]
+    pub max_total_size: Option<u64>,
+
+    /// For a URL: the most seconds one fetch may take, from connecting to
+    /// the last byte of its body: a large video over a slow link needs
+    /// longer. Default 30.
+    #[arg(
+        long = "fetch-timeout",
+        value_name = "SECONDS",
+        value_parser = clap::value_parser!(u64).range(1..)
+    )]
+    pub fetch_timeout: Option<u64>,
+
     /// Root QML element kind.
     #[arg(long = "root", value_enum, default_value_t = RootArg::Window)]
     pub root: RootArg,
@@ -167,6 +192,9 @@ impl ConvertArgs {
             viewport: None,
             site_root: None,
             allow_private_hosts: false,
+            max_resource_size: None,
+            max_total_size: None,
+            fetch_timeout: None,
             root: RootArg::Window,
             no_comments: false,
             no_states: false,
@@ -205,6 +233,24 @@ impl ConvertArgs {
         self.cache_dir
             .clone()
             .unwrap_or_else(|| out_dir.join(".eldur-cache"))
+    }
+
+    /// The bounds of a page given by URL: [`eldur_fetch::Limits::default`]
+    /// with what `--max-resource-size`, `--max-total-size` and
+    /// `--fetch-timeout` set.
+    #[must_use]
+    pub fn fetch_limits(&self) -> eldur_fetch::Limits {
+        let mut limits = eldur_fetch::Limits::default();
+        if let Some(bytes) = self.max_resource_size {
+            limits.max_resource_bytes = bytes;
+        }
+        if let Some(bytes) = self.max_total_size {
+            limits.max_total_bytes = bytes;
+        }
+        if let Some(seconds) = self.fetch_timeout {
+            limits.timeout = std::time::Duration::from_secs(seconds);
+        }
+        limits
     }
 
     /// Translates CLI flags into [`eldur_convert::Options`].
@@ -256,6 +302,38 @@ pub fn parse_viewport(spec: &str) -> Result<(f32, f32), String> {
         ));
     }
     Ok((width, height))
+}
+
+/// Parses a size in bytes, or with a binary unit: `4096`, `512K`, `256M`,
+/// `1G` (`KiB`, `MiB` and `GiB` too, in any case). It is more than zero: a
+/// zero bound would refuse the page itself.
+pub fn parse_size(spec: &str) -> Result<u64, String> {
+    let trimmed = spec.trim();
+    let digits = trimmed
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(trimmed.len());
+    let (number, unit) = trimmed.split_at(digits);
+    let shift = match unit.to_ascii_lowercase().as_str() {
+        "" => 0,
+        "k" | "kib" => 10,
+        "m" | "mib" => 20,
+        "g" | "gib" => 30,
+        _ => {
+            return Err(format!(
+                "invalid size '{spec}': expected bytes or a number with K, M or G (for example 256M)"
+            ));
+        }
+    };
+    let number: u64 = number
+        .parse()
+        .map_err(|_| format!("invalid size '{spec}': expected a whole number before the unit"))?;
+    let bytes = number
+        .checked_mul(1 << shift)
+        .ok_or_else(|| format!("invalid size '{spec}': too large"))?;
+    if bytes == 0 {
+        return Err(format!("invalid size '{spec}': it must be more than zero"));
+    }
+    Ok(bytes)
 }
 
 /// Pluggable HTML-to-QML conversion backend.
@@ -448,6 +526,28 @@ mod tests {
                 parse_viewport(bad).is_err(),
                 "expected viewport '{bad}' to fail"
             );
+        }
+    }
+
+    #[test]
+    fn size_parser_takes_bytes_or_a_binary_unit() {
+        assert_eq!(parse_size("4096"), Ok(4096));
+        assert_eq!(parse_size("512K"), Ok(512 * 1024));
+        assert_eq!(parse_size("256m"), Ok(256 * 1024 * 1024));
+        assert_eq!(parse_size("1G"), Ok(1024 * 1024 * 1024));
+        assert_eq!(parse_size("2MiB"), Ok(2 * 1024 * 1024));
+        for bad in [
+            "",
+            "0",
+            "0M",
+            "M",
+            "1.5G",
+            "-1M",
+            "12X",
+            "1MB",
+            "18446744073709551615K",
+        ] {
+            assert!(parse_size(bad).is_err(), "expected size '{bad}' to fail");
         }
     }
 
