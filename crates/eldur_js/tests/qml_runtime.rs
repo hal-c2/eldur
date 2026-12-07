@@ -7800,6 +7800,7 @@ function start() {
   var e0 = new FormData(f).get("up");
   log("fd0 " + [Object.prototype.toString.call(e0), "[" + e0.name + "]", "[" + e0.type + "]", e0.size, e0 instanceof File].join(" "));
   f.addEventListener("reset", function (e) { if (cancel) { e.preventDefault(); } });
+  up.addEventListener("input", function () { log("input " + up.files.length); });
   up.addEventListener("change", function () { log("change " + up.files.length); });
 }
 function chosen() {
@@ -7821,14 +7822,15 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
     id: root
     property int at: 0
     // The cleared selection's read, once it has ended, is let go; until
-    // then the step is taken again.
+    // then the step is taken again, and false says so.
     function release() {{
         if (Eldur._fileReadsWaiting() === 0) {{
             root.at--;
-            return;
+            return false;
         }}
         console.log("FAPI released " + Eldur._releaseFileReads());
         Page.settled();
+        return true;
     }}
     Item {{
         id: formBox
@@ -7859,7 +7861,7 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
             case 3: Eldur._holdFileReads(true); fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
             case 4: root.release(); break;
             case 5: fileIn.eldurChoose(["{b}"]); Page.clearReset(); break;
-            case 6: root.release(); console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); break;
+            case 6: if (root.release()) {{ console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); }} break;
             }}
         }}
     }}
@@ -7887,6 +7889,7 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
         [
             "empty true false 0 []",
             "fd0 [object File] [] [application/octet-stream] 0 true",
+            "input 2",
             "change 2",
             "chosen 2 false true C:\\fakepath\\a.txt",
             "fd 2 a.txt:5:text/plain b.txt:2:text/plain true",
