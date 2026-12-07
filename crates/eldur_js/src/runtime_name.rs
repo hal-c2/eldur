@@ -114,7 +114,13 @@ impl<'a> Visit<'a> for Renames<'_> {
 /// script follows it; a module's, or an imported module's, top-level names
 /// are left to the bundler.
 pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
-    if !scripts.iter().any(|s| s.source.contains(RUNTIME)) {
+    // Parsing is skipped only where no identifier can be `Eldur`. One may be
+    // spelled with escapes anywhere in it, `\u0045ldur` or `Eld\u{75}r`, and
+    // each has a `\u`.
+    if !scripts
+        .iter()
+        .any(|s| s.source.contains(RUNTIME) || s.source.contains("\\u"))
+    {
         return false;
     }
     let allocator = Allocator::default();

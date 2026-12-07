@@ -357,6 +357,18 @@ log.push(f(7), q, Eldur, typeof Eldur);
         // A browser: "7 probe number,7,mine,string".
         "7 probe number,7,mine,string",
     );
+    // Written with an escape, the name is the same binding.
+    check_page(
+        "runtime-name-escaped",
+        "<div id=\"x\">probe</div>",
+        r##"
+var log = [];
+function f(\u0045ldur) { window.q = \u{45}ldur; return typeof innerWidth; }
+log.push(f(7), q);
+"##,
+        // Chromium 159.0.8154.6: "number,7".
+        "number,7",
+    );
 }
 
 /// An element's id used as a name, where a binding of the function hides

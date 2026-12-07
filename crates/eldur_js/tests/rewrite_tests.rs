@@ -5514,6 +5514,16 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
         imported[0].source,
         "export const Eldur = 2;\nfunction inner(Eldur_) { return Eldur_; }\n"
     );
+    // Written with an escape, the name is still the runtime's.
+    let mut escaped = [classic(
+        "g.js",
+        "function f(\\u0045ldur) { window.q = 1; return \\u{45}ldur; }\n",
+    )];
+    assert!(free_runtime_name(&mut escaped));
+    assert_eq!(
+        escaped[0].source,
+        "function f(Eldur_) { window.q = 1; return Eldur_; }\n"
+    );
     let mut none = [classic("e.js", "var Eldur2 = 1; window.Eldur = 2;\n")];
     assert!(!free_runtime_name(&mut none));
     assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
