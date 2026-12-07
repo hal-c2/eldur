@@ -3661,6 +3661,46 @@ Never = 3;
     }
 }
 
+/// A simple assignment of a name a script may have set on the window, in
+/// strict code (a `"use strict"` function, a module), throws ReferenceError
+/// when the window has no such property, after its value is evaluated
+/// (ECMA-262 PutValue), where a sloppy one sets it; so does a strict write
+/// through a pattern or a `for` head. When the window has it, it is set.
+#[test]
+fn a_strict_write_of_a_name_a_script_may_set_on_the_window_finds_it_first() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+function strict() {
+  "use strict";
+  Never = 5;
+  [Never] = [6];
+  ({ Never } = { Never: 7 });
+  for (Never of [8]) {}
+}
+function sloppy() {
+  Never = 10;
+}
+"#,
+    );
+    let module = module_script("probe.mjs", "Never = 9;\n");
+    let out = run_rewrite(&[snippet, module], &resolver);
+    let js = &out.page_js;
+    let place = maybe_window_place("Never");
+    for want in [
+        format!("0, {place} = 5;"),
+        format!("[{place}] = [6];"),
+        format!("({{ Never: {place} }} = {{ Never: 7 }});"),
+        format!("for ({place} of [8]) {{}}"),
+        format!("{place} = 9;"),
+        "Eldur.window.Never = 10;".to_string(),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
 /// A statement the lowering rewrites into text that starts with a
 /// parenthesis, a bracket or a template follows `0, `: after a line without
 /// a semicolon it would otherwise continue that line's expression, as a call,

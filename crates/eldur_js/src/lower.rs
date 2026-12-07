@@ -1553,14 +1553,17 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let reference = it.reference_id.get().map(|r| self.scoping.get_reference(r));
             let writes = reference.is_some_and(|r| r.is_write());
             let reads = reference.is_some_and(|r| r.is_read());
-            // A write that reads nothing sets the window property, as a
-            // sloppy assignment to a name nothing declares does. One that
-            // reads first (`++`, `+=`, `||=`) is a place that throws
-            // ReferenceError, as the bare name does, unless the window has
-            // it. A read is the window's property only when it has one (`in`
-            // sees no element id: the window's proxy traps `get` alone), else
-            // the bare name, which throws ReferenceError as in a browser.
-            let text = if writes && !reads {
+            let strict =
+                reference.is_some_and(|r| self.scoping.scope_flags(r.scope_id()).is_strict_mode());
+            // A sloppy write that reads nothing sets the window property, as
+            // an assignment to a name nothing declares does. One that reads
+            // first (`++`, `+=`, `||=`), or any strict one, is a place that
+            // throws ReferenceError, as the bare name does, unless the
+            // window has it. A read is the window's property only when it
+            // has one (`in` sees no element id: the window's proxy traps
+            // `get` alone), else the bare name, which throws ReferenceError
+            // as in a browser.
+            let text = if writes && !reads && !strict {
                 format!("Eldur.window.{name}")
             } else if writes {
                 maybe_window_place(name)
@@ -3003,11 +3006,14 @@ fn maybe_window_callee(name: &str) -> String {
 }
 
 /// A place for a write of `name`, a name a script may have set on the window,
-/// that reads it first: the window's property when the window has one, else
-/// one whose accessors use the bare name, which throws ReferenceError as in a
-/// browser. The object is chosen before anything the write evaluates runs,
-/// as the bare name is resolved first (ECMA-262 ResolveBinding), and a read
-/// through the getter throws before the right-hand side runs.
+/// that reads it first or is strict: the window's property when the window
+/// has one, else one whose accessors use the bare name, which throws
+/// ReferenceError as in a browser. The object is chosen before anything the
+/// write evaluates runs, as the bare name is resolved first (ECMA-262
+/// ResolveBinding); a read through the getter throws before the right-hand
+/// side runs, and a strict write through the setter after it (PutValue).
+/// The setter reads the name rather than writing it: Qt answers a write to
+/// an unknown global with a generic Error, not ReferenceError.
 fn maybe_window_place(name: &str) -> String {
     format!(
         "(\"{name}\" in Eldur.window ? Eldur.window : \

@@ -149,3 +149,32 @@ log.push("Answer" in window);
          ReferenceError,false",
     );
 }
+
+/// A simple assignment in strict code of a name nothing set throws
+/// ReferenceError after its right-hand side runs and sets no property; of
+/// one a script set, it sets the window's property. In sloppy code it sets
+/// the property either way.
+#[test]
+fn a_strict_write_of_a_name_a_script_may_set_on_the_window_finds_it_first() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "strict",
+        r##"
+var log = [];
+var ran = 0;
+(function () {
+  "use strict";
+  try { Never = (ran = 3); } catch (e) { log.push(e.name); }
+  log.push(ran, "Never" in window);
+  Answer = 5;
+  log.push(window.Answer);
+})();
+Never = 6;
+log.push(window.Never);
+"##,
+        // A browser: "ReferenceError,3,false,5,6".
+        "ReferenceError,3,false,5,6",
+    );
+}
