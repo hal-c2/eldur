@@ -510,6 +510,7 @@ fn a_pages_scripts_are_elements_as_in_chromium() {
 /// video play as the page loads, as `display` does not stop media.
 const HIDDEN_TEST: &str = r##"
 import QtQuick
+import QtMultimedia
 import QtTest
 
 Item {
@@ -520,6 +521,14 @@ Item {
 TestCase {
     name: "MediaHidden"
     when: windowShown
+
+    // EndOfMedia (6), or the position at a known duration: Qt's player
+    // without a video output (an `<audio>`) plays the video-only clip to
+    // its end but stays BufferingMedia there. InvalidMedia (7) has neither.
+    function playedToItsEnd(player) {
+        return player.mediaStatus === MediaPlayer.EndOfMedia
+            || (player.duration > 0 && player.position >= player.duration)
+    }
 
     function test_hidden_media_plays() {
         const component = Qt.createComponent("Main.qml")
@@ -532,9 +541,11 @@ TestCase {
             verify(!media.visible, name + " is not shown")
             const player = media.eldurPlayer
             verify(player, name + " has its player")
-            // The clip is half a second: it is playing, or has played.
-            tryVerify(() => player.position > 0 || player.mediaStatus === 7 /* EndOfMedia */,
-                      10000, name + " plays")
+            // The clip is half a second: it plays to its end, which a file
+            // Qt cannot play (InvalidMedia) never reaches; the error is read
+            // once playback has settled.
+            tryVerify(() => playedToItsEnd(player), 10000, name + " plays to its end")
+            compare(player.error, MediaPlayer.NoError, name + ": " + player.errorString)
         }
     }
 }
@@ -594,6 +605,7 @@ fn hidden_media_plays_as_in_chromium() {
 /// player that read the web itself would apply none of the resolver's rules.
 const FETCHED_TEST: &str = r##"
 import QtQuick
+import QtMultimedia
 import QtTest
 
 Item {
@@ -604,6 +616,14 @@ Item {
 TestCase {
     name: "MediaFetched"
     when: windowShown
+
+    // EndOfMedia (6), or the position at a known duration: Qt's player
+    // without a video output (an `<audio>`) plays the video-only clip to
+    // its end but stays BufferingMedia there. InvalidMedia (7) has neither.
+    function playedToItsEnd(player) {
+        return player.mediaStatus === MediaPlayer.EndOfMedia
+            || (player.duration > 0 && player.position >= player.duration)
+    }
 
     // The page has no script, so its elements are not named: each media
     // element is the item that says where its player is.
@@ -627,10 +647,11 @@ TestCase {
             const source = player.source.toString()
             verify(source === "assets/media/clip.webm",
                    name + " plays the copy: " + source)
-            // The clip is half a second: it is playing, or has played.
-            tryVerify(() => player.position > 0 || player.mediaStatus === 7 /* EndOfMedia */,
-                      10000, name + " plays")
-            verify(player.error === 0 /* NoError */, name + ": " + player.errorString)
+            // The clip is half a second: it plays to its end, which a file
+            // Qt cannot play (InvalidMedia) never reaches; the error is read
+            // once playback has settled.
+            tryVerify(() => playedToItsEnd(player), 10000, name + " plays to its end")
+            compare(player.error, MediaPlayer.NoError, name + ": " + player.errorString)
         }
     }
 }
