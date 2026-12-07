@@ -3867,7 +3867,19 @@ function _watchPageGoing(rootItem) {
             }
         });
         _blobUrlsForgetDead();
+        if (_pageUrlsGone !== null) {
+            _pageUrlsGone(rootItem);
+        }
     };
+}
+
+// Told each page whose object URLs its going has just let go, in that same
+// deletion. Another handler on the page's root cannot tell when that is,
+// as Qt runs sibling `Component.onDestruction` handlers in no set order:
+// this is how a test sees the table as the page's going left it.
+var _pageUrlsGone = null;
+function _whenPageUrlsGone(fn) {
+    _pageUrlsGone = typeof fn === "function" ? fn : null;
 }
 
 function _blobUrlsForgetDead() {

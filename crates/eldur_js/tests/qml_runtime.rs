@@ -11297,14 +11297,16 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
     Component { id: pageMaker; Item {} }
     Component.onCompleted: {
         a = pageMaker.createObject(root, { objectName: "A" });
-        // Qt runs a later child's `onDestruction` first, so a child made
-        // before `init`'s own watcher runs after it, in the same deletion
-        // of A: what it sees is the table as A's going left it, before any
-        // later task could empty it.
-        var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", a, "seen");
-        seen.seen = function () {
-            console.log("FAPI gone " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
-        };
+        // Told by the runtime as soon as A's going has let A's URLs go, in
+        // that deletion: what it sees is the table as that left it, before
+        // any later task could empty it. A handler of its own on A could
+        // not tell, as Qt runs sibling `onDestruction`s in no set order.
+        // Only A's going is heard: B goes as the window closes.
+        var pageA = a;
+        Eldur._whenPageUrlsGone(function (page) {
+            Eldur._whenPageUrlsGone(null);
+            console.log("FAPI gone " + (page === pageA ? "A " : "other ") + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+        });
         (Page.__eldur_init || Eldur.init)(a);
         Page.make("a");
         var b = pageMaker.createObject(root, { objectName: "B" });
@@ -11332,7 +11334,7 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
     let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
     assert_eq!(
         fapi_lines(&output),
-        ["made 2", "gone b", "kept b"],
+        ["made 2", "gone A b", "kept b"],
         "{output}\npage.js:\n{}",
         out.page_js
     );
