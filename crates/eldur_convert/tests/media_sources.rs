@@ -206,6 +206,39 @@ fn an_image_with_the_document_s_scheme_and_no_slashes_is_read_against_base_href(
     assert_eq!(read, ["https://example.org/v/pic.png"]);
 }
 
+#[test]
+fn an_image_with_only_a_fragment_is_read_as_the_base_s_document() {
+    // `#view` against `<base href="https://cdn.example/icons/">` is
+    // `https://cdn.example/icons/#view`, as a browser resolves it: the
+    // resolver is asked for that URL, not for a bare fragment it reads as
+    // no request.
+    struct Asked(Vec<String>);
+    impl Resources for Asked {
+        fn read(&mut self, url: &str, _base: &str) -> Option<Resource> {
+            self.0.push(url.to_owned());
+            None
+        }
+        fn fetches_web(&self) -> bool {
+            true
+        }
+    }
+    let mut asked = Asked(Vec::new());
+    convert(
+        r##"<base href="https://cdn.example/icons/"><img src="#view" width="4" height="4">"##,
+        "https://example.org/films/page.html",
+        &mut asked,
+    );
+    assert!(
+        asked
+            .0
+            .iter()
+            .any(|u| u == "https://cdn.example/icons/#view"),
+        "{:?}",
+        asked.0
+    );
+    assert!(!asked.0.iter().any(|u| u == "#view"), "{:?}", asked.0);
+}
+
 /// A resolver whose rules Qt's player could not keep at run time: it reads
 /// each media file itself, serving `served`, and has it copied.
 struct Copying {

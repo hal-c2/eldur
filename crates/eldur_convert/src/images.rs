@@ -201,7 +201,17 @@ fn copy(
     } else {
         None
     };
-    let at = copied_url.as_deref().unwrap_or(reference);
+    // On the web, the resolver is handed the URL the reference names: one
+    // with only a fragment (`#view`) is the base's document, which a
+    // resolver given `#view` alone reads as no request at all.
+    let web_url = web_base
+        .is_some()
+        .then(|| absolute_url(reference, base))
+        .flatten();
+    let at = copied_url
+        .as_deref()
+        .or(web_url.as_deref())
+        .unwrap_or(reference);
     let Some(resource) = cx.resources.read(at, base) else {
         // A copy that was not served is not handed to Qt in its place: the
         // resolver copies a file the player must not reach itself.
