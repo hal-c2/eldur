@@ -443,6 +443,89 @@ fn a_rounded_image_draws_the_source_a_script_gives_in_place_of_its_own() {
     }
 }
 
+/// Source-less images with `object-fit: scale-down`, given a 20×10 source:
+/// the smaller of `none` and `contain` (CSS Images 3 §5.5), so a 100×100 box
+/// draws it at 20×10 and a 10×9 box at 10×5. Chromium's boxes stay
+/// 100×100 and 10×9.
+const SCALE_DOWN: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>img{display:block;object-fit:scale-down}</style></head><body>
+<img id="room" alt="" style="width:100px;height:100px">
+<img id="tight" alt="" style="width:10px;height:9px">
+<script>
+function show() {
+  ["room", "tight"].forEach(function(id) {
+    document.getElementById(id).src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mP4z8BANmIY1TyqmRACADFExzlExWpRAAAAAElFTkSuQmCC";
+  });
+}
+function size() {
+  return ["room", "tight"].map(function(id) {
+    var i = document.getElementById(id);
+    return id + " " + i.offsetWidth + "x" + i.offsetHeight;
+  }).join(" ");
+}
+</script></body></html>"##;
+
+const SCALE_DOWN_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ImageScaleDown"
+    when: windowShown
+
+    function find(item, name) {
+        if (item.objectName === name) {
+            return item
+        }
+        for (let i = 0; i < item.children.length; ++i) {
+            const found = find(item.children[i], name)
+            if (found) {
+                return found
+            }
+        }
+        return null
+    }
+
+    // What the box draws: the size of the `Image` the source went to.
+    function painted(page) {
+        return ["room", "tight"].map(function(id) {
+            const box = find(page, id)
+            const shown = box && box.children.length > 0 ? box.children[box.children.length - 1] : null
+            return shown && shown.status === Image.Ready
+                ? id + " " + shown.paintedWidth.toFixed(1) + "x" + shown.paintedHeight.toFixed(1)
+                : id + " -"
+        }).join(" ")
+    }
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        page.showForTest()
+        // Chromium draws "room 20.0x10.0 tight 10.0x5.0".
+        for (let i = 0; i < 40 && painted(page) !== "room 20.0x10.0 tight 10.0x5.0"; ++i) {
+            wait(50)
+        }
+        compare(painted(page), "room 20.0x10.0 tight 10.0x5.0")
+        compare(page.sizeForTest(), "room 100x100 tight 10x9")
+    }
+}
+}
+"##;
+
+#[test]
+fn a_source_less_image_scales_down_the_source_a_script_gives() {
+    if support::no_qt() {
+        return;
+    }
+    run("scale-down", SCALE_DOWN, SCALE_DOWN_TEST, &["show", "size"]);
+}
+
 /// 4×4 PNGs: opaque red, and fully transparent.
 const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC";
 const CLEAR_PNG: &str =

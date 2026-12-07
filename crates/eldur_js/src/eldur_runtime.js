@@ -13278,8 +13278,14 @@ function _attributeSet(raw, m, name, val, given) {
 function _imageDrawn(raw) {
     // The converter names the box's `object-fit` in `eldurImageFit` as the
     // `Image` fill mode it was converted to; `fill` is the default `Stretch`.
-    var fit = typeof raw.eldurImageFit === "string" && /^(PreserveAspectFit|PreserveAspectCrop|Pad)$/.test(raw.eldurImageFit)
-        ? "; fillMode: Image." + raw.eldurImageFit : "";
+    // `scale-down` is the smaller of `none` and `contain` (CSS Images 3
+    // §5.5): `contain` when the source overflows the box, `none` otherwise.
+    var fit = "";
+    if (raw.eldurImageFit === "ScaleDown") {
+        fit = "; fillMode: implicitWidth > width || implicitHeight > height ? Image.PreserveAspectFit : Image.Pad";
+    } else if (typeof raw.eldurImageFit === "string" && /^(PreserveAspectFit|PreserveAspectCrop|Pad)$/.test(raw.eldurImageFit)) {
+        fit = "; fillMode: Image." + raw.eldurImageFit;
+    }
     var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent" + fit + " }", raw, "eldur_img");
     var inset = Array.isArray(raw.eldurImageInsets) ? raw.eldurImageInsets : [0, 0, 0, 0];
     shown.anchors.topMargin = inset[0];

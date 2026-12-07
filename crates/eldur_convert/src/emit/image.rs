@@ -233,12 +233,18 @@ impl Emitter<'_, '_> {
                 required: false,
             });
             // Its `object-fit` is the `Image`'s fill mode, which the
-            // runtime creates only with that source.
-            if let Some(mode) = fill_mode {
+            // runtime creates only with that source. `scale-down` has no
+            // fill mode: the runtime picks `contain` or `none` by the
+            // source's size, which only it knows.
+            let fit = match style.object_fit {
+                ObjectFit::ScaleDown => Some("ScaleDown"),
+                _ => fill_mode.map(|mode| mode.trim_start_matches("Image.")),
+            };
+            if let Some(fit) = fit {
                 obj.members.push(Member::PropertyDecl {
                     ty: "string".to_owned(),
                     name: "eldurImageFit".to_owned(),
-                    value: Some(Value::string(mode.trim_start_matches("Image.").to_owned())),
+                    value: Some(Value::string(fit.to_owned())),
                     readonly: true,
                     required: false,
                 });
