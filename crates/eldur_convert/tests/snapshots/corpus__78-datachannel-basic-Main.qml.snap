@@ -116,6 +116,8 @@ ApplicationWindow {
 
                         // <button id="startButton">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: startButton.implicitWidth + 13.33
                             width: startButton.width + 13.33
                             height: startButton.height + 13.33
@@ -166,6 +168,8 @@ ApplicationWindow {
 
                         // <button id="sendButton">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: sendButton.implicitWidth + 13.33
                             width: sendButton.width + 13.33
                             height: sendButton.height + 13.33
@@ -218,6 +222,8 @@ ApplicationWindow {
 
                         // <button id="closeButton">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: closeButton.implicitWidth + 13.33
                             width: closeButton.width + 13.33
                             height: closeButton.height + 13.33
@@ -298,6 +304,8 @@ ApplicationWindow {
 
                         // <div id="send">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: send.implicitWidth + 20
                             width: send.width + 20
                             height: send.height + 16
