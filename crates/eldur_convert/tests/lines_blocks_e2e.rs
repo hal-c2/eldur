@@ -1,0 +1,150 @@
+//! Boxes among a block's lines that a script makes block-level, on a page
+//! without cascade rules: each takes a line of its own (EldurLines' block
+//! entries), and the lines around it, its margins and the block's baselines
+//! follow. A page's `step(n)` is the script's n-th change; `sizes()`, and the
+//! QML `qmlSizes()` the case adds, say where things are after it. The
+//! expected values are Chromium's.
+
+mod support;
+
+use eldur_convert::{Options, RootKind, convert_str};
+
+struct Case {
+    name: &'static str,
+    page: String,
+    /// Members added to Main.qml's root; `qmlSizes()` is appended to `sizes()`.
+    qml: &'static str,
+    /// What `sizes()` gives before any step, then after each.
+    expected: &'static [&'static str],
+}
+
+const STYLE: &str = "<style>body{margin:0;font:16px/20px Arial}\
+    div{width:300px}video{width:60px;height:40px;background:#00f}</style>";
+
+const TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "LinesBlocks"
+    when: windowShown
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        const expected = @EXPECTED@
+        for (let n = 0; n < expected.length; ++n) {
+            if (n > 0) {
+                page.stepForTest(n)
+            }
+            tryCompare(page, "sizesNow", expected[n], 2000, "after step " + n)
+        }
+    }
+}
+}
+"##;
+
+fn run(case: &Case) {
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let page = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\">{STYLE}</head><body>{}</body></html>",
+        case.page
+    );
+    let out = convert_str(&page, &options);
+    let dir = std::env::temp_dir().join(format!(
+        "eldur-lines-blocks-{}-{}",
+        case.name,
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for file in &out.files {
+        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+    }
+    let main = dir.join("Main.qml");
+    let qml = std::fs::read_to_string(&main).expect("Main.qml");
+    let at = qml.rfind('}').expect("root object");
+    // `sizesNow` is read again and again, as the lines are laid out a turn
+    // after a write.
+    let hooks = format!(
+        "    property string sizesNow: \"\"\n\
+        \x20   Timer {{ running: true; repeat: true; interval: 10; onTriggered: parent.sizesNow = Page.sizes() + parent.qmlSizes() }}\n\
+        \x20   function stepForTest(n) {{ return Page.step(n); }}\n\
+        \x20   function qmlFind(item, pred) {{ if (pred(item)) return item; for (let i = 0; i < item.children.length; ++i) {{ const f = qmlFind(item.children[i], pred); if (f) return f; }} return null; }}\n\
+        {}\n",
+        if case.qml.is_empty() {
+            "    function qmlSizes() { return \"\"; }"
+        } else {
+            case.qml
+        }
+    );
+    std::fs::write(&main, format!("{}{hooks}{}", &qml[..at], &qml[at..])).expect("write");
+    let expected = format!(
+        "[{}]",
+        case.expected
+            .iter()
+            .map(|e| format!("\"{e}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    std::fs::write(
+        dir.join("tst_lines.qml"),
+        TEST.replace("@EXPECTED@", &expected),
+    )
+    .expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_lines.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let name = case.name;
+    assert!(output.status.success(), "{name}:\n{text}");
+    assert!(!text.contains("eldur:"), "{name}:\n{text}");
+    assert!(!text.contains("Warning:"), "{name}:\n{text}");
+}
+
+/// A video's rect and its `<div>`'s height.
+const VIDEO_SIZES: &str = "function sizes() {
+  var r = document.getElementById('v').getBoundingClientRect();
+  var d = document.getElementById('d').getBoundingClientRect();
+  return [r.left, r.top, r.width, r.height, d.height].map(function(n) { return n.toFixed(1); }).join(' ');
+}";
+
+/// Chromium 158 (Playwright's), 1280×800.
+#[test]
+fn a_block_level_box_with_margins_takes_a_line_of_its_own() {
+    if support::no_qt() {
+        return;
+    }
+    // Its margins put the video in an item of its own (`eldurPlacesBox`).
+    run(&Case {
+        name: "margins",
+        page: format!(
+            "<div id=\"d\">before <video id=\"v\" style=\"display:none;margin:10px 0 5px 8px\"></video> after</div>\
+             <script>function step(n) {{ document.getElementById('v').style.display = ['', 'block', 'inline', 'block'][n]; }}\n{VIDEO_SIZES}</script>"
+        ),
+        qml: "",
+        expected: &[
+            "0.0 0.0 0.0 0.0 20.0",
+            "8.0 30.0 60.0 40.0 95.0",
+            "57.8 10.0 60.0 40.0 60.0",
+            "8.0 30.0 60.0 40.0 95.0",
+        ],
+    });
+}

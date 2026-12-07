@@ -37390,21 +37390,23 @@ function _gShowUnslotted(raw, display) {
     }
 }
 
-// The converter made a hidden element a box, not knowing what it would display
-// as: an inline one is as wide as its text and as tall as its font.
 // A box the converter put among a block's lines is inline-level there, as
 // its own `display` was; a script's block-level one gives it a line of its
 // own, and clearing it, or an inline-level one, puts it back on the lines.
-// `none` leaves it where it is, hidden.
+// `none` leaves it where it is, hidden. What the lines place is the item a
+// margin wrapped the box in (`_shownItem`), not the box.
 var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
 
 function _linesBlockLevel(raw, display) {
-    var lines = raw.parent;
+    var placed = _shownItem(raw);
+    var lines = placed.parent;
     if (display !== "none" && lines && typeof lines.setBlockLevel === "function") {
-        lines.setBlockLevel(raw, _BLOCK_LEVEL.test(display));
+        lines.setBlockLevel(placed, _BLOCK_LEVEL.test(display));
     }
 }
 
+// The converter made a hidden element a box, not knowing what it would display
+// as: an inline one is as wide as its text and as tall as its font.
 function _gShownInline(raw, inline) {
     if (!_vInlineTag(_nodeTag(raw)) || _meta(raw).createdTag) {
         return;
