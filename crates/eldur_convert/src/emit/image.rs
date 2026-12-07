@@ -233,20 +233,29 @@ impl Emitter<'_, '_> {
             }
             obj.set("Layout.preferredHeight", Value::expr(expr));
         }
-        if let Some(id) = element.id() {
-            let qml_id = self.claim_html_id(id);
-            obj.id = Some(qml_id.clone());
-            if self.wanted.contains(&node) {
-                obj.set("objectName", Value::String(id.to_owned()));
-                // The object is the box, whatever draws the image inside it.
-                self.targets.insert(
-                    node,
-                    Target {
-                        qml_id,
-                        kind: TargetKind::Box,
-                    },
-                );
+        let wanted = self.wanted.contains(&node);
+        // A script reaches every image it may select, with an id or not: one
+        // left without a target would drop out of a static node list.
+        let qml_id = match element.id() {
+            Some(id) => {
+                if wanted {
+                    obj.set("objectName", Value::String(id.to_owned()));
+                }
+                Some(self.claim_html_id(id))
             }
+            None if wanted => Some(self.ids.claim(&hint(self.doc, b))),
+            None => None,
+        };
+        obj.id.clone_from(&qml_id);
+        if let Some(qml_id) = qml_id.filter(|_| wanted) {
+            // The object is the box, whatever draws the image inside it.
+            self.targets.insert(
+                node,
+                Target {
+                    qml_id,
+                    kind: TargetKind::Box,
+                },
+            );
         }
         self.visibility(&mut obj, style);
         let mt = self.vertical_margin(&style.margin.top, line);

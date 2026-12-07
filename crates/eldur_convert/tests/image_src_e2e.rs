@@ -158,12 +158,72 @@ fn an_image_sized_on_one_axis_takes_the_other_from_the_source_a_script_gives() {
     if support::no_qt() {
         return;
     }
+    run("axes", AXES, AXES_TEST, &["show", "size"]);
+}
+
+/// Images a selector matches, only one of them with an id. Chromium:
+/// `2 "first",""`.
+const UNNAMED: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>body{margin:8px}img{display:block}</style></head><body>
+<img class="pic" id="first" alt="a">
+<img class="pic" alt="b">
+<script>
+function found() {
+  var all = document.querySelectorAll(".pic");
+  return all.length + " " + Array.prototype.map.call(all, function(i) { return JSON.stringify(i.id); }).join(",");
+}
+function show() {
+  document.querySelectorAll(".pic").forEach(function(i) {
+    i.src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+  });
+}
+function size() {
+  return Array.prototype.map.call(document.querySelectorAll(".pic"), function(i) {
+    return i.offsetWidth + "x" + i.offsetHeight;
+  }).join(" ");
+}
+</script></body></html>"##;
+
+const UNNAMED_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ImageUnnamed"
+    when: windowShown
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        compare(page.foundForTest(), "2 \"first\",\"\"")
+    }
+}
+}
+"##;
+
+#[test]
+fn a_selector_finds_every_image_with_or_without_an_id() {
+    if support::no_qt() {
+        return;
+    }
+    run("unnamed", UNNAMED, UNNAMED_TEST, &["found"]);
+}
+
+/// Converts `html`, gives its root a `<name>ForTest()` for each page function
+/// in `calls`, and runs `test` on it in qmltestrunner.
+fn run(name: &str, html: &str, test: &str, calls: &[&str]) {
     let options = Options {
         root: RootKind::Item,
         ..Options::default()
     };
-    let out = convert_str(AXES, &options);
-    let dir = std::env::temp_dir().join(format!("eldur-image-axes-{}", std::process::id()));
+    let out = convert_str(html, &options);
+    let dir = std::env::temp_dir().join(format!("eldur-image-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
         std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
@@ -171,12 +231,15 @@ fn an_image_sized_on_one_axis_takes_the_other_from_the_source_a_script_gives() {
     let main = dir.join("Main.qml");
     let qml = std::fs::read_to_string(&main).expect("Main.qml");
     let at = qml.rfind('}').expect("root object");
-    let hooks = "    function showForTest() { Page.show(); }\n    function sizeForTest() { return Page.size(); }\n";
+    let hooks: String = calls
+        .iter()
+        .map(|call| format!("    function {call}ForTest() {{ return Page.{call}(); }}\n"))
+        .collect();
     std::fs::write(&main, format!("{}{hooks}{}", &qml[..at], &qml[at..])).expect("write");
-    std::fs::write(dir.join("tst_image_axes.qml"), AXES_TEST).expect("write test");
+    std::fs::write(dir.join("tst_image.qml"), test).expect("write test");
     let output = support::qmltestrunner()
         .args(["-platform", "offscreen", "-input"])
-        .arg(dir.join("tst_image_axes.qml"))
+        .arg(dir.join("tst_image.qml"))
         .env("QT_FORCE_STDERR_LOGGING", "1")
         .output()
         .expect("run qmltestrunner");

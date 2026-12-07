@@ -622,6 +622,7 @@ ApplicationWindow {
         id: eldurT_img_7
 
         Item {
+            id: img
             property string eldurTag: "img"
             property string eldurClasses: ""
             property string eldurTemplate: "eldurT_img_7"
