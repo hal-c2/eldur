@@ -330,8 +330,15 @@ Item {
         if (line.number === 0) {
             line.width = Math.max(1, run.room);
         } else if (exclusion && !run.place) {
-            const cut = _cut(run.firstLine + line.number);
+            const cut = _runCut(item, run, line.number);
             line.width = Math.max(1, run.wraps - cut.start - cut.end);
+            if (cut.start + cut.end > 0) {
+                run.cuts[line.number] = line.width;
+            }
+        } else if (run.place && run.cuts && run.cuts[line.number] !== undefined) {
+            // Laid out again at the run's width, a line beside a float
+            // would take more words than were placed on it.
+            line.width = run.cuts[line.number];
         }
         // A last word that cannot part from what comes next goes down with it.
         if (run.squeeze && run.squeeze.number === line.number) {
@@ -354,6 +361,7 @@ Item {
 
     function _measure(item, run) {
         run.measured = [];
+        run.cuts = [];
         run.place = null;
         item.forceLayout();
         // Qt's width of a line reaches past the last glyph's advance to its ink;
@@ -544,15 +552,16 @@ Item {
         return { texts: [], boxes: [], blanks: [], end: 0, empty: true };
     }
 
-    // Where line `index` starts. A complete entry says; a line not built
-    // yet is counted as the strut's height past the last complete one.
+    // Where line `index` starts: a complete entry says, and the line being
+    // filled starts where the last complete one ends. The lines of a run
+    // past the one being filled are `_runLineTop`'s.
     function _lineTop(index) {
         const flow = _flow;
         const built = flow.built;
         if (index < built.length) {
             return built[index].top;
         }
-        return flow.top + (flow.open === null ? 0 : flow.open) + (index - built.length) * flow.step;
+        return flow.top + (flow.open === null ? 0 : flow.open);
     }
 
     // Where the next entry starts, once `entry` is built: a line is counted
@@ -669,8 +678,40 @@ Item {
         l.groups = groups;
     }
 
+    // Where line `number` of `item`'s run starts while the run is being
+    // broken into lines, before any of them is complete. The lines before
+    // it are known all the same: the first holds what the line being
+    // filled had and the run's first line, each after it a line of the run
+    // alone, so each is as tall as it will be once complete, and the floats
+    // a line's words are broken for are the ones it is placed beside.
+    function _runLineTop(item, run, number) {
+        if (number === 0) {
+            return run.top;
+        }
+        if (!run.heights) {
+            const own = { item: item };
+            const first = { texts: run.line.texts.concat([own]), boxes: run.line.boxes,
+                            blanks: run.line.blanks };
+            const alone = { texts: [{ item: item }], boxes: [], blanks: [] };
+            _lineBox(first, _flow.strut);
+            _lineBox(alone, _flow.strut);
+            run.heights = { first: first.above + first.below, alone: alone.above + alone.below };
+        }
+        return run.top + run.heights.first + (number - 1) * run.heights.alone;
+    }
+
+    // What the floats take from line `number` of a run being broken.
+    function _runCut(item, run, number) {
+        return _cutAt(_runLineTop(item, run, number));
+    }
+
     // What the floats take from line `index` at its start and end.
     function _cut(index) {
+        return _cutAt(_lineTop(index));
+    }
+
+    // What the floats take from a line starting at `top`.
+    function _cutAt(top) {
         const ex = exclusion;
         if (!ex) {
             return { start: 0, end: 0 };
@@ -678,7 +719,6 @@ Item {
         // A line is taken to be the strut's height, as it is while it is
         // filled, so it is placed beside what its words were broken for.
         const step = _flow.step;
-        const top = _lineTop(index);
         if (top >= ex.bottom || top + step <= ex.top) {
             return { start: 0, end: 0 };
         }
@@ -718,6 +758,13 @@ Item {
         const roomAt = function(index) {
             const cut = _cut(index);
             return room - (wraps ? cut.start + cut.end : 0);
+        };
+        // Breaks `item`'s run into lines from the line being filled.
+        const measure = function(item, run) {
+            run.line = line;
+            run.top = _lineTop(run.firstLine);
+            run.heights = null;
+            _measure(item, run);
         };
 
         for (const item of children) {
@@ -819,13 +866,13 @@ Item {
             if (justified && item.font.wordSpacing !== 0) {
                 item.font.wordSpacing = 0;
             }
-            const run = { room: room, measured: [], place: null, squeeze: null,
+            const run = { room: room, measured: [], cuts: [], place: null, squeeze: null,
                           firstLine: built.length, wraps: room };
             runs.set(item, run);
             _runs.set(item, run);
             item.width = room;
             run.room = roomAt(built.length) - start + leadWidth;
-            _measure(item, run);
+            measure(item, run);
             let first = run.measured[0];
             const glued = wraps && !trail ? _glued(children, children.indexOf(item)) : 0;
             const single = run.measured.length === 1;
@@ -839,15 +886,16 @@ Item {
                 ownLead = 0;
                 run.firstLine = built.length;
                 run.room = roomAt(built.length) + leadWidth - marginLeft;
-                _measure(item, run);
+                measure(item, run);
                 first = run.measured[0];
             }
             if (glued > 0 && first) {
                 const last = run.measured.length - 1;
-                const left = last === 0 ? run.room : roomAt(run.firstLine + last);
+                const cut = _runCut(item, run, last);
+                const left = last === 0 ? run.room : room - cut.start - cut.end;
                 if (run.measured[last].width + glued > left + 0.01 && /\s/.test(plain.trim())) {
                     run.squeeze = { number: last, width: left - glued };
-                    _measure(item, run);
+                    measure(item, run);
                     first = run.measured[0];
                 }
             }

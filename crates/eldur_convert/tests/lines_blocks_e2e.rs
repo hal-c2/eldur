@@ -537,3 +537,76 @@ TestCase {
 /// How many lines the long run has at least: seven words of "word" fill a
 /// 300px line of 16px Arial.
 const LONG_LINES: usize = 12000;
+
+/// Chromium 159 (Playwright's), 1280×800, with a float the lines meet
+/// below their first line: an 80px block, a 100×120 left float, then the
+/// lines' block pulled up 110px, so the float is at 110–230 in their terms.
+/// The 100px inline-block makes the first line 105 tall, so the second,
+/// "nine ten eleven twelve", is at 105, beside the float: its words are
+/// broken for the 200px left there, where it is placed, not for the 300px
+/// a line one strut down from the first would have.
+#[test]
+fn a_line_beside_a_float_is_broken_where_it_is_placed() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "beside",
+        r#"
+import QtQuick
+import QtTest
+
+Item {
+    width: 300
+    height: 300
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+        exclusion: ({ left: true, from: 0, to: 100, top: 110, bottom: 230 })
+
+        Rectangle { width: 10; height: 100 }
+        Text {
+            id: run
+            font: lines.font
+            wrapMode: Text.Wrap
+            text: "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+        }
+    }
+
+TestCase {
+    name: "LinesBeside"
+    when: windowShown
+
+    function test_beside() {
+        // What Qt drew of each line, as it last laid the run out.
+        const drawn = []
+        run.lineLaidOut.connect(function(line) {
+            drawn[line.number] = { width: line.implicitWidth, x: line.x }
+        })
+        lines.layout()
+        // Where each line of the run starts and its top, and how wide it
+        // is, which says which words it holds: Qt's Arial is a fraction of
+        // a pixel off Chromium's on a line.
+        const widths = [268.6, 158.3, 164.6, 194.8, 112.1]
+        const placed = lines.runLines(run)
+        compare(placed.map(function(p) {
+            return (run.x + p.x).toFixed(1) + " " + (run.y + p.y).toFixed(1)
+        }).join(" | "), "10.0 86.0 | 100.0 106.0 | 100.0 126.0 | 100.0 146.0 | 100.0 166.0")
+        compare(drawn.length, widths.length, "lines drawn")
+        for (let n = 0; n < widths.length; ++n) {
+            verify(Math.abs(placed[n].width - widths[n]) < 1,
+                   "line " + n + " placed " + placed[n].width + " wide, not " + widths[n])
+            verify(Math.abs(drawn[n].width - widths[n]) < 1,
+                   "line " + n + " drawn " + drawn[n].width + " wide, not " + widths[n])
+        }
+        compare(lines.implicitHeight.toFixed(1), "185.0")
+    }
+}
+}
+"#,
+    );
+}
