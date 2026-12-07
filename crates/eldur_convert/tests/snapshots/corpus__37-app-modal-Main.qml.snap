@@ -352,6 +352,8 @@ ApplicationWindow {
 
                                         // <input id="email">
                                         Item {
+                                            readonly property bool eldurPlacesBox: true
+
                                             implicitWidth: email.implicitWidth
                                             width: email.width
                                             height: email.height + 16
