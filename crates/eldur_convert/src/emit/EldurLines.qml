@@ -22,6 +22,10 @@ Item {
     property real spacing: 0
     property real firstBaseline: 0
     property real lastBaseline: 0
+    // Whether a line box is left to give `lastBaseline`: with only
+    // block-level boxes in it, an inline-block has none and sits on its
+    // bottom margin edge (CSS 2.2 §10.8.1).
+    property bool hasLines: false
     // Floats beside the lines, in this item's terms: `left`, `from`, `to`, `top`,
     // `bottom`. A line that passes them is shortened by them (CSS 2.2 §9.5).
     property var exclusion: null
@@ -42,6 +46,8 @@ Item {
     // Boxes a script made block-level, which the converter wrote as boxes on
     // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
     property var _blockLevel: new Set()
+    // The lines and block-level boxes the running layout has built so far.
+    property var _building: []
     property bool _running: false
     property bool _scheduled: false
     property bool _laidOut: false
@@ -457,7 +463,7 @@ Item {
             return null;
         }
         if (typeof item.lastBaseline === "number" && item.textAlign !== undefined) {
-            return item.lastBaseline;
+            return item.hasLines === false ? null : item.lastBaseline;
         }
         if (_isText(item)) {
             const count = Math.max(1, item.lineCount);
@@ -536,8 +542,39 @@ Item {
         return { texts: [], boxes: [], blanks: [], end: 0, empty: true };
     }
 
-    // What the floats take from line `index` at its start and end. Where it
-    // lies is counted in the strut's line heights, as the lines are not built yet.
+    // Where line `index` starts: a line is counted as the strut's height,
+    // as the lines are not built yet, a block-level box as its margin box
+    // with adjoining margins collapsed, and an empty line as nothing.
+    function _topAt(index, step) {
+        const built = _building;
+        const n = Math.min(index, built.length);
+        let at = 0;
+        let open = null;
+        for (let k = 0; k < n; ++k) {
+            const l = built[k];
+            if (l.block) {
+                const edges = _blockEdges(l.block);
+                at += (open === null ? edges.top : _collapse(open, edges.top)) + edges.height;
+                open = edges.bottom;
+                continue;
+            }
+            if (l.empty) {
+                continue;
+            }
+            if (open !== null) {
+                at += open;
+                open = null;
+            }
+            at += step;
+        }
+        // A line after a block-level box starts past its bottom margin.
+        if (open !== null && !(index < built.length && built[index].block)) {
+            at += open;
+        }
+        return at + Math.max(0, index - n) * step;
+    }
+
+    // What the floats take from line `index` at its start and end.
     function _cut(index) {
         const ex = exclusion;
         if (!ex) {
@@ -545,7 +582,7 @@ Item {
         }
         const box = lineStrut();
         const step = box.above + box.below;
-        const top = index * step;
+        const top = _topAt(index, step);
         if (top >= ex.bottom || top + step <= ex.top) {
             return { start: 0, end: 0 };
         }
@@ -569,6 +606,7 @@ Item {
         const room = wraps ? width : 1e6;
         const space = metrics.advanceWidth(" ");
         const built = [];
+        _building = built;
         let line = _newLine();
         let pending = false;
         // The last thing on the line was a word with no space after it.
@@ -975,6 +1013,7 @@ Item {
         // the last layout's.
         firstBaseline = first === null ? strutAbove : first;
         lastBaseline = baseline;
+        hasLines = first !== null;
 
         // A Text covers only what it draws, so it neither catches a press
         // beside its words nor measures wider than they are.

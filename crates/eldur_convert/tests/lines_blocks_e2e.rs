@@ -289,6 +289,62 @@ fn the_first_baseline_is_the_first_lines_after_a_block_level_box() {
     });
 }
 
+/// Chromium 159 (Playwright's headless shell), 1280×800: a zero-height
+/// video made block-level before the text takes no room, so "after" stays
+/// on the first line beside the 10px float, at 30.0, not past it at 0.0.
+/// The float is measured against where the line is, not against how many
+/// lines and boxes came before it.
+#[test]
+fn a_line_after_a_zero_height_block_level_box_stays_beside_the_float() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "float",
+        page: "<div id=\"d\"><span style=\"float:left;width:30px;height:10px;background:#ccc\"></span>\
+               <video id=\"v\" style=\"display:none;height:0\"></video><span id=\"t\">after</span></div>\
+               <script>\
+               function step(n) { document.getElementById('v')['style'].display = 'block'; }\
+               function sizes() {\
+                 var t = document.getElementById('t').getBoundingClientRect();\
+                 var d = document.getElementById('d').getBoundingClientRect();\
+                 return [t.left, t.top, d.height].map(function(n) { return n.toFixed(1); }).join(' ');\
+               }\
+               </script>"
+            .to_owned(),
+        qml: "",
+        expected: &["30.0 1.0 20.0", "30.0 1.0 20.0"],
+    });
+}
+
+/// Chromium 159 (Playwright's headless shell), 1280×800: an inline-block
+/// whose only child is made block-level has no line box left, so it sits on
+/// the line by its bottom margin edge (CSS 2.2 §10.8.1): its top is 0.0 and
+/// the line 45.0 tall, not hung from its top at the baseline (15.0, 55.0).
+#[test]
+fn an_inline_block_with_no_line_left_sits_on_its_bottom_edge() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "inline-block",
+        page: "<div id=\"d\">x<span id=\"b\" style=\"display:inline-block\">\
+               <video id=\"v\" style=\"display:none\"></video></span>y</div>\
+               <script>\
+               function step(n) { document.getElementById('v')['style'].display = 'block'; }\
+               function sizes() {\
+                 var b = document.getElementById('b').getBoundingClientRect();\
+                 var d = document.getElementById('d').getBoundingClientRect();\
+                 return [b.left, b.top, b.width, b.height, d.height]\
+                   .map(function(n) { return n.toFixed(1); }).join(' ');\
+               }\
+               </script>"
+            .to_owned(),
+        qml: "",
+        expected: &["8.0 15.0 0.0 0.0 20.0", "8.0 0.0 60.0 40.0 45.0"],
+    });
+}
+
 /// Lines with no line left: a page's text stays where a script on a page
 /// without cascade rules cannot take it away, so `EldurLines` is made here
 /// with a box and a run of its own. Chromium has no first baseline for a
