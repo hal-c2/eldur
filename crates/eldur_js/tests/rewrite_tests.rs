@@ -3938,6 +3938,27 @@ fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
     );
 }
 
+/// An argument repeated after a spread may fill a parameter twice; it is one
+/// candidate for it, so calls nested through such parameters stay as cheap
+/// as one, however deep, and what may be the window still is.
+#[test]
+fn a_repeated_argument_after_a_spread_is_one_candidate() {
+    let depth = 40;
+    let mut setter = "var s = [];\n".to_owned();
+    setter.push_str(&"(function(p, q) {\n".repeat(depth));
+    setter.push_str("q.Deep = 1;\n");
+    setter.push_str(&"})(...s, q, q);\n".repeat(depth - 1));
+    setter.push_str("})(...s, window, window);\n");
+    let mut scripts = [classic("a.js", &setter), classic("b.js", "log(Deep);\n")];
+    let ids = ["Deep"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    assert!(resolve_named_elements(&mut scripts, &ids, &analysis));
+    assert_eq!(
+        scripts[1].source,
+        "log((\"Deep\" in window ? window.Deep : document.getElementById(\"Deep\")));\n"
+    );
+}
+
 /// When a script computes ids, any undeclared name could be an element's, but
 /// not one the browser's window has: bundles use streams and channels that
 /// the hand-kept list of globals never named.

@@ -103,7 +103,7 @@ pub(crate) fn collect_window_property_writes_and_maybe(
     out: &mut HashSet<String>,
     maybe: &mut HashSet<String>,
 ) {
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq)]
     enum Passed {
         Window,
         Name(String),
@@ -219,10 +219,19 @@ pub(crate) fn collect_window_property_writes_and_maybe(
                     }
                     let possible = self.passed.entry(sym).or_default();
                     for (passed, given) in &values {
-                        possible.push(Param {
-                            passed: passed.clone(),
-                            sure: sure && *given && spreads == 0,
-                        });
+                        let sure = sure && *given && spreads == 0;
+                        // An argument repeated after a spread fills the same
+                        // parameter again: kept once, calls nested through
+                        // such parameters would otherwise double the list
+                        // at each level. It is sure only if every way it
+                        // comes is.
+                        match possible.iter_mut().find(|p| p.passed == *passed) {
+                            Some(known) => known.sure &= sure,
+                            None => possible.push(Param {
+                                passed: passed.clone(),
+                                sure,
+                            }),
+                        }
                     }
                 }
             }
