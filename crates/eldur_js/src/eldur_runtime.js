@@ -541,6 +541,7 @@ function init(rootItem, baseUrl, documentUrl) {
         }
         _roots.push(rootItem);
         _rootRecords.push({ root: rootItem, record: _meta(rootItem) });
+        _watchPageGoing(rootItem);
     }
     if (rootItem) {
         _setRoot(rootItem);
@@ -3836,6 +3837,22 @@ function _blobDataUrl(bytes, type) {
 // it unloads (FileAPI §8.3), so a page gone without revoking them leaves
 // none of its Blobs kept here.
 var _blobUrls = {};
+
+// A page can go while the one left up does nothing, and then nothing else
+// lets its Blobs go: its root's destruction does. The watcher is a child the
+// root destroys first, while the root is still the object its entries name.
+function _watchPageGoing(rootItem) {
+    var watcher = Qt.createQmlObject("import QtQml; QtObject { property var gone; Component.onDestruction: if (gone) gone() }",
+        rootItem, "eldur_page_going");
+    watcher.gone = function() {
+        Object.keys(_blobUrls).forEach(function(url) {
+            if (_blobUrls[url].page === rootItem) {
+                delete _blobUrls[url];
+            }
+        });
+        _blobUrlsForgetDead();
+    };
+}
 
 function _blobUrlsForgetDead() {
     Object.keys(_blobUrls).forEach(function(url) {

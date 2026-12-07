@@ -11177,3 +11177,53 @@ navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
         out.page_js
     );
 }
+
+/// A page's object URLs are let go when the page is destroyed, though the
+/// page left up does nothing after (FileAPI §8.3: a document's blob URL
+/// store entries are revoked when it unloads); that page's own stay.
+#[test]
+fn qml6_a_destroyed_pages_object_urls_go_at_once() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function make(text) { return URL.createObjectURL(new Blob([text])); }
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    property string urlB
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.make("a");
+        var b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Eldur.init)(b);
+        urlB = Page.make("b");
+        console.log("FAPI made " + Object.keys(Eldur._blobUrls).length);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.a.destroy(); break;
+            case 1:
+                console.log("FAPI kept " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+                Qt.quit();
+                break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["made 2", "kept b"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

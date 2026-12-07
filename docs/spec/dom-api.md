@@ -964,7 +964,7 @@ once.
 `blob:<location.origin>/<uuid>` (`blob:null/…` for a page from a file), kept
 until `URL.revokeObjectURL` or until the page that made it goes. Another
 page reaches it while that page is alive, covered or not; once it has gone
-the URL names nothing and its bytes are let go. Where it can be used:
+the URL names nothing and its bytes are let go, as the page's root is destroyed, whether or not the page left up runs anything after. Where it can be used:
 
 | Use | In Eldur |
 |---|---|
