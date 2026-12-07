@@ -183,9 +183,16 @@ pub(crate) fn collect_window_property_writes_and_maybe(
                 // `symbol_is_mutated` does not see.
                 Expression::FunctionExpression(f) => (
                     &f.params.items[..],
-                    !arguments_maps_parameters(f, given(&it.arguments), self.scoping),
+                    !arguments_maps_parameters(f, given(&it.arguments), self.scoping)
+                        && !f
+                            .body
+                            .as_ref()
+                            .is_some_and(|b| calls_eval_directly(|v| v.visit_function_body(b))),
                 ),
-                Expression::ArrowFunctionExpression(f) => (&f.params.items[..], true),
+                Expression::ArrowFunctionExpression(f) => (
+                    &f.params.items[..],
+                    !calls_eval_directly(|v| v.visit_arrow_function_body(&f.body)),
+                ),
                 _ => (&[][..], true),
             };
             // A spread fills any number of parameters, none included, so an
@@ -264,6 +271,30 @@ pub(crate) fn collect_window_property_writes_and_maybe(
         passed: HashMap::new(),
     }
     .visit_program(program);
+}
+
+/// Whether the body `visit` walks, or a function in it, calls `eval`
+/// directly. The code that runs can assign the function's parameters, strict
+/// or not, or reach them through `arguments`, unseen by the scoping. A
+/// parenthesized `eval` is a direct call too (ECMA-262: a parenthesized
+/// expression keeps the reference); `eval?.()` is not. One that names a
+/// binding of its own other than the global `eval` is counted all the same.
+fn calls_eval_directly(visit: impl FnOnce(&mut DirectEval)) -> bool {
+    let mut eval = DirectEval { found: false };
+    visit(&mut eval);
+    eval.found
+}
+
+struct DirectEval {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for DirectEval {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.found |= !it.optional
+            && matches!(unwrap_parens(&it.callee), Expression::Identifier(id) if id.name == "eval");
+        walk::walk_call_expression(self, it);
+    }
 }
 
 /// How many of a call's arguments are known to fill their own parameter: the

@@ -200,3 +200,25 @@ try { log.push(SpreadMissed); } catch (e) { log.push(e.name); }
         "42,ReferenceError",
     );
 }
+
+/// A function whose direct `eval` replaces its parameter writes a name
+/// through it on what it holds then, not the window; one whose `eval` leaves
+/// the parameter writes it on the window.
+#[test]
+fn a_name_written_after_a_direct_eval_is_read_from_the_window_when_set() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "eval",
+        r##"
+var log = [];
+(function (w) { eval("w = {}"); w.EvalMissed = 1; })(window);
+(function (w) { eval("0"); w.EvalKept = 2; })(window);
+try { log.push(EvalMissed); } catch (e) { log.push(e.name); }
+log.push(EvalKept);
+"##,
+        // A browser: "ReferenceError,2".
+        "ReferenceError,2",
+    );
+}

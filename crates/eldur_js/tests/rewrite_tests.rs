@@ -3353,6 +3353,42 @@ console.log(SpreadAnswer, Shifted, Either, Or, Before, NotWindow);
     assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
+/// Code a function runs through a direct `eval`, in its own body or in a
+/// function nested in it, can assign its parameters (`eval("w = {}")`,
+/// strict or not) or reach them through `arguments`, which the resolver
+/// cannot see: a parameter of such a function given the window may no longer
+/// be it. `eval?.()` and `(0, eval)()` are indirect: their code sees only
+/// globals.
+#[test]
+fn a_parameter_of_a_function_that_calls_eval_may_not_be_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function (w) { var arguments = eval("arguments"); arguments[0] = {}; w.Aliased = 1; })(window);
+(function (w) { eval("arguments[0] = {}"); w.Element = 1; })(window);
+(function (w) { (eval)("w = {}"); w.Parens = 1; })(window);
+(function (w) { function inner() { eval("w = {}"); } inner(); w.Nested = 1; })(window);
+((w) => { eval("w = {}"); w.Arrow = 1; })(window);
+(function (w) { 'use strict'; eval("w = {}"); w.Strict = 1; })(window);
+(function (w) { eval?.("0"); (0, eval)("0"); w.Indirect = 1; })(window);
+console.log(Aliased, Element, Parens, Nested, Arrow, Strict, Indirect);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({}, {}, {}, {}, {}, {}, Eldur.window.Indirect)",
+        maybe_window("Aliased"),
+        maybe_window("Element"),
+        maybe_window("Parens"),
+        maybe_window("Nested"),
+        maybe_window("Arrow"),
+        maybe_window("Strict"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
 /// Reading `arguments` (its length, an element as a value) leaves the
 /// parameters as passed, so a parameter given the window stays the window.
 /// Writing an element, calling through one (which binds `this` to
