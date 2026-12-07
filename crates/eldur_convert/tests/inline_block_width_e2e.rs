@@ -116,4 +116,7 @@ fn an_inline_block_is_capped_by_max_width_and_never_narrower_than_nothing() {
         l.contains("FAIL!") || l.contains("QWARN") || l.contains("Error:")
     });
     assert!(problems.is_empty(), "{problems:?}\n{text}");
+    // A runner that ends abnormally after printing every width says so only
+    // in its exit status.
+    assert!(output.status.success(), "{text}");
 }
