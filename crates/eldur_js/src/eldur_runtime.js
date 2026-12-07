@@ -13248,6 +13248,8 @@ function _attributeSet(raw, m, name, val, given) {
         if (given && !m.scriptStarted && _isConnected(raw)) {
             _scriptPrepare(raw, m);
         }
+    } else if ((name === "width" || name === "height") && m.imageAuto) {
+        _imageAxes(raw);
     } else if (name === "src" && _isMedia(raw)) {
         _mediaSetSource(raw, val);
     } else if (name === "src" && (_sourceItem(raw) || _nodeTag(raw) === "img")) {
@@ -13295,41 +13297,78 @@ function _imageDrawn(raw) {
         autoWidth = raw.implicitWidth === 0;
         autoHeight = raw.implicitHeight === 0;
     }
-    // A size a script gave the box before its first `src` is no longer auto,
-    // though the converter wrote that axis so: the image's ratio scales it
-    // into the other. A CSS-wide keyword sizes nothing: `width` does not
-    // inherit, so `initial` and `unset` are `auto`, and `revert` and
-    // `revert-layer` go back to the sheets the converter already read.
-    // `inherit` takes the parent's size, which is one. So does a `width` or
-    // `height` attribute the page wrote (`img.width = 100` writes one): a
-    // presentational hint for that axis, a written 0 too.
-    var styles = _meta(raw).styles;
-    var converted = raw.eldurAttrs || {};
-    var sized = function(axis) {
-        var v = typeof styles[axis] === "string" ? styles[axis].trim().toLowerCase() : "";
-        if (v !== "" && !/^(auto|initial|unset|revert|revert-layer)$/.test(v)) {
-            return true;
-        }
-        var attr = getAttribute(raw, axis);
-        return attr !== null && attr !== converted[axis] && /^\s*\.?\d/.test(attr);
+    _meta(raw).imageAuto = {
+        width: autoWidth, height: autoHeight, shown: shown, across: across, down: down,
+        implicitWidth: raw.implicitWidth, implicitHeight: raw.implicitHeight
     };
-    autoWidth = autoWidth && !sized("width");
-    autoHeight = autoHeight && !sized("height");
-    if (autoWidth && autoHeight) {
+    _imageAxes(raw);
+    return shown;
+}
+
+// What sizes an axis the converter left auto in a drawn `<img>`, now: its
+// inline `style` ("style"), its `width` or `height` attribute ("attribute"),
+// or nothing (null), when the image's own size does. The attribute is a
+// presentational hint, so an inline value overrides it, a CSS-wide keyword
+// too: `width` does not inherit, so `initial` and `unset` are `auto`, and
+// `revert` goes back past the hint to the sheets the converter already read.
+// `revert-layer` goes back only as far as the hint. `inherit` takes the
+// parent's size, which is one.
+function _imageSized(raw, axis) {
+    var given = _meta(raw).styles[axis];
+    var v = typeof given === "string" ? given.trim().toLowerCase() : "";
+    if (v !== "" && v !== "revert-layer") {
+        return /^(auto|initial|unset|revert)$/.test(v) ? null : "style";
+    }
+    return _imageAttrPx(raw, axis) !== null ? "attribute" : null;
+}
+
+// HTML's rules for parsing dimension values (§2.3.4.4): leading whitespace,
+// then digits, a fraction, and anything after them ignored; no digit is no
+// size. A percentage is relative to the containing block, which this does
+// not follow: it is taken as no size.
+function _imageAttrPx(raw, axis) {
+    var v = getAttribute(raw, axis);
+    var at = typeof v === "string" ? /^[\t\n\f\r ]*(\d+(?:\.\d+)?)(%?)/.exec(v) : null;
+    return at && at[2] === "" ? parseFloat(at[1]) : null;
+}
+
+// Which axes of a drawn `<img>` follow its image: both, at its natural size;
+// one, scaled from the other by the image's ratio; or neither. A size a
+// script gave an axis the converter wrote auto takes it out of them, so a
+// script that sizes the box or takes a size away has them picked again.
+// An axis CSS set to 0 is a size of its own, which no implicit size moves.
+function _imageAxes(raw) {
+    var a = _meta(raw).imageAuto;
+    var shown = a.shown;
+    var across = a.across;
+    var down = a.down;
+    var by = {
+        width: a.width ? _imageSized(raw, "width") : "converter",
+        height: a.height ? _imageSized(raw, "height") : "converter"
+    };
+    // The attribute sizes the content box, which the insets surround.
+    if (by.width === "attribute") {
+        raw.width = _imageAttrPx(raw, "width") + across;
+    }
+    if (by.height === "attribute") {
+        raw.height = _imageAttrPx(raw, "height") + down;
+    }
+    raw.implicitWidth = a.implicitWidth;
+    raw.implicitHeight = a.implicitHeight;
+    if (by.width === null && by.height === null) {
         raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth + across; });
         raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight + down; });
-    } else if (autoHeight) {
+    } else if (by.height === null) {
         raw.implicitHeight = Qt.binding(function() {
             var w = Math.max(0, raw.width - across);
             return (shown.implicitWidth > 0 ? w * shown.implicitHeight / shown.implicitWidth : 0) + down;
         });
-    } else if (autoWidth) {
+    } else if (by.width === null) {
         raw.implicitWidth = Qt.binding(function() {
             var h = Math.max(0, raw.height - down);
             return (shown.implicitHeight > 0 ? h * shown.implicitWidth / shown.implicitHeight : 0) + across;
         });
     }
-    return shown;
 }
 
 // What shows an element's `src`: the item itself, the background layer a
@@ -13494,6 +13533,8 @@ function _attributeRemoved(raw, m, name) {
         _progressSync(raw, name === "value");
     } else if (_METER_NUMBERS.test(name) && _isMeter(raw)) {
         _meterSync(raw, name);
+    } else if ((name === "width" || name === "height") && m.imageAuto) {
+        _imageAxes(raw);
     } else if (name === "class") {
         _setClassNameAt(raw, "");
         m.classAttr = false;

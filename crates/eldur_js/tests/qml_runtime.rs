@@ -11260,6 +11260,127 @@ log("set");"#,
     );
 }
 
+/// A page of source-less `<img>` boxes, each written as an unsized `<img>`
+/// is (both axes auto, 0×0), named `ids`. What `script` logged, then the
+/// boxes' sizes once every image has loaded (`loaded …`), then again after
+/// each of the page's functions in `then` has run (`<name> …`).
+fn image_boxes_trace(ids: &[&str], script: &str, then: &[&str]) -> (Vec<String>, String, JsOutput) {
+    let resolver = ids
+        .iter()
+        .zip(1..)
+        .fold(FakeResolver::default(), |r, (id, n)| {
+            r.with_id(id, n, id, TargetKind::Image)
+        });
+    let boxes: String = ids
+        .iter()
+        .map(|id| {
+            format!(
+                "    Item {{ id: {id}; objectName: \"{id}\"; property string eldurTag: \"img\"; property string eldurAutoAxes: \"width height\"; implicitWidth: 0; implicitHeight: 0 }}\n"
+            )
+        })
+        .collect();
+    let steps: String = then
+        .iter()
+        .map(|f| format!("            Page.{f}(); console.log(\"FAPI {f} \" + root.sizes());\n"))
+        .collect();
+    let main = format!(
+        r#"Item {{
+    id: root
+{boxes}    property var boxes: [{list}]
+    function sizes() {{
+        return boxes.map(function(box) {{ return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }}).join(" | ");
+    }}
+    // An object URL loads asynchronously: the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {{
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }}
+    Component.onCompleted: {{
+        done.start();
+        (Page.__eldur_init || Page.begin)(root);
+        Page.start();
+    }}
+    // A deadline only.
+    Timer {{ id: done; interval: 5000; onTriggered: Qt.quit() }}
+    Timer {{
+        running: true; repeat: true; interval: 10
+        onTriggered: if (root.boxes.every(root.settled)) {{
+            stop();
+            console.log("FAPI loaded " + root.sizes());
+{steps}            Qt.quit();
+        }}
+    }}
+}}"#,
+        list = ids.join(", "),
+    );
+    let script = format!(
+        r#"{FILE_API_PRELUDE}function el(id) {{ return document.getElementById(id); }}
+function png(b64) {{
+  var s = atob(b64);
+  var arr = new Uint8Array(s.length);
+  for (var i = 0; i < s.length; i++) {{ arr[i] = s.charCodeAt(i); }}
+  return URL.createObjectURL(new Blob([arr], {{ type: "image/png" }}));
+}}
+// 20×10 and 3×2.
+var WIDE = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFklEQVR4nGP4z8BANiJf56hmhpESYAAxRMc5y8Uc2AAAAABJRU5ErkJggg==";
+var SMALL = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+{script}"#
+    );
+    let (output, out) = run_page_with_env(&resolver, &script, &main, &[], &[]);
+    (fapi_lines(&output), output, out)
+}
+
+/// A `width` or `height` attribute sizes a source-less image as CSS does:
+/// the image's ratio scales it into the other axis, an explicit 0 is a size,
+/// and a box given neither keeps the image's natural size. An attribute is a
+/// presentational hint, so an inline CSS-wide keyword that computes to `auto`
+/// overrides it, and `revert-layer` goes back to it. Chromium 159.0.8154.6,
+/// a 20×10 PNG: `img.width = 100` 100×50, `img.height = 5` 10×5,
+/// `img.width = 0` 0×0, `setAttribute("width", "40")` 40×20; a 3×2 PNG with
+/// `width="60"` and `style.width` `auto`, `initial`, `unset`, `revert` 3×2,
+/// `revert-layer` 60×40; `width="junk"` 3×2, `height=" 12.5px"` 18.8×12.5,
+/// none 3×2.
+#[test]
+fn qml6_an_images_width_attribute_sizes_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = image_boxes_trace(
+        &[
+            "a", "b", "c", "d", "ka", "ki", "ku", "kr", "kl", "j", "p", "n",
+        ],
+        r#"function start() {
+  var wide = png(WIDE), small = png(SMALL);
+  el("a").width = 100;
+  el("b").height = 5;
+  el("c").width = 0;
+  el("d").setAttribute("width", "40");
+  ["ka", "ki", "ku", "kr", "kl"].forEach(function(id) { el(id).setAttribute("width", "60"); });
+  el("ka").style.width = "auto";
+  el("ki").style.width = "initial";
+  el("ku").style.width = "unset";
+  el("kr").style.width = "revert";
+  el("kl").style.width = "revert-layer";
+  el("j").setAttribute("width", "junk");
+  el("p").setAttribute("height", " 12.5px");
+  ["a", "b", "c", "d"].forEach(function(id) { el(id).src = wide; });
+  ["ka", "ki", "ku", "kr", "kl", "j", "p", "n"].forEach(function(id) { el(id).src = small; });
+  log("set");
+}"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded a 100.0x50.0 | b 10.0x5.0 | c 0.0x0.0 | d 40.0x20.0 | ka 3.0x2.0 | ki 3.0x2.0 | ku 3.0x2.0 | kr 3.0x2.0 | kl 60.0x40.0 | j 3.0x2.0 | p 18.8x12.5 | n 3.0x2.0"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A paused stream keeps the size of the last frame it showed, though a
 /// pause takes the output off the capture session, which on some backends
 /// clears its `sourceRect` (the fake session does, so the size must have
