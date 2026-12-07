@@ -17,5 +17,6 @@ Main.qml
 eldur_filter.frag
 eldur_filter.frag.qsb
 eldur_fonts.js
+eldur_realm.js
 eldur_runtime.js
 page.js
