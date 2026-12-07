@@ -11109,3 +11109,71 @@ log("set");"#,
         out.page_js
     );
 }
+
+/// A paused stream keeps the size of the last frame it showed, though a
+/// pause takes the output off the capture session, which on some backends
+/// clears its `sourceRect`; a new frame's size replaces it, and a new
+/// `srcObject` forgets it. Chromium 158.0.8127.18 (Playwright's,
+/// `--disable-gpu`, a fake 640×480 camera): `640x480` at
+/// `loadedmetadata`, `640x480` paused, `0x0` once `srcObject = null`.
+#[test]
+fn qml6_a_paused_stream_keeps_its_frames_size() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var out = video._item.eldurVideoOutput;
+  function size(tag) { log(tag + " " + video.videoWidth + "x" + video.videoHeight); }
+  video.srcObject = s;
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  size("meta");
+  return video.play().then(function () {
+    video.pause();
+    out.sourceRect = Qt.rect(0, 0, 0, 0);
+    size("paused");
+    return video.play();
+  }).then(function () {
+    out.sourceRect = Qt.rect(0, 0, 320, 240);
+    video.pause();
+    out.sourceRect = Qt.rect(0, 0, 0, 0);
+    size("resized");
+    video.srcObject = null;
+    size("cleared");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "meta 640x480",
+            "paused 640x480",
+            "resized 320x240",
+            "cleared 0x0"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

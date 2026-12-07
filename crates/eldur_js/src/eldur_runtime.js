@@ -4489,7 +4489,13 @@ function _mediaState(raw) {
     var output = raw.eldurVideoOutput;
     if (output && typeof output.sourceRectChanged === "function") {
         output.sourceRectChanged.connect(function() {
-            if (!st.stream || st.metadata || !(output.sourceRect.width > 0)) {
+            if (!st.stream || !(output.sourceRect.width > 0)) {
+                return;
+            }
+            // Kept for while a pause has taken the output off the session,
+            // which can clear `sourceRect` though the frame stays shown.
+            st.frameSize = { width: output.sourceRect.width, height: output.sourceRect.height };
+            if (st.metadata) {
                 return;
             }
             // A stream's first frame: its size is known, and it plays if asked.
@@ -4509,7 +4515,8 @@ function _mediaState(raw) {
 // `MediaMetaData.Resolution`, which a `.pragma library` cannot name.
 var _META_RESOLUTION = 27;
 
-// The frame's size: the shown frame's, else, before one is shown, what the
+// The frame's size: the shown frame's (a stream's last one, while a pause
+// has taken the output off its session), else, before one is shown, what the
 // file says of its video track.
 function _mediaVideoSize(raw) {
     var out = raw.eldurVideoOutput;
@@ -4519,8 +4526,12 @@ function _mediaVideoSize(raw) {
     if (out.sourceRect.width > 0) {
         return out.sourceRect;
     }
+    var st = _mediaState(raw);
+    if (st.stream) {
+        return st.frameSize || { width: 0, height: 0 };
+    }
     var player = raw.eldurPlayer;
-    if (_mediaState(raw).stream || !player) {
+    if (!player) {
         return { width: 0, height: 0 };
     }
     var holders = [];
@@ -4591,6 +4602,7 @@ function _mediaSetStream(raw, stream) {
     _mediaSettle(st, false, _domError("AbortError", "The play() request was interrupted by a new load request."));
     st.stream = stream;
     st.metadata = false;
+    st.frameSize = null;
     st.ended = false;
     st.error = null;
     if (!stream) {
