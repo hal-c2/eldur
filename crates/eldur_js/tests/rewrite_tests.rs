@@ -3603,11 +3603,59 @@ function later() {
         ),
         format!("{fn_}`t`;"),
         "Eldur.window.Answer = 1;".to_string(),
-        "Eldur.window.Answer++;".to_string(),
+        format!("0, {}++;", maybe_window_place("Answer")),
         "delete Eldur.window.Answer;".to_string(),
         format!(
             "var gap = function() {{}}\n  0, {fn_}().x = {answer}\n  if (gap) 0, {answer}.y = 1\n"
         ),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
+/// What a write of `name` that reads it first, or must find it, names when a
+/// script may have set it on the window: the window's property when the
+/// window has one, else accessors that use the bare name, which throws
+/// ReferenceError.
+fn maybe_window_place(name: &str) -> String {
+    format!(
+        "(\"{name}\" in Eldur.window ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
+}
+
+/// An update or a compound assignment of a name a script may have set on the
+/// window reads it before it writes: when the window has no such property, it
+/// throws ReferenceError, as the bare name does in a browser, before its
+/// right-hand side runs and without setting the property. A logical
+/// assignment reads it first too. A simple assignment in sloppy code, which
+/// reads nothing, sets the window property, as one to a name nothing
+/// declares does.
+#[test]
+fn an_update_of_a_name_a_script_may_set_on_the_window_reads_it_first() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+Never++;
+--Never;
+Never += f();
+Never ||= 2;
+Never = 3;
+[Never] = [4];
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let place = maybe_window_place("Never");
+    for want in [
+        format!("0, {place}++;"),
+        format!("--{place};"),
+        format!("0, {place} += f();"),
+        format!("0, {place} || ({place} = 2);"),
+        "Eldur.window.Never = 3;".to_string(),
+        "[Eldur.window.Never] = [4];".to_string(),
     ] {
         assert!(js.contains(&want), "{want} missing:\n{js}");
     }

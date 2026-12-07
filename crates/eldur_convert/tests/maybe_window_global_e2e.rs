@@ -5,7 +5,7 @@
 //! a bare call of one runs with the window as `this`, and a bare assignment
 //! sets the window property.
 //!
-//! The expected value is V8's (Node 26, both scripts run in one `vm`
+//! The expected values are V8's (Node 26, both scripts run in one `vm`
 //! context whose global object is `window`): a bare name nothing declares
 //! resolves through the global object (`void arguments[1]` replaces nothing
 //! here, as no getter runs).
@@ -14,63 +14,56 @@ mod support;
 
 use eldur_convert::{Options, RootKind, convert_str};
 
-const PAGE: &str = r##"<!doctype html><html><head><meta charset="utf-8"></head><body>
-<p>probe</p>
-<script>
+/// The page's first script: it sets `Answer` and `Who` on the window through
+/// a parameter its function may have replaced, and `Never` not at all.
+const SETTER: &str = r##"<script>
 (function(w) {
   void arguments[1];
   w.Answer = 42;
   w.Who = function() { return this === window; };
   if (w.nothing) w.Never = 1;
 })(window);
-</script>
-<script>
-var log = [];
-log.push(Answer);
-log.push(typeof Never);
-try { log.push(Never); } catch (e) { log.push(e.name); }
-log.push(Who())
-Who()
-Answer = 7;
-log.push(window.Answer);
-function events() { return log.join(","); }
-</script></body></html>"##;
+</script>"##;
 
-const TEST: &str = r##"
+/// Converts a page of [`SETTER`] and `script`, whose `events()` the page
+/// returns, and checks in qmltestrunner that it comes to `want`.
+fn check(name: &str, script: &str, want: &str) {
+    let page = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\n<p>probe</p>\n\
+         {SETTER}\n<script>\n{script}\nfunction events() {{ return log.join(\",\"); }}\n\
+         </script></body></html>"
+    );
+    let test = format!(
+        r##"
 import QtQuick
 import QtTest
 
-Item {
+Item {{
     id: host
     width: 400
     height: 300
 
-TestCase {
+TestCase {{
     name: "MaybeWindowGlobal"
     when: windowShown
 
-    function test_a_name_maybe_set_on_the_window_is_read_from_it() {
+    function test_page() {{
         const component = Qt.createComponent("Main.qml")
         verify(component.status === Component.Ready, component.errorString())
-        const page = createTemporaryObject(component, host, { width: 400, height: 300 })
-        // A browser: "42,undefined,ReferenceError,true,7".
-        tryCompare(page, "eventsForTest", "42,undefined,ReferenceError,true,7")
-    }
-}
-}
-"##;
-
-#[test]
-fn a_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
-    if support::no_qt() {
-        return;
-    }
+        const page = createTemporaryObject(component, host, {{ width: 400, height: 300 }})
+        tryCompare(page, "eventsForTest", "{want}")
+    }}
+}}
+}}
+"##
+    );
     let options = Options {
         root: RootKind::Item,
         ..Options::default()
     };
-    let out = convert_str(PAGE, &options);
-    let dir = std::env::temp_dir().join(format!("eldur-maybe-window-{}", std::process::id()));
+    let out = convert_str(&page, &options);
+    let dir =
+        std::env::temp_dir().join(format!("eldur-maybe-window-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
         std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
@@ -83,7 +76,7 @@ fn a_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
                   Timer { interval: 20; running: true; repeat: true; \
                   onTriggered: parent.eventsForTest = Page.events() }\n";
     std::fs::write(&main, format!("{}{events}{}", &qml[..at], &qml[at..])).expect("write");
-    std::fs::write(dir.join("tst_maybe_window.qml"), TEST).expect("write test");
+    std::fs::write(dir.join("tst_maybe_window.qml"), test).expect("write test");
     let output = support::qmltestrunner()
         .args(["-platform", "offscreen", "-input"])
         .arg(dir.join("tst_maybe_window.qml"))
@@ -100,4 +93,59 @@ fn a_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
     assert!(output.status.success(), "{text}\n{page_js}");
     assert!(!text.contains("eldur:"), "{text}");
     assert!(!text.contains("Warning:"), "{text}");
+}
+
+#[test]
+fn a_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "read",
+        r##"
+var log = [];
+log.push(Answer);
+log.push(typeof Never);
+try { log.push(Never); } catch (e) { log.push(e.name); }
+log.push(Who())
+Who()
+Answer = 7;
+log.push(window.Answer);
+"##,
+        // A browser: "42,undefined,ReferenceError,true,7".
+        "42,undefined,ReferenceError,true,7",
+    );
+}
+
+/// An update or a compound assignment reads the name first: unset, it throws
+/// ReferenceError before the right-hand side runs and sets no property;
+/// set, the window's property is updated.
+#[test]
+fn an_update_of_a_name_a_script_may_set_on_the_window_reads_it_first() {
+    if support::no_qt() {
+        return;
+    }
+    check(
+        "update",
+        r##"
+var log = [];
+var ran = 0;
+try { Never++; } catch (e) { log.push(e.name); }
+log.push("Never" in window);
+try { Never += (ran = 1); } catch (e) { log.push(e.name); }
+log.push(ran, "Never" in window);
+try { Never ||= (ran = 2); } catch (e) { log.push(e.name); }
+log.push(ran, "Never" in window);
+Answer++;
+Answer += 1;
+log.push(window.Answer);
+delete Answer;
+try { Answer++; } catch (e) { log.push(e.name); }
+log.push("Answer" in window);
+"##,
+        // A browser: "ReferenceError,false,ReferenceError,0,false,
+        // ReferenceError,0,false,44,ReferenceError,false".
+        "ReferenceError,false,ReferenceError,0,false,ReferenceError,0,false,44,\
+         ReferenceError,false",
+    );
 }

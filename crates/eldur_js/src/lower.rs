@@ -1550,17 +1550,20 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 .replace(it.span, format!("Eldur.window.{}", it.name));
         } else if self.shared.maybe_window_globals.contains(it.name.as_str()) {
             let name = &it.name;
-            let writes = it
-                .reference_id
-                .get()
-                .is_some_and(|r| self.scoping.get_reference(r).is_write());
-            // A write sets the window property, as a sloppy assignment to a
-            // name nothing declares does; a read is the window's property
-            // only when it has one (`in` sees no element id: the window's
-            // proxy traps `get` alone), else the bare name, which throws
-            // ReferenceError as in a browser.
-            let text = if writes {
+            let reference = it.reference_id.get().map(|r| self.scoping.get_reference(r));
+            let writes = reference.is_some_and(|r| r.is_write());
+            let reads = reference.is_some_and(|r| r.is_read());
+            // A write that reads nothing sets the window property, as a
+            // sloppy assignment to a name nothing declares does. One that
+            // reads first (`++`, `+=`, `||=`) is a place that throws
+            // ReferenceError, as the bare name does, unless the window has
+            // it. A read is the window's property only when it has one (`in`
+            // sees no element id: the window's proxy traps `get` alone), else
+            // the bare name, which throws ReferenceError as in a browser.
+            let text = if writes && !reads {
                 format!("Eldur.window.{name}")
+            } else if writes {
+                maybe_window_place(name)
             } else {
                 format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})")
             };
@@ -2997,6 +3000,19 @@ fn runtime_global(name: &str) -> Option<&'static str> {
 /// throws ReferenceError, as the call would in a browser.
 fn maybe_window_callee(name: &str) -> String {
     format!("(\"{name}\" in Eldur.window ? Eldur.window : {{ {name}: {name} }}).{name}")
+}
+
+/// A place for a write of `name`, a name a script may have set on the window,
+/// that reads it first: the window's property when the window has one, else
+/// one whose accessors use the bare name, which throws ReferenceError as in a
+/// browser. The object is chosen before anything the write evaluates runs,
+/// as the bare name is resolved first (ECMA-262 ResolveBinding), and a read
+/// through the getter throws before the right-hand side runs.
+fn maybe_window_place(name: &str) -> String {
+    format!(
+        "(\"{name}\" in Eldur.window ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
 }
 
 fn compound_binary_op(op: AssignmentOperator) -> Option<&'static str> {
