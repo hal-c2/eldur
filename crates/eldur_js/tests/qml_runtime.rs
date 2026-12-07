@@ -10990,3 +10990,47 @@ function more() {
     );
     assert!(!output.contains("is used before"), "{output}");
 }
+
+/// A meter's numbers come from its attributes, or the converter's values
+/// where it has none: never from the range the bar was last given to draw
+/// in, which a `min` above the `max` stretches and a clamped value fills.
+/// Chromium 158.0.8127.18 (`--disable-gpu`), the same script:
+/// `2 2 2 0 1 0 6 10 6 0 10 4`.
+#[test]
+fn qml6_a_meters_defaults_are_not_the_range_it_draws() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("k", 1, "meterK", TargetKind::Progress)
+        .with_id("w", 2, "meterW", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+function verify() {
+  var k = document.getElementById("k"), w = document.getElementById("w"), out = [];
+  k.min = 2; out.push(k.min, k.max, k.value);
+  k.min = 0; out.push(k.min, k.max, k.value);
+  w.min = 6; out.push(w.min, w.max, w.value);
+  w.min = 0; out.push(w.min, w.max, w.value);
+  return out.join(" ");
+}
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: meterK; objectName: "k"; property string eldurTag: "meter"; property var eldurAttrs: ({}); from: 0; to: 1; value: 0 }
+    ProgressBar { id: meterW; objectName: "w"; property string eldurTag: "meter"; property var eldurAttrs: ({ "max": "10", "value": "4" }); from: 0; to: 10; value: 4 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_METER " + Page.verify());
+        console.log("ELDUR_METER_RAW", meterK.from, meterK.to, meterK.value, meterW.from, meterW.to, meterW.value);
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_METER 2 2 2 0 1 0 6 10 6 0 10 4"),
+        "{output}"
+    );
+    assert!(output.contains("ELDUR_METER_RAW 0 1 0 0 10 4"), "{output}");
+}

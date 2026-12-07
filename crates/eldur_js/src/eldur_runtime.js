@@ -12853,9 +12853,17 @@ var _METER_NUMBERS = /^(value|min|max|low|high|optimum)$/;
 // Each of the meter's numbers: its attribute parsed as a float, else its
 // default, clamped in the spec's order. A bar converted without its
 // attributes took `min`, `max` and `value` as its `from`, `to` and `value`,
-// which stand for them until the page writes or removes one.
+// which stand for them until the page writes or removes one. Those are the
+// bar's numbers as converted, kept aside on first use: once a write syncs
+// the bar, its range is what it draws in (stretched past an equal `min` and
+// `max`, the value clamped into it), no longer a default for the others.
 function _meterNumbers(raw) {
-    var written = _meta(raw).meterWritten || {};
+    var m = _meta(raw);
+    var written = m.meterWritten || {};
+    var converted = m.meterConverted;
+    if (!converted) {
+        converted = m.meterConverted = { min: raw.from, max: raw.to, value: raw.value };
+    }
     var num = function(name, own) {
         var attr = getAttribute(raw, name);
         if (attr === null) {
@@ -12864,11 +12872,11 @@ function _meterNumbers(raw) {
         return _htmlFloat(attr);
     };
     var clamp = function(n, lo, hi) { return Math.min(Math.max(n, lo), hi); };
-    var min = num("min", raw.from);
+    var min = num("min", converted.min);
     min = min === null ? 0 : min;
-    var max = num("max", raw.to);
+    var max = num("max", converted.max);
     max = Math.max(max === null ? 1 : max, min);
-    var value = num("value", raw.value);
+    var value = num("value", converted.value);
     var low = num("low");
     low = clamp(low === null ? min : low, min, max);
     var high = num("high");
