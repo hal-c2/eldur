@@ -853,12 +853,21 @@ impl Resources for HttpResources {
         true
     }
 
+    /// Under [`Reach::Public`], every media file: the player follows
+    /// redirects and resolves names again at run time, where no check of
+    /// this resolver holds, so the bytes it plays are the ones fetched here,
+    /// each hop checked and counted against [`Limits`].
+    fn copies_media(&self, _url: &str) -> bool {
+        self.reach == Reach::Public
+    }
+
     /// Under [`Reach::Public`], the stream's URL is checked as a reference
-    /// is, before Qt's player is handed it, and so is every redirect it
-    /// gives (by a request that reads none of the body): the player then
-    /// opens where they end, the address that was checked. A name could
-    /// still resolve elsewhere when the player looks it up again; what this
-    /// refuses is what the page's URLs lead to now. Under [`Reach::Any`],
+    /// is, and so is every redirect it gives (by a request that reads none
+    /// of the body), and the URL where they end is returned. That is a
+    /// check at conversion only: the player asks again at run time, and a
+    /// server may then redirect it, or a name resolve, elsewhere. The
+    /// converter therefore never streams under [`Reach::Public`]: it copies
+    /// every media file ([`Resources::copies_media`]). Under [`Reach::Any`],
     /// the URL is the player's as it is, unrequested.
     fn stream(&mut self, url: &str) -> Option<String> {
         let written = url.trim();
@@ -972,6 +981,14 @@ impl<L: Resources> Resources for MixedResources<L> {
             self.remote.stream(url)
         } else {
             self.local.stream(url)
+        }
+    }
+
+    fn copies_media(&self, url: &str) -> bool {
+        if is_web_url(url) {
+            self.remote.copies_media(url)
+        } else {
+            self.local.copies_media(url)
         }
     }
 }

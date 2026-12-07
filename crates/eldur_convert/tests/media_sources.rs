@@ -206,6 +206,100 @@ fn an_image_with_the_document_s_scheme_and_no_slashes_is_read_against_base_href(
     assert_eq!(read, ["https://example.org/v/pic.png"]);
 }
 
+/// A resolver whose rules Qt's player could not keep at run time: it reads
+/// each media file itself, serving `served`, and has it copied.
+struct Copying {
+    served: &'static [(&'static str, &'static [u8])],
+    read: Vec<String>,
+    streamed: Vec<String>,
+}
+
+impl Resources for Copying {
+    fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+        let at = url::Url::parse(base).ok()?.join(url).ok()?;
+        self.read.push(at.to_string());
+        let (_, bytes) = self.served.iter().find(|(u, _)| *u == at.as_str())?;
+        Some(Resource {
+            resolved: at.to_string(),
+            bytes: bytes.to_vec(),
+        })
+    }
+
+    fn fetches_web(&self) -> bool {
+        true
+    }
+
+    fn copies_media(&self, _url: &str) -> bool {
+        true
+    }
+
+    fn stream(&mut self, url: &str) -> Option<String> {
+        self.streamed.push(url.to_owned());
+        Some(url.to_owned())
+    }
+}
+
+#[test]
+fn a_media_file_the_resolver_copies_is_read_and_played_from_the_copy() {
+    let mut copying = Copying {
+        served: &[
+            ("https://example.org/films/movie.mp4", b"movie"),
+            ("https://cdn.example.net/sound.ogg", b"sound"),
+        ],
+        read: Vec::new(),
+        streamed: Vec::new(),
+    };
+    let out = eldur_convert::convert(
+        &Input {
+            html: r#"<video src="movie.mp4#t=2" autoplay></video>
+<audio autoplay><source src="https://cdn.example.net/sound.ogg"></audio>
+<video src="gone.mp4"></video>"#
+                .to_owned(),
+            url: "https://example.org/films/page.html".to_owned(),
+        },
+        &Options::default(),
+        &mut copying,
+    );
+    let qml = out.main_qml().expect("Main.qml");
+    assert!(copying.streamed.is_empty(), "{:?}", copying.streamed);
+    assert_eq!(
+        copying.read,
+        [
+            "https://example.org/films/movie.mp4",
+            "https://cdn.example.net/sound.ogg",
+            "https://example.org/films/gone.mp4"
+        ]
+    );
+    for (path, bytes) in [
+        ("assets/films/movie.mp4", &b"movie"[..]),
+        ("assets/sound.ogg", &b"sound"[..]),
+    ] {
+        let file = out
+            .files
+            .iter()
+            .find(|f| f.path == std::path::Path::new(path))
+            .unwrap_or_else(|| panic!("{path} is copied"));
+        assert_eq!(file.contents, bytes, "{path}");
+        assert!(qml.contains(&format!(r#"source: "{path}""#)), "{qml}");
+    }
+    // Played as a file is: on completion, from the copy; no URL reaches Qt.
+    assert_eq!(qml.matches("play()").count(), 2, "{qml}");
+    assert!(
+        !qml.contains("example.org") && !qml.contains("cdn.example.net"),
+        "{qml}"
+    );
+    let warnings: Vec<String> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity >= Severity::Warning)
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        warnings.len() == 1 && warnings[0].contains("gone.mp4"),
+        "{warnings:#?}"
+    );
+}
+
 /// A local resolver, which fetches nothing.
 struct Local;
 

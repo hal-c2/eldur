@@ -79,8 +79,15 @@ and `<img src>`.
   Absolute `<img>` and `background-image` URLs are fetched and copied too;
   one a fetching resolver refused is not handed to Qt
   (`Resources::fetches_web`); with a local page, whose resolver fetches
-  nothing, Qt loads them. `MixedResources` puts it beside a local resolver
-  for a library user whose local page references the web; everything in a
+  nothing, Qt loads them. Under `Reach::Public` every `<video>` and
+  `<audio>` file is fetched and copied as well, within the same `Limits`
+  (one past them is a `warning[fetch]` naming its URL and the limit, and
+  its element has no source): Qt's player follows redirects and looks
+  names up again at run time, where no check of the resolver's holds, so
+  it plays the copy and makes no request (`Resources::copies_media`).
+  Under `Reach::Any` media is streamed (`Resources::stream`).
+  `MixedResources` puts it beside a local resolver for a library user
+  whose local page references the web; everything in a
   fetched document or sheet goes to the web side, and a background whose
   sheet is unknown is tried against the fetched bases only once one is
   among them, so fetched content never reads local files. `convert_url`

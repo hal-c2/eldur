@@ -585,3 +585,128 @@ fn hidden_media_plays_as_in_chromium() {
         problems.join("\n")
     );
 }
+
+/// A fetched page's media, played from the copies its resolver made: a
+/// player that read the web itself would apply none of the resolver's rules.
+const FETCHED_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaFetched"
+    when: windowShown
+
+    // The page has no script, so its elements are not named: each media
+    // element is the item that says where its player is.
+    function players(item, found) {
+        if (item.eldurPlayer)
+            found.push(item.eldurPlayer)
+        for (const kid of item.children)
+            players(kid, found)
+        return found
+    }
+
+    function test_copies_play() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        const found = players(page, [])
+        compare(found.length, 2, "the video and the audio")
+        for (const [i, player] of found.entries()) {
+            const name = ["movie", "sound"][i]
+            const source = player.source.toString()
+            verify(source === "assets/media/clip.webm",
+                   name + " plays the copy: " + source)
+            // The clip is half a second: it is playing, or has played.
+            tryVerify(() => player.position > 0 || player.mediaStatus === 7 /* EndOfMedia */,
+                      10000, name + " plays")
+            verify(player.error === 0 /* NoError */, name + ": " + player.errorString)
+        }
+    }
+}
+}
+"##;
+
+/// A resolver that fetches the web and copies media, as `eldur_fetch` does
+/// for a public page: it serves `clip.webm` as the page's neighbour.
+struct Fetched;
+
+impl Resources for Fetched {
+    fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+        let at = url::Url::parse(base).ok()?.join(url).ok()?;
+        if at.as_str() != "https://example.org/media/clip.webm" {
+            return None;
+        }
+        Some(Resource {
+            resolved: at.to_string(),
+            bytes: std::fs::read(here().join("clip.webm")).ok()?,
+        })
+    }
+
+    fn fetches_web(&self) -> bool {
+        true
+    }
+
+    fn copies_media(&self, _url: &str) -> bool {
+        true
+    }
+
+    fn stream(&mut self, url: &str) -> Option<String> {
+        panic!("{url} is copied, not streamed");
+    }
+}
+
+#[test]
+fn a_fetched_page_s_media_plays_from_its_copy() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("fetched.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: "https://example.org/media/fetched.html".to_owned(),
+        },
+        &options,
+        &mut Fetched,
+    );
+    let main = out.main_qml().expect("Main.qml");
+    assert!(!main.contains("example.org"), "{main}");
+    let dir = std::env::temp_dir().join(format!("eldur-media-fetched-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_fetched.qml"), FETCHED_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_fetched.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}

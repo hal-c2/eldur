@@ -167,21 +167,31 @@ fn copy(
         return Some(pass_through());
     }
     // A remote media file is streamed as a browser streams it (it may be
-    // long, or live), where the resolver lets Qt reach it. A relative one
-    // is remote when the document is: what it is resolved against decides.
-    if kind == File::Media
+    // long, or live), where the resolver lets Qt reach it, or copied where
+    // the resolver's rules must hold for every byte the player reads. A
+    // relative one is remote when the document is: what it is resolved
+    // against decides.
+    let copied_url = if kind == File::Media
         && let Some(absolute) = absolute_url(&resolved, base)
     {
-        if let Some(source) = cx.resources.stream(&absolute) {
-            return Some(ImageAsset {
-                source,
-                natural: None,
-            });
+        if !cx.resources.copies_media(&absolute) {
+            if let Some(source) = cx.resources.stream(&absolute) {
+                return Some(ImageAsset {
+                    source,
+                    natural: None,
+                });
+            }
+            not_found(&mut cx, src, kind);
+            return None;
         }
-        not_found(&mut cx, src, kind);
-        return None;
-    }
-    let Some(resource) = cx.resources.read(&resolved, base) else {
+        // A fragment is no part of a request; Qt reads none from a file.
+        let request = absolute.split_once('#').map_or(&*absolute, |(at, _)| at);
+        Some(request.to_owned())
+    } else {
+        None
+    };
+    let at = copied_url.as_deref().unwrap_or(&resolved);
+    let Some(resource) = cx.resources.read(at, base) else {
         if remote && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
@@ -192,7 +202,7 @@ fn copy(
         return Some(asset.clone());
     }
     let path = unique_path(
-        asset_path(&copy_name(src, &resolved, &resource.resolved, cx.base)),
+        asset_path(&copy_name(src, at, &resource.resolved, cx.base)),
         &images.files,
     );
     // The size is read from the file as written, before the copy drops

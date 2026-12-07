@@ -1029,3 +1029,131 @@ fn a_fetched_page_s_media_on_a_private_address_is_not_handed_to_qt() {
     assert!(text.contains("not on the public internet"), "{text}");
     assert_eq!(resources.fetch_count(), 0);
 }
+
+/// Converts `html` as the page at `url` that `http` fetched, giving the QML,
+/// the copied files and the fetch warnings.
+fn convert_fetched(
+    http: &mut HttpResources,
+    url: &str,
+) -> (String, Vec<eldur_convert::OutputFile>, Vec<String>) {
+    let input = http.fetch_page(url).expect("the page");
+    let output = eldur_convert::convert(&input, &Options::default(), http);
+    let qml = output.main_qml().expect("Main.qml").to_owned();
+    (qml, output.files, messages(http))
+}
+
+fn copied<'a>(files: &'a [eldur_convert::OutputFile], path: &str) -> Option<&'a [u8]> {
+    files
+        .iter()
+        .find(|f| f.path == std::path::Path::new(path))
+        .map(|f| f.contents.as_slice())
+}
+
+#[test]
+fn a_public_page_s_media_is_fetched_and_played_from_a_copy() {
+    // What the player would read is fetched by the resolver, each hop
+    // checked and counted, so a request Qt makes later cannot be sent
+    // elsewhere: no URL of the server reaches the QML.
+    const PAGE: &[u8] = br#"<video src="movie.mp4" autoplay></video>
+<video src="moved.mp4"></video>
+<video src="to-private.mp4"></video>
+<audio autoplay><source src="big.ogg"></audio>"#;
+    let to_private = "http://127.0.0.2:9/private";
+    let server = Server::start(BTreeMap::from([
+        ("/films/page.html", ok(PAGE)),
+        ("/films/movie.mp4", ok(b"movie bytes")),
+        ("/films/moved.mp4", redirect("/films/clip.webm")),
+        ("/films/clip.webm", ok(b"clip bytes")),
+        ("/films/to-private.mp4", redirect(to_private)),
+        ("/films/big.ogg", ok(&[7; 201])),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let limits = Limits {
+        max_resource_bytes: 200,
+        ..Limits::default()
+    };
+    assert!(PAGE.len() <= 200);
+    let mut http = HttpResources::with_public(limits, only_the_server_is_public, Names);
+    let at = |path: &str| format!("http://public.test:{port}{path}");
+    let (qml, files, warnings) = convert_fetched(&mut http, &at("/films/page.html"));
+    assert_eq!(
+        copied(&files, "assets/films/movie.mp4"),
+        Some(&b"movie bytes"[..])
+    );
+    assert_eq!(
+        copied(&files, "assets/films/moved.mp4"),
+        Some(&b"clip bytes"[..])
+    );
+    assert!(qml.contains(r#"source: "assets/films/movie.mp4""#), "{qml}");
+    assert!(qml.contains(r#"source: "assets/films/moved.mp4""#), "{qml}");
+    assert!(
+        !qml.contains("public.test") && !qml.contains("127.0.0"),
+        "{qml}"
+    );
+    // The redirect to a private address and the file past its cap are
+    // refused, each named with why; neither element has a source.
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
+    assert!(
+        warnings[0].contains(&at("/films/to-private.mp4"))
+            && warnings[0].contains("127.0.0.2 is not on the public internet"),
+        "{warnings:#?}"
+    );
+    assert!(
+        warnings[1].contains(&at("/films/big.ogg"))
+            && warnings[1].contains("larger than 200 bytes"),
+        "{warnings:#?}"
+    );
+    assert_eq!(qml.matches("source: ").count(), 2, "{qml}");
+    assert_eq!(qml.matches("play()").count(), 1, "{qml}");
+    // The page, a file, a redirect and its hop, the redirect whose hop was
+    // refused before it was made, and the file past its cap, refused unread.
+    assert_eq!(http.fetch_count(), 6);
+    assert_eq!(http.total_bytes(), PAGE.len() as u64 + 11 + 10);
+}
+
+#[test]
+fn a_public_page_s_media_counts_toward_its_limits() {
+    let server = Server::start(BTreeMap::from([
+        (
+            "/page.html",
+            ok(br#"<video src="a.mp4"></video><video src="b.mp4"></video>"#),
+        ),
+        ("/a.mp4", ok(&[1; 40])),
+        ("/b.mp4", ok(&[2; 40])),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let page = br#"<video src="a.mp4"></video><video src="b.mp4"></video>"#.len() as u64;
+    let limits = Limits {
+        max_total_bytes: page + 60,
+        ..Limits::default()
+    };
+    let mut http = HttpResources::with_public(limits, only_the_server_is_public, Names);
+    let url = format!("http://public.test:{port}/page.html");
+    let (qml, files, warnings) = convert_fetched(&mut http, &url);
+    assert!(copied(&files, "assets/a.mp4").is_some());
+    assert!(copied(&files, "assets/b.mp4").is_none());
+    assert!(qml.contains(r#"source: "assets/a.mp4""#), "{qml}");
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(
+        warnings[0].contains("/b.mp4")
+            && warnings[0].contains(&format!("past {} bytes in all", page + 60)),
+        "{warnings:#?}"
+    );
+}
+
+#[test]
+fn without_credentials_a_page_s_media_is_streamed_under_any_reach() {
+    let server = Server::start(BTreeMap::from([(
+        "/films/page.html",
+        ok(br#"<video src="movie.mp4"></video>"#),
+    )]));
+    let mut http = local_http();
+    let (qml, files, warnings) = convert_fetched(&mut http, &server.url("/films/page.html"));
+    assert!(
+        qml.contains(&format!(r#"source: "{}""#, server.url("/films/movie.mp4"))),
+        "{qml}"
+    );
+    assert!(copied(&files, "assets/films/movie.mp4").is_none());
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    assert_eq!(server.asked(), ["/films/page.html"]);
+}
