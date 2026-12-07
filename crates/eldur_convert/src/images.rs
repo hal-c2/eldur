@@ -223,6 +223,21 @@ fn copy(
         }
         return None;
     };
+    // A playlist names the files the player is to fetch: copied, it would
+    // have the player reach them (a key, a segment, at any address) under
+    // none of the resolver's rules, which the copy is for.
+    if copied_url.is_some() && is_playlist(&resource.bytes) {
+        cx.diags.warning(
+            "html",
+            crate::boxes::node_line(cx.doc, cx.node),
+            format!(
+                "media file `{}` is a playlist, whose parts the player would fetch \
+                 outside the resolver's rules; the element is left without a source",
+                eldur_css::quoted_reference(src)
+            ),
+        );
+        return None;
+    }
     if let Some(asset) = copied.get(&resource.resolved) {
         return Some(asset.clone());
     }
@@ -246,6 +261,21 @@ fn copy(
     images.files.push(OutputFile { path, contents });
     copied.insert(resource.resolved, asset.clone());
     Some(asset)
+}
+
+/// Whether `bytes` are a list of other files a player opens in turn: an HLS
+/// or a DASH manifest, or FFmpeg's concat list.
+fn is_playlist(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let start = text
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(text.len());
+    let text = &text[start..];
+    let head = &text[..text.len().min(1024)];
+    text.starts_with(b"#EXTM3U")
+        || text.starts_with(b"ffconcat version")
+        || (text.starts_with(b"<") && head.windows(4).any(|w| w == b"<MPD"))
 }
 
 fn not_found(cx: &mut CopyCx<'_, '_>, src: &str, kind: File) {

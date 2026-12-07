@@ -333,6 +333,56 @@ fn a_media_file_the_resolver_copies_is_read_and_played_from_the_copy() {
     );
 }
 
+/// A playlist names files the player would fetch itself, under none of the
+/// resolver's rules: it is not copied, and the element has no source.
+#[test]
+fn a_playlist_the_resolver_would_copy_is_left_out() {
+    let mut copying = Copying {
+        served: &[
+            (
+                "https://example.org/films/live.m3u8",
+                b"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"http://127.0.0.1:8080/private\"\nseg.ts\n",
+            ),
+            (
+                "https://example.org/films/dash.mpd",
+                b"<?xml version=\"1.0\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"></MPD>",
+            ),
+            ("https://example.org/films/movie.mp4", b"movie"),
+        ],
+        read: Vec::new(),
+        streamed: Vec::new(),
+    };
+    let out = eldur_convert::convert(
+        &Input {
+            html: r#"<video src="live.m3u8"></video><video src="dash.mpd"></video>
+<video src="movie.mp4"></video>"#
+                .to_owned(),
+            url: "https://example.org/films/page.html".to_owned(),
+        },
+        &Options::default(),
+        &mut copying,
+    );
+    let qml = out.main_qml().expect("Main.qml");
+    let copied: Vec<_> = out
+        .files
+        .iter()
+        .filter(|f| f.path.starts_with("assets"))
+        .map(|f| f.path.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(copied, ["assets/films/movie.mp4"]);
+    assert!(!qml.contains("m3u8") && !qml.contains("mpd"), "{qml}");
+    let warnings: Vec<String> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity >= Severity::Warning)
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        warnings.len() == 2 && warnings.iter().all(|w| w.contains("is a playlist")),
+        "{warnings:#?}"
+    );
+}
+
 /// A local resolver, which fetches nothing.
 struct Local;
 
