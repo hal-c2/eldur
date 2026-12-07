@@ -4582,27 +4582,78 @@ function _mediaState(raw) {
     var output = raw.eldurVideoOutput;
     if (output && typeof output.sourceRectChanged === "function") {
         output.sourceRectChanged.connect(function() {
-            if (!st.stream || !(output.sourceRect.width > 0)) {
+            if (!st.stream) {
+                return;
+            }
+            // The last stream's size, still on the output, has changed: what
+            // the output holds now is this stream's, or nothing.
+            _mediaFreshFrame(st);
+            if (!(output.sourceRect.width > 0)) {
                 return;
             }
             // Kept for while a pause has taken the output off the session,
             // which can clear `sourceRect` though the frame stays shown.
             st.frameSize = { width: output.sourceRect.width, height: output.sourceRect.height };
-            if (st.metadata) {
-                return;
-            }
-            // A stream's first frame: its size is known, and it plays if asked.
-            st.metadata = true;
-            _mediaStreamFlow(raw, st);
-            ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
-                _mediaFire(raw, t);
-            });
-            if (!st.paused) {
-                _mediaPlaying(raw, st);
+            if (!st.metadata) {
+                _mediaFirstFrame(raw, st);
             }
         });
     }
     return st;
+}
+
+// A stream's first frame: its size is known, and it plays if asked.
+function _mediaFirstFrame(raw, st) {
+    st.metadata = true;
+    _mediaStreamFlow(raw, st);
+    ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
+        _mediaFire(raw, t);
+    });
+    if (!st.paused) {
+        _mediaPlaying(raw, st);
+    }
+}
+
+// A new stream's output can still hold the last stream's frame, and its
+// `sourceRect` (Qt 6.11's FFmpeg backend keeps it): that is no frame of
+// the new one, which is only told by the rect changing or, a frame the same
+// size, by the sink's next frame, watched for until then.
+function _mediaStaleFrame(raw, st) {
+    var out = raw.eldurVideoOutput;
+    if (!out || !(out.sourceRect.width > 0)) {
+        return;
+    }
+    st.staleFrame = true;
+    var sink = out.videoSink;
+    if (!sink || typeof sink.videoFrameChanged !== "function") {
+        return;
+    }
+    var watch = function() {
+        if (!st.staleFrame || !st.stream) {
+            return;
+        }
+        _mediaFreshFrame(st);
+        var size = sink.videoSize && sink.videoSize.width > 0 ? sink.videoSize : out.sourceRect;
+        if (!(size.width > 0)) {
+            return;
+        }
+        st.frameSize = { width: size.width, height: size.height };
+        if (!st.metadata) {
+            _mediaFirstFrame(raw, st);
+        }
+    };
+    st.frameWatch = { sink: sink, watch: watch };
+    sink.videoFrameChanged.connect(watch);
+}
+
+// The output's frame is the stream's own from now on: no more watching
+// every frame for it.
+function _mediaFreshFrame(st) {
+    st.staleFrame = false;
+    if (st.frameWatch) {
+        st.frameWatch.sink.videoFrameChanged.disconnect(st.frameWatch.watch);
+        st.frameWatch = null;
+    }
 }
 
 // `MediaMetaData.Resolution`, which a `.pragma library` cannot name.
@@ -4616,12 +4667,17 @@ function _mediaVideoSize(raw) {
     if (!out) {
         return { width: 0, height: 0 };
     }
-    if (out.sourceRect.width > 0) {
-        return out.sourceRect;
-    }
     var st = _mediaState(raw);
     if (st.stream) {
-        return st.frameSize || { width: 0, height: 0 };
+        // Before its first frame a stream has no size, whatever the last
+        // one's left on the output.
+        if (!st.metadata) {
+            return { width: 0, height: 0 };
+        }
+        return out.sourceRect.width > 0 ? out.sourceRect : st.frameSize || { width: 0, height: 0 };
+    }
+    if (out.sourceRect.width > 0) {
+        return out.sourceRect;
     }
     var player = raw.eldurPlayer;
     if (!player) {
@@ -4659,7 +4715,7 @@ function _streamReady(raw, st) {
         return true;
     }
     var hasVideo = st.stream.getVideoTracks().length > 0 && raw.eldurVideoOutput;
-    return hasVideo ? raw.eldurVideoOutput.sourceRect.width > 0 : true;
+    return hasVideo ? !st.staleFrame && raw.eldurVideoOutput.sourceRect.width > 0 : true;
 }
 
 function _mediaDropSession(raw, st) {
@@ -4696,6 +4752,7 @@ function _mediaSetStream(raw, stream) {
     st.stream = stream;
     st.metadata = false;
     st.frameSize = null;
+    _mediaFreshFrame(st);
     st.ended = false;
     st.error = null;
     if (!stream) {
@@ -4709,6 +4766,7 @@ function _mediaSetStream(raw, stream) {
     if (raw.eldurPoster) {
         raw.eldurPoster.visible = false;
     }
+    _mediaStaleFrame(raw, st);
     var session = Qt.createQmlObject("import QtMultimedia; CaptureSession {}", raw, "eldur_capture");
     st.session = session;
     var video = stream.getVideoTracks().filter(function(t) { return t._qml; })[0];

@@ -720,7 +720,10 @@ frame that gives it its size, it is taken off the session (or a received
 track) and shows and plays nothing of the stream, whose tracks go on, and
 `play()` gives it back. What Qt's `VideoOutput` shows once its source is
 taken off is Qt's, where a browser keeps the last frame; an element paused
-before it ever played keeps its video until its first frame.
+before it ever played keeps its video until its first frame, and so does a
+paused element given a new `srcObject`: the last stream's `sourceRect`,
+which Qt's FFmpeg backend can leave on the output, is not that frame; a
+changed `sourceRect`, or the `VideoOutput` sink's next frame, is.
 
 **navigator.mediaDevices.** `enumerateDevices()` lists QtMultimedia's
 `MediaDevices` (`audioinput`, `videoinput`, `audiooutput`), as

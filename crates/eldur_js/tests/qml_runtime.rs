@@ -11327,6 +11327,155 @@ navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
     );
 }
 
+/// The fake media module, but with an output that keeps the last frame's
+/// `sourceRect` when its session lets it go or is destroyed, as Qt 6.11's
+/// FFmpeg backend can, and a `videoSink` whose `videoFrameChanged` a case
+/// fires for a frame the size of the one before. The output's `session` is
+/// the session that has it, for a case to see whether it is shown.
+fn fake_qt_multimedia_keeping_frames() -> Vec<(&'static str, &'static str)> {
+    let mut modules: Vec<(&str, &str)> = FAKE_QT_MULTIMEDIA
+        .iter()
+        .copied()
+        .filter(|(path, _)| {
+            *path != "QtMultimedia/VideoOutput.qml" && *path != "QtMultimedia/CaptureSession.qml"
+        })
+        .collect();
+    modules.push((
+        "QtMultimedia/VideoOutput.qml",
+        r#"import QtQuick
+Item {
+    property rect sourceRect: Qt.rect(0, 0, 0, 0)
+    property var session: null
+    readonly property QtObject videoSink: QtObject {
+        property size videoSize: Qt.size(0, 0)
+        signal videoFrameChanged(var frame)
+    }
+}
+"#,
+    ));
+    modules.push((
+        "QtMultimedia/CaptureSession.qml",
+        r#"import QtQuick
+QtObject {
+    id: session
+    property var camera: null
+    property var videoOutput: null
+    property var audioInput: null
+    property var audioOutput: null
+    property var shown: null
+    function letGo() {
+        if (shown && shown.session === session) {
+            shown.session = null;
+        }
+    }
+    onVideoOutputChanged: {
+        letGo();
+        shown = videoOutput;
+        if (shown) {
+            shown.session = session;
+        }
+    }
+    Component.onDestruction: letGo()
+}
+"#,
+    ));
+    modules
+}
+
+/// A new `srcObject` has no size until its own first frame, though the
+/// output still holds the last stream's: a paused element keeps the new
+/// stream's pictures coming until then, and its first frame is told by a
+/// new `sourceRect` or, the size the last one was, by the sink's next
+/// frame. Chromium 159.0.8154.6 (Playwright's, `--disable-gpu`, fake
+/// cameras of 640×480, 320×240 and 320×240): `loadedmetadata 640x480
+/// playing`, `a paused 640x480 paused`, `b set 0x0 paused`,
+/// `loadedmetadata 320x240 paused`, `b frame 320x240 paused`, `c set 0x0
+/// paused`, `loadedmetadata 320x240 paused`, `c frame 320x240 paused`.
+/// Whether the output is on a session is Eldur's own, the last word.
+#[test]
+fn qml6_a_new_stream_waits_for_its_own_first_frame() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let modules = fake_qt_multimedia_keeping_frames();
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+var out = video._item.eldurVideoOutput;
+function size(tag) {
+  log(tag + " " + video.videoWidth + "x" + video.videoHeight + (video.paused ? " paused" : " playing")
+    + (out.session ? " shown" : " hidden"));
+}
+var told = null;
+video.addEventListener("loadedmetadata", function () {
+  size("loadedmetadata");
+  if (told) { var t = told; told = null; t(); }
+});
+// The event is a task: each step goes on once its frame's has run.
+function metadata() { return new Promise(function (resolve) { told = resolve; }); }
+var md = navigator.mediaDevices;
+Promise.all([md.getUserMedia({ video: true }), md.getUserMedia({ video: true }), md.getUserMedia({ video: true })]).then(function (s) {
+  video.srcObject = s[0];
+  var played = video.play();
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  return played.then(function () {
+    video.pause();
+    size("a paused");
+    video.srcObject = s[1];
+    size("b set");
+    var b = metadata();
+    out.sourceRect = Qt.rect(0, 0, 320, 240);
+    return b;
+  }).then(function () {
+    size("b frame");
+    video.srcObject = s[2];
+    size("c set");
+    var c = metadata();
+    out.videoSink.videoSize = Qt.size(320, 240);
+    out.videoSink.videoFrameChanged(null);
+    return c;
+  }).then(function () {
+    size("c frame");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        &modules,
+    );
+    assert_eq!(
+        said,
+        [
+            "loadedmetadata 640x480 playing shown",
+            "a paused 640x480 paused hidden",
+            "b set 0x0 paused shown",
+            "loadedmetadata 320x240 paused hidden",
+            "b frame 320x240 paused hidden",
+            "c set 0x0 paused shown",
+            "loadedmetadata 320x240 paused hidden",
+            "c frame 320x240 paused hidden",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A page's object URLs are let go when the page is destroyed, though the
 /// page left up does nothing after (FileAPI §8.3: a document's blob URL
 /// store entries are revoked when it unloads); that page's own stay.
