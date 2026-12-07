@@ -344,3 +344,59 @@ fn a_resolver_that_fetches_but_does_not_say_what_it_streams_streams_nothing() {
     assert!(!qml.contains("media.example.com"), "{qml}");
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
 }
+
+#[test]
+fn a_file_the_resolver_reported_is_not_reported_again() {
+    // A resolver that says why it served nothing (as `eldur_fetch` does,
+    // naming the URL and the limit or status): a second warning of the
+    // converter's would name the same file without the reason.
+    struct Reporting {
+        refused: Vec<String>,
+    }
+    impl Resources for Reporting {
+        fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+            let at = url::Url::parse(base).and_then(|b| b.join(url)).ok()?;
+            self.refused.push(at.to_string());
+            None
+        }
+        fn fetches_web(&self) -> bool {
+            true
+        }
+        fn stream(&mut self, url: &str) -> Option<String> {
+            self.refused.push(url.to_owned());
+            None
+        }
+        fn copies_media(&self, url: &str) -> bool {
+            url.contains("copied")
+        }
+        fn reported(&self, url: &str, base: &str) -> bool {
+            url::Url::parse(base)
+                .and_then(|b| b.join(url))
+                .is_ok_and(|at| self.refused.contains(&at.to_string()))
+        }
+    }
+    let mut reporting = Reporting {
+        refused: Vec::new(),
+    };
+    let (qml, warnings) = convert(
+        r#"<img src="pic.png" width="1" height="1" alt="">
+<video src="copied.mp4" poster="poster.png"></video>
+<audio autoplay controls><source src="https://cdn.example.net/streamed.ogg"></audio>"#,
+        "https://example.org/films/page.html",
+        &mut reporting,
+    );
+    assert_eq!(
+        reporting.refused,
+        [
+            "https://example.org/films/pic.png",
+            "https://example.org/films/poster.png",
+            "https://example.org/films/copied.mp4",
+            "https://cdn.example.net/streamed.ogg"
+        ]
+    );
+    assert!(!qml.contains("example"), "{qml}");
+    assert!(
+        !warnings.iter().any(|w| w.contains("not found")),
+        "{warnings:#?}"
+    );
+}

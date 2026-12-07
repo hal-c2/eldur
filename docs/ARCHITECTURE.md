@@ -74,7 +74,9 @@ and `<img src>`.
   that fails or is refused is a `warning[fetch]` naming its URL, and one a
   bound refused names the bound (`Limit`), which the CLI follows with the
   option that raises it (`HttpResources::diagnostics_with`); only the
-  page failing is an error. Credentials in the page's URL go to its origin
+  page failing is an error. The converter adds no warning of its own for
+  an `<img>`, poster or media file the resolver reported
+  (`Resources::reported`), so each is named once, with why. Credentials in the page's URL go to its origin
   only and are in no URL it reports. It reaches only the public
   internet (`Reach::Public`): the page, a reference or a redirect hop that
   leads to this machine, a private network or a link-local address is

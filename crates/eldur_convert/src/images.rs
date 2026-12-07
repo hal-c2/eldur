@@ -181,7 +181,9 @@ fn copy(
                     natural: None,
                 });
             }
-            not_found(&mut cx, src, kind);
+            if !cx.resources.reported(&absolute, base) {
+                not_found(&mut cx, src, kind);
+            }
             return None;
         }
         // A fragment is no part of a request; Qt reads none from a file.
@@ -195,7 +197,9 @@ fn copy(
         if remote && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
-        not_found(&mut cx, src, kind);
+        if !cx.resources.reported(at, base) {
+            not_found(&mut cx, src, kind);
+        }
         return None;
     };
     if let Some(asset) = copied.get(&resource.resolved) {

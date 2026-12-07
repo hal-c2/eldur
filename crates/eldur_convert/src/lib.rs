@@ -131,6 +131,15 @@ pub trait Resources {
     fn copies_media(&self, _url: &str) -> bool {
         false
     }
+
+    /// Whether this resolver has itself reported why it did not serve
+    /// `url`, asked for against `base` ([`Resources::read`], or
+    /// [`Resources::stream`] for an absolute `url`). The converter then
+    /// adds no warning of its own for that file, which would name it a
+    /// second time and without the reason. By default `false`.
+    fn reported(&self, _url: &str, _base: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

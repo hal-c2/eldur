@@ -920,3 +920,72 @@ fn the_limits_are_given_as_sizes_and_seconds_on_the_command_line() {
         assert!(parsed.is_err(), "{bad:?} is refused");
     }
 }
+
+#[test]
+fn a_file_the_fetcher_refused_is_reported_once() {
+    let page = Server::start(BTreeMap::from([(
+        "/index.html",
+        (
+            "text/html",
+            br#"<!doctype html><html><body>
+<img src="missing.gif" width="1" height="1" alt="">
+<video poster="no-poster.gif"></video>
+</body></html>"#
+                .to_vec(),
+        ),
+    )]));
+    let td = TempDir::new("once");
+    let mut args = ConvertArgs::new(page.url("/index.html"));
+    let outcome = convert_with(&mut args, &td.0.join("out"));
+    for name in ["missing.gif", "no-poster.gif"] {
+        let about: Vec<&String> = outcome
+            .diagnostics
+            .iter()
+            .filter(|d| d.contains(name))
+            .collect();
+        assert!(
+            about.len() == 1 && about[0].starts_with("warning[fetch]") && about[0].contains("404"),
+            "{name}: {:#?}",
+            outcome.diagnostics
+        );
+    }
+    // With private hosts allowed, media is fetched (and copied) for a page
+    // whose URL gives credentials, as every public page's is.
+    let video = Server::start(BTreeMap::from([(
+        "/page.html",
+        (
+            "text/html",
+            br#"<!doctype html><html><body><video src="gone.mp4"></video></body></html>"#.to_vec(),
+        ),
+    )]));
+    let url = video
+        .url("/page.html")
+        .replacen("http://", "http://user:sesame@", 1);
+    let outcome = convert_with(&mut ConvertArgs::new(&url), &td.0.join("video"));
+    let about: Vec<&String> = outcome
+        .diagnostics
+        .iter()
+        .filter(|d| d.contains("gone.mp4"))
+        .collect();
+    assert!(
+        about.len() == 1 && about[0].starts_with("warning[fetch]") && about[0].contains("404"),
+        "{:#?}",
+        outcome.diagnostics
+    );
+
+    let video = vec![7; usize::try_from(MIB + 1).expect("fits")];
+    let (_server, url) = page_with_video(video);
+    let mut args = ConvertArgs::new(&url);
+    args.max_resource_size = Some(MIB);
+    let outcome = convert_with(&mut args, &td.0.join("big"));
+    let about: Vec<&String> = outcome
+        .diagnostics
+        .iter()
+        .filter(|d| d.contains("big.mp4"))
+        .collect();
+    assert!(
+        about.len() == 1 && about[0].contains("--max-resource-size"),
+        "{:#?}",
+        outcome.diagnostics
+    );
+}

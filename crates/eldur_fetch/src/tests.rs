@@ -1290,3 +1290,32 @@ fn without_credentials_a_page_s_media_is_streamed_under_any_reach() {
     assert!(warnings.is_empty(), "{warnings:#?}");
     assert_eq!(server.asked(), ["/films/page.html"]);
 }
+
+#[test]
+fn what_was_not_served_is_reported_by_the_side_that_reported_it() {
+    // A local resolver that reports nothing: the converter's own warning
+    // is the only one for a file it does not have.
+    struct NoFiles;
+    impl Resources for NoFiles {
+        fn read(&mut self, _url: &str, _base: &str) -> Option<Resource> {
+            None
+        }
+    }
+    let server = Server::start(BTreeMap::new());
+    let mut mixed = MixedResources {
+        local: NoFiles,
+        remote: local_http(),
+    };
+    let page = "/home/me/site/index.html";
+    let gone = server.url("/gone.png");
+    assert!(!mixed.reported(&gone, page), "not asked for yet");
+    assert!(mixed.read(&gone, page).is_none());
+    assert!(mixed.reported(&gone, page));
+    assert!(mixed.read("pic.png", page).is_none());
+    assert!(!mixed.reported("pic.png", page));
+    // Relative to a fetched sheet, and with a fragment: the URL fetched.
+    let sheet = server.url("/css/site.css");
+    assert!(mixed.read("../img/a.png#x", &sheet).is_none());
+    assert!(mixed.reported("../img/a.png", &sheet));
+    assert!(mixed.remote.reported(&server.url("/img/a.png#y"), page));
+}

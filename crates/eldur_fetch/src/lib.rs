@@ -955,6 +955,18 @@ impl Resources for HttpResources {
         }
     }
 
+    /// Whether a lookup of `url` against `base`, by [`Resources::read`] or
+    /// [`Resources::stream`], was not served: it is then among
+    /// [`HttpResources::diagnostics`], with why.
+    fn reported(&self, url: &str, base: &str) -> bool {
+        let written = url.trim();
+        let name = match resolve(written, base) {
+            Some(Ok(target)) => target.to_string(),
+            _ => written.to_owned(),
+        };
+        self.failures.iter().any(|f| f.url == name)
+    }
+
     /// Under [`Reach::Public`], the stream's URL is checked as a reference
     /// is, and so is every redirect it gives (by a request that reads none
     /// of the body), and the URL where they end is returned. That is a
@@ -1083,6 +1095,14 @@ impl<L: Resources> Resources for MixedResources<L> {
             self.remote.copies_media(url)
         } else {
             self.local.copies_media(url)
+        }
+    }
+
+    fn reported(&self, url: &str, base: &str) -> bool {
+        if is_web_url(base) || is_web_url(url) {
+            self.remote.reported(url, base)
+        } else {
+            self.local.reported(url, base)
         }
     }
 }
