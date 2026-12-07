@@ -11381,6 +11381,59 @@ fn qml6_an_images_width_attribute_sizes_it() {
     );
 }
 
+/// A source-less image's axes follow what sizes them now, not what did at
+/// its first `src`: an inline size cleared gives an axis back to the image,
+/// or to the attribute under it, and a removed attribute to the image.
+/// Chromium 159.0.8154.6, a 3×2 PNG: `style.width = "30px"` 30×20, then
+/// cleared 3×2, then `"6px"` 6×4; `style.height = "10px"` 15×10, cleared
+/// 3×2; `img.width = 60` under `style.width = "30px"` 30×20, cleared 60×40;
+/// `height="4"` under `style.height = "10px"` 15×10, cleared 6×4;
+/// `width="60"` 60×40, removed 3×2, then `img.width = 9` 9×6.
+#[test]
+fn qml6_an_images_cleared_size_gives_its_axis_back() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = image_boxes_trace(
+        &["e", "f", "g", "h", "r"],
+        r#"function start() {
+  el("e").style.width = "30px";
+  el("f").style.height = "10px";
+  el("g").width = 60;
+  el("g").style.width = "30px";
+  el("h").setAttribute("height", "4");
+  el("h").style.height = "10px";
+  el("r").setAttribute("width", "60");
+  var small = png(SMALL);
+  ["e", "f", "g", "h", "r"].forEach(function(id) { el(id).src = small; });
+  log("set");
+}
+function cleared() {
+  el("e").style.width = "";
+  el("f").style.height = "";
+  el("g").style.width = "";
+  el("h").style.height = "";
+  el("r").removeAttribute("width");
+}
+function again() {
+  el("e").style.width = "6px";
+  el("r").width = 9;
+}"#,
+        &["cleared", "again"],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded e 30.0x20.0 | f 15.0x10.0 | g 30.0x20.0 | h 15.0x10.0 | r 60.0x40.0",
+            "cleared e 3.0x2.0 | f 3.0x2.0 | g 60.0x40.0 | h 6.0x4.0 | r 3.0x2.0",
+            "again e 6.0x4.0 | f 3.0x2.0 | g 60.0x40.0 | h 6.0x4.0 | r 9.0x6.0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A paused stream keeps the size of the last frame it showed, though a
 /// pause takes the output off the capture session, which on some backends
 /// clears its `sourceRect` (the fake session does, so the size must have

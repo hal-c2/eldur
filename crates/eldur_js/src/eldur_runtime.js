@@ -11850,12 +11850,12 @@ function _setStyleAt(item, prop, value) {
         // The next pass adopts it: only the box form has all of a box's answers.
         // A replaced element (a frame, an image) keeps its item, which takes
         // the size itself.
-    } else if (name === "width") {
-        _inlinePx(raw, raw, "width", str);
+    } else if (name === "width" || name === "height") {
+        _inlinePx(raw, raw, name, str);
         _inlineInLayout(raw);
-    } else if (name === "height") {
-        _inlinePx(raw, raw, "height", str);
-        _inlineInLayout(raw);
+        if (m.imageAuto) {
+            _imageAxes(raw);
+        }
     } else if (name === "backgroundColor" || name === "background") {
         if (raw.background && raw.background.color !== undefined) {
             _inlinePaint(raw, raw.background, "color", str);
@@ -13299,7 +13299,10 @@ function _imageDrawn(raw) {
     }
     _meta(raw).imageAuto = {
         width: autoWidth, height: autoHeight, shown: shown, across: across, down: down,
-        implicitWidth: raw.implicitWidth, implicitHeight: raw.implicitHeight
+        implicitWidth: raw.implicitWidth, implicitHeight: raw.implicitHeight,
+        // An inline size cleared before the `src` left its axis a size of
+        // its own, which `_imageAxes` takes away.
+        sized: { width: Boolean(_inlineFind(raw, raw, "width")), height: Boolean(_inlineFind(raw, raw, "height")) }
     };
     _imageAxes(raw);
     return shown;
@@ -13353,6 +13356,16 @@ function _imageAxes(raw) {
     if (by.height === "attribute") {
         raw.height = _imageAttrPx(raw, "height") + down;
     }
+    // An axis whose size went (an inline one cleared, which gives back the
+    // value the box had before it, or an attribute removed) is given back
+    // to its implicit size, which follows the image.
+    if (by.width === null && a.sized.width) {
+        raw.width = undefined;
+    }
+    if (by.height === null && a.sized.height) {
+        raw.height = undefined;
+    }
+    a.sized = { width: by.width !== null, height: by.height !== null };
     raw.implicitWidth = a.implicitWidth;
     raw.implicitHeight = a.implicitHeight;
     if (by.width === null && by.height === null) {
