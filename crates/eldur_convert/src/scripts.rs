@@ -397,6 +397,19 @@ pub(crate) fn collect(
     if empties_elements {
         analysis.mark_all_queries_live();
     }
+    // An image's box holds no `Text` a static write could name; the runtime
+    // keeps the text an `<img>` is given, as a node it never draws.
+    let writes_into_images = analysis.text_writes.iter().any(|write| match write {
+        ElementRef::Query(query) => matches.get(query).is_some_and(|found: &Vec<NodeId>| {
+            found
+                .iter()
+                .any(|&n| doc.element(n).is_some_and(|e| e.local_name() == "img"))
+        }),
+        _ => false,
+    });
+    if writes_into_images {
+        analysis.runtime_dom = true;
+    }
     // Page code reaches the document only through the realm
     // (`docs/spec/script-worker.md`): every query is the runtime's to answer,
     // and every listener hears its events through the realm's dispatch. What

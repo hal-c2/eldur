@@ -254,6 +254,63 @@ fn an_untagged_image_without_a_source_draws_the_one_a_script_gives() {
     run("unnamed-shown", UNNAMED, UNNAMED_SHOWN_TEST, &["show", "size"]);
 }
 
+/// Text a script writes into an image, which draws none of it. Chromium:
+/// `"hi"`, then the image a script gives drawn at 3×2. (Chromium's image
+/// then has one child node, which the runtime does not make: a known gap.)
+const TEXT: &str = r##"<!doctype html><html><head><meta charset="utf-8"></head><body>
+<img id="preview" alt="">
+<script>
+function write() {
+  var p = document.getElementById("preview");
+  p.textContent = "hi";
+  return JSON.stringify(p.textContent);
+}
+function show() {
+  document.getElementById("preview").src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+}
+function size() {
+  var p = document.getElementById("preview");
+  return p.offsetWidth + "x" + p.offsetHeight;
+}
+</script></body></html>"##;
+
+const TEXT_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ImageText"
+    when: windowShown
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        compare(page.writeForTest(), "\"hi\"")
+        page.showForTest()
+        for (let i = 0; i < 40 && page.sizeForTest() !== "3x2"; ++i) {
+            wait(50)
+        }
+        compare(page.sizeForTest(), "3x2")
+    }
+}
+}
+"##;
+
+#[test]
+fn text_a_script_writes_into_an_image_is_kept_not_drawn() {
+    if support::no_qt() {
+        return;
+    }
+    run("text", TEXT, TEXT_TEST, &["write", "show", "size"]);
+}
+
 /// Converts `html`, gives its root a `<name>ForTest()` for each page function
 /// in `calls`, and runs `test` on it in qmltestrunner.
 fn run(name: &str, html: &str, test: &str, calls: &[&str]) {
