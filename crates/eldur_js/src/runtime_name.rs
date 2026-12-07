@@ -111,7 +111,8 @@ impl<'a> Visit<'a> for Renames<'_> {
 /// Gives every binding a page's scripts declare as `Eldur`, and each use of
 /// it, a name no script uses; says whether any source changed. A classic
 /// script's top-level `Eldur` is one global, so a bare `Eldur` in another
-/// script follows it; a module's top-level names are left to the bundler.
+/// script follows it; a module's, or an imported module's, top-level names
+/// are left to the bundler.
 pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
     if !scripts.iter().any(|s| s.source.contains(RUNTIME)) {
         return false;
@@ -154,7 +155,7 @@ pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
         };
         let mut renames = Renames {
             scoping: &parsed.scoping,
-            module: matches!(script.kind, ScriptKind::Module),
+            module: script.kind.is_module(),
             global_renamed,
             fresh: &fresh,
             shorthand: HashSet::new(),

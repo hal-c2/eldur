@@ -5475,6 +5475,20 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
         scripts[3].source,
         "const Eldur = 2;\nfunction inner() { let Eldur_2 = 3; return Eldur_2; }\nexport { Eldur };\n"
     );
+    // An imported module's top-level names are the bundler's to rename too:
+    // what it exports keeps its name for the modules that import it.
+    let mut imported = [ScriptInput {
+        kind: ScriptKind::ImportedModule,
+        ..module_script(
+            "f.js",
+            "export const Eldur = 2;\nfunction inner(Eldur) { return Eldur; }\n",
+        )
+    }];
+    assert!(free_runtime_name(&mut imported));
+    assert_eq!(
+        imported[0].source,
+        "export const Eldur = 2;\nfunction inner(Eldur_) { return Eldur_; }\n"
+    );
     let mut none = [classic("e.js", "var Eldur2 = 1; window.Eldur = 2;\n")];
     assert!(!free_runtime_name(&mut none));
     assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
