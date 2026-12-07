@@ -3375,9 +3375,12 @@ console.log(Getter, Unpassed, Indexed, Keyed, Own);
 /// A parameter named `arguments` is an ordinary binding, not the mapped
 /// object, so writing its elements leaves the other parameters as passed. A
 /// `var arguments` adds no binding of its own: it is the mapped object
-/// (ECMA-262 FunctionDeclarationInstantiation) until something else is
-/// assigned to it, and as the resolver does not follow what is assigned, a
-/// write through it may still change `w`.
+/// (ECMA-262 FunctionDeclarationInstantiation) until its initializer runs.
+/// After a `var arguments = []` at the top of the body nothing names the
+/// mapped object again: what follows runs after it, a nested function has
+/// its own, and an arrow is not hoisted. A write before it, in its own
+/// initializer, in an arrow called before it, or one behind a declarator in
+/// a branch that may not run, may still change `w`.
 #[test]
 fn a_binding_named_arguments_does_not_map_the_parameters() {
     let resolver = FakeResolver::default();
@@ -3386,13 +3389,18 @@ fn a_binding_named_arguments_does_not_map_the_parameters() {
         r#"
 (function(w, arguments) { arguments[0] = {}; w.Answer = 42; })(window, []);
 (function(w) { var arguments = []; arguments[0] = {}; w.Declared = 1; })(window);
+(function(w) { arguments[0] = {}; var arguments = []; w.Before = 1; })(window);
+(function(w) { if (c) { var arguments = []; } arguments[0] = {}; w.Branch = 1; })(window);
+(function(w) { var arguments = arguments; arguments[0] = {}; w.Itself = 1; })(window);
+(function(w) { var f = () => { arguments[0] = {}; }; f(); var arguments = []; w.Earlier = 1; })(window);
 (function(w) { arguments[0] = {}; w.Mapped = 1; })(window);
-console.log(Answer, Declared, Mapped);
+console.log(Answer, Declared, Before, Branch, Itself, Earlier, Mapped);
 "#,
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Eldur.window.Answer, Declared, Mapped)";
+    let want = "console.log(Eldur.window.Answer, Eldur.window.Declared, Before, Branch, \
+                Itself, Earlier, Mapped)";
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 

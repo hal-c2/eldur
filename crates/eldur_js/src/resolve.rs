@@ -4,7 +4,7 @@ use oxc_ast::ast::{
     AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Class,
     ComputedMemberExpression, Expression, ForOfStatement, ForStatementLeft, Function,
     IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-    TaggedTemplateExpression, UnaryExpression, VariableDeclarator,
+    TaggedTemplateExpression, UnaryExpression, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, ScopeId, Scoping, SymbolId};
@@ -211,6 +211,9 @@ fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping)
         scoping: &'s Scoping,
         scope: ScopeId,
         name: Option<SymbolId>,
+        /// A `var arguments` whose initializer has run by the point
+        /// reached: from then on that binding holds what it was given.
+        replaced: Option<SymbolId>,
         passed: usize,
         found: bool,
     }
@@ -241,6 +244,7 @@ fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping)
         /// binding of its own (ECMA-262 FunctionDeclarationInstantiation).
         /// A function or lexical declaration of that name in `f` leaves `f`
         /// none, and one in a block or an arrow's parameters hides it there.
+        /// Once a `var arguments = v` at the top of `f` has run, it is `v`.
         fn is_arguments(&self, id: &IdentifierReference<'_>) -> bool {
             if id.name != "arguments" {
                 return false;
@@ -254,6 +258,9 @@ fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping)
             };
             if Some(symbol) == self.name {
                 return true;
+            }
+            if Some(symbol) == self.replaced {
+                return false;
             }
             let declared = self.scoping.symbol_scope_id(symbol);
             if declared == self.scope {
@@ -346,10 +353,29 @@ fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping)
         scoping,
         scope,
         name: f.id.as_ref().and_then(|id| id.symbol_id.get()),
+        replaced: None,
         passed,
         found: false,
     };
-    mentions.visit_function_body(body);
+    // In source order, so that only what follows a `var arguments = v` at
+    // the top of the body reads `v`: nothing after it runs before it, as a
+    // nested function has its own `arguments` and an arrow is not hoisted.
+    // A declarator in a block, a loop or a branch may not run.
+    for statement in &body.statements {
+        mentions.visit_statement(statement);
+        if let Statement::VariableDeclaration(decl) = statement
+            && decl.kind == VariableDeclarationKind::Var
+        {
+            for d in &decl.declarations {
+                if let BindingPattern::BindingIdentifier(b) = &d.id
+                    && b.name == "arguments"
+                    && d.init.is_some()
+                {
+                    mentions.replaced = b.symbol_id.get();
+                }
+            }
+        }
+    }
     mentions.found
 }
 
