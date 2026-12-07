@@ -299,6 +299,11 @@ pub(crate) fn rewrite(
                 .used_names
                 .insert(v.parsed.scoping.symbol_name(sym_id).to_string());
         }
+        // A sloppy assignment creates a global by such a name, and a read
+        // finds one another page's script or the window made.
+        for name in v.parsed.scoping.root_unresolved_references().keys() {
+            shared.used_names.insert(name.to_string());
+        }
         if matches!(v.input.kind, ScriptKind::Classic) {
             collect_program_declared_names(&v.parsed.program, &mut claimed_top_names);
             for name in v.parsed.scoping.root_unresolved_references().keys() {
@@ -1886,7 +1891,7 @@ impl PageBuffers {
                             self.init_stmts
                                 .push(format!("{rest_name} = Eldur.objectRest({init_str}, []);"));
                         } else {
-                            let tmp = format!("__eldur_obj_{}", lowerer.shared.fresh_id());
+                            let tmp = lowerer.shared.fresh_temp("__eldur_obj_");
                             self.init_stmts.push(format!(
                                 "{{ const {tmp} = {init_str}; ({{ {} }} = {tmp}); {rest_name} = Eldur.objectRest({tmp}, [{}]); }}",
                                 regular_props.join(", "),

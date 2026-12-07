@@ -55,8 +55,13 @@ pub(crate) struct SharedRewriteState {
     /// registered for `Eldur.listen` / `Eldur.dispatchEvent`.
     pub dynamic_listener_slots: HashSet<(String, String)>,
     pub redispatching_slots: Vec<String>,
-    /// Top-level identifiers already claimed so generated helper names never collide.
+    /// Every name the page's scripts declare, in any scope, or reference
+    /// without declaring, and every name generated so far, so a generated
+    /// name neither collides with nor hides one of them.
     pub used_names: HashSet<String>,
+    /// The generated names that are the same wherever they are used, such
+    /// as a param-less `catch`'s parameter, by their base.
+    pub fixed_names: HashMap<String, String>,
     /// Names a script sets on the window that no classic script declares and
     /// the window does not have itself: a bare reference to one is that
     /// property, as in a browser, where the window's properties are global
@@ -202,6 +207,23 @@ impl SharedRewriteState {
             }
             suffix += 1;
         }
+    }
+
+    /// A name for `base`'s use that is the same each time it is asked for;
+    /// it may stand in several scopes, as none of the page's names has it.
+    pub(crate) fn fixed_name(&mut self, base: &str) -> String {
+        if let Some(found) = self.fixed_names.get(base) {
+            return found.clone();
+        }
+        let name = self.alloc_fn_name(base);
+        self.fixed_names.insert(base.to_string(), name.clone());
+        name
+    }
+
+    /// A temporary named `base` and a fresh number.
+    pub(crate) fn fresh_temp(&mut self, base: &str) -> String {
+        let id = self.fresh_id();
+        self.alloc_fn_name(&format!("{base}{id}"))
     }
 
     /// The helpers checking lazy modules' lexical bindings, declared once.
@@ -2511,7 +2533,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 if regular_props.is_empty() {
                     out_decls.push(format!("{rest_name} = Eldur.objectRest({init_str}, [])"));
                 } else {
-                    let tmp = format!("__eldur_obj_{}", self.shared.fresh_id());
+                    let tmp = self.shared.fresh_temp("__eldur_obj_");
                     if hoist_top_var {
                         self.hoisted_top_vars.push(tmp.clone());
                     }
@@ -2583,7 +2605,9 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
         walk::walk_catch_clause(self, it);
         if it.param.is_none() {
             let header_span = Span::new(it.span.start, it.body.span.start);
-            self.editor.replace(header_span, "catch (__eldur_err) ");
+            let param = self.shared.fixed_name("__eldur_err");
+            self.editor
+                .replace(header_span, format!("catch ({param}) "));
         }
     }
 
@@ -2804,9 +2828,8 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                     .replace(Span::new(insert_pos, insert_pos), format!(" {inits}"));
             } else {
                 let ctor_code = if it.heritage.is_some() {
-                    format!(
-                        "\n    constructor(...__eldur_args) {{ super(...__eldur_args); {inits} }}"
-                    )
+                    let args = self.shared.fixed_name("__eldur_args");
+                    format!("\n    constructor(...{args}) {{ super(...{args}); {inits} }}")
                 } else {
                     format!("\n    constructor() {{ {inits} }}")
                 };
@@ -2839,7 +2862,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 // so the class is held under that name.
                 let tmp = match &it.id {
                     Some(id) => self.bound_name(id).to_owned(),
-                    None => format!("__eldurCls_{}", self.shared.fresh_id()),
+                    None => self.shared.fresh_temp("__eldurCls_"),
                 };
                 let inits = static_inits
                     .iter()

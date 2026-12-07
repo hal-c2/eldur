@@ -4790,3 +4790,103 @@ fn the_runtime_is_not_named_access() {
     resolve_named_elements(&mut scripts, &ids, &analysis);
     assert_eq!(scripts[0].source, "Eldur.frameDocument(\"a.html\", {});\n");
 }
+
+/// The TDZ helpers' names avoid every name the page declares, a local in a
+/// nested scope too: a moved `let __eldur_tdz` would otherwise be declared
+/// holding itself, `let __eldur_tdz = __eldur_tdz;`, and throw.
+#[test]
+fn tdz_helpers_avoid_a_local_named_like_them() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "shadow.js",
+        r#"
+function run() {
+  const read = () => __eldur_tdz + __eldur_tdz_error + __eldur_tdz_set + __eldur_const_write;
+  let __eldur_tdz = 1;
+  let __eldur_tdz_error = 2;
+  let __eldur_tdz_set = 3;
+  const __eldur_const_write = 4;
+  return read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    for helper in [
+        "__eldur_tdz",
+        "__eldur_tdz_error",
+        "__eldur_tdz_set",
+        "__eldur_const_write",
+    ] {
+        assert!(
+            !js.contains(&format!("function {helper}(")),
+            "{helper} shadows the page's local\n{js}"
+        );
+    }
+    assert!(!js.contains("__eldur_tdz = __eldur_tdz;"), "{js}");
+    assert!(js.contains("function __eldur_tdz_2() {}"), "{js}");
+}
+
+/// A global a sloppy script creates by assigning it is the page's name as
+/// much as a declared one: the TDZ sentinel must not be that global, which
+/// the assignment would overwrite.
+#[test]
+fn tdz_helpers_avoid_an_implicit_global_named_like_them() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "implicit.js",
+        r#"
+function setup() { __eldur_tdz = "page"; }
+function run() {
+  const read = () => x;
+  let x = 1;
+  return read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(!js.contains("function __eldur_tdz()"), "{js}");
+    assert!(js.contains("function __eldur_tdz_2() {}"), "{js}");
+    assert!(js.contains("let x = __eldur_tdz_2;"), "{js}");
+}
+
+/// The names lowering gives a param-less `catch`, a derived class's
+/// constructor and an object rest's or a class expression's temporary hide
+/// none of the page's own bindings.
+#[test]
+fn lowered_temporaries_avoid_the_pages_names() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "temps.js",
+        r#"
+var __eldur_err = "outer";
+var __eldur_args = "args";
+var __eldurCls_0 = "c0", __eldurCls_1 = "c1", __eldurCls_2 = "c2";
+function risky() {
+  try { throw 1; } catch { return __eldur_err; }
+}
+class A {}
+class B extends A { seen = __eldur_args; }
+function rest(o) {
+  const __eldur_obj_0 = 0, __eldur_obj_1 = 1, __eldur_obj_2 = 2;
+  const { a, ...others } = o;
+  return __eldur_obj_0 + __eldur_obj_1 + __eldur_obj_2 + a + others;
+}
+const C = class { static seen = __eldurCls_0 + __eldurCls_1 + __eldurCls_2; };
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(!js.contains("catch (__eldur_err)"), "{js}");
+    assert!(!js.contains("...__eldur_args)"), "{js}");
+    // Whichever counter value the temporaries take, none is a page name.
+    for n in 0..3 {
+        assert!(!js.contains(&format!("__eldur_obj_{n} = o")), "{js}");
+        assert!(
+            !js.contains(&format!("const __eldurCls_{n} = class")),
+            "{js}"
+        );
+    }
+    assert!(js.contains("return __eldur_err;"), "{js}");
+}
