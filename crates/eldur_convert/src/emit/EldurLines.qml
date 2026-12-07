@@ -595,6 +595,14 @@ Item {
                 if (!line.empty || line.blanks.length > 0) {
                     built.push(line);
                 }
+                // That line ends an anonymous block: it is a last line, which
+                // justification leaves as it is.
+                for (let k = built.length - 1; k >= 0 && !built[k].block; --k) {
+                    if (!built[k].empty) {
+                        built[k].last = true;
+                        break;
+                    }
+                }
                 const margin = item.Layout;
                 built.push({ block: item, x: margin.leftMargin, empty: false });
                 line = _newLine();
@@ -895,7 +903,7 @@ Item {
             let shift = cut.start;
             const free = width - cut.start - cut.end - l.end;
             // The last line stays as it is, as a browser leaves it.
-            if (free > 0 && textAlign === Text.AlignJustify && !noWrap && index < built.length - 1) {
+            if (free > 0 && textAlign === Text.AlignJustify && !noWrap && index < built.length - 1 && !l.last) {
                 _justify(l, free);
             }
             if (free > 0 && !(noWrap && textAlign === Text.AlignLeft)) {

@@ -77,12 +77,12 @@ fn run(case: &Case<'_>) {
     // after a write.
     let hooks = format!(
         "    property string sizesNow: \"\"\n\
-        \x20   Timer {{ running: true; repeat: true; interval: 10; onTriggered: parent.sizesNow = Page.sizes() + parent.qmlSizes() }}\n\
+        \x20   Timer {{ running: true; repeat: true; interval: 10; onTriggered: parent.sizesNow = Page.sizes() + parent.qmlSizes(parent) }}\n\
         \x20   function stepForTest(n) {{ return Page.step(n); }}\n\
         \x20   function qmlFind(item, pred) {{ if (pred(item)) return item; for (let i = 0; i < item.children.length; ++i) {{ const f = qmlFind(item.children[i], pred); if (f) return f; }} return null; }}\n\
         {}\n",
         if case.qml.is_empty() {
-            "    function qmlSizes() { return \"\"; }"
+            "    function qmlSizes(root) { return \"\"; }"
         } else {
             case.qml
         }
@@ -230,5 +230,34 @@ fn a_box_moved_between_lines_keeps_its_own_display() {
             "81.8 0.0 60.0 40.0 45.0 20.0",
             "0.0 20.0 60.0 40.0 60.0 20.0",
         ],
+    });
+}
+
+/// Chromium 158 (Playwright's), 1280×800: under `text-align: justify` the
+/// line before a block-level box ends an anonymous block, so it is a last
+/// line and stays as it is: "words" ends at 72.0, not at the 300px edge.
+/// Before the video shows, "two words after" is one last line, and the run
+/// holds the space before "after", so it is measured once the video shows.
+#[test]
+fn the_line_before_a_block_level_box_is_not_justified() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "justify",
+        page: format!(
+            "<div id=\"d\" style=\"text-align:justify\">two words <video id=\"v\" style=\"display:none\"></video> after</div>\
+             <script>function step(n) {{ document.getElementById('v').style.display = 'block'; }}\n{VIDEO_SIZES}</script>"
+        ),
+        // Where the Text of "two words" ends on the line it ends.
+        qml: "    function qmlSizes(root) {
+        const v = qmlFind(root, k => k.objectName === \"v\");
+        if (!v || !v.visible) {
+            return \"\";
+        }
+        const t = qmlFind(root, k => typeof k.text === \"string\" && k.text.indexOf(\"two words\") === 0);
+        return t ? \" \" + (t.x + t.width).toFixed(1) : \" none\";
+    }",
+        expected: &["0.0 0.0 0.0 0.0 20.0", "0.0 20.0 60.0 40.0 80.0 72.0"],
     });
 }
