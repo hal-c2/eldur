@@ -17607,6 +17607,14 @@ function _insertInFlow(container, rawNodes, rawRef) {
     }
     _reflowFilled(container, true, { at: placed, count: rawNodes.length });
     rawNodes.forEach(_noteNumbered);
+    // Lines that take a box hear what it is, whatever lines it was on before.
+    if (typeof container.setBlockLevel === "function") {
+        rawNodes.forEach(function(item) {
+            if (item) {
+                _linesTakeLevel(container, item);
+            }
+        });
+    }
     // Before the script reads styles back; removals settle with the layouts.
     _renumber(container);
 }
@@ -37394,14 +37402,23 @@ function _gShowUnslotted(raw, display) {
 // its own `display` was; a script's block-level one gives it a line of its
 // own, and clearing it, or an inline-level one, puts it back on the lines.
 // `none` leaves it where it is, hidden. What the lines place is the item a
-// margin wrapped the box in (`_shownItem`), not the box.
+// margin wrapped the box in (`_shownItem`), not the box. Which it is stays
+// with that item, as its `display` does, so lines it is moved to are told
+// on insertion (`_insertInFlow`), and lines it left forget it.
 var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
 
 function _linesBlockLevel(raw, display) {
+    if (display === "none") {
+        return;
+    }
     var placed = _shownItem(raw);
-    var lines = placed.parent;
-    if (display !== "none" && lines && typeof lines.setBlockLevel === "function") {
-        lines.setBlockLevel(placed, _BLOCK_LEVEL.test(display));
+    _meta(placed).linesBlockLevel = _BLOCK_LEVEL.test(display);
+    _linesTakeLevel(placed.parent, placed);
+}
+
+function _linesTakeLevel(lines, item) {
+    if (lines && typeof lines.setBlockLevel === "function") {
+        lines.setBlockLevel(item, _meta(item).linesBlockLevel === true);
     }
 }
 

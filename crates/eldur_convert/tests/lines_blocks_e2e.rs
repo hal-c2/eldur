@@ -188,3 +188,47 @@ fn adjacent_block_level_boxes_collapse_their_margins() {
         });
     }
 }
+
+/// Chromium 158 (Playwright's), 1280×800: the video's rect and both
+/// `<div>`s' heights as it is shown block-level in one, moved to the other,
+/// made inline there, and moved back. A page that moves elements and writes
+/// `el.style.display` holds the cascade rules, which place a box on their
+/// own; `el['style'].display` is a write the converter's analysis does not
+/// see, so this page keeps none, and its lines place the box.
+#[test]
+fn a_box_moved_between_lines_keeps_its_own_display() {
+    if support::no_qt() {
+        return;
+    }
+    run(&Case {
+        name: "moved",
+        page: "<div id=\"a\">before <video id=\"v\" style=\"display:none\"></video> after</div>\
+               <div id=\"b\">one <video id=\"w\" style=\"display:none\"></video> two</div>\
+               <script>\
+               function step(n) {\
+                 var v = document.getElementById('v');\
+                 if (n === 1 || n === 5) { v['style'].display = 'block'; }\
+                 if (n === 2) { document.getElementById('b').appendChild(v); }\
+                 if (n === 3) { v['style'].display = 'inline'; }\
+                 if (n === 4) { document.getElementById('a').appendChild(v); }\
+               }\
+               function sizes() {\
+                 var r = document.getElementById('v').getBoundingClientRect();\
+                 var a = document.getElementById('a').getBoundingClientRect();\
+                 var b = document.getElementById('b').getBoundingClientRect();\
+                 return [r.left, r.top, r.width, r.height, a.height, b.height]\
+                   .map(function(n) { return n.toFixed(1); }).join(' ');\
+               }\
+               </script>"
+            .to_owned(),
+        qml: "",
+        expected: &[
+            "0.0 0.0 0.0 0.0 20.0 20.0",
+            "0.0 20.0 60.0 40.0 80.0 20.0",
+            "0.0 40.0 60.0 40.0 20.0 60.0",
+            "56.0 20.0 60.0 40.0 20.0 45.0",
+            "81.8 0.0 60.0 40.0 45.0 20.0",
+            "0.0 20.0 60.0 40.0 60.0 20.0",
+        ],
+    });
+}

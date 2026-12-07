@@ -559,6 +559,12 @@ Item {
         _running = true;
         _laidOut = true;
         const children = Array.from(lines.children).filter(k => !_layerPart(k));
+        // A box moved away is the lines' it went to; one coming back is told again.
+        for (const item of Array.from(_blockLevel)) {
+            if (children.indexOf(item) === -1) {
+                _blockLevel.delete(item);
+            }
+        }
         const wraps = !noWrap && width > 0;
         const room = wraps ? width : 1e6;
         const space = metrics.advanceWidth(" ");
