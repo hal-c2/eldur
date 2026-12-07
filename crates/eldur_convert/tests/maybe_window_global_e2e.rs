@@ -258,5 +258,17 @@ log.push(AliasProbe.id, typeof AliasProbe);
 "##,
         // A browser: "AliasProbe,object".
         "AliasProbe,object",
+    ); // Inside a function whose parameters hide every name of the window.
+    check_page(
+        "alias-shadowed",
+        element,
+        r##"
+var log = [];
+(function (w) { void arguments[1]; w.AliasProbe = 42; })(window);
+function read(window, globalThis, self) { return AliasProbe; }
+log.push(read(null, null, null));
+"##,
+        // A browser: "42".
+        "42",
     );
 }

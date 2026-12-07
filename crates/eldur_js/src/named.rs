@@ -142,8 +142,7 @@ impl NameUses<'_> {
         let window = self
             .maybe
             .contains(name.as_str())
-            .then(|| self.window_at(ident))
-            .flatten();
+            .then(|| self.window_at(ident));
         let Some(window) = window else {
             return match used {
                 // `typeof` of a name nothing answers to is "undefined", not
@@ -170,15 +169,19 @@ impl NameUses<'_> {
         }
     }
 
-    /// A name for the window that no binding hides where `ident` is.
-    fn window_at(&self, ident: &IdentifierReference<'_>) -> Option<&'static str> {
-        let scope = self
-            .scoping
-            .get_reference(ident.reference_id.get()?)
-            .scope_id();
+    /// A name for the window that no binding hides where `ident` is. The
+    /// page's own names come first, as they read best; where bindings hide
+    /// all of them, the runtime's window, which the lowering names a page's
+    /// `window` by anyway, still answers.
+    fn window_at(&self, ident: &IdentifierReference<'_>) -> &'static str {
+        let Some(reference) = ident.reference_id.get() else {
+            return "Eldur.window";
+        };
+        let scope = self.scoping.get_reference(reference).scope_id();
         ["window", "globalThis", "self"]
             .into_iter()
             .find(|w| self.scoping.find_binding(scope, (*w).into()).is_none())
+            .unwrap_or("Eldur.window")
     }
 }
 
