@@ -234,6 +234,7 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
         wanted,
         images: &images.by_node,
         background_images: &images.backgrounds,
+        unserved_backgrounds: &images.unserved,
         media: &images.media,
         svgs: &svgs,
         runtime_dom,
@@ -372,12 +373,16 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
                 crate::ua_rules::PossibleTags::new(&doc, &scripts.analysis).retain(&mut rules);
                 let mut with_rules = crate::images::Images {
                     backgrounds: images.backgrounds.clone(),
+                    unserved: images.unserved.clone(),
                     files: std::mem::take(&mut files),
                     ..Default::default()
                 };
                 crate::images::add_background_files(
                     &mut with_rules,
-                    crate::paint_values::background_urls(&rules, &options.viewport),
+                    crate::paint_values::background_urls(&rules, &options.viewport)
+                        .into_iter()
+                        .map(|url| (url, crate::images::FirstUse::default()))
+                        .collect(),
                     &sheets,
                     &input.url,
                     resources,

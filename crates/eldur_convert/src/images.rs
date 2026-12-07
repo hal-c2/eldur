@@ -44,6 +44,9 @@ pub(crate) struct Images {
     pub by_node: BTreeMap<NodeId, ImageAsset>,
     /// A background's `url()` as written → its `Image.source`.
     pub backgrounds: BTreeMap<String, String>,
+    /// The background images no file was found for, each reported once
+    /// (here or by the resolver): the elements that use one add nothing.
+    pub unserved: std::collections::BTreeSet<String>,
     /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
     pub media: BTreeMap<NodeId, String>,
     pub files: Vec<OutputFile>,
@@ -307,41 +310,60 @@ pub(crate) fn collect_backgrounds(
     resources: &mut dyn Resources,
     diags: &mut Diagnostics,
 ) {
-    let mut urls = std::collections::BTreeSet::new();
-    let mut add = |style: &eldur_css::ComputedStyle| {
+    let mut urls: BTreeMap<String, FirstUse> = BTreeMap::new();
+    let mut add = |node: NodeId, style: &eldur_css::ComputedStyle| {
+        let line = crate::boxes::node_line(doc, node);
         if let Some(url) = &style.list_style_image {
-            urls.insert(url.clone());
+            urls.entry(url.clone()).or_insert(FirstUse {
+                line,
+                marker_only: true,
+            });
         }
         for layer in &style.background_layers {
             if let Some(eldur_css::Image::Url(url)) = &layer.image {
-                urls.insert(url.clone());
+                urls.entry(url.clone())
+                    .or_insert(FirstUse {
+                        line,
+                        marker_only: false,
+                    })
+                    .marker_only = false;
             }
         }
     };
     for node in doc.descendants(doc.root()) {
         if let Some(style) = styles.style(node) {
-            add(style);
+            add(node, style);
         }
     }
     for variant in &styles.variants {
-        for (_, style) in &variant.changed {
-            add(style);
+        for (node, style) in &variant.changed {
+            add(*node, style);
         }
     }
     add_background_files(images, urls, sheets, base, resources, diags);
 }
 
-/// Copies the files of `urls`, each once, under `assets/`.
+/// Where a background image is first used, for the warning when its file
+/// is not found.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FirstUse {
+    pub line: Option<u32>,
+    /// Used only as a `list-style-image`, for which a disc is drawn.
+    pub marker_only: bool,
+}
+
+/// Copies the files of `urls`, each once, under `assets/`. One not found is
+/// reported once, where it is first used, unless the resolver said why.
 pub(crate) fn add_background_files(
     images: &mut Images,
-    urls: std::collections::BTreeSet<String>,
+    urls: BTreeMap<String, FirstUse>,
     sheets: &[eldur_css::Stylesheet],
     base: &str,
     resources: &mut dyn Resources,
     diags: &mut Diagnostics,
 ) {
-    for url in urls {
-        if images.backgrounds.contains_key(&url) {
+    for (url, first) in urls {
+        if images.backgrounds.contains_key(&url) || images.unserved.contains(&url) {
             continue;
         }
         if url.starts_with("data:") {
@@ -363,14 +385,19 @@ pub(crate) fn add_background_files(
                 images.backgrounds.insert(url.clone(), url);
                 continue;
             }
-            diags.warning(
-                "css",
-                None,
-                format!(
-                    "background image `{}` was not found; it paints nothing",
-                    eldur_css::quoted_reference(&url)
-                ),
-            );
+            if !bases.iter().any(|b| resources.reported(&url, b)) {
+                let quoted = eldur_css::quoted_reference(&url);
+                diags.warning(
+                    "css",
+                    first.line,
+                    if first.marker_only {
+                        format!("`list-style-image` `{quoted}` was not found; a disc is drawn")
+                    } else {
+                        format!("background image `{quoted}` was not found; it paints nothing")
+                    },
+                );
+            }
+            images.unserved.insert(url);
             continue;
         };
         let resolved = std::mem::take(&mut resource.resolved);

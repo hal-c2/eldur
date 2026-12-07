@@ -228,6 +228,9 @@ impl Emitter<'_, '_> {
             }
             MarkerKind::Image(url) => {
                 let Some(source) = self.background_images.get(url).cloned() else {
+                    if self.unserved_backgrounds.contains(url) {
+                        return bullet(&MarkerKind::Disc);
+                    }
                     self.diags.warning(
                         "css",
                         line,

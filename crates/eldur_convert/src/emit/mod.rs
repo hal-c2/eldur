@@ -220,6 +220,9 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The file each `<img>` shows.
     pub images: BTreeMap<NodeId, crate::images::ImageAsset>,
     pub background_images: BTreeMap<String, String>,
+    /// The background images already reported as not found, which an
+    /// element using one does not report again.
+    pub unserved_backgrounds: std::collections::BTreeSet<String>,
     /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
     pub media: BTreeMap<NodeId, String>,
     /// The files inline `<svg>` elements are written to, by path: one for
@@ -398,6 +401,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
             imports: std::collections::BTreeSet::new(),
             images: BTreeMap::new(),
             background_images: BTreeMap::new(),
+            unserved_backgrounds: std::collections::BTreeSet::new(),
             media: BTreeMap::new(),
             svgs: BTreeMap::new(),
             runtime_dom: false,
