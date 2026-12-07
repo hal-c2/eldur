@@ -3348,6 +3348,51 @@ console.log(Length, Element, ArrowRead, Deep, Escaped, Aliased, Bumped, Destruct
     assert!(js.contains(want), "{want} missing:\n{js}");
 }
 
+/// A read of a property `arguments` does not own (a name it lacks, an element
+/// the call did not pass, an index not known until run time) may run a getter
+/// on `Object.prototype` with `this` bound to `arguments`, and the getter can
+/// write an element; `length`, `callee` and passed elements are its own data.
+#[test]
+fn a_parameter_beside_a_read_that_may_run_a_getter_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments.swap; w.Getter = 1; })(window);
+(function(w) { void arguments[1]; w.Unpassed = 1; })(window);
+(function(w) { var i = 0; void arguments[i]; w.Indexed = 1; })(window);
+(function(w) { void arguments["swap"]; w.Keyed = 1; })(window);
+(function(w) { void arguments.callee; void arguments["length"]; w.Own = 1; })(window);
+console.log(Getter, Unpassed, Indexed, Keyed, Own);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Getter, Unpassed, Indexed, Keyed, Eldur.window.Own)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
+/// A parameter or variable named `arguments` is an ordinary binding, not the
+/// mapped object, so writing its elements leaves the other parameters as
+/// passed.
+#[test]
+fn a_binding_named_arguments_does_not_map_the_parameters() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w, arguments) { arguments[0] = {}; w.Answer = 42; })(window, []);
+(function(w) { var arguments = []; arguments[0] = {}; w.Declared = 1; })(window);
+(function(w) { arguments[0] = {}; w.Mapped = 1; })(window);
+console.log(Answer, Declared, Mapped);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = "console.log(Eldur.window.Answer, Eldur.window.Declared, Mapped)";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+}
+
 /// An optional member of `arguments` called or used as a tag through
 /// parentheses, `(arguments?.[1])()`, still binds `this` to `arguments`, so
 /// the callee may change a parameter; read as a value, it changes none.

@@ -134,7 +134,7 @@ pub(crate) fn collect_window_property_writes(
                 // parameters writes the parameter too, which
                 // `symbol_is_mutated` does not see.
                 Expression::FunctionExpression(f)
-                    if !arguments_maps_parameters(f, self.scoping) =>
+                    if !arguments_maps_parameters(f, given(&it.arguments), self.scoping) =>
                 {
                     Some(&f.params.items)
                 }
@@ -190,42 +190,78 @@ pub(crate) fn collect_window_property_writes(
     .visit_program(program);
 }
 
+/// How many of a call's arguments are known to fill their own parameter: the
+/// ones before the first spread.
+fn given(args: &[oxc_ast::ast::Argument<'_>]) -> usize {
+    args.iter()
+        .take_while(|a| a.as_expression().is_some())
+        .count()
+}
+
 /// Whether `f` has a mapped `arguments` object through which its parameters
 /// may change: a sloppy function with simple parameters whose body (arrow
 /// functions included, as they share it) writes an element of `arguments`,
-/// calls through one (the callee's `this` is `arguments`), or lets
-/// `arguments` itself go anywhere but a member read.
-fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
-    struct Mentions(bool);
-    fn on_arguments(e: &Expression<'_>) -> bool {
-        matches!(unwrap_parens(e), Expression::Identifier(id) if id.name == "arguments")
+/// calls through one (the callee's `this` is `arguments`), reads a member
+/// that may be an accessor, or lets `arguments` itself go anywhere but a
+/// member read. `given` is how many arguments the call surely passes.
+fn arguments_maps_parameters(f: &Function<'_>, given: usize, scoping: &Scoping) -> bool {
+    struct Mentions<'s> {
+        scoping: &'s Scoping,
+        given: usize,
+        found: bool,
     }
-    fn member_of_arguments(e: &Expression<'_>) -> bool {
-        match unwrap_parens(e) {
-            Expression::StaticMemberExpression(m) => on_arguments(&m.object),
-            Expression::ComputedMemberExpression(m) => on_arguments(&m.object),
-            // `(arguments?.[1])()`: the parentheses keep the reference, so
-            // the call's `this` is `arguments` as without the `?.`.
-            Expression::ChainExpression(chain) => match &chain.expression {
-                ChainElement::StaticMemberExpression(m) => on_arguments(&m.object),
-                ChainElement::ComputedMemberExpression(m) => on_arguments(&m.object),
+    impl Mentions<'_> {
+        // Only the implicit object maps parameters; a parameter or variable
+        // named `arguments` is an ordinary binding, and resolves to it.
+        fn implicit(&self, id: &IdentifierReference<'_>) -> bool {
+            id.name == "arguments" && id.is_global_reference(self.scoping)
+        }
+        fn on_arguments(&self, e: &Expression<'_>) -> bool {
+            matches!(unwrap_parens(e), Expression::Identifier(id) if self.implicit(id))
+        }
+        fn member_of_arguments(&self, e: &Expression<'_>) -> bool {
+            match unwrap_parens(e) {
+                Expression::StaticMemberExpression(m) => self.on_arguments(&m.object),
+                Expression::ComputedMemberExpression(m) => self.on_arguments(&m.object),
+                // `(arguments?.[1])()`: the parentheses keep the reference, so
+                // the call's `this` is `arguments` as without the `?.`.
+                Expression::ChainExpression(chain) => match &chain.expression {
+                    ChainElement::StaticMemberExpression(m) => self.on_arguments(&m.object),
+                    ChainElement::ComputedMemberExpression(m) => self.on_arguments(&m.object),
+                    _ => false,
+                },
                 _ => false,
-            },
-            _ => false,
+            }
+        }
+        // A read of a property `arguments` does not own runs a getter with
+        // `this` bound to it (one on `Object.prototype`, say), and that getter
+        // may write an element. Its own data properties are `length`,
+        // `callee` and the elements the call passed.
+        fn own_data(&self, key: &Expression<'_>) -> bool {
+            match unwrap_parens(key) {
+                Expression::NumericLiteral(n) => {
+                    n.value.fract() == 0.0 && n.value >= 0.0 && n.value < self.given as f64
+                }
+                Expression::StringLiteral(s) => matches!(s.value.as_str(), "length" | "callee"),
+                _ => false,
+            }
         }
     }
-    impl<'a> Visit<'a> for Mentions {
+    impl<'a> Visit<'a> for Mentions<'_> {
         // Reached only where `arguments` is not the object of a member read.
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-            self.0 |= it.name == "arguments";
+            self.found |= self.implicit(it);
         }
         fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-            if !on_arguments(&it.object) {
+            if self.on_arguments(&it.object) {
+                self.found |= !matches!(it.property.name.as_str(), "length" | "callee");
+            } else {
                 walk::walk_static_member_expression(self, it);
             }
         }
         fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-            if on_arguments(&it.object) {
+            if self.on_arguments(&it.object) {
+                self.found |= !self.own_data(&it.expression);
                 self.visit_expression(&it.expression);
             } else {
                 walk::walk_computed_member_expression(self, it);
@@ -233,16 +269,16 @@ fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
         }
         fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
             if let Some(m) = it.as_member_expression() {
-                self.0 |= on_arguments(m.object());
+                self.found |= self.on_arguments(m.object());
             }
             walk::walk_simple_assignment_target(self, it);
         }
         fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-            self.0 |= member_of_arguments(&it.callee);
+            self.found |= self.member_of_arguments(&it.callee);
             walk::walk_call_expression(self, it);
         }
         fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
-            self.0 |= member_of_arguments(&it.tag);
+            self.found |= self.member_of_arguments(&it.tag);
             walk::walk_tagged_template_expression(self, it);
         }
         // A nested function has its own `arguments`.
@@ -262,9 +298,13 @@ fn arguments_maps_parameters(f: &Function<'_>, scoping: &Scoping) -> bool {
     let Some(body) = &f.body else {
         return false;
     };
-    let mut mentions = Mentions(false);
+    let mut mentions = Mentions {
+        scoping,
+        given,
+        found: false,
+    };
     mentions.visit_function_body(body);
-    mentions.0
+    mentions.found
 }
 
 pub(crate) fn is_global_document(expr: &Expression<'_>, scoping: &Scoping) -> bool {
