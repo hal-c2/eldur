@@ -5460,10 +5460,10 @@ const C = class { static seen = __eldurCls_0 + __eldurCls_1 + __eldurCls_2; };
 
 /// The lowering names the runtime `Eldur`, so a page's own binding of that
 /// name would stand in for it wherever it is in scope. Every such binding, in
-/// a classic script at any depth and in a module below its top level (whose
-/// own names the bundler renames), takes a name no script uses, and so does
-/// each reference to it: shorthand properties keep their key, and a bare name
-/// a classic script's top-level `Eldur` answers follows it.
+/// a classic script or a module at any depth, takes a name no script uses,
+/// and so does each reference to it: shorthand properties keep their key,
+/// imports and exports keep the name the modules share, and a bare name a
+/// classic script's top-level `Eldur` answers follows it.
 #[test]
 fn a_page_binding_named_like_the_runtime_is_renamed() {
     let mut scripts = [
@@ -5499,21 +5499,56 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
     );
     assert_eq!(
         scripts[3].source,
-        "const Eldur = 2;\nfunction inner() { let Eldur_2 = 3; return Eldur_2; }\nexport { Eldur };\n"
+        "const Eldur_2 = 2;\nfunction inner() { let Eldur_2 = 3; return Eldur_2; }\n\
+         export { Eldur_2 as Eldur };\n"
     );
-    // An imported module's top-level names are the bundler's to rename too:
-    // what it exports keeps its name for the modules that import it.
-    let mut imported = [ScriptInput {
+    // Across modules, the exported and imported name stays `Eldur`: an export
+    // list keeps it with `as`, and so does an import; an exported declaration
+    // loses its `export` to a list after it, with every name it declares.
+    let imported = |name, source| ScriptInput {
         kind: ScriptKind::ImportedModule,
-        ..module_script(
+        ..module_script(name, source)
+    };
+    let mut modules = [
+        imported(
             "f.js",
-            "export const Eldur = 2;\nfunction inner(Eldur) { return Eldur; }\n",
-        )
-    }];
-    assert!(free_runtime_name(&mut imported));
+            "export const Eldur = 2, other = 3\nexport function inner(Eldur) { return Eldur; }\n\
+             export { Eldur as alias };\nexport { Eldur as y } from \"./g.js\";\n",
+        ),
+        module_script(
+            "h.js",
+            "import { Eldur, other } from \"./f.js\";\nexport { Eldur };\nexport default Eldur;\n",
+        ),
+        imported(
+            "i.js",
+            "import Eldur from \"./g.js\";\nconsole.log(Eldur);\n",
+        ),
+        imported(
+            "j.js",
+            "export default function Eldur() { return Eldur; }\n",
+        ),
+        imported(
+            "k.js",
+            "export const { Eldur, b = Eldur } = o;\nexport class C {}\n",
+        ),
+        imported("l.js", "export class Eldur { m() { return Eldur; } }\n"),
+    ];
+    assert!(free_runtime_name(&mut modules));
+    let sources: Vec<&str> = modules.iter().map(|m| m.source.as_str()).collect();
     assert_eq!(
-        imported[0].source,
-        "export const Eldur = 2;\nfunction inner(Eldur_) { return Eldur_; }\n"
+        sources,
+        [
+            "const Eldur_ = 2, other = 3; export { Eldur_ as Eldur, other };\n\
+             export function inner(Eldur_) { return Eldur_; }\n\
+             export { Eldur_ as alias };\nexport { Eldur as y } from \"./g.js\";\n",
+            "import { Eldur as Eldur_, other } from \"./f.js\";\nexport { Eldur_ as Eldur };\n\
+             export default Eldur_;\n",
+            "import Eldur_ from \"./g.js\";\nconsole.log(Eldur_);\n",
+            "export default function Eldur_() { return Eldur_; }\n",
+            "const { Eldur: Eldur_, b = Eldur_ } = o; export { Eldur_ as Eldur, b };\n\
+             export class C {}\n",
+            "class Eldur_ { m() { return Eldur_; } } export { Eldur_ as Eldur };\n",
+        ]
     );
     // Written with an escape, the name is still the runtime's.
     let mut escaped = [classic(

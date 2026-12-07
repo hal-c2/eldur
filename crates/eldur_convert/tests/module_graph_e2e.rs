@@ -634,3 +634,17 @@ fn an_initializer_sees_what_ran_before_it() {
     let read = ["out"];
     assert_eq!(run("readlater", &read), wanted("readlater", &read));
 }
+
+/// Modules whose own top-level binding is named `Eldur`, as the runtime is in
+/// the lowered script: an exported `const` beside other names and an alias, a
+/// name in an export list, a default-exported function and an import. Each
+/// is the module's, is exported and imported under its name, and an element
+/// read where a parameter hides `document` is still the page's element.
+#[test]
+fn a_modules_own_eldur_is_its_binding_and_keeps_its_export_name() {
+    if support::no_qt() {
+        return;
+    }
+    let read = ["out"];
+    assert_eq!(run("runtimename", &read), wanted("runtimename", &read));
+}

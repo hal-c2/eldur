@@ -493,5 +493,14 @@
     "errors": [
       "Error: getter"
     ]
+  },
+  "runtimename": {
+    "lines": [
+      "exported 2 exported x string probe function listed x local"
+    ],
+    "text": {
+      "out": "string function"
+    },
+    "errors": []
   }
 }

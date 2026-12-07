@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><body>
+<p id="out">waiting</p>
+<p id="x">probe</p>
+<script type="module">
+import { log } from "./log.js";
+import { Eldur, other, alias, read } from "./names.js";
+import Named from "./dflt.js";
+import { Eldur as listed } from "./named.js";
+const here = (function (document) { return x.id + " " + document; })("local");
+log([Eldur, other, alias, read(null), Named(null), listed, here].join(" "));
+document.getElementById("out").textContent = typeof Eldur + " " + typeof Named;
+</script>
+</body></html>

@@ -2,48 +2,57 @@
 //! imports it under. A page's own binding of that name would stand in for the
 //! runtime wherever it is in scope, so `window.x` inside `function f(Eldur)`
 //! would read the parameter's `window`. Such bindings are given a name no
-//! script uses before any other pass sees the scripts.
+//! script uses before any other pass sees the scripts, so every `Eldur` a
+//! later pass writes is the runtime, a module's top level included.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     AssignmentTargetPropertyIdentifier, BindingIdentifier, BindingPattern, BindingProperty,
-    Expression, IdentifierReference, ObjectProperty,
+    Declaration, ExportDeclaration, ExportSpecifier, Expression, IdentifierReference,
+    ImportSpecifier, ModuleExportName, ObjectProperty,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{Scoping, SymbolId};
-use oxc_span::Span;
+use oxc_semantic::Scoping;
+use oxc_span::{GetSpan, Span};
 
 use crate::parse::{ParsedScript, parse_script};
 use crate::{ScriptInput, ScriptKind};
 
 const RUNTIME: &str = "Eldur";
 
+/// A name that is a binding's and also something else's, which keeps it.
+#[derive(Clone, Copy)]
+enum Shorthand {
+    /// `{ Eldur }`: the property's key.
+    Property,
+    /// `import { Eldur }`: the name the other module exports.
+    Import,
+    /// `export { Eldur }`: the name this module exports.
+    Export,
+}
+
 struct Renames<'s> {
+    source: &'s str,
     scoping: &'s Scoping,
-    module: bool,
     /// Whether a bare `Eldur` no binding here answers is a classic script's
     /// top-level one, and so renamed with it.
     global_renamed: bool,
     fresh: &'s str,
-    /// Where a shorthand property's name starts: the key has to stay.
-    shorthand: HashSet<u32>,
+    /// Where a shorthand's name starts, and what else the name is.
+    shorthand: HashMap<u32, Shorthand>,
     edits: Vec<(Span, String)>,
 }
 
 impl Renames<'_> {
-    fn renames(&self, symbol: SymbolId) -> bool {
-        // A module's own top-level names are renamed by the bundler, which
-        // keeps what it exports under its name.
-        !(self.module && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id())
-    }
-
     fn rename(&mut self, span: Span) {
-        let text = if self.shorthand.contains(&span.start) {
-            format!("{RUNTIME}: {}", self.fresh)
-        } else {
-            self.fresh.to_owned()
+        let fresh = self.fresh;
+        let text = match self.shorthand.get(&span.start) {
+            None => fresh.to_owned(),
+            Some(Shorthand::Property) => format!("{RUNTIME}: {fresh}"),
+            Some(Shorthand::Import) => format!("{RUNTIME} as {fresh}"),
+            Some(Shorthand::Export) => format!("{fresh} as {RUNTIME}"),
         };
         self.edits.push((span, text));
     }
@@ -51,7 +60,7 @@ impl Renames<'_> {
 
 impl<'a> Visit<'a> for Renames<'_> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        if it.name == RUNTIME && it.symbol_id.get().is_some_and(|s| self.renames(s)) {
+        if it.name == RUNTIME && it.symbol_id.get().is_some() {
             self.rename(it.span);
         }
     }
@@ -64,11 +73,7 @@ impl<'a> Visit<'a> for Renames<'_> {
             .reference_id
             .get()
             .and_then(|r| self.scoping.get_reference(r).symbol_id());
-        let renamed = match symbol {
-            Some(symbol) => self.renames(symbol),
-            None => self.global_renamed,
-        };
-        if renamed {
+        if symbol.is_some() || self.global_renamed {
             self.rename(it.span);
         }
     }
@@ -84,7 +89,7 @@ impl<'a> Visit<'a> for Renames<'_> {
                 _ => None,
             };
             if let Some(ident) = ident {
-                self.shorthand.insert(ident.span.start);
+                self.shorthand.insert(ident.span.start, Shorthand::Property);
             }
         }
         walk::walk_binding_property(self, it);
@@ -94,7 +99,7 @@ impl<'a> Visit<'a> for Renames<'_> {
         if it.shorthand
             && let Expression::Identifier(ident) = &it.value
         {
-            self.shorthand.insert(ident.span.start);
+            self.shorthand.insert(ident.span.start, Shorthand::Property);
         }
         walk::walk_object_property(self, it);
     }
@@ -103,16 +108,83 @@ impl<'a> Visit<'a> for Renames<'_> {
         &mut self,
         it: &AssignmentTargetPropertyIdentifier<'a>,
     ) {
-        self.shorthand.insert(it.binding.span.start);
+        self.shorthand
+            .insert(it.binding.span.start, Shorthand::Property);
         walk::walk_assignment_target_property_identifier(self, it);
+    }
+
+    fn visit_import_specifier(&mut self, it: &ImportSpecifier<'a>) {
+        if it.imported.span() == it.local.span {
+            self.shorthand
+                .insert(it.local.span.start, Shorthand::Import);
+        }
+        walk::walk_import_specifier(self, it);
+    }
+
+    fn visit_export_specifier(&mut self, it: &ExportSpecifier<'a>) {
+        // Only a local export's name is a reference; a re-export's is the
+        // other module's name.
+        if let ModuleExportName::IdentifierReference(local) = &it.local
+            && it.exported.span() == local.span
+        {
+            self.shorthand.insert(local.span.start, Shorthand::Export);
+        }
+        walk::walk_export_specifier(self, it);
+    }
+
+    /// `export const Eldur = 1` exports the binding under its own name, so
+    /// the declaration loses its `export` and an export list after it keeps
+    /// each name it declares.
+    fn visit_export_declaration(&mut self, it: &ExportDeclaration<'a>) {
+        let declared = it.declaration.span();
+        let root = self.scoping.root_scope_id();
+        let mut names: Vec<(u32, String)> = self
+            .scoping
+            .iter_bindings_in(root)
+            .filter_map(|symbol| {
+                let at = self.scoping.symbol_span(symbol);
+                (declared.start <= at.start && at.end <= declared.end)
+                    .then(|| (at.start, self.scoping.symbol_name(symbol).to_owned()))
+            })
+            .collect();
+        if names.iter().any(|(_, name)| name == RUNTIME) {
+            names.sort();
+            let list: Vec<String> = names
+                .into_iter()
+                .map(|(_, name)| {
+                    if name == RUNTIME {
+                        format!("{} as {RUNTIME}", self.fresh)
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            self.edits
+                .push((Span::new(it.span.start, declared.start), String::new()));
+            // A variable declaration written without its `;` needs one
+            // before the list; a function or a class ends at its `}`.
+            let end = it.span.end;
+            let ended = !matches!(it.declaration, Declaration::VariableDeclaration(_))
+                || self.source.as_bytes()[end as usize - 1] == b';';
+            self.edits.push((
+                Span::new(end, end),
+                format!(
+                    "{} export {{ {} }};",
+                    if ended { "" } else { ";" },
+                    list.join(", ")
+                ),
+            ));
+        }
+        walk::walk_export_declaration(self, it);
     }
 }
 
 /// Gives every binding a page's scripts declare as `Eldur`, and each use of
 /// it, a name no script uses; says whether any source changed. A classic
 /// script's top-level `Eldur` is one global, so a bare `Eldur` in another
-/// script follows it; a module's, or an imported module's, top-level names
-/// are left to the bundler.
+/// script follows it. A module's top-level `Eldur` is renamed too, as a
+/// runtime reference a later pass writes there would otherwise read it; what
+/// the module imports and exports keeps its name.
 pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
     // Parsing is skipped only where no identifier can be `Eldur`. One may be
     // spelled with escapes anywhere in it, `\u0045ldur` or `Eld\u{75}r`, and
@@ -160,11 +232,11 @@ pub fn free_runtime_name(scripts: &mut [ScriptInput]) -> bool {
             continue;
         };
         let mut renames = Renames {
+            source: &script.source,
             scoping: &parsed.scoping,
-            module: script.kind.is_module(),
             global_renamed,
             fresh: &fresh,
-            shorthand: HashSet::new(),
+            shorthand: HashMap::new(),
             edits: Vec::new(),
         };
         renames.visit_program(&parsed.program);

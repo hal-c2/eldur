@@ -369,6 +369,19 @@ log.push(f(7), q);
         // Chromium 159.0.8154.6: "number,7".
         "number,7",
     );
+    // A module's own top-level `Eldur` does not stand in for the runtime
+    // where a parameter hides `document`. The module runs after the classic
+    // script that declares `log`.
+    check_page(
+        "runtime-name-module",
+        "<div id=\"x\">probe</div>\n<script type=\"module\">\n\
+         const Eldur = null;\n\
+         function f(document) { return x.id + \" \" + document; }\n\
+         log.push(f(\"local\"), Eldur);\n</script>",
+        "var log = [];",
+        // Chromium 159.0.8154.6: "x local,".
+        "x local,",
+    );
 }
 
 /// An element's id used as a name, where a binding of the function hides

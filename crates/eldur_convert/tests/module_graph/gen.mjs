@@ -81,6 +81,7 @@ const out = {
   signalthrow: await record("signalthrow", ["out"]),
   nestedlisten: await record("nestedlisten", ["out"]),
   readlater: await record("readlater", ["out"]),
+  runtimename: await record("runtimename", ["out"]),
 };
 await browser.close();
 fs.writeFileSync(path.join(here, "chromium.json"), `${JSON.stringify(out, null, 2)}\n`);
