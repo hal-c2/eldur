@@ -3473,6 +3473,17 @@ function _fileClear(raw) {
     raw.eldurChosen = [];
 }
 
+// A reset button's generated handler (with no listener to dispatch to, a
+// form's reset is QML's own) empties a file input here, as `form.reset()`
+// does: the FileList a script kept is the runtime's, which a QML write to
+// `eldurChosen` cannot reach.
+function resetFiles(item) {
+    var raw = _unwrap(item);
+    if (_isFileInput(raw)) {
+        _fileClear(raw);
+    }
+}
+
 function _fileListSet(list, files) {
     for (var old = 0; old < list._files.length; ++old) {
         delete list[old];

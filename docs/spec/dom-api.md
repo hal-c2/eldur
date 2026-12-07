@@ -989,7 +989,12 @@ press opens the dialog itself. The files chosen are read whole, through Qt's
 Chromium, `files` is a `FileList` of them, `value` is `C:\fakepath\` and the
 first name, and `input` (composed) and `change` follow. A form reset that
 its `reset` listeners do not prevent empties `files`, the `FileList` a
-script kept included, and the names shown, without an event; `value = ""`
+script kept included, and the names shown, without an event. That is
+`form.reset()`, a reset button on a page that dispatches the reset to
+listeners, or a reset button's generated handler calling
+`Eldur.resetFiles(<input id>)`. A handler that only writes `eldurChosen = []`
+leaves a kept `FileList` full until `files` is next read, so a scripted
+page's converter writes the call (Known gap until it does). `value = ""`
 clears them, and any other value throws `InvalidStateError`. A choice still
 being read when the input is cleared, by either, is dropped: it neither
 restores files nor fires `input` and `change`. A `required` input with

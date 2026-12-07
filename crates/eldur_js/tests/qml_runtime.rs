@@ -11306,3 +11306,73 @@ function dispatched() {
         out.page_js
     );
 }
+
+/// A reset button's generated handler empties a file input through the
+/// runtime, as `form.reset()` does: its files, the `FileList` a script
+/// kept, and the names it shows, with no event a script hears. Chromium
+/// 158.0.8127.18 (Playwright's, `--disable-gpu`) on `<form><input
+/// type=file id=up><button type=reset>`, `a.txt` set as the files and
+/// `up.files` kept before the button is clicked: `0 true []` after.
+#[test]
+fn qml6_a_reset_buttons_handler_empties_a_kept_file_list() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let files = TempQmlDir::new("reset_files");
+    let a = files.write_file("a.txt", "hello");
+    let resolver = FakeResolver::default().with_id("up", 1, "fileIn", TargetKind::File);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var up, list;
+function keep() { up = document.getElementById("up"); list = up.files; log("kept " + list.length); }
+function after() { log("after " + list.length + " " + (list === up.files) + " [" + up.value + "]"); }
+"#;
+    let main = format!(
+        r#"Item {{
+    id: root
+    property int at: 0
+    Button {{
+        id: fileIn
+        objectName: "up"
+        property string eldurTag: "input"
+        property var eldurAttrs: ({{ "type": "file", "name": "up" }})
+        property var eldurChosen: []
+        function eldurChoose(urls) {{ Eldur.chooseFiles(fileIn, urls); }}
+    }}
+    Component.onCompleted: {{
+        (Page.__eldur_init || Eldur.init)(root);
+        fileIn.eldurChoose(["file://{a}"]);
+        step.start();
+    }}
+    Timer {{
+        id: step
+        interval: 150
+        repeat: true
+        onTriggered: {{
+            switch (root.at++) {{
+            case 1: Page.keep(); break;
+            case 2:
+                Eldur.resetFiles(fileIn);
+                Page.after();
+                console.log("FAPI label " + fileIn.eldurChosen.length);
+                Qt.quit();
+                break;
+            }}
+        }}
+    }}
+}}"#,
+        a = a.display(),
+    );
+    let (output, out) = run_page_with_env(
+        &resolver,
+        script,
+        &main,
+        &[],
+        &[("QML_XHR_ALLOW_FILE_READ", "1")],
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        ["kept 1", "after 0 true []", "label 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
