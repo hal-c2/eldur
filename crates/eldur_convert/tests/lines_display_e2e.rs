@@ -136,6 +136,15 @@ fn run(display: &str, show: &str, shown: &str) {
     }
     let main = dir.join("Main.qml");
     let qml = std::fs::read_to_string(&main).expect("Main.qml");
+    // The runtime places a written display by its own rules only on a page
+    // without cascade rules or open elements (`_gHasCascade`); with either,
+    // the cascade decides, and these cases would test that path instead.
+    for cascade in ["eldurCascadeRules", "eldurOpenElements"] {
+        assert!(
+            !qml.contains(cascade),
+            "{display}: the page is meant to have no cascade, but sets {cascade}"
+        );
+    }
     let at = qml.rfind('}').expect("root object");
     // `sizesNow` is read again as the lines are laid out, which happens a
     // turn after the write.
