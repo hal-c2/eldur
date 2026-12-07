@@ -3759,8 +3759,8 @@ Never = 3;
         format!("--{place};"),
         format!("0, {place} += f();"),
         format!(
-            "0, ((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = 2))({});",
-            place.strip_suffix(".Never").expect("a place of Never")
+            "0, ({} || (Eldur.window.Never = 2));",
+            maybe_window("Never")
         ),
         "Eldur.window.Never = 3;".to_string(),
         "[Eldur.window.Never] = [4];".to_string(),
@@ -3769,11 +3769,12 @@ Never = 3;
     }
 }
 
-/// Only an `await` or a `yield` of the assignment's own function keeps a
-/// logical assignment choosing its window place twice: a name that spells
-/// one, a property of that name, or a nested function's do not.
+/// A sloppy logical assignment chooses its window place once whatever its
+/// right-hand side holds: a name that spells `await` or `yield`, a property
+/// of that name, a nested function's `await`, and its own function's `await`
+/// all write the window the read found the name on, with no second choice.
 #[test]
-fn a_logical_assignment_is_kept_twice_only_for_its_own_await() {
+fn a_logical_assignment_chooses_its_window_place_once_whatever_its_right_side_holds() {
     let resolver = FakeResolver::default();
     let snippet = classic(
         "probe.js",
@@ -3786,21 +3787,19 @@ async function later() { Never ||= await p; }
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let place = maybe_window_place("Never", false);
-    let object = place.strip_suffix(".Never").expect("a place of Never");
+    let read = maybe_window("Never");
     for want in [
+        format!("({read} || (Eldur.window.Never = yieldValue + awaitCount + o.yield + o.await))"),
         format!(
-            "((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = yieldValue + awaitCount + o.yield + o.await))({object})"
+            "({read} || (Eldur.window.Never = () => Eldur.asyncRun(this, function*() {{ return (yield (p)); }})))"
         ),
-        format!(
-            "((__eldurPlace) => __eldurPlace.Never || (__eldurPlace.Never = () => Eldur.asyncRun(this, function*() {{ return (yield (p)); }})))({object})"
-        ),
+        format!("({read} || (Eldur.window.Never = (yield (p))))"),
     ] {
         assert!(js.contains(&want), "{want} missing:\n{js}");
     }
     assert!(
-        !js.contains("__eldurPlace.Never = await") && !js.contains("__eldurPlace.Never = (yield"),
-        "an await of its own function moved into the arrow:\n{js}"
+        !js.contains("__eldurPlace"),
+        "a logical assignment chose its window place twice:\n{js}"
     );
 }
 

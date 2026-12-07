@@ -10,7 +10,6 @@ use oxc_ast::ast::{
     ObjectPropertyKind, PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget,
     Statement, StaticBlock, StaticMemberExpression, TaggedTemplateExpression, UnaryExpression,
     UpdateExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
-    YieldExpression,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
@@ -1787,7 +1786,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             self.visit_expression(&it.right);
             let rhs_str = self.editor.extract_and_consume(it.right.span());
             let rep = match &it.left {
-                AssignmentTarget::AssignmentTargetIdentifier(id) if !suspends(&it.right) => {
+                AssignmentTarget::AssignmentTargetIdentifier(id) => {
                     maybe_window_logical(&lhs_str, &id.name, it.operator, &rhs_str)
                 }
                 _ => None,
@@ -3046,14 +3045,15 @@ fn maybe_window_place(name: &str, strict: bool) -> String {
     )
 }
 
-/// A logical assignment to a [`maybe_window_place`]: the object is chosen
-/// once, as the name is resolved once (ECMA-262 §13.15.2), so a getter that
-/// deletes the window's property still has the write land on the window.
-/// The caller keeps a right-hand side that [`suspends`] out: it cannot move
-/// into the arrow that holds the object, and keeps choosing it twice. A
-/// strict one keeps choosing it twice as well: its write checks the binding
-/// again (PutValue), and throws ReferenceError when the getter deleted the
-/// name.
+/// A sloppy logical assignment to a [`maybe_window_place`]. The name is
+/// resolved once, before the read (ECMA-262 §13.15.2), so the write lands
+/// where the read found it, even once a getter there deleted it: on the
+/// window, as a read that found no such name has already thrown
+/// ReferenceError. Nothing is chosen a second time, and the right-hand side
+/// stays where it was, so an `await` or `yield` in it keeps its function. A
+/// strict one is left to choose its place twice: its write checks the
+/// binding again (PutValue), and throws ReferenceError when the getter
+/// deleted the name, as Chromium does.
 fn maybe_window_logical(
     lhs: &str,
     name: &str,
@@ -3061,33 +3061,11 @@ fn maybe_window_logical(
     rhs: &str,
 ) -> Option<String> {
     let logic = logical_binary_op(op)?;
-    let object = lhs.strip_suffix(&format!(".{name}"))?;
-    if format!("{object}.{name}") != maybe_window_place(name, false) {
+    if lhs != maybe_window_place(name, false) {
         return None;
     }
-    Some(format!(
-        "((__eldurPlace) => __eldurPlace.{name} {logic} (__eldurPlace.{name} = {rhs}))({object})"
-    ))
-}
-
-/// Whether `expr` awaits or yields in the function it is written in. Its
-/// own functions' are theirs, and lowering writes a `yield` only for an
-/// `await`, so the source tells; a name such as `yieldValue` doesn't.
-fn suspends(expr: &Expression<'_>) -> bool {
-    struct Suspends(bool);
-    impl<'a> Visit<'a> for Suspends {
-        fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
-            self.0 = true;
-        }
-        fn visit_yield_expression(&mut self, _: &YieldExpression<'a>) {
-            self.0 = true;
-        }
-        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
-        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
-    }
-    let mut found = Suspends(false);
-    found.visit_expression(expr);
-    found.0
+    let read = maybe_window_read(name);
+    Some(format!("({read} {logic} (Eldur.window.{name} = {rhs}))"))
 }
 
 fn compound_binary_op(op: AssignmentOperator) -> Option<&'static str> {

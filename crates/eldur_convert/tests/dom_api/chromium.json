@@ -514,6 +514,9 @@
     "T compound string ]1",
     "T call TypeError",
     "T none ReferenceError",
+    "T quoted await",
+    "T yielded 6",
+    "T awaited 4 4",
     "T done"
   ],
   "written_map": [

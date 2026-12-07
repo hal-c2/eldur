@@ -50,6 +50,21 @@ try { CallEl(); } catch (e) { console.log('T call ' + e.name); CallEl = 0; }
 try { NoSuchProbe = 1; delete NoSuchProbe; NoSuchProbe; } catch (e) { console.log('T none ' + e.name); }
 </script>
 <script>
-console.log('T done');
+// A right-hand side that names `await` in a string, yields or awaits keeps
+// the binding its read resolved: the write makes the property again.
+gone('Quoted', 0);
+Quoted ||= "await";
+console.log('T quoted ' + window.Quoted);
+gone('Yielded', 0);
+function* yielding() { Yielded ||= yield 1; }
+var steps = yielding();
+steps.next();
+steps.next(6);
+console.log('T yielded ' + window.Yielded);
+gone('Awaited', 0);
+(async function() { Awaited ||= await 4; })().then(function() {
+  console.log('T awaited ' + window.Awaited + ' ' + Awaited);
+  console.log('T done');
+});
 </script>
 </body></html>
