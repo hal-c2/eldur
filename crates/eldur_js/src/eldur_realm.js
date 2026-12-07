@@ -4221,6 +4221,15 @@ function _setOnSlot(home, type, handler) {
     m.onHandlers[type] = isFn ? handler : null;
     if (isFn && !m.onSlots[type]) {
         m.onSlots[type] = function(domEv) {
+            // HTML §8.1.8.1: the window's `onerror` takes a reported
+            // exception's parts, and `true` cancels it.
+            if (home === window && type === "error" && _reportedError(domEv)) {
+                if (m.onHandlers[type].call(this, domEv.message, domEv.filename, domEv.lineno, domEv.colno,
+                    domEv.error) === true) {
+                    domEv.preventDefault();
+                }
+                return;
+            }
             if (m.onHandlers[type].call(this, domEv) === false) {
                 domEv.preventDefault();
             }
@@ -4230,6 +4239,12 @@ function _setOnSlot(home, type, handler) {
         _dropListener(home, type, m.onSlots[type]);
         m.onSlots[type] = null;
     }
+}
+
+// An `error` event the host fired to report an exception (`_reportException`).
+function _reportedError(domEv) {
+    var ev = domEv && domEv[_H] !== undefined ? domEv[_H] : domEv;
+    return Boolean(ev) && ev._reported === true;
 }
 
 // What an element's `on…` property reads.

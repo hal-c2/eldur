@@ -14483,11 +14483,12 @@ function _reportException(err) {
     ev.filename = "";
     ev.lineno = 0;
     ev.colno = 0;
+    // What `window.onerror` is called with the parts of: see `_setOnSlot`.
+    ev._reported = true;
     _reportingException = true;
     var told;
     try {
-        // The window's `error` listeners are kept where its other page
-        // events' are.
+        // At the window alone: no document or element is on its path.
         told = _dispatchOnPage(_listenerHome(window, "error"), "error", ev);
     } finally {
         _reportingException = false;
@@ -16091,6 +16092,12 @@ function _listenerHome(item, eventType) {
     // Called from outside a tick or event, the document may still be a gone page's.
     if (item === document || item === window) {
         _pageGone();
+    }
+    // The window's `error` is fired at the window alone when an exception is
+    // reported, which the document, whose `error` listeners the root keeps,
+    // does not hear.
+    if (item === window && String(eventType) === "error") {
+        return item;
     }
     // A script's own event type is in no table, and goes up to the document as any other.
     if ((item === document || item === window)

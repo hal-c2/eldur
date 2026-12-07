@@ -11335,6 +11335,71 @@ function dispatched() {
     );
 }
 
+/// The `error` event a listener's exception is reported with is fired at
+/// the window alone (HTML §8.1.4.6): its target, `this` and its one path
+/// entry are `window`, its capture and other listeners are both at the
+/// target, the document hears none of it, and `window.onerror` is called
+/// with the error's parts, where `true` cancels the event (HTML §8.1.8.1).
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`), the same
+/// listeners on a `<div>`'s throwing `ping`: `window capture 2 true |
+/// window true true true 2 false 1 true string number number Uncaught
+/// Error: boom boom true | onerror 5 Uncaught Error: boom boom string
+/// number | after true`, and nothing on the console.
+#[test]
+fn qml6_a_listeners_exception_is_an_error_event_at_the_window_alone() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function start() {
+  document.addEventListener("error", function (e) { log("document " + e.eventPhase); }, true);
+  document.addEventListener("error", function () { log("document bubble"); });
+  window.addEventListener("error", function (e) { log("window capture " + e.eventPhase + " " + (this === window)); }, true);
+  window.addEventListener("error", function (e) {
+    var path = e.composedPath();
+    log("window " + (this === window) + " " + (e.target === window) + " " + (e.currentTarget === window)
+      + " " + e.eventPhase + " " + e.bubbles + " " + path.length + " " + (path[0] === window)
+      + " " + typeof e.filename + " " + typeof e.lineno + " " + typeof e.colno
+      + " " + e.message + " " + e.error.message + " " + e.isTrusted);
+  });
+  window.onerror = function (m, f, l, c, err) {
+    log("onerror " + arguments.length + " " + m + " " + (err && err.message) + " " + typeof f + " " + typeof l);
+    return true;
+  };
+  window.addEventListener("error", function (e) { log("after " + e.defaultPrevented); });
+  document.getElementById("d").addEventListener("ping", function () { throw new Error("boom"); });
+}
+function fire() {
+  document.getElementById("d").dispatchEvent(new Event("ping"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "window capture 2 true",
+            "window true true true 2 false 1 true string number number Uncaught Error: boom boom true",
+            "onerror 5 Uncaught Error: boom boom string number",
+            "after true",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A reset button's generated handler empties a file input through the
 /// runtime, as `form.reset()` does: its files, the `FileList` a script
 /// kept, and the names it shows, with no event a script hears. Chromium
