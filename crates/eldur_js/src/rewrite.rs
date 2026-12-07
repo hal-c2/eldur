@@ -25,7 +25,7 @@ use crate::parse::{
     collect_unsupported_diagnostics, parse_script,
 };
 use crate::resolve::{
-    ScriptQueryBindings, build_cross_script_query_map, collect_window_property_writes,
+    ScriptQueryBindings, build_cross_script_query_map, collect_window_property_writes_and_maybe,
     extract_string_literal, is_global_document, is_global_ident, is_global_window,
     known_dom_event_from_on_prop, normalize_handler_event, resolve_module_specifier, unwrap_parens,
 };
@@ -319,10 +319,11 @@ pub(crate) fn rewrite(
     // the window too; `let`, `const` and `class` are not.
     let mut window_declarations: BTreeSet<String> = BTreeSet::new();
     for v in &valid_scripts {
-        collect_window_property_writes(
+        collect_window_property_writes_and_maybe(
             &v.parsed.program,
             &v.parsed.scoping,
             &mut shared.window_globals,
+            &mut shared.maybe_window_globals,
         );
         collect_setter_names(&v.parsed.program, &mut shared.setter_names);
         // A sloppy script's assignment to a name nothing declares makes it a
@@ -372,6 +373,13 @@ pub(crate) fn rewrite(
     shared
         .window_globals
         .retain(|name| !declared_globals.contains(name.as_str()));
+    let SharedRewriteState {
+        window_globals,
+        maybe_window_globals,
+        ..
+    } = &mut shared;
+    maybe_window_globals
+        .retain(|name| !declared_globals.contains(name.as_str()) && !window_globals.contains(name));
 
     // Pre-scan `.on<event> = ...` assignments across all valid scripts to find which
     // `(qml_id, event)` pairs cannot be hoisted as a single static top-level binding.

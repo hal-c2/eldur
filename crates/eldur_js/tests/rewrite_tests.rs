@@ -3313,9 +3313,13 @@ console.log(Spread, Mapped, Arrow, Strict, Defaulted, Inner);
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Spread, Mapped, Arrow, Eldur.window.Strict, \
-                Eldur.window.Defaulted, Eldur.window.Inner)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+    let want = format!(
+        "console.log(Spread, {mapped}, {arrow}, Eldur.window.Strict, \
+                Eldur.window.Defaulted, Eldur.window.Inner)",
+        mapped = maybe_window("Mapped"),
+        arrow = maybe_window("Arrow"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// Reading `arguments` (its length, an element as a value) leaves the
@@ -3342,10 +3346,17 @@ console.log(Length, Element, ArrowRead, Deep, Escaped, Aliased, Bumped, Destruct
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Eldur.window.Length, Eldur.window.Element, \
-                Eldur.window.ArrowRead, Eldur.window.Deep, Escaped, Aliased, Bumped, \
-                Destructured, Called)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+    let want = format!(
+        "console.log(Eldur.window.Length, Eldur.window.Element, \
+                Eldur.window.ArrowRead, Eldur.window.Deep, {escaped}, {aliased}, {bumped}, \
+                {destructured}, {called})",
+        escaped = maybe_window("Escaped"),
+        aliased = maybe_window("Aliased"),
+        bumped = maybe_window("Bumped"),
+        destructured = maybe_window("Destructured"),
+        called = maybe_window("Called"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// A read of a property `arguments` does not own (a name it lacks, an element
@@ -3368,8 +3379,14 @@ console.log(Getter, Unpassed, Indexed, Keyed, Own);
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Getter, Unpassed, Indexed, Keyed, Eldur.window.Own)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+    let want = format!(
+        "console.log({getter}, {unpassed}, {indexed}, {keyed}, Eldur.window.Own)",
+        getter = maybe_window("Getter"),
+        unpassed = maybe_window("Unpassed"),
+        indexed = maybe_window("Indexed"),
+        keyed = maybe_window("Keyed"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// A parameter named `arguments` is an ordinary binding, not the mapped
@@ -3399,9 +3416,16 @@ console.log(Answer, Declared, Before, Branch, Itself, Earlier, Mapped);
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Eldur.window.Answer, Eldur.window.Declared, Before, Branch, \
-                Itself, Earlier, Mapped)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+    let want = format!(
+        "console.log(Eldur.window.Answer, Eldur.window.Declared, {before}, {branch}, \
+                {itself}, {earlier}, {mapped})",
+        before = maybe_window("Before"),
+        branch = maybe_window("Branch"),
+        itself = maybe_window("Itself"),
+        earlier = maybe_window("Earlier"),
+        mapped = maybe_window("Mapped"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// `arguments` is the function's mapped object only where no other binding
@@ -3431,10 +3455,16 @@ console.log(Answer, Lexical, Declared, Block, ArrowParam, VarMapped, Named, Oute
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Eldur.window.Answer, Eldur.window.Lexical, \
+    let want = format!(
+        "console.log(Eldur.window.Answer, Eldur.window.Lexical, \
                 Eldur.window.Declared, Eldur.window.Block, Eldur.window.ArrowParam, \
-                VarMapped, Named, Outer, BesideBlock)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+                {varmapped}, {named}, {outer}, {besideblock})",
+        varmapped = maybe_window("VarMapped"),
+        named = maybe_window("Named"),
+        outer = maybe_window("Outer"),
+        besideblock = maybe_window("BesideBlock"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// A member of `arguments` that is not its own data property is read from
@@ -3468,10 +3498,18 @@ console.log(Phantom, Keyed, Computed, Beyond, Deleted, Optional, Callee, KeyedLe
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Phantom, Keyed, Computed, Beyond, Deleted, Optional, \
+    let want = format!(
+        "console.log({phantom}, {keyed}, {computed}, {beyond}, {deleted}, {optional}, \
                 Eldur.window.Callee, Eldur.window.KeyedLength, Eldur.window.Second, \
-                Eldur.window.KeyedElement)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+                Eldur.window.KeyedElement)",
+        phantom = maybe_window("Phantom"),
+        keyed = maybe_window("Keyed"),
+        computed = maybe_window("Computed"),
+        beyond = maybe_window("Beyond"),
+        deleted = maybe_window("Deleted"),
+        optional = maybe_window("Optional"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
 }
 
 /// An optional member of `arguments` called or used as a tag through
@@ -3494,9 +3532,85 @@ console.log(Phantom, Named, Tagged, OptLength, OptElement, Deeper);
     );
     let out = run_rewrite(&[snippet], &resolver);
     let js = &out.page_js;
-    let want = "console.log(Phantom, Named, Tagged, Eldur.window.OptLength, \
-                Eldur.window.OptElement, Eldur.window.Deeper)";
-    assert!(js.contains(want), "{want} missing:\n{js}");
+    let want = format!(
+        "console.log({phantom}, {named}, {tagged}, Eldur.window.OptLength, \
+                Eldur.window.OptElement, Eldur.window.Deeper)",
+        phantom = maybe_window("Phantom"),
+        named = maybe_window("Named"),
+        tagged = maybe_window("Tagged"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// What a bare read of `name` becomes when a script may have set it on the
+/// window: the window's property when it has one, the bare name otherwise.
+fn maybe_window(name: &str) -> String {
+    format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})")
+}
+
+/// What a bare call of `name` is made on when a script may have set it on
+/// the window: the window, as for a name a script surely set there.
+fn maybe_window_callee(name: &str) -> String {
+    format!("(\"{name}\" in Eldur.window ? Eldur.window : {{ {name}: {name} }}).{name}")
+}
+
+/// A name written through a parameter that may no longer be the window, as
+/// its function reads an element of `arguments` the call did not pass, may
+/// be a window property or not. A bare read of it is the window's property
+/// when the window has one, as in a browser, and the bare name otherwise,
+/// which throws ReferenceError as a name nothing declares does. `typeof` and
+/// `delete` name the window property, `undefined` or absent when not set; a
+/// call is made on the window and a write sets the window property, as for a
+/// name a script surely set there. A name a classic script declares, or
+/// QML's global object has, stays its own binding. A guard that starts a
+/// statement is not taken for the call of a line without a semicolon.
+#[test]
+fn a_bare_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w, k) {
+  void arguments[2];
+  w.Answer = 42; w.Fn = function() { return this; }; w[k] = 1;
+  w.Local = 2; w.Map = 3; w.Proved = 4;
+})(window, "Keyed");
+window.Proved = 5;
+var Local = 1;
+var observed = Answer;
+console.log(typeof Answer, Fn(), (Fn)(), Fn?.(), Keyed, Local, new Map(), Proved, { Answer });
+Fn`t`;
+Answer = 1;
+Answer++;
+delete Answer;
+function later() {
+  var gap = function() {}
+  Fn().x = Answer
+  if (gap) Answer.y = 1
+}
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let answer = maybe_window("Answer");
+    let fn_ = maybe_window_callee("Fn");
+    let keyed = maybe_window("Keyed");
+    for want in [
+        format!("observed = {answer};"),
+        format!(
+            "console.log(typeof Eldur.window.Answer, {fn_}(), ({fn_})(), {fn_}?.(), {keyed}, \
+             Local, new Map(), Eldur.window.Proved, {{ Answer: {answer} }})"
+        ),
+        format!("{fn_}`t`;"),
+        "Eldur.window.Answer = 1;".to_string(),
+        "Eldur.window.Answer++;".to_string(),
+        "delete Eldur.window.Answer;".to_string(),
+        format!(
+            "var gap = function() {{}}\n  0, {fn_}().x = {answer}\n  if (gap) 0, {answer}.y = 1\n"
+        ),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
 }
 
 /// A polyfill sets a browser name the QML global object lacks, then calls it

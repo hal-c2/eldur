@@ -4,12 +4,12 @@ use oxc_ast::ast::{
     ArrowFunctionBody, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
     AssignmentTargetPropertyIdentifier, AwaitExpression, BinaryExpression, BindingIdentifier,
     BindingPattern, BindingProperty, BlockStatement, CallExpression, CatchClause, ChainElement,
-    Class, ClassElement, ClassType, ComputedMemberExpression, Expression, ForInStatement,
-    ForOfStatement, ForStatement, Function, FunctionBody, IdentifierReference, ImportExpression,
-    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget, Statement,
-    StaticBlock, StaticMemberExpression, UnaryExpression, UpdateExpression, VariableDeclaration,
-    VariableDeclarationKind, VariableDeclarator,
+    Class, ClassElement, ClassType, ComputedMemberExpression, Expression, ExpressionStatement,
+    ForInStatement, ForOfStatement, ForStatement, Function, FunctionBody, IdentifierReference,
+    ImportExpression, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget,
+    Statement, StaticBlock, StaticMemberExpression, TaggedTemplateExpression, UnaryExpression,
+    UpdateExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
@@ -67,6 +67,11 @@ pub(crate) struct SharedRewriteState {
     /// property, as in a browser, where the window's properties are global
     /// bindings. QML's global object takes no new properties.
     pub window_globals: HashSet<String>,
+    /// Names, of those [`Self::window_globals`] leaves out, a script may
+    /// have set on the window, through a parameter its function may have
+    /// replaced first: a bare reference to one is that property only when
+    /// the window has it.
+    pub maybe_window_globals: HashSet<String>,
     /// Names the page's scripts declare a setter for, in a class or an
     /// object literal. Qt 6.12.0's V4 throws `TypeError` after running such a
     /// setter when a strict assignment names the property (`o.name = v` or
@@ -497,9 +502,42 @@ pub(crate) struct AstLowerer<'a, 'b> {
     /// Span starts of the declarations [`Self::declare_late_bindings_early`]
     /// moved to the top of their scope: each is left an assignment.
     late_declarations: HashSet<u32>,
+    /// Span starts of the expression statements visited, for
+    /// [`Self::maybe_window_text`].
+    statement_starts: HashSet<u32>,
 }
 
 impl<'a, 'b> AstLowerer<'a, 'b> {
+    /// `e` as a bare name a script may have set on the window, which the
+    /// identifier lowering would read through [`maybe_window_callee`]'s
+    /// guard: one the runtime does not map and no script surely set there.
+    fn maybe_window_global<'e>(
+        &self,
+        e: &'e Expression<'a>,
+    ) -> Option<&'e IdentifierReference<'a>> {
+        let Expression::Identifier(id) = unwrap_parens(e) else {
+            return None;
+        };
+        let name = id.name.as_str();
+        (id.is_global_reference(self.scoping)
+            && runtime_global(name).is_none()
+            && !self.shared.window_globals.contains(name)
+            && self.shared.maybe_window_globals.contains(name))
+        .then_some(id)
+    }
+
+    /// `text` in place of `id`: a guard starts with a parenthesis, which a
+    /// line before it without a semicolon would take for a call's, so one
+    /// that starts a statement follows a `0, ` that no expression continues
+    /// into. Nothing the statement goes on with binds looser than the comma.
+    fn maybe_window_text(&self, id: &IdentifierReference<'_>, text: String) -> String {
+        if self.statement_starts.contains(&id.span.start) {
+            format!("0, {text}")
+        } else {
+            text
+        }
+    }
+
     pub(crate) fn new(
         source: &'a str,
         scoping: &'a Scoping,
@@ -526,6 +564,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             post_class_static_inits: HashMap::new(),
             top_level_class: None,
             method_fn_spans: HashSet::new(),
+            statement_starts: HashSet::new(),
             symbol_renames: HashMap::new(),
             dynamic_imports: HashMap::new(),
             after_load: false,
@@ -1519,117 +1558,48 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             return;
         }
 
-        let mapped = match it.name.as_str() {
-            "setTimeout" => Some("Eldur.setTimeout"),
-            "setInterval" => Some("Eldur.setInterval"),
-            "clearTimeout" => Some("Eldur.clearTimeout"),
-            "clearInterval" => Some("Eldur.clearInterval"),
-            "requestAnimationFrame" => Some("Eldur.requestAnimationFrame"),
-            "cancelAnimationFrame" => Some("Eldur.cancelAnimationFrame"),
-            "queueMicrotask" => Some("Eldur.queueMicrotask"),
-            "Promise" => Some("Eldur.Promise"),
-            "structuredClone" => Some("Eldur.structuredClone"),
-            "performance" => Some("Eldur.performance"),
-            "localStorage" => Some("Eldur.localStorage"),
-            "sessionStorage" => Some("Eldur.sessionStorage"),
-            "fetch" => Some("Eldur.fetch"),
-            "alert" => Some("Eldur.alert"),
-            "confirm" => Some("Eldur.confirm"),
-            "prompt" => Some("Eldur.prompt"),
-            "atob" => Some("Eldur.atob"),
-            "btoa" => Some("Eldur.btoa"),
-            "matchMedia" => Some("Eldur.matchMedia"),
-            "location" => Some("Eldur.location"),
-            "history" => Some("Eldur.history"),
-            "navigator" => Some("Eldur.navigator"),
-            "Event" => Some("Eldur.Event"),
-            "Option" => Some("Eldur.Option"),
-            "FormData" => Some("Eldur.FormData"),
-            "URLSearchParams" => Some("Eldur.URLSearchParams"),
-            "AbortController" => Some("Eldur.AbortController"),
-            "CustomEvent" => Some("Eldur.CustomEvent"),
-            "EventTarget" => Some("Eldur.EventTarget"),
-            "KeyboardEvent" => Some("Eldur.KeyboardEvent"),
-            "MouseEvent" => Some("Eldur.MouseEvent"),
-            "PointerEvent" => Some("Eldur.PointerEvent"),
-            "FocusEvent" => Some("Eldur.FocusEvent"),
-            "InputEvent" => Some("Eldur.InputEvent"),
-            "WheelEvent" => Some("Eldur.WheelEvent"),
-            "MutationObserver" => Some("Eldur.MutationObserver"),
-            "Node" => Some("Eldur.Node"),
-            "NodeFilter" => Some("Eldur.NodeFilter"),
-            "SVGLength" => Some("Eldur.SVGLength"),
-            "Range" => Some("Eldur.Range"),
-            "ResizeObserver" => Some("Eldur.ResizeObserver"),
-            "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
-            "HTMLElement" => Some("Eldur.HTMLElement"),
-            "HTMLMediaElement" => Some("Eldur.HTMLMediaElement"),
-            "HTMLVideoElement" => Some("Eldur.HTMLVideoElement"),
-            "HTMLAudioElement" => Some("Eldur.HTMLAudioElement"),
-            "MediaStream" => Some("Eldur.MediaStream"),
-            "MediaStreamTrack" => Some("Eldur.MediaStreamTrack"),
-            "MediaDeviceInfo" => Some("Eldur.MediaDeviceInfo"),
-            "MediaDevices" => Some("Eldur.MediaDevices"),
-            "DOMException" => Some("Eldur.DOMException"),
-            "RTCPeerConnection" => Some("Eldur.RTCPeerConnection"),
-            "RTCDataChannel" => Some("Eldur.RTCDataChannel"),
-            "RTCSessionDescription" => Some("Eldur.RTCSessionDescription"),
-            "RTCIceCandidate" => Some("Eldur.RTCIceCandidate"),
-            "RTCPeerConnectionIceEvent" => Some("Eldur.RTCPeerConnectionIceEvent"),
-            "RTCDataChannelEvent" => Some("Eldur.RTCDataChannelEvent"),
-            "RTCRtpSender" => Some("Eldur.RTCRtpSender"),
-            "RTCRtpReceiver" => Some("Eldur.RTCRtpReceiver"),
-            "RTCRtpTransceiver" => Some("Eldur.RTCRtpTransceiver"),
-            "RTCTrackEvent" => Some("Eldur.RTCTrackEvent"),
-            "RTCSctpTransport" => Some("Eldur.RTCSctpTransport"),
-            "RTCError" => Some("Eldur.RTCError"),
-            "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
-            "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
-            "Blob" => Some("Eldur.Blob"),
-            "File" => Some("Eldur.File"),
-            "FileReader" => Some("Eldur.FileReader"),
-            "ProgressEvent" => Some("Eldur.ProgressEvent"),
-            // The engine's URL with the object URL methods; the runtime
-            // cannot name its own `URL` without hiding the engine's.
-            "URL" => Some("Eldur.window.URL"),
-            "Element" => Some("Eldur.Element"),
-            "CharacterData" => Some("Eldur.CharacterData"),
-            "Text" => Some("Eldur.Text"),
-            "CDATASection" => Some("Eldur.CDATASection"),
-            "Comment" => Some("Eldur.Comment"),
-            "ProcessingInstruction" => Some("Eldur.ProcessingInstruction"),
-            "Document" => Some("Eldur.Document"),
-            "DocumentFragment" => Some("Eldur.DocumentFragment"),
-            "DocumentType" => Some("Eldur.DocumentType"),
-            "Attr" => Some("Eldur.Attr"),
-            "NodeList" => Some("Eldur.NodeList"),
-            "HTMLCollection" => Some("Eldur.HTMLCollection"),
-            "Window" => Some("Eldur.Window"),
-            "Animation" => Some("Eldur.Animation"),
-            "customElements" => Some("Eldur.customElements"),
-            "getComputedStyle" => Some("Eldur.getComputedStyle"),
-            "scrollTo" => Some("Eldur.scrollTo"),
-            "scrollBy" => Some("Eldur.scrollBy"),
-            "scroll" => Some("Eldur.scroll"),
-            "innerWidth" => Some("Eldur.window.innerWidth"),
-            "innerHeight" => Some("Eldur.window.innerHeight"),
-            "scrollX" => Some("Eldur.window.scrollX"),
-            "scrollY" => Some("Eldur.window.scrollY"),
-            "pageXOffset" => Some("Eldur.window.pageXOffset"),
-            "pageYOffset" => Some("Eldur.window.pageYOffset"),
-            "devicePixelRatio" => Some("Eldur.window.devicePixelRatio"),
-            "document" => Some("Eldur.document"),
-            // A page is the top-level browsing context: its parent, its top
-            // and its frames collection are its window.
-            "window" | "globalThis" | "self" | "parent" | "top" | "frames" => Some("Eldur.window"),
-            _ => None,
-        };
+        let mapped = runtime_global(it.name.as_str());
         if let Some(rep) = mapped {
             self.editor.replace(it.span, rep);
         } else if self.shared.window_globals.contains(it.name.as_str()) {
             self.editor
                 .replace(it.span, format!("Eldur.window.{}", it.name));
+        } else if self.shared.maybe_window_globals.contains(it.name.as_str()) {
+            let name = &it.name;
+            let writes = it
+                .reference_id
+                .get()
+                .is_some_and(|r| self.scoping.get_reference(r).is_write());
+            // A write sets the window property, as a sloppy assignment to a
+            // name nothing declares does; a read is the window's property
+            // only when it has one (`in` sees no element id: the window's
+            // proxy traps `get` alone), else the bare name, which throws
+            // ReferenceError as in a browser.
+            let text = if writes {
+                format!("Eldur.window.{name}")
+            } else {
+                self.maybe_window_text(
+                    it,
+                    format!("(\"{name}\" in Eldur.window ? Eldur.window.{name} : {name})"),
+                )
+            };
+            self.editor.replace(it.span, text);
         }
+    }
+
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        self.statement_starts.insert(it.span.start);
+        walk::walk_expression_statement(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        if let Some(id) = self.maybe_window_global(&it.tag) {
+            let text = self.maybe_window_text(id, maybe_window_callee(&id.name));
+            self.editor.replace(id.span, text);
+            self.visit_template_literal(&it.quasi);
+            return;
+        }
+        walk::walk_tagged_template_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
@@ -1940,6 +1910,15 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        // `typeof` and `delete` of a name nothing declares do not throw: the
+        // window property, unset or not, answers as the bare name would.
+        if matches!(it.operator, UnaryOperator::Typeof | UnaryOperator::Delete)
+            && let Some(id) = self.maybe_window_global(&it.argument)
+        {
+            self.editor
+                .replace(id.span, format!("Eldur.window.{}", id.name));
+            return;
+        }
         if it.operator == UnaryOperator::Delete {
             // `delete window?.onload` parses, unlike an optional-chain
             // assignment, and deletes the same property.
@@ -1977,6 +1956,15 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Some(id) = self.maybe_window_global(&it.callee) {
+            let text = self.maybe_window_text(id, maybe_window_callee(&id.name));
+            self.editor.replace(id.span, text);
+            for arg in &it.arguments {
+                self.visit_argument(arg);
+            }
+            return;
+        }
+
         // 1. Direct DOM query call on global `document`
         if let Some(query) = extract_dom_query_from_call(it, self.scoping) {
             match &query {
@@ -2900,6 +2888,124 @@ impl StaticInit {
             Self::Block(body) => format!("(function() {{ {body} }}).call({class});"),
         }
     }
+}
+
+/// What the runtime gives a page for a global name QML lacks or has another
+/// meaning for.
+fn runtime_global(name: &str) -> Option<&'static str> {
+    match name {
+        "setTimeout" => Some("Eldur.setTimeout"),
+        "setInterval" => Some("Eldur.setInterval"),
+        "clearTimeout" => Some("Eldur.clearTimeout"),
+        "clearInterval" => Some("Eldur.clearInterval"),
+        "requestAnimationFrame" => Some("Eldur.requestAnimationFrame"),
+        "cancelAnimationFrame" => Some("Eldur.cancelAnimationFrame"),
+        "queueMicrotask" => Some("Eldur.queueMicrotask"),
+        "Promise" => Some("Eldur.Promise"),
+        "structuredClone" => Some("Eldur.structuredClone"),
+        "performance" => Some("Eldur.performance"),
+        "localStorage" => Some("Eldur.localStorage"),
+        "sessionStorage" => Some("Eldur.sessionStorage"),
+        "fetch" => Some("Eldur.fetch"),
+        "alert" => Some("Eldur.alert"),
+        "confirm" => Some("Eldur.confirm"),
+        "prompt" => Some("Eldur.prompt"),
+        "atob" => Some("Eldur.atob"),
+        "btoa" => Some("Eldur.btoa"),
+        "matchMedia" => Some("Eldur.matchMedia"),
+        "location" => Some("Eldur.location"),
+        "history" => Some("Eldur.history"),
+        "navigator" => Some("Eldur.navigator"),
+        "Event" => Some("Eldur.Event"),
+        "Option" => Some("Eldur.Option"),
+        "FormData" => Some("Eldur.FormData"),
+        "URLSearchParams" => Some("Eldur.URLSearchParams"),
+        "AbortController" => Some("Eldur.AbortController"),
+        "CustomEvent" => Some("Eldur.CustomEvent"),
+        "EventTarget" => Some("Eldur.EventTarget"),
+        "KeyboardEvent" => Some("Eldur.KeyboardEvent"),
+        "MouseEvent" => Some("Eldur.MouseEvent"),
+        "PointerEvent" => Some("Eldur.PointerEvent"),
+        "FocusEvent" => Some("Eldur.FocusEvent"),
+        "InputEvent" => Some("Eldur.InputEvent"),
+        "WheelEvent" => Some("Eldur.WheelEvent"),
+        "MutationObserver" => Some("Eldur.MutationObserver"),
+        "Node" => Some("Eldur.Node"),
+        "NodeFilter" => Some("Eldur.NodeFilter"),
+        "SVGLength" => Some("Eldur.SVGLength"),
+        "Range" => Some("Eldur.Range"),
+        "ResizeObserver" => Some("Eldur.ResizeObserver"),
+        "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
+        "HTMLElement" => Some("Eldur.HTMLElement"),
+        "HTMLMediaElement" => Some("Eldur.HTMLMediaElement"),
+        "HTMLVideoElement" => Some("Eldur.HTMLVideoElement"),
+        "HTMLAudioElement" => Some("Eldur.HTMLAudioElement"),
+        "MediaStream" => Some("Eldur.MediaStream"),
+        "MediaStreamTrack" => Some("Eldur.MediaStreamTrack"),
+        "MediaDeviceInfo" => Some("Eldur.MediaDeviceInfo"),
+        "MediaDevices" => Some("Eldur.MediaDevices"),
+        "DOMException" => Some("Eldur.DOMException"),
+        "RTCPeerConnection" => Some("Eldur.RTCPeerConnection"),
+        "RTCDataChannel" => Some("Eldur.RTCDataChannel"),
+        "RTCSessionDescription" => Some("Eldur.RTCSessionDescription"),
+        "RTCIceCandidate" => Some("Eldur.RTCIceCandidate"),
+        "RTCPeerConnectionIceEvent" => Some("Eldur.RTCPeerConnectionIceEvent"),
+        "RTCDataChannelEvent" => Some("Eldur.RTCDataChannelEvent"),
+        "RTCRtpSender" => Some("Eldur.RTCRtpSender"),
+        "RTCRtpReceiver" => Some("Eldur.RTCRtpReceiver"),
+        "RTCRtpTransceiver" => Some("Eldur.RTCRtpTransceiver"),
+        "RTCTrackEvent" => Some("Eldur.RTCTrackEvent"),
+        "RTCSctpTransport" => Some("Eldur.RTCSctpTransport"),
+        "RTCError" => Some("Eldur.RTCError"),
+        "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
+        "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
+        "Blob" => Some("Eldur.Blob"),
+        "File" => Some("Eldur.File"),
+        "FileReader" => Some("Eldur.FileReader"),
+        "ProgressEvent" => Some("Eldur.ProgressEvent"),
+        // The engine's URL with the object URL methods; the runtime
+        // cannot name its own `URL` without hiding the engine's.
+        "URL" => Some("Eldur.window.URL"),
+        "Element" => Some("Eldur.Element"),
+        "CharacterData" => Some("Eldur.CharacterData"),
+        "Text" => Some("Eldur.Text"),
+        "CDATASection" => Some("Eldur.CDATASection"),
+        "Comment" => Some("Eldur.Comment"),
+        "ProcessingInstruction" => Some("Eldur.ProcessingInstruction"),
+        "Document" => Some("Eldur.Document"),
+        "DocumentFragment" => Some("Eldur.DocumentFragment"),
+        "DocumentType" => Some("Eldur.DocumentType"),
+        "Attr" => Some("Eldur.Attr"),
+        "NodeList" => Some("Eldur.NodeList"),
+        "HTMLCollection" => Some("Eldur.HTMLCollection"),
+        "Window" => Some("Eldur.Window"),
+        "Animation" => Some("Eldur.Animation"),
+        "customElements" => Some("Eldur.customElements"),
+        "getComputedStyle" => Some("Eldur.getComputedStyle"),
+        "scrollTo" => Some("Eldur.scrollTo"),
+        "scrollBy" => Some("Eldur.scrollBy"),
+        "scroll" => Some("Eldur.scroll"),
+        "innerWidth" => Some("Eldur.window.innerWidth"),
+        "innerHeight" => Some("Eldur.window.innerHeight"),
+        "scrollX" => Some("Eldur.window.scrollX"),
+        "scrollY" => Some("Eldur.window.scrollY"),
+        "pageXOffset" => Some("Eldur.window.pageXOffset"),
+        "pageYOffset" => Some("Eldur.window.pageYOffset"),
+        "devicePixelRatio" => Some("Eldur.window.devicePixelRatio"),
+        "document" => Some("Eldur.document"),
+        // A page is the top-level browsing context: its parent, its top
+        // and its frames collection are its window.
+        "window" | "globalThis" | "self" | "parent" | "top" | "frames" => Some("Eldur.window"),
+        _ => None,
+    }
+}
+
+/// A callee for a bare call of `name`, a name a script may have set on the
+/// window: the window's property, called on the window, as for a name a
+/// script surely set there. Without one, the object made from the bare name
+/// throws ReferenceError, as the call would in a browser.
+fn maybe_window_callee(name: &str) -> String {
+    format!("(\"{name}\" in Eldur.window ? Eldur.window : {{ {name}: {name} }}).{name}")
 }
 
 fn compound_binary_op(op: AssignmentOperator) -> Option<&'static str> {

@@ -97,17 +97,36 @@ pub(crate) fn collect_window_property_writes(
     scoping: &Scoping,
     out: &mut HashSet<String>,
 ) {
+    collect_window_property_writes_and_maybe(program, scoping, out, &mut HashSet::new());
+}
+
+/// [`collect_window_property_writes`], and to `maybe` the names written
+/// through a parameter given the window or a name that its function may
+/// replace through its mapped `arguments` before the write: those may be
+/// set on the window or not.
+pub(crate) fn collect_window_property_writes_and_maybe(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    out: &mut HashSet<String>,
+    maybe: &mut HashSet<String>,
+) {
     enum Passed {
         Window,
         Name(String),
     }
+    /// What a parameter was given, and whether it surely still holds it.
+    struct Param {
+        passed: Passed,
+        sure: bool,
+    }
     struct Writes<'s> {
         scoping: &'s Scoping,
         out: &'s mut HashSet<String>,
-        passed: HashMap<SymbolId, Passed>,
+        maybe: &'s mut HashSet<String>,
+        passed: HashMap<SymbolId, Param>,
     }
     impl Writes<'_> {
-        fn passed(&self, expr: &Expression<'_>) -> Option<&Passed> {
+        fn passed(&self, expr: &Expression<'_>) -> Option<&Param> {
             let Expression::Identifier(id) = unwrap_parens(expr) else {
                 return None;
             };
@@ -117,30 +136,45 @@ pub(crate) fn collect_window_property_writes(
                 .symbol_id()?;
             self.passed.get(&sym)
         }
-        fn is_window(&self, expr: &Expression<'_>) -> bool {
-            is_global_window(expr, self.scoping)
-                || matches!(self.passed(expr), Some(Passed::Window))
-        }
-        fn name(&self, expr: &Expression<'_>) -> Option<String> {
-            extract_string_literal(expr).or_else(|| match self.passed(expr) {
-                Some(Passed::Name(n)) => Some(n.clone()),
+        /// Whether `expr` is the window: `Some(true)` surely, `Some(false)`
+        /// unless something replaced it.
+        fn is_window(&self, expr: &Expression<'_>) -> Option<bool> {
+            if is_global_window(expr, self.scoping) {
+                return Some(true);
+            }
+            match self.passed(expr) {
+                Some(Param {
+                    passed: Passed::Window,
+                    sure,
+                }) => Some(*sure),
                 _ => None,
-            })
+            }
+        }
+        fn name(&self, expr: &Expression<'_>) -> Option<(String, bool)> {
+            if let Some(name) = extract_string_literal(expr) {
+                return Some((name, true));
+            }
+            match self.passed(expr) {
+                Some(Param {
+                    passed: Passed::Name(n),
+                    sure,
+                }) => Some((n.clone(), *sure)),
+                _ => None,
+            }
         }
     }
     impl<'a> Visit<'a> for Writes<'_> {
         fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-            let params = match unwrap_parens(&it.callee) {
+            let (params, sure) = match unwrap_parens(&it.callee) {
                 // `arguments[i] = v` in a sloppy function with simple
                 // parameters writes the parameter too, which
                 // `symbol_is_mutated` does not see.
-                Expression::FunctionExpression(f)
-                    if !arguments_maps_parameters(f, given(&it.arguments), self.scoping) =>
-                {
-                    Some(&f.params.items)
-                }
-                Expression::ArrowFunctionExpression(f) => Some(&f.params.items),
-                _ => None,
+                Expression::FunctionExpression(f) => (
+                    Some(&f.params.items),
+                    !arguments_maps_parameters(f, given(&it.arguments), self.scoping),
+                ),
+                Expression::ArrowFunctionExpression(f) => (Some(&f.params.items), true),
+                _ => (None, true),
             };
             // A spread fills an unknown number of parameters, so no argument
             // after it lines up with its parameter.
@@ -155,13 +189,19 @@ pub(crate) fn collect_window_property_writes(
                 if self.scoping.symbol_is_mutated(sym) {
                     continue;
                 }
-                let passed = if self.is_window(arg) {
-                    Some(Passed::Window)
+                let passed = if let Some(given) = self.is_window(arg) {
+                    Some((Passed::Window, given))
                 } else {
-                    self.name(arg).map(Passed::Name)
+                    self.name(arg).map(|(n, given)| (Passed::Name(n), given))
                 };
-                if let Some(passed) = passed {
-                    self.passed.insert(sym, passed);
+                if let Some((passed, given)) = passed {
+                    self.passed.insert(
+                        sym,
+                        Param {
+                            passed,
+                            sure: sure && given,
+                        },
+                    );
                 }
             }
             walk::walk_call_expression(self, it);
@@ -169,16 +209,25 @@ pub(crate) fn collect_window_property_writes(
 
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
             let name = match &it.left {
-                AssignmentTarget::StaticMemberExpression(m) if self.is_window(&m.object) => {
-                    Some(m.property.name.to_string())
-                }
-                AssignmentTarget::ComputedMemberExpression(m) if self.is_window(&m.object) => {
-                    self.name(&m.expression)
+                AssignmentTarget::StaticMemberExpression(m) => self
+                    .is_window(&m.object)
+                    .map(|sure| (m.property.name.to_string(), sure)),
+                AssignmentTarget::ComputedMemberExpression(m) => {
+                    self.is_window(&m.object).and_then(|window| {
+                        self.name(&m.expression)
+                            .map(|(name, sure)| (name, window && sure))
+                    })
                 }
                 _ => None,
             };
-            if let Some(name) = name {
-                self.out.insert(name);
+            match name {
+                Some((name, true)) => {
+                    self.out.insert(name);
+                }
+                Some((name, false)) => {
+                    self.maybe.insert(name);
+                }
+                None => {}
             }
             walk::walk_assignment_expression(self, it);
         }
@@ -186,6 +235,7 @@ pub(crate) fn collect_window_property_writes(
     Writes {
         scoping,
         out,
+        maybe,
         passed: HashMap::new(),
     }
     .visit_program(program);
