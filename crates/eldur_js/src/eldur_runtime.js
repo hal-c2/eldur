@@ -12643,6 +12643,8 @@ function _varDisplaysFollow(raw) {
             _gShowAsRules(at);
         } else {
             _setShown(at, !_displayHides(at, m.styles.display) && !_gFoldedAway(at));
+            // What it resolves to now may be block-level where it was inline.
+            _linesBlockLevel(at, m.styles.display);
         }
     }
     return checked;
@@ -37452,6 +37454,13 @@ function _gShownInline(raw, inline) {
         _gFillHelper(raw).fill(raw, false);
     } else if (!inline && m.gShownInline) {
         m.gShownInline = false;
+    // A `var()` is placed by what it resolves to, as `_displayHides` hides by
+    // it; one that does not resolve is invalid then, and `display` falls back
+    // to its initial `inline`.
+    if (/var\(/i.test(display)) {
+        var got = _gSubstitute(display, _ownVars(raw), []);
+        display = got === null ? "inline" : got.trim().toLowerCase();
+    }
         _gFillHelper(raw).fill(raw, true);
     }
 }

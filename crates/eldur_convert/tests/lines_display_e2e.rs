@@ -15,7 +15,7 @@ video{width:60px;height:40px;background:#00f}
 </style></head><body>
 <div id="d">before <video id="v" style="display:none"></video> after</div>
 <script>
-function show() { document.getElementById("v").style.display = "@DISPLAY@"; }
+function show() { var v = document.getElementById("v"); @SHOW@ }
 function hide() { document.getElementById("v").style.display = "none"; }
 function sizes() {
   var r = document.getElementById("v").getBoundingClientRect();
@@ -70,16 +70,48 @@ fn a_box_a_script_shows_among_lines_is_placed_by_its_new_display() {
         return;
     }
     for (display, shown) in CHROMIUM {
-        run(display, shown);
+        run(display, &format!("v.style.display = \"{display}\";"), shown);
     }
 }
 
-fn run(display: &str, shown: &str) {
+/// A `display` that takes a custom property is placed by what it resolves
+/// to, and again when the property changes: `var(--d)` with `--d: block` is
+/// block-level, and one whose `--d` goes from `inline` to `block` leaves the
+/// line, as each display written out does (the geometry is `CHROMIUM`'s).
+#[test]
+fn a_display_through_a_custom_property_is_placed_by_what_it_resolves_to() {
+    if support::no_qt() {
+        return;
+    }
+    let [(_, block), _, (_, inline)] = CHROMIUM;
+    for (name, show, shown) in [
+        (
+            "var-block",
+            "v.style.setProperty(\"--d\", \"block\"); v.style.display = \"var(--d)\";",
+            block,
+        ),
+        (
+            "var-inline",
+            "v.style.setProperty(\"--d\", \"inline\"); v.style.display = \"var(--d)\";",
+            inline,
+        ),
+        (
+            "var-changed",
+            "v.style.setProperty(\"--d\", \"inline\"); v.style.display = \"var(--d)\"; \
+             v.style.setProperty(\"--d\", \"block\");",
+            block,
+        ),
+    ] {
+        run(name, show, shown);
+    }
+}
+
+fn run(display: &str, show: &str, shown: &str) {
     let options = Options {
         root: RootKind::Item,
         ..Options::default()
     };
-    let out = convert_str(&PAGE.replace("@DISPLAY@", display), &options);
+    let out = convert_str(&PAGE.replace("@SHOW@", show), &options);
     let dir = std::env::temp_dir().join(format!(
         "eldur-lines-display-{display}-{}",
         std::process::id()
