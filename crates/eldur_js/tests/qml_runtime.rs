@@ -11227,3 +11227,82 @@ fn qml6_a_destroyed_pages_object_urls_go_at_once() {
         out.page_js
     );
 }
+
+/// A click listener that throws on a file input is reported, and the rest
+/// of the click goes on: the next listener runs and the chooser opens; a
+/// cancelled `error` event keeps the report off the console (DOM §2.10:
+/// inner invoke reports a listener's exception; HTML §8.1.4.6). Chromium
+/// 158.0.8127.18 (Playwright's, `--disable-gpu`) on `<input type=file>`
+/// with the same listeners logged `first | error true Uncaught Error: boom
+/// boom | second` and opened the chooser, and reported `boom` to the
+/// console but never `cancelled`; a dispatched `ping` whose first listener
+/// throws logged `error true Uncaught Error: ping ping | pinged | returned
+/// true`.
+#[test]
+fn qml6_a_throwing_click_listener_still_opens_the_chooser() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("up", 1, "fileIn", TargetKind::File)
+        .with_id("b", 2, "btn", TargetKind::Button);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function start() {
+  var up = document.getElementById("up"), b = document.getElementById("b");
+  window.addEventListener("error", function (e) {
+    log("error " + e.cancelable + " " + e.message + " " + (e.error && e.error.message));
+    if (e.message.indexOf("cancelled") !== -1) { e.preventDefault(); }
+  });
+  up.addEventListener("click", function () { log("first"); throw new Error("boom"); });
+  up.addEventListener("click", function () { log("second"); });
+  up.addEventListener("ping", function () { throw new Error("ping"); });
+  up.addEventListener("ping", function () { log("pinged"); });
+  b.addEventListener("click", function () { throw new Error("cancelled"); });
+}
+function dispatched() {
+  log("returned " + document.getElementById("up").dispatchEvent(new Event("ping")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Button {
+        id: fileIn
+        objectName: "up"
+        property string eldurTag: "input"
+        property var eldurAttrs: ({ "type": "file" })
+        property var eldurChosen: []
+        function eldurChoose(urls) { Eldur.chooseFiles(fileIn, urls); }
+        function eldurOpen() { console.log("FAPI opened"); }
+        Component.onCompleted: Eldur.opensOnClick(fileIn)
+    }
+    Button { id: btn; objectName: "b"; property string eldurTag: "button" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        fileIn.clicked();
+        Page.dispatched();
+        btn.clicked();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "first",
+            "error true Uncaught Error: boom boom",
+            "Uncaught Error: boom",
+            "second",
+            "opened",
+            "error true Uncaught Error: ping ping",
+            "Uncaught Error: ping",
+            "pinged",
+            "returned true",
+            "error true Uncaught Error: cancelled cancelled",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

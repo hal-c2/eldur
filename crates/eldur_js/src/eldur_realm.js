@@ -4308,10 +4308,23 @@ function _runListeners(message, ev, domEv, at, key, phase) {
             _dropListener(home, key, fn);
         }
         ev._passive = passive;
-        fn.call(self, domEv);
+        // DOM §2.10 inner invoke: a listener's exception is reported and the
+        // dispatch goes on, to the next listener and to the event's default
+        // (a file input's chooser), and `dispatchEvent` still returns.
+        var threw = false;
+        var thrown;
+        try {
+            fn.call(self, domEv);
+        } catch (err) {
+            threw = true;
+            thrown = err;
+        }
         // With no script under it, a listener's end is where promises run.
         if (message.native) {
             _microDrain();
+        }
+        if (threw) {
+            _hostRuns(Host._reportException, Host, [thrown]);
         }
         ev._passive = false;
         if (ev._immediateStopped) {

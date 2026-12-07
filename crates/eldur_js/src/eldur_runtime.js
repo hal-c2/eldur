@@ -14421,6 +14421,43 @@ function _ceReport(err) {
     _reportUncaught("Uncaught", err);
 }
 
+// HTML §8.1.4.6, report an exception: an `error` event at the window, and
+// the console's `Uncaught` unless a listener cancelled it. One thrown while
+// that event is heard goes to the console alone, as a browser's does.
+var _reportingException = false;
+
+function _reportException(err) {
+    if (_reportingException) {
+        _reportUncaught("Uncaught", err);
+        return;
+    }
+    var message;
+    try {
+        message = "Uncaught " + String(err);
+    } catch (formatError) {
+        message = "Uncaught exception";
+    }
+    var ev = Event("error", { cancelable: true });
+    ev.isTrusted = true;
+    ev.message = message;
+    ev.error = err;
+    ev.filename = "";
+    ev.lineno = 0;
+    ev.colno = 0;
+    _reportingException = true;
+    var told;
+    try {
+        // The window's `error` listeners are kept where its other page
+        // events' are.
+        told = _dispatchOnPage(_listenerHome(window, "error"), "error", ev);
+    } finally {
+        _reportingException = false;
+    }
+    if (told) {
+        _reportUncaught("Uncaught", err);
+    }
+}
+
 function _reportUncaught(head, err) {
     var text;
     try {

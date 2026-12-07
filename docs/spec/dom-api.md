@@ -279,6 +279,7 @@ Reading geometry (`getBoundingClientRect`, `offset*`, `client*`, `scroll*`,
 - `new Event(type, opts?)` and `new CustomEvent(type, opts?)` (with `detail`, `bubbles`, `cancelable`, `preventDefault()`, `stopPropagation()`, `stopImmediatePropagation()`, `defaultPrevented`).
 - Typed event constructors: `new KeyboardEvent(type, opts?)`, `new MouseEvent(type, opts?)`, `new PointerEvent(type, opts?)`, `new FocusEvent(type, opts?)`, `new InputEvent(type, opts?)`, `new WheelEvent(type, opts?)`.
 - `new EventTarget()`: standalone event target supporting `addEventListener`, `removeEventListener`, and `dispatchEvent`.
+- A listener the runtime dispatches to (`Eldur.listen`, `Eldur.setOn`) that throws is reported, and the dispatch goes on (DOM §2.10, inner invoke): the next listeners run, the event's default follows unless it was cancelled (a file input's chooser opens), and `dispatchEvent` returns. The report is a cancelable `error` event at `window`, with `message` `Uncaught <String(error)>` and `error`, then, unless a listener cancelled it, `Uncaught <error>` and its stack on the console. One thrown while that `error` event is heard goes to the console only. The event is a plain `Event` (no `ErrorEvent` constructor yet), its `filename`, `lineno` and `colno` are `""`, 0 and 0, and its target is the page's root, where the window's other page events are heard. A static fast-path handler (§7.3) is a QML handler, whose exception Qt prints as a warning.
 
 ### 7.3 Static vs. Dynamic Event Registration
 
@@ -316,9 +317,9 @@ outcome, whose own rejection is then the one told of: a chain reports once.
   `Uncaught (in promise) exception (value could not be formatted)`; Chromium
   shows a preview of the object there, and an object reason prints as
   `String()` gives it (`[object Object]`), not Chromium's preview. A
-  listener that throws is reported as `Uncaught <error>` and the rejection is
-  still reported; the listeners after it on the window do not run (as with
-  any event, §7.3), where Chromium's do.
+  listener that throws is reported as any listener's exception (§7.2) and
+  the rejection is still reported; the listeners after it on the window
+  run, as Chromium's do.
 - **`rejectionhandled`.** A promise told of that gets a handler later fires a
   `rejectionhandled` (not cancelable) at `window` in a task, also when its
   `unhandledrejection` was prevented. One a listener handled while it was
