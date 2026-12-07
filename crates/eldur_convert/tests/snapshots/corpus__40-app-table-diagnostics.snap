@@ -2,6 +2,4 @@
 source: crates/eldur_convert/tests/corpus.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
-warning[html]: index.html:23: <th id="th-name"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
-warning[html]: index.html:23: <th id="th-city"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
-warning[html]: index.html:23: <th id="th-age"> reacts to taps or takes the focus but has no accessible name, nor has it in Chromium: give it `aria-label`, or a `role` named by its content
+

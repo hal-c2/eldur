@@ -314,3 +314,74 @@ document.getElementById('sp').addEventListener('click', f);
     assert_eq!(takes_focus, 0, "{qml}");
     nameless_reported(&out, &["plainblock"]);
 }
+
+/// What an element is without a `role` is what it is in Chromium too: a
+/// table's header cell says whose header it is, a data table's cell is a
+/// cell, a heading is a heading, and each is named by its content. The names
+/// and roles are Chromium's (`Accessible.getPartialAXTree`), the page's
+/// listeners on each element.
+#[test]
+fn a_tapped_cell_or_heading_is_what_its_element_is() {
+    let html = r#"<!doctype html><html><head><style>
+td.lined { border: 1px solid #ddd }
+</style></head><body>
+<table>
+  <thead><tr><th id=th-col>Name</th><th id=th-scoped scope=col>City</th></tr></thead>
+  <tbody>
+    <tr><th id=th-row>Ada</th><td id=td-data>London</td></tr>
+    <tr><td>x</td><th id=th-after-cell>mid</th></tr>
+  </tbody>
+</table>
+<table><tr><th id=th-alone>Solo</th></tr></table>
+<table role=grid><tr><th id=th-grid>G</th></tr><tr><td id=td-grid>Grid cell</td></tr></table>
+<table role=presentation><tr><th id=th-pres>P</th></tr></table>
+<table border=1><tr><td id=td-bordered>Bordered</td><td>b</td></tr></table>
+<table><tr><td id=td-lined class=lined>Lined</td><td>b</td></tr></table>
+<table><tr><th id=th-bogus role=bogus>Odd</th></tr></table>
+<h3 id=h3>Section</h3>
+<script>
+for (const e of document.querySelectorAll('[id]')) e.addEventListener('click', function () {});
+</script>
+</body></html>"#;
+    let out = convert_str(html, &Options::default());
+    let qml = out.main_qml().unwrap_or_default();
+    for f in &out.files {
+        if f.path.extension().is_some_and(|e| e == "qml") {
+            assert_described(
+                &f.path.display().to_string(),
+                &String::from_utf8_lossy(&f.contents),
+            );
+        }
+    }
+    let of = |id: &str| member_lines(qml, id);
+    let is = |id: &str, role: &str, name: &str| {
+        let lines = of(id);
+        assert!(
+            has(&lines, &format!("Accessible.role: Accessible.{role}")),
+            "{id}: {lines:?}\n{qml}"
+        );
+        assert!(
+            has(&lines, &format!("Accessible.name: \"{name}\"")),
+            "{id}: {lines:?}\n{qml}"
+        );
+    };
+    is("thCol", "ColumnHeader", "Name");
+    is("thScoped", "ColumnHeader", "City");
+    // A header in a row of data heads that row.
+    is("thRow", "RowHeader", "Ada");
+    is("thAfterCell", "RowHeader", "mid");
+    is("thAlone", "ColumnHeader", "Solo");
+    is("thGrid", "ColumnHeader", "G");
+    // An unknown role is no role: the element's own is used.
+    is("thBogus", "ColumnHeader", "Odd");
+    // A table with a header, a border or ruled cells holds data.
+    is("tdData", "Cell", "London");
+    is("tdGrid", "Cell", "Grid cell");
+    is("tdBordered", "Cell", "Bordered");
+    is("tdLined", "Cell", "Lined");
+    is("h3", "Heading", "Section");
+    // A table laid out for presentation has no header cells: Chromium's
+    // `th` there is generic, and nameless.
+    assert!(has(&of("thPres"), "Accessible.ignored: true"), "{qml}");
+    nameless_reported(&out, &["th-pres"]);
+}
