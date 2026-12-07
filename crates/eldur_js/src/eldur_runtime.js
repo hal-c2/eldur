@@ -9298,7 +9298,9 @@ function _takeOut(raw) {
     var zFrom = _zLeaving([raw]);
     var from = _elementParent(raw);
     var box = raw.eldurBox || raw;
-    var place = _slotOf(box) || box;
+    // The item placing it by margin or width is its room on the line, and
+    // holds whether it shows: both go with it (`_insertRawNodesBefore`).
+    var place = _slotOf(box) || _shownItem(box);
     if (place.parent) {
         _layoutChanged(place.parent);
         place.parent = null;
@@ -17379,9 +17381,9 @@ function _insertRawNodesBefore(container, rawNodes, rawRef) {
     var places = [];
     for (var n = 0; n < rawNodes.length; ++n) {
         var node = rawNodes[n];
-        places.push(node && _blockOf(node) !== undefined ? _slotFor(node) : (node && _slotOf(node)) || node);
+        places.push(node && _blockOf(node) !== undefined ? _slotFor(node) : (node && (_slotOf(node) || _shownItem(node))));
     }
-    _insertInFlow(container, places, (rawRef && _slotOf(rawRef)) || rawRef);
+    _insertInFlow(container, places, rawRef && (_slotOf(rawRef) || _shownItem(rawRef)));
     _wsEnter(rawNodes.length, rawRef, container);
     for (var o = 0; o < rawNodes.length; ++o) {
         var put = rawNodes[o];
