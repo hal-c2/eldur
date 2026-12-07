@@ -36,3 +36,12 @@ document.getElementById("preview").src = "photo.png";
         "{said:?}"
     );
 }
+
+#[test]
+fn an_image_without_a_source_is_a_warning_beside_a_details_alone() {
+    // A `<details>` brings the runtime but no script that could give a source.
+    let said = said(r#"<details><summary>More</summary>Text</details><img id="preview" alt="">"#);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, Severity::Warning, "{said:?}");
+    assert!(said[0].1.contains("has no `src`"), "{said:?}");
+}
