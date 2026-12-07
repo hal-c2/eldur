@@ -33,7 +33,9 @@ Item {
     property var _runs: new Map()
     property var _levels: new Map()
     property var _boxes: new Map()
-    property var _watched: new Set()
+    // Each watched item, and for a text the stack its family was resolved from
+    // and what that gave.
+    property var _watched: new Map()
     // The fractional CSS size, where the font's own is rounded to a whole one.
     property real cssSize: 0
     property var _ownLeading: new Map()
@@ -158,15 +160,18 @@ Item {
         if (_watched.has(item)) {
             return;
         }
-        _watched.add(item);
+        _watched.set(item, null);
         // Connected through `lines` so the signals drop with it: a created box
         // regroups its lines, and the items outlive the lines they were in.
         item.visibleChanged.connect(lines, schedule);
         item.implicitWidthChanged.connect(lines, schedule);
         item.implicitHeightChanged.connect(lines, schedule);
         if (_isText(item)) {
-            // The converter leaves a run's stack for here, resolved once.
-            item.font.family = EldurFonts.family(item.font.family);
+            // The converter leaves a run's stack for here, resolved once, and
+            // again when a face the page declares loads (`_facesChanged`).
+            const stack = item.font.family;
+            item.font.family = EldurFonts.family(stack);
+            _watched.set(item, { stack: stack, family: item.font.family });
             item.textChanged.connect(lines, schedule);
             item.lineLaidOut.connect(lines, function(line) { _placeLine(item, line); });
             // A `Text` lays out when its implicit size is first asked for: not in a
@@ -175,6 +180,32 @@ Item {
         } else {
             item.widthChanged.connect(lines, schedule);
             item.heightChanged.connect(lines, schedule);
+        }
+    }
+
+    // A face loaded after the runs were resolved (Qt fetches a remote one
+    // itself): the runs that name it take it, and a line whose boxes name it
+    // is laid out again.
+    function _facesChanged() {
+        let again = false;
+        _watched.forEach((resolved, item) => {
+            // Gone, or given another family by a script since: not this one's.
+            if (resolved === null || !item || !item.font || item.font.family !== resolved.family) {
+                return;
+            }
+            const family = EldurFonts.family(resolved.stack);
+            if (family !== resolved.family) {
+                item.font.family = family;
+                resolved.family = item.font.family;
+                again = true;
+            }
+            const levels = _levels.get(item);
+            if (!again && levels && levels.some(l => EldurFonts.namesFace(l.family))) {
+                again = true;
+            }
+        });
+        if (again) {
+            schedule();
         }
     }
 
@@ -864,5 +895,8 @@ Item {
     onWidthChanged: schedule()
     onFontChanged: schedule()
     onExclusionChanged: schedule()
-    Component.onCompleted: layout()
+    Component.onCompleted: {
+        EldurFonts.watchFaces(lines, _facesChanged);
+        layout();
+    }
 }

@@ -1,0 +1,5 @@
+---
+source: crates/eldur_convert/tests/corpus.rs
+expression: "diagnostics.join(\"\\n\")"
+---
+warning[css]: index.html: `@font-face` `Missing`: `missing.ttf` was not found; the next family of a list naming it is used

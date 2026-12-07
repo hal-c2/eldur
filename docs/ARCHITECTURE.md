@@ -84,8 +84,11 @@ and `<img src>`.
   fetched document or sheet goes to the web side, and a background whose
   sheet is unknown is tried against the fetched bases only once one is
   among them, so fetched content never reads local files. `convert_url`
-  is the whole round. Web fonts are not fetched: the converter asks for
-  no `@font-face` source.
+  is the whole round. The files of each `@font-face` the page's styles
+  name (every face, on a page with scripts) are read the same way, in the
+  order of `src` up to the first TrueType or OpenType one, written under
+  `assets/`, and loaded by a `FontLoader` on the root, which registers
+  itself with `eldur_fonts.js` (`crates/eldur_convert/src/web_fonts.rs`).
 
 `eldur convert <url>` takes only an input spelled `http://` or `https://`
 (`https:report.html` is a file). It writes to `<host>-<last path
