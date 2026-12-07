@@ -625,10 +625,10 @@ ApplicationWindow {
             property string eldurTag: "img"
             property string eldurClasses: ""
             property string eldurTemplate: "eldurT_img_7"
+            property string eldurAutoAxes: "width height"
 
             implicitWidth: 0
             implicitHeight: 0
-            Layout.fillWidth: true
             width: parent ? Math.min(implicitWidth, parent.width) : implicitWidth
         }
     }

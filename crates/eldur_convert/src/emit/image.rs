@@ -8,7 +8,7 @@ use eldur_css::{
 };
 use eldur_dom::{NodeId, collapse_whitespace};
 use eldur_js::TargetKind;
-use eldur_qml::{Object, Value};
+use eldur_qml::{Member, Object, Value};
 
 use super::accessible;
 use super::flow::{Emitted, MarginSet};
@@ -102,7 +102,9 @@ impl Emitter<'_, '_> {
         // A percentage or `max-width`, or no intrinsic size, makes the
         // width the layout's: the height follows it through the ratio.
         let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
-        let fills = content.is_none() && width.is_none();
+        // With no source there is nothing to fill the line with: Chromium
+        // draws an unsized `<img>` without `src` 0×0 until it is given one.
+        let fills = content.is_none() && width.is_none() && asset.is_some();
         let follows =
             height.is_none() && (percent_width || fills || !matches!(style.max_width, Size::None));
 
@@ -202,6 +204,22 @@ impl Emitter<'_, '_> {
         obj.set("implicitHeight", number(ch + insets.vertical()));
         if fills {
             obj.set("Layout.fillWidth", true);
+        }
+        if asset.is_none() && !inline_svg && self.scripted {
+            // A source a script gives fills the axes CSS left `auto`, which
+            // the runtime cannot tell from the 0 written for a relative size.
+            let axes: Vec<&str> = [("width", &style.width), ("height", &style.height)]
+                .into_iter()
+                .filter(|(_, s)| matches!(s, Size::Auto))
+                .map(|(axis, _)| axis)
+                .collect();
+            obj.members.push(Member::PropertyDecl {
+                ty: "string".to_owned(),
+                name: "eldurAutoAxes".to_owned(),
+                value: Some(Value::string(axes.join(" "))),
+                readonly: false,
+                required: false,
+            });
         }
         if follows && let Some(r) = ratio {
             let inner = if insets.horizontal() == 0.0 {

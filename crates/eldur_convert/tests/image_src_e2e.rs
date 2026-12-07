@@ -90,3 +90,103 @@ fn a_literal_src_a_script_writes_is_drawn_in_the_images_box() {
     assert!(!text.contains("eldur:"), "{text}");
     assert!(!text.contains("Warning:"), "{text}");
 }
+
+/// Images CSS sizes on one axis, or none, given a source by a script. The
+/// expected sizes are Chromium's (as above), before `show()` and 300 ms after.
+const AXES: &str = r##"<!doctype html><html><head><meta charset="utf-8"><style>body{margin:8px}div{width:200px}img{display:block}</style></head><body>
+<div><img id="half" alt="" style="width:50%"></div>
+<div><img id="tall" alt="" style="height:30px"></div>
+<div><img id="wide" alt="" style="width:60px"></div>
+<div><img id="free" alt=""></div>
+<script>
+var ids = ["half", "tall", "wide", "free"];
+function show() {
+  ids.forEach(function(id) {
+    document.getElementById(id).src = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+  });
+}
+function size() {
+  return ids.map(function(id) {
+    var r = document.getElementById(id).getBoundingClientRect();
+    return id + " " + r.width.toFixed(1) + "x" + r.height.toFixed(1);
+  }).join(" ");
+}
+</script></body></html>"##;
+
+const AXES_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "ImageAxes"
+    when: windowShown
+
+    function test_page() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        compare(page.sizeForTest(), "half 100.0x0.0 tall 0.0x30.0 wide 60.0x0.0 free 0.0x0.0")
+        page.showForTest()
+        const want = "half 100.0x66.7 tall 45.0x30.0 wide 60.0x40.0 free 3.0x2.0"
+        // A Qt layout places a cell at whole pixels (docs/spec/layout.md), so
+        // 66.7 lands at 67: each size may be half a pixel off Chromium's.
+        function near() {
+            const got = page.sizeForTest().split(/[ x]/)
+            const exp = want.split(/[ x]/)
+            return got.length === exp.length && got.every(function(g, i) {
+                return isNaN(Number(exp[i])) ? g === exp[i] : Math.abs(Number(g) - Number(exp[i])) <= 0.5
+            })
+        }
+        // Polled rather than `tryVerify`ed, so a failure shows the sizes.
+        for (let i = 0; i < 40 && !near(); ++i) {
+            wait(50)
+        }
+        verify(near(), page.sizeForTest())
+    }
+}
+}
+"##;
+
+#[test]
+fn an_image_sized_on_one_axis_takes_the_other_from_the_source_a_script_gives() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let out = convert_str(AXES, &options);
+    let dir = std::env::temp_dir().join(format!("eldur-image-axes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    for file in &out.files {
+        std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
+    }
+    let main = dir.join("Main.qml");
+    let qml = std::fs::read_to_string(&main).expect("Main.qml");
+    let at = qml.rfind('}').expect("root object");
+    let hooks = "    function showForTest() { Page.show(); }\n    function sizeForTest() { return Page.size(); }\n";
+    std::fs::write(&main, format!("{}{hooks}{}", &qml[..at], &qml[at..])).expect("write");
+    std::fs::write(dir.join("tst_image_axes.qml"), AXES_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_image_axes.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    assert!(output.status.success(), "{text}");
+    assert!(!text.contains("eldur:"), "{text}");
+    assert!(!text.contains("Warning:"), "{text}");
+}
