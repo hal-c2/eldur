@@ -11069,7 +11069,7 @@ fn qml6_an_image_sized_on_one_axis_takes_the_other_from_its_ratio() {
         .with_id("z", 3, "z", TargetKind::Image);
     let (said, output, out) = file_api_trace_with(
         &resolver,
-        // A deadline only: the page quits once both images are loaded.
+        // A deadline only: the page quits once every image is loaded.
         &TraceRun {
             settle_ms: 5000,
             ..TraceRun::default()
@@ -11084,7 +11084,20 @@ log("set");"#,
     Item { id: h; objectName: "h"; property string eldurTag: "img"; implicitWidth: 0; implicitHeight: 50; width: implicitWidth; height: 50 }
     Item { id: z; objectName: "z"; property string eldurTag: "img"; implicitWidth: 30; implicitHeight: 0; width: 30; height: 0 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
-    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + [w, h, z].map(shown).join(" | ")) }"#,
+    // An object URL loads asynchronously; the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if ([w, h, z].every(settled)) {
+            stop();
+            console.log("FAPI shown " + [w, h, z].map(shown).join(" | "));
+            Qt.quit();
+        }
+    }"#,
         &[],
     );
     assert_eq!(
@@ -11127,7 +11140,20 @@ log("set");"#,
     }
     Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
     function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
-    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + [w, a].map(shown).join(" | ")) }"#,
+    // An object URL loads asynchronously; the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if ([w, a].every(settled)) {
+            stop();
+            console.log("FAPI shown " + [w, a].map(shown).join(" | "));
+            Qt.quit();
+        }
+    }"#,
         &[],
     );
     assert_eq!(
