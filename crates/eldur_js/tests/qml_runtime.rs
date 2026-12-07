@@ -7768,7 +7768,9 @@ log([a.href === url, a.getAttribute("href") === url, a.getAttribute("download")]
 /// none is), and `form.reset()` empties the input's files, the `FileList` a
 /// script kept, and the names it shows, unless the `reset` event is
 /// cancelled. A selection still being read when the page clears the input
-/// (`value = ""` or a reset) is dropped, with no `input` or `change`.
+/// (`value = ""` or a reset) is dropped, with no `input` or `change`: the
+/// runtime holds each read's end until the input has been cleared, then lets
+/// it go and the page looks before anything else is chosen.
 ///
 /// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
 /// script on `<form id=f><input type=file id=up name=up required multiple>
@@ -7818,6 +7820,16 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
         r#"Item {{
     id: root
     property int at: 0
+    // The cleared selection's read, once it has ended, is let go; until
+    // then the step is taken again.
+    function release() {{
+        if (Eldur._fileReadsWaiting() === 0) {{
+            root.at--;
+            return;
+        }}
+        console.log("FAPI released " + Eldur._releaseFileReads());
+        Page.settled();
+    }}
     Item {{
         id: formBox
         objectName: "f"
@@ -7844,9 +7856,10 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
             switch (root.at++) {{
             case 0: fileIn.eldurChoose(["{a}", "{b}"]); break;
             case 2: Page.chosen(); console.log("FAPI label " + fileIn.eldurChosen.length); break;
-            case 3: fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
-            case 5: Page.settled(); fileIn.eldurChoose(["{b}"]); Page.clearReset(); break;
-            case 7: Page.settled(); console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); break;
+            case 3: Eldur._holdFileReads(true); fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
+            case 4: root.release(); break;
+            case 5: fileIn.eldurChoose(["{b}"]); Page.clearReset(); break;
+            case 6: root.release(); console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); break;
             }}
         }}
     }}
@@ -7881,8 +7894,10 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
             "reset 0 0 true [] true",
             "label 0",
             "cleared 0",
+            "released 1",
             "settled 0 []",
             "reset while read 0",
+            "released 1",
             "settled 0 []",
             "label 0",
         ],

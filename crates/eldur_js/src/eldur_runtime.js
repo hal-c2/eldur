@@ -3715,10 +3715,47 @@ function chooseFiles(item, urls) {
         _fileRead(raw, url, function(file) {
             files[at] = file;
             if (--left === 0) {
-                announce();
+                if (_fileReadsHeld !== null) {
+                    _fileReadsHeld.push(announce);
+                } else {
+                    announce();
+                }
             }
         });
     });
+}
+
+// A test's hold on the end of each selection's reads (`_holdFileReads`):
+// what a page does while a selection is read is otherwise a race with the
+// disk, which a test cannot order.
+var _fileReadsHeld = null;
+
+// Holds each selection's announcement once its reads have ended, until
+// `_releaseFileReads`; `false` lets the held ones go and holds no more.
+function _holdFileReads(on) {
+    if (on) {
+        _fileReadsHeld = _fileReadsHeld || [];
+        return 0;
+    }
+    var count = _releaseFileReads();
+    _fileReadsHeld = null;
+    return count;
+}
+
+// How many read selections are held.
+function _fileReadsWaiting() {
+    return _fileReadsHeld !== null ? _fileReadsHeld.length : 0;
+}
+
+// Announces the held selections, as their reads' ends would have; one the
+// page cleared meanwhile says nothing. How many there were.
+function _releaseFileReads() {
+    var held = _fileReadsHeld || [];
+    if (_fileReadsHeld !== null) {
+        _fileReadsHeld = [];
+    }
+    held.forEach(function(announce) { announce(); });
+    return held.length;
 }
 
 function ProgressEvent(type, init) {
