@@ -11034,3 +11034,78 @@ function verify() {
     );
     assert!(output.contains("ELDUR_METER_RAW 0 1 0 0 10 4"), "{output}");
 }
+
+/// A sourceless `<img>` CSS sized on one axis is written with the other as
+/// 0 and its size following it: the first `src` derives that axis from the
+/// image's ratio, as Chromium lays out a 3×2 PNG given only `width: 100px`
+/// at 100×66.7 and given only `height: 50px` at 75×50. One sized on both
+/// (`width: 30px; height: 0`) keeps both: 30×0.
+#[test]
+fn qml6_an_image_sized_on_one_axis_takes_the_other_from_its_ratio() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("w", 1, "w", TargetKind::Image)
+        .with_id("h", 2, "h", TargetKind::Image)
+        .with_id("z", 3, "z", TargetKind::Image);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+["w", "h", "z"].forEach(function(id) { document.getElementById(id).src = url; });
+log("set");"#,
+        r#"Item { id: w; objectName: "w"; property string eldurTag: "img"; implicitWidth: 100; implicitHeight: 0; width: 100 }
+    Item { id: h; objectName: "h"; property string eldurTag: "img"; implicitWidth: 0; implicitHeight: 50; width: implicitWidth; height: 50 }
+    Item { id: z; objectName: "z"; property string eldurTag: "img"; implicitWidth: 30; implicitHeight: 0; width: 30; height: 0 }
+    function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
+    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + [w, h, z].map(shown).join(" | ")) }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["set", "shown w 100.0x66.7 | h 75.0x50.0 | z 30.0x0.0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A sourceless `<img>` with a relative CSS width is written 0 wide with a
+/// width of its own, which its implicit size cannot tell from an unsized
+/// one: `eldurAutoAxes` names the axis CSS left auto, and the first `src`
+/// derives it from the image's ratio. Chromium lays out a 3×2 PNG with
+/// `width: 50%` in a 200px box at 100×66.7; an unsized one named so at 3×2.
+#[test]
+fn qml6_an_image_names_the_axes_its_css_left_auto() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("w", 1, "w", TargetKind::Image)
+        .with_id("a", 2, "a", TargetKind::Image);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+["w", "a"].forEach(function(id) { document.getElementById(id).src = url; });
+log("set");"#,
+        r#"Item {
+        width: 200
+        Item { id: w; objectName: "w"; property string eldurTag: "img"; property string eldurAutoAxes: "height"; implicitWidth: 0; implicitHeight: 0; width: parent.width * 0.5 }
+    }
+    Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
+    Timer { running: true; interval: 250; onTriggered: console.log("FAPI shown " + [w, a].map(shown).join(" | ")) }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["set", "shown w 100.0x66.7 | a 3.0x2.0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}

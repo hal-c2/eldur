@@ -13067,12 +13067,36 @@ function _attributeSet(raw, m, name, val, given) {
 // a source with: its first one gets an `Image` filling it, as `object-fit`'s
 // initial `fill` does. A box nothing sized (0×0, as an unsized `<img>` with
 // no source is written) takes the image's natural size, as an unsized
-// `<img>` does; the CSS size of one that has it stays.
+// `<img>` does; the CSS size of one that has it stays. One sized on a
+// single axis is written with the other as 0, its size left to follow that
+// 0: the image's ratio scales the axis CSS gave into it. An axis CSS set to
+// 0 is a size of its own, which no implicit size moves. A box whose CSS
+// width is relative is written 0 wide with a width of its own, which the
+// implicit sizes cannot tell from an unsized one: the converter names the
+// axes CSS left auto in `eldurAutoAxes` ("width", "height", "width height"
+// or "").
 function _imageDrawn(raw) {
     var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent }", raw, "eldur_img");
-    if (raw.implicitWidth === 0 && raw.implicitHeight === 0) {
+    var autoWidth, autoHeight;
+    if (typeof raw.eldurAutoAxes === "string") {
+        var axes = raw.eldurAutoAxes.split(" ");
+        autoWidth = axes.indexOf("width") !== -1;
+        autoHeight = axes.indexOf("height") !== -1;
+    } else {
+        autoWidth = raw.implicitWidth === 0;
+        autoHeight = raw.implicitHeight === 0;
+    }
+    if (autoWidth && autoHeight) {
         raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth; });
         raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight; });
+    } else if (autoHeight) {
+        raw.implicitHeight = Qt.binding(function() {
+            return shown.implicitWidth > 0 ? raw.width * shown.implicitHeight / shown.implicitWidth : 0;
+        });
+    } else if (autoWidth) {
+        raw.implicitWidth = Qt.binding(function() {
+            return shown.implicitHeight > 0 ? raw.height * shown.implicitWidth / shown.implicitHeight : 0;
+        });
     }
     return shown;
 }
