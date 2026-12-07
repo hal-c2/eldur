@@ -3911,7 +3911,8 @@ fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
              AliasProbe();\nfunction f(window) { return AliasProbe; }\n\
              function g(window, globalThis, self) { return AliasProbe; }\n\
              function h(document) { return AliasProbe; }\n\
-             delete AliasProbe;\nfunction k(window) { return delete (AliasProbe); }\n",
+             delete AliasProbe;\ndelete(AliasProbe);\n\
+             function k(window) { return delete (AliasProbe); }\n",
         ),
     ];
     let ids = ["AliasProbe"].map(str::to_owned).into_iter().collect();
@@ -3932,8 +3933,8 @@ fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
              Eldur.window.AliasProbe : {el}); }}\n\
              function h(document) {{ return (\"AliasProbe\" in window ? window.AliasProbe : \
              Eldur.document.getElementById(\"AliasProbe\")); }}\n\
-             delete window.AliasProbe;\n\
-             function k(window) {{ return delete globalThis.AliasProbe; }}\n"
+             delete window.AliasProbe;\ndelete(window.AliasProbe);\n\
+             function k(window) {{ return delete (globalThis.AliasProbe); }}\n"
         )
     );
 }

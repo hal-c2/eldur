@@ -243,8 +243,13 @@ impl<'a> Visit<'a> for NameUses<'_> {
             && let Expression::Identifier(ident) = unwrap_parens(&it.argument)
             && self.names(ident)
         {
-            let inner = it.argument.span();
-            self.edits.push((inner, self.text(ident, &used)));
+            // A `delete` keeps its operand's parentheses: without them
+            // `delete(X)` would run into what replaces `X`.
+            let span = match used {
+                Use::Delete => ident.span,
+                _ => it.argument.span(),
+            };
+            self.edits.push((span, self.text(ident, &used)));
             return;
         }
         walk::walk_unary_expression(self, it);
