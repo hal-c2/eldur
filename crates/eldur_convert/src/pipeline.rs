@@ -13,17 +13,58 @@ use crate::{
 
 /// `link`ed style sheets and `@import`s come through the caller's
 /// resources, relative to the document.
-struct Loader<'r> {
+struct Loader<'r, 'd> {
     resources: &'r mut dyn Resources,
     base: &'r str,
+    quirks: bool,
+    diags: &'d mut Diagnostics,
 }
 
-impl StylesheetLoader for Loader<'_> {
+impl StylesheetLoader for Loader<'_, '_> {
     fn load(&mut self, href: &str) -> Option<LoadedSheet> {
-        self.resources.read(href, self.base).map(|r| LoadedSheet {
+        let r = self.resources.read(href, self.base)?;
+        // HTML, "link type stylesheet": a sheet not served as `text/css` is
+        // not applied, except a CORS-same-origin one in quirks mode. CSS
+        // Cascade's `@import` fetches the same way.
+        if let Some(media_type) = self.resources.media_type(&r.resolved)
+            && !media_type.eq_ignore_ascii_case("text/css")
+        {
+            let quirk = self.quirks && same_origin(self.base, &r.resolved);
+            if !quirk {
+                let why = if self.quirks {
+                    "and it is not same-origin with the page"
+                } else {
+                    "and the page is not in quirks mode"
+                };
+                self.diags.warning(
+                    "css",
+                    None,
+                    format!(
+                        "stylesheet `{}` is not applied: it was served as `{media_type}`, \
+                         not text/css, {why}",
+                        crate::quoted_reference(&r.resolved)
+                    ),
+                );
+                return None;
+            }
+        }
+        Some(LoadedSheet {
             text: String::from_utf8_lossy(&r.bytes).into_owned(),
             url: r.resolved,
         })
+    }
+}
+
+/// Whether a sheet read as `sheet` is CORS-same-origin with the page at
+/// `page`, as far as the URLs tell: the same scheme, host and port, or a
+/// `data:` URL, whose response Fetch makes a basic one. A page that is not
+/// a URL (a local path) is same-origin only with another path.
+fn same_origin(page: &str, sheet: &str) -> bool {
+    match (url::Url::parse(page), url::Url::parse(sheet)) {
+        (_, Ok(sheet)) if sheet.scheme() == "data" => true,
+        (Ok(page), Ok(sheet)) => page.origin() == sheet.origin(),
+        (Err(_), Err(_)) => true,
+        _ => false,
     }
 }
 
@@ -79,6 +120,8 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
     let mut loader = Loader {
         resources,
         base: &input.url,
+        quirks: doc.quirks_mode == eldur_dom::QuirksMode::Quirks,
+        diags: &mut diags,
     };
     let (sheets, sheet_diags) =
         eldur_css::collect_stylesheets(&doc, &mut loader, &options.viewport);

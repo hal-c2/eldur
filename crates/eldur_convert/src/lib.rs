@@ -140,6 +140,20 @@ pub trait Resources {
     fn reported(&self, _url: &str, _base: &str) -> bool {
         false
     }
+
+    /// The media type the resource read as `resolved` (a
+    /// [`Resource::resolved`]) was served with: the essence of its MIME
+    /// type, lower case and without parameters (`text/css`), when this
+    /// resolver knows it (an HTTP response's `Content-Type`, a `data:`
+    /// URL's type). `None` is unknown, and a style sheet of unknown type is
+    /// applied, as a local file is. By default `None`.
+    ///
+    /// A style sheet served as anything but `text/css` is not applied in a
+    /// document that is not in quirks mode (HTML, "link type stylesheet").
+    fn media_type(&mut self, resolved: &str) -> Option<String> {
+        let _ = resolved;
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

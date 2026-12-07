@@ -1345,3 +1345,81 @@ fn a_long_data_url_it_refused_is_reported_and_shown_by_its_start() {
         "{shown:?}"
     );
 }
+
+fn typed(body: &[u8], content_type: &str) -> Reply {
+    Reply {
+        headers: vec![("Content-Type".to_owned(), content_type.to_owned())],
+        ..ok(body)
+    }
+}
+
+#[test]
+fn a_response_records_the_media_type_it_was_served_with() {
+    let server = Server::start(BTreeMap::from([
+        ("/site.css", typed(b"h1 {}", "text/css")),
+        // Acid3's `empty.css`.
+        ("/empty.css", typed(b"h1 {}", "Text/HTML; charset=UTF-8")),
+        ("/untyped.css", ok(b"h1 {}")),
+        ("/old.css", redirect("/site.css")),
+    ]));
+    let mut http = local_http();
+    let page = server.url("/index.html");
+    let media_type = |http: &mut HttpResources, href: &str| {
+        let resource = http.read(href, &page).expect(href);
+        http.media_type(&resource.resolved)
+    };
+    assert_eq!(
+        media_type(&mut http, "site.css").as_deref(),
+        Some("text/css")
+    );
+    // The essence: lower case, without parameters.
+    assert_eq!(
+        media_type(&mut http, "empty.css").as_deref(),
+        Some("text/html")
+    );
+    // No Content-Type: not known.
+    assert_eq!(media_type(&mut http, "untyped.css"), None);
+    // What the redirect led to.
+    assert_eq!(
+        media_type(&mut http, "old.css").as_deref(),
+        Some("text/css")
+    );
+    assert_eq!(http.media_type(&server.url("/never-read.css")), None);
+}
+
+#[test]
+fn a_data_url_records_its_media_type() {
+    let mut http = local_http();
+    let base = "https://example.com/";
+    for (url, expected) in [
+        ("data:text/css,h1{}", "text/css"),
+        ("data:TEXT/HTML;charset=utf-8,h1{}", "text/html"),
+        // RFC 2397: none given is text/plain.
+        ("data:,h1{}", "text/plain"),
+        ("data:;base64,aDF7fQ==", "text/plain"),
+    ] {
+        let resource = http.read(url, base).expect(url);
+        assert_eq!(
+            http.media_type(&resource.resolved).as_deref(),
+            Some(expected),
+            "{url}"
+        );
+    }
+}
+
+#[test]
+fn mixed_resources_ask_the_resolver_that_read_it_for_its_media_type() {
+    let server = Server::start(BTreeMap::from([("/a.css", typed(b"", "text/html"))]));
+    let mut mixed = MixedResources {
+        local: Local::default(),
+        remote: local_http(),
+    };
+    let page = "/home/me/site/index.html";
+    let web = mixed.read(&server.url("/a.css"), page).expect("web");
+    assert_eq!(
+        mixed.media_type(&web.resolved).as_deref(),
+        Some("text/html")
+    );
+    let local = mixed.read("site.css", page).expect("local");
+    assert_eq!(mixed.media_type(&local.resolved), None);
+}
