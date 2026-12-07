@@ -452,9 +452,12 @@ fn doctype_ids(content: &str) -> (String, String, String) {
         .unwrap_or((content, ""));
     let rest = rest.trim_start();
     let mut quoted = Vec::new();
-    let mut tail = if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("public") {
+    // `get`, not an index: the sixth byte of a server's text may fall inside
+    // a character.
+    let keyword = |word: &str| rest.get(..6).is_some_and(|k| k.eq_ignore_ascii_case(word));
+    let mut tail = if keyword("public") {
         &rest[6..]
-    } else if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case("system") {
+    } else if keyword("system") {
         quoted.push(String::new());
         &rest[6..]
     } else {
@@ -655,6 +658,20 @@ mod tests {
         assert_eq!(
             doctype_ids("svg SYSTEM \"s.dtd\" [ <!ENTITY a \"b\"> ]"),
             ("svg".to_owned(), String::new(), "s.dtd".to_owned())
+        );
+    }
+
+    /// A fetched document's doctype is the server's text: a keyword's six
+    /// bytes may end inside a character, and the ids may hold any.
+    #[test]
+    fn a_doctype_is_read_whatever_characters_it_holds() {
+        assert_eq!(
+            doctype_ids("x aaaaa\u{e9}"),
+            ("x".to_owned(), String::new(), String::new())
+        );
+        assert_eq!(
+            doctype_ids("x PUBLIC \"\u{e9}\" '\u{fc}'"),
+            ("x".to_owned(), "\u{e9}".to_owned(), "\u{fc}".to_owned())
         );
     }
 }
