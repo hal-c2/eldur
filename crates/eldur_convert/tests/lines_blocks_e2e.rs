@@ -726,3 +726,84 @@ fn margins_do_not_collapse_through_a_zero_height_video() {
         ],
     });
 }
+
+/// Chromium 159 (Playwright's headless shell), 1280×800: the left and top
+/// of `v`, made block-level beside a float, and of the text after it. A
+/// block-level video is replaced content, which no float may overlap
+/// (CSS 2.2 §9.5): beside a 30px left float its border box starts at the
+/// float's edge, its own 5px left margin lying under the float; where it
+/// does not fit beside the float, as a 60px video does not beside a 260px
+/// one, or a 260px one with a 20px left margin beside a 30px right float,
+/// it goes down to the float's bottom, 100.0, past its own top margin, and
+/// the line after it follows it. A margin on the float's side may reach
+/// under the float: a 250px video with a 40px right margin is beside a
+/// 30px right float. An empty span made block-level is no replaced
+/// content: it overlaps the float, at 0.0.
+#[test]
+fn a_block_level_video_is_placed_outside_a_float() {
+    if support::no_qt() {
+        return;
+    }
+    const SIZES: &str =
+        "function step(n) { document.getElementById('v')['style'].display = 'block'; }
+function sizes() {
+  var r = document.getElementById('v').getBoundingClientRect();
+  var t = document.getElementById('t').getBoundingClientRect();
+  return [r.left, r.top, t.left, t.top].map(function(n) { return n.toFixed(1); }).join(' ');
+}";
+    let left = "float:left;width:30px;height:100px";
+    let right = "float:right;width:30px;height:100px";
+    for (name, float, style, expected) in [
+        (
+            "beside",
+            left,
+            "",
+            ["0.0 0.0 30.0 1.0", "30.0 0.0 30.0 41.0"],
+        ),
+        (
+            "margin-under",
+            left,
+            "margin-left:5px",
+            ["0.0 0.0 30.0 1.0", "30.0 0.0 30.0 41.0"],
+        ),
+        (
+            "below",
+            "float:left;width:260px;height:100px",
+            "margin:10px 0 7px 5px",
+            ["0.0 0.0 260.0 1.0", "5.0 100.0 0.0 148.0"],
+        ),
+        (
+            "right-below",
+            right,
+            "width:260px;margin-left:20px",
+            ["0.0 0.0 0.0 1.0", "20.0 100.0 0.0 141.0"],
+        ),
+        (
+            "right-beside",
+            right,
+            "width:250px;margin-right:40px",
+            ["0.0 0.0 0.0 1.0", "0.0 0.0 0.0 41.0"],
+        ),
+    ] {
+        run(&Case {
+            name,
+            page: format!(
+                "<div id=\"d\"><span style=\"{float};background:#ccc\"></span>\
+                 <video id=\"v\" style=\"display:none;{style}\"></video><span id=\"t\">after</span></div>\
+                 <script>{SIZES}</script>"
+            ),
+            qml: "",
+            expected: &expected,
+        });
+    }
+    run(&Case {
+        name: "span",
+        page: format!(
+            "<div id=\"d\"><span style=\"{left};background:#ccc\"></span>\
+             <span id=\"v\" style=\"display:none;width:60px;height:40px;background:#f00\"></span>\
+             <span id=\"t\">after</span></div><script>{SIZES}</script>"
+        ),
+        qml: "",
+        expected: &["0.0 0.0 30.0 1.0", "0.0 0.0 30.0 41.0"],
+    });
+}

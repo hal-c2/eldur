@@ -152,10 +152,12 @@ Item {
     // A block-level box's vertical margins, apart from its height. A box a
     // margin put in an item of its own (`eldurPlacesBox`) has them in that
     // item's height, above and below the box it holds: `inset` is how far
-    // down the item the box starts.
+    // down the item the box starts, and `start` how far across, `breadth`
+    // being the box's own width.
     function _blockEdges(item) {
         const margin = item.Layout;
-        const edges = { top: margin.topMargin, bottom: margin.bottomMargin, inset: 0, height: item.height };
+        const edges = { top: margin.topMargin, bottom: margin.bottomMargin, inset: 0, height: item.height,
+                        start: 0, breadth: item.width };
         if (item.eldurPlacesBox === true) {
             const box = Array.from(item.children).find(k => !_layerPart(k));
             if (box) {
@@ -163,9 +165,36 @@ Item {
                 edges.top += box.y;
                 edges.bottom += item.height - box.y - box.height;
                 edges.height = box.height;
+                edges.start = box.x;
+                edges.breadth = box.width;
             }
         }
         return edges;
+    }
+
+    // Replaced content made block-level is a box no float may overlap
+    // (CSS 2.2 §9.5). As Chromium places it, it stays beside the float
+    // when its border box fits there, a margin on the float's side lying
+    // under the float, and otherwise goes down past the float at its own
+    // margin. A box with no height at the float's top is beside it.
+    function _besideFloat(entry, edges) {
+        const ex = exclusion;
+        if (!ex || !_replaced(entry.block)) {
+            return;
+        }
+        const top = entry.top;
+        const height = edges.height;
+        if (top >= ex.bottom || (height > 0 ? top + height <= ex.top : top < ex.top)) {
+            return;
+        }
+        const own = entry.x + edges.start;
+        const left = ex.left ? Math.max(own, ex.to) : own;
+        const end = ex.left ? width : ex.from;
+        if (left + edges.breadth <= end) {
+            entry.x = left - edges.start;
+        } else {
+            entry.top = ex.bottom;
+        }
     }
 
     // Adjoining margins are one: the largest positive one less the most
@@ -595,6 +624,7 @@ Item {
             const above = _adjoin(flow.open, edges.top);
             entry.top = flow.top + _gap(above);
             entry.inset = edges.inset;
+            _besideFloat(entry, edges);
             if (edges.height === 0 && !_replaced(entry.block)) {
                 // Its margins adjoin each other, and so do those before it
                 // and those after it: it is where it would be without its
