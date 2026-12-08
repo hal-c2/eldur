@@ -18517,12 +18517,11 @@ function _swapRawItemCarried(oldRaw, component, fallbackQmlSrc) {
         // of an ancestor that is itself swapped and destroyed later, while
         // this item is kept and moved into the ancestor's replacement.
         next = component.createObject(_qobjectParent(), initProps);
-        // Qt keeps an item's height at its implicit height until something
-        // sets it: before anything here does, a height apart from it is one
-        // the template gave the box, from its style.
-        if (next && typeof next.implicitHeight === "number") {
+        // A box whose style gives it a height keeps it when it fits its text:
+        // the template says so, as a height equal to its text's is no sign.
+        if (next) {
             // The element's record, which the item takes on, holds it too.
-            m.templateOwnHeight = _meta(next).templateOwnHeight = next.height !== next.implicitHeight;
+            m.templateOwnHeight = _meta(next).templateOwnHeight = next.eldurOwnHeight === true;
         }
         if (next && next.parent !== undefined) {
             next.parent = parentContainer;
