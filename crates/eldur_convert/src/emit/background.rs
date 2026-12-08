@@ -533,6 +533,11 @@ impl Emitter<'_, '_> {
         // Under the page and what a negative `z-index` puts under it.
         canvas.set("z", Value::Number(-2.0));
         for mut layer in layers {
+            if layer.type_name != "EldurBackgroundLayer" {
+                // Placed against the root's box already.
+                canvas.push_child(layer);
+                continue;
+            }
             // The layer fills the canvas: the root's box is in from its edges
             // by where the page is.
             let inset = |name: &str| match layer.get(name) {
@@ -640,6 +645,13 @@ impl Emitter<'_, '_> {
             let plain = own_box && fills_the_box(style, layer);
             self.imports.insert("QtQuick.Shapes");
             let id = self.ids.claim(&format!("{hint} gradient"));
+            if !own_box && self.spreads_as_tiles(layer, &fill) {
+                let Fill::Linear(angle, stops, _) = fill else {
+                    unreachable!("only a linear gradient spreads as its tiles")
+                };
+                shapes.push(self.canvas_gradient(style, layer, &id, angle, stops, line));
+                continue;
+            }
             let mut path = Object::new("ShapePath");
             path.set("strokeWidth", Value::Number(-1.0));
             match fill {
@@ -680,6 +692,93 @@ impl Emitter<'_, '_> {
             }
         }
         shapes
+    }
+
+    /// Whether the canvas's tiles of `layer` are what its gradient repeated
+    /// along its line paints: a tile of the root's box, repeated both ways,
+    /// with the gradient across it from edge to edge along an axis. Such a
+    /// layer is a plain `fillGradient`, which Qt's software renderer draws,
+    /// where it leaves a `fillItem`'s tiles white.
+    fn spreads_as_tiles(&self, layer: &BackgroundLayer, fill: &Fill<'_>) -> bool {
+        let Fill::Linear(angle, stops, false) = fill else {
+            return false;
+        };
+        let positions = fixup_stops(stops, self.viewport());
+        let edge_to_edge = positions.first() == Some(&StopPos { px: 0.0, frac: 0.0 })
+            && positions.last() == Some(&StopPos { px: 0.0, frac: 1.0 });
+        angle.rem_euclid(90.0) == 0.0
+            && edge_to_edge
+            && layer.size == BackgroundSize::Auto
+            && layer.repeat == BackgroundRepeat::Repeat
+            && layer.position_x.is_zero()
+            && layer.position_y.is_zero()
+            && layer.attachment != BackgroundAttachment::Fixed
+    }
+
+    /// A canvas layer [`Self::spreads_as_tiles`] says is its gradient
+    /// repeated: a `Shape` the size of the root's positioning area, which
+    /// the gradient spans, painting the whole canvas (its parent) around it.
+    fn canvas_gradient(
+        &mut self,
+        style: &ComputedStyle,
+        layer: &BackgroundLayer,
+        id: &str,
+        angle: f32,
+        stops: &[ColorStop],
+        line: Option<u32>,
+    ) -> Object {
+        let (padding, content) = self.background_box_insets(style, line);
+        let origin = match layer.origin {
+            BackgroundOrigin::BorderBox => Insets {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            },
+            BackgroundOrigin::PaddingBox => padding,
+            BackgroundOrigin::ContentBox => content,
+        };
+        let plus = |e: String, v: f32| {
+            if v == 0.0 {
+                e
+            } else {
+                format!("{e} + {}", fmt_number(f64::from(v)))
+            }
+        };
+        let less = |e: String, v: f32| {
+            if v == 0.0 {
+                e
+            } else {
+                format!("{e} - {}", fmt_number(f64::from(v)))
+            }
+        };
+        let mut shape = Object::new("Shape").with_id(id);
+        shape.set("x", Value::expr(plus(format!("{PAGE_ID}.x"), origin.left)));
+        shape.set("y", Value::expr(plus(format!("{PAGE_ID}.y"), origin.top)));
+        shape.set(
+            "width",
+            Value::expr(less(format!("{PAGE_ID}.width"), origin.left + origin.right)),
+        );
+        shape.set(
+            "height",
+            Value::expr(less(
+                format!("{PAGE_ID}.height"),
+                origin.top + origin.bottom,
+            )),
+        );
+        let mut g = self.linear(id, angle, stops, false);
+        g.set("spread", Value::expr("ShapeGradient.RepeatSpread"));
+        let mut path = Object::new("ShapePath");
+        path.set("strokeWidth", Value::Number(-1.0));
+        path.set("fillGradient", Value::Object(Box::new(g)));
+        let mut rect = Object::new("PathRectangle");
+        rect.set("x", Value::expr(format!("-{id}.x")));
+        rect.set("y", Value::expr(format!("-{id}.y")));
+        rect.set("width", Value::expr(format!("{id}.parent.width")));
+        rect.set("height", Value::expr(format!("{id}.parent.height")));
+        path.push_child(rect);
+        shape.push_child(path);
+        shape
     }
 
     fn linear(&self, id: &str, angle: f32, stops: &[ColorStop], repeating: bool) -> Object {
