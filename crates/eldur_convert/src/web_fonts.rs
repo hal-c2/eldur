@@ -77,20 +77,43 @@ fn whole_sfnt(bytes: &[u8], at: usize) -> bool {
         })
 }
 
-/// A TrueType collection (OpenType's `ttcf` header): every font it lists is
-/// a whole `sfnt` in the file.
+/// A TrueType collection (OpenType's `ttcf` header, version 1.0 or 2.0):
+/// its header is whole, a signature version 2.0's names is in the file, and
+/// every font it lists is a whole `sfnt` after the header.
 fn whole_collection(bytes: &[u8]) -> bool {
-    let Some(fonts) = u32_at(bytes, 8) else {
+    let (Some(major), Some(fonts)) = (u16_at(bytes, 4), u32_at(bytes, 8)) else {
         return false;
     };
+    let Some(offsets) = fonts.checked_mul(4) else {
+        return false;
+    };
+    // Version 2.0 adds the signature's tag, length and offset.
+    let header = match major {
+        1 => 12 + offsets,
+        2 => 12 + offsets + 12,
+        _ => return false,
+    };
+    let signed = major != 2
+        || match (
+            bytes.get(header - 12..header - 8),
+            u32_at(bytes, header - 8),
+            u32_at(bytes, header - 4),
+        ) {
+            (Some(b"DSIG"), Some(length), Some(offset)) => inside(bytes, offset, length),
+            (Some(_), Some(_), Some(_)) => true,
+            _ => false,
+        };
     fonts > 0
-        && inside(bytes, 12, fonts.saturating_mul(4))
+        && inside(bytes, 0, header)
+        && signed
         && (0..fonts).all(|i| {
             u32_at(bytes, 12 + 4 * i).is_some_and(|at| {
-                matches!(
-                    bytes.get(at..at.saturating_add(4)),
-                    Some([0, 1, 0, 0] | b"true" | b"OTTO")
-                ) && whole_sfnt(bytes, at)
+                at >= header
+                    && matches!(
+                        bytes.get(at..at.saturating_add(4)),
+                        Some([0, 1, 0, 0] | b"true" | b"OTTO")
+                    )
+                    && whole_sfnt(bytes, at)
             })
         })
 }
@@ -553,6 +576,36 @@ mod tests {
         let mut other = ttc;
         other[16..20].copy_from_slice(b"wOFF");
         assert_eq!(format(&other), None);
+    }
+
+    /// A version 2.0 collection's header has its `DSIG` fields after the
+    /// offsets (OpenType's TTC header): a font is past them, and a signature
+    /// the header names is in the file. No other version is a collection.
+    #[test]
+    fn a_collection_header_is_whole_for_its_version() {
+        let mut v2 = b"ttcf".to_vec();
+        v2.extend([0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 28]);
+        v2.extend([0; 12]); // no signature
+        let mut font = ttf();
+        font[12 + 8..12 + 12].copy_from_slice(&(28u32 + 28).to_be_bytes());
+        v2.extend(font);
+        assert_eq!(format(&v2), Some((Format::Sfnt, "ttc")));
+        // Cut off in the signature fields.
+        assert_eq!(format(&v2[..20]), None);
+        // A signature past the end.
+        let mut signed = v2.clone();
+        signed[16..20].copy_from_slice(b"DSIG");
+        signed[20..24].copy_from_slice(&8u32.to_be_bytes());
+        signed[24..28].copy_from_slice(&1000u32.to_be_bytes());
+        assert_eq!(format(&signed), None);
+        // A version 1.0 font where version 2.0's signature fields are.
+        let mut overlapping = ttc();
+        overlapping[4..8].copy_from_slice(&[0, 2, 0, 0]);
+        assert_eq!(format(&overlapping), None);
+        // No such version.
+        let mut v3 = ttc();
+        v3[4..8].copy_from_slice(&[0, 3, 0, 0]);
+        assert_eq!(format(&v3), None);
     }
 
     /// A WOFF is checked as far as its header says, without decompressing:
