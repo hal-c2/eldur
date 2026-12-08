@@ -7915,8 +7915,13 @@ function _outOfFlowFit(text) {
     text.height = Qt.binding(function() { return lines() + (flow ? inner() : 0); });
     var s = _gHasCascade() ? _gStyle(text) : null;
     if (s && (!s.width || s.width === "auto") && (s.left === "auto" || s.right === "auto")) {
+        // A box placed by its right edge alone has its x from its width, so
+        // its room is what the right offset leaves, not what its x does.
+        var fromRight = s.left === "auto" && s.right !== "auto";
         text.width = Qt.binding(function() {
-            var room = text.parent ? text.parent.width - text.x : 0;
+            var room = !text.parent ? 0
+                : fromRight ? text.parent.width - text.anchors.rightMargin
+                : text.parent.width - text.x;
             var own = Math.max(text.text === "" ? 0 : text.implicitWidth, flow ? flow.implicitWidth : 0);
             return Math.max(0, Math.min(own, room));
         });

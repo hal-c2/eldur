@@ -580,3 +580,20 @@ fn operations() {
 fn float_dom_order() {
     check("float_dom_order");
 }
+
+#[test]
+fn right_created_fit() {
+    // A box a script places by `right` alone fits its text without its width
+    // waiting on its own x, which waits on its width.
+    if support::no_qt() || support::missing(&["qml6", "timeout"]) {
+        return;
+    }
+    check("right_created_fit");
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dom_api");
+    let (_, said) = run(&here, "right_created_fit");
+    assert!(
+        !said.iter().any(|l| l.contains("Binding loop")),
+        "qml6 said:\n{}",
+        said.join("\n")
+    );
+}
