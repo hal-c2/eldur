@@ -4478,7 +4478,10 @@ function _runFrameLoads() {
     due.forEach(function(p) {
         var raw = _pendingFrameNow(p);
         var m = p.m;
-        var spec = _frameSourceFor(m.frameUrl);
+        // The loaded document's scripts run as it loads, and one may send the
+        // frame on: the URL visited is the one this load is of.
+        var url = m.frameUrl;
+        var spec = _frameSourceFor(url);
         var object = _nodeTag(raw) === "object";
         if (object) {
             _objectShowsData(raw, Boolean(spec));
@@ -4489,7 +4492,7 @@ function _runFrameLoads() {
         if (spec) {
             _frameLoad(raw, spec);
         }
-        _visit(m.frameUrl);
+        _visit(url);
         var ev = createEvent("HTMLEvents");
         ev.initEvent("load", false, false);
         wrap(raw).dispatchEvent(ev);
