@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="Run the Acid tests (fetched from the web) through eldur and ljos and compare with Chromium"
+#MISE description="Run the Acid tests (fetched from the web) through eldur and ljos and compare each with its official reference rendering"
 #USAGE flag "--cases <names>" help="Comma-separated cases: acid1, acid2, acid3 (default all)"
 #USAGE flag "--out <dir>" help="Results directory (default <cargo target dir>/acid)"
 #USAGE flag "--ljos <path>" help="The ljos binary (default LJOS, then ljos on PATH)"
-#USAGE flag "--no-chromium" help="Skip Chromium's pictures: no comparison, scores still checked"
 #USAGE flag "--release" help="Build eldur in release mode (Acid3 converts much faster)"
 set -euo pipefail
 task_name="acid"
@@ -17,11 +16,6 @@ need_python
 args=()
 [[ -n "${usage_cases:-}" ]] && args+=(--cases "$usage_cases")
 [[ -n "${usage_ljos:-}" ]] && args+=(--ljos "$(from_caller "$usage_ljos")")
-if [[ "${usage_no_chromium:-false}" == true ]]; then
-  args+=(--no-chromium)
-else
-  command -v node >/dev/null 2>&1 || die "node not found on PATH: install Node.js (it runs Playwright for the Chromium side), or pass --no-chromium"
-fi
 build=()
 [[ "${usage_release:-false}" == true ]] && build+=(--release)
 eldur="$(build_eldur ${build[@]+"${build[@]}"})"
