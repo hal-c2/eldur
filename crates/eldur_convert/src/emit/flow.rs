@@ -1521,6 +1521,7 @@ impl Emitter<'_, '_> {
         }
         let mut texts = Vec::new();
         self.cut_texts(&mut col, &row_id, &mut texts);
+        self.track_flows(&mut col, &rect, &mut vec![row_id.clone(), col_id.clone()]);
         if let Some(a) = &anchored {
             // The text after the floats starts on the anchor's line; where
             // the lines of either text are not told to it (ljos tells
@@ -1631,15 +1632,16 @@ impl Emitter<'_, '_> {
             return;
         };
         let (row_id, left) = (&wrap.row, wrap.left);
-        // The arguments are what the place depends on, which a binding on
-        // `mapToItem` alone would not follow.
+        // The second argument is what the place depends on, which a binding
+        // on `mapToItem` alone would not follow; [`Self::track_flows`] adds
+        // the items between this and the floats to it.
         flow.set(
             "exclusion",
-            Value::expr(format!("eldurExclusion({}, y)", wrap.rect)),
+            Value::expr(format!("eldurExclusion({}, [x, y])", wrap.rect)),
         );
         flow.members.push(Member::Function {
             name: "eldurExclusion".to_owned(),
-            params: vec!["rect".to_owned(), "top".to_owned()],
+            params: vec!["rect".to_owned(), "moves".to_owned()],
             body: vec![
                 format!("const at = mapToItem({row_id}, 0, 0);"),
                 format!(
@@ -1813,6 +1815,47 @@ impl Emitter<'_, '_> {
             params: Vec::new(),
             body: vec!["Qt.callLater(forceLayout)".to_owned()],
         });
+    }
+
+    /// Has each line box in `obj` that the floats of `rect` shorten follow
+    /// the places of the items between it and them: `path` names the row,
+    /// then the column beside it and the items below that down to `obj`.
+    /// The row moves with the line it stands on, the column starts on that
+    /// line, and a block moves as the ones before it are laid out, none of
+    /// which the line box's own place says.
+    fn track_flows(&mut self, obj: &mut Object, rect: &str, path: &mut Vec<String>) {
+        let own = Value::expr(format!("eldurExclusion({rect}, [x, y])"));
+        fn holds(obj: &Object, own: &Value) -> bool {
+            obj.get("exclusion") == Some(own) || obj.children().any(|c| holds(c, own))
+        }
+        for child in obj.children_mut() {
+            if child.get("exclusion") == Some(&own) {
+                let moves: Vec<String> = path
+                    .iter()
+                    .flat_map(|id| [format!("{id}.x"), format!("{id}.y")])
+                    .collect();
+                child.set(
+                    "exclusion",
+                    Value::expr(format!(
+                        "eldurExclusion({rect}, [x, y, {}])",
+                        moves.join(", ")
+                    )),
+                );
+            }
+            if child.children().any(|c| holds(c, &own)) {
+                let id = match &child.id {
+                    Some(id) => id.clone(),
+                    None => {
+                        let id = self.ids.claim("wrapped block");
+                        child.id = Some(id.clone());
+                        id
+                    }
+                };
+                path.push(id);
+                self.track_flows(child, rect, path);
+                path.pop();
+            }
+        }
     }
 
     /// The ids of the `Text`s in `obj` whose lines `row_id`'s floats cut,

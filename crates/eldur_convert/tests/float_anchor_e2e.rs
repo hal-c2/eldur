@@ -6,7 +6,7 @@
 //! they break does not depend on the fonts; the expected floats and line
 //! edges are Chromium's for the same page (Range and element client rects),
 //! relative to each paragraph (Chromium 158, Playwright with `--disable-gpu`,
-//! for the paragraph that does not wrap).
+//! for the paragraph that does not wrap and the boxes beside a float).
 
 mod support;
 
@@ -21,6 +21,8 @@ p{margin:0}
 .end{text-align:right}
 .pad{width:200px;padding-right:20px}
 .n{float:right;width:20px;height:20px;margin-right:-20px;background:#ccc}
+.t{float:left;width:100px;height:60px;margin-right:10px;background:#ccc}
+.ib{display:inline-block;width:10px;height:10px;background:#c00}
 </style></head><body>
 <div class="c"><p id="mid">aa<br>bb<span id="fmid" class="l"></span> cc<br>dd<br>ee</p></div>
 <div class="c"><p id="first" class="end">ff<span id="ffirst" class="r"></span> gg<br>hh<br>ii</p></div>
@@ -29,8 +31,9 @@ p{margin:0}
 <div class="c"><p id="full" class="end">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<span id="ffull" class="r"></span> yy<br>zz<br>ww</p></div>
 <div class="c"><p id="neg" class="pad">aa<span id="fneg" class="n"></span> bb</p></div>
 <div class="c"><p id="nowrap" style="white-space:nowrap">aa<br>bb<span id="fnowrap" class="r"></span> cc<br>dd</p></div>
+<div class="c">aa<br>bb<span id="fboxes" class="t"></span> cc<div id="boxes"><span id="ib1" class="ib"></span>xx<br>yy<br><span id="ib3" class="ib"></span>zz<br>ww</div></div>
 <script>
-var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg', 'nowrap', 'fnowrap']
+var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg', 'nowrap', 'fnowrap', 'boxes', 'fboxes', 'ib1', 'ib3']
   .map(function (id) { return document.getElementById(id); });
 </script></body></html>"#;
 
@@ -168,6 +171,16 @@ TestCase {
             return near(f.x, 300) && near(f.y, 20)
                 && edges(lines("nowrap"), "left", [0, 0, 0])
         }, 2000, JSON.stringify([float("fnowrap", "nowrap"), lines("nowrap")]))
+    }
+
+    // Lines that hold boxes, in a block below the anchor's line, are
+    // shortened by the float where it stands once the text before it is
+    // laid out, not where it stood before that.
+    function test_lines_with_boxes_beside_an_anchored_float_follow_it() {
+        const at = name => findChild(page, name).mapToItem(findChild(page, "boxes"), 0, 0)
+        tryVerify(() => near(at("ib1").x, 110) && near(at("ib3").x, 0)
+            && near(at("ib3").y - at("ib1").y, 40),
+            2000, JSON.stringify([at("ib1"), at("ib3"), float("fboxes", "boxes")]))
     }
 }
 }
