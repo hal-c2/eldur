@@ -13748,6 +13748,8 @@ function _attributeRemoved(raw, m, name) {
         _shownByAttribute(raw, false);
     } else if (name === "open") {
         _detailsAttributeWritten(raw, false);
+    } else if (name === "data" && _nodeTag(raw) === "object") {
+        _objectDataRemoved(raw);
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = false;
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {

@@ -4459,6 +4459,17 @@ function _frameNavigate(raw, url) {
     _queueFrameLoads();
 }
 
+// An object whose `data` is taken away has nothing to show but its fallback
+// (HTML §4.8.7): a load still to come does not come, and the document it
+// had loaded is gone.
+function _objectDataRemoved(raw) {
+    var m = _meta(raw);
+    _pendingFrames = _pendingFrames.filter(function(p) { return p.m !== m; });
+    delete m.frameUrl;
+    delete m.frameDocument;
+    _objectShowsData(raw, false);
+}
+
 function _pendingFrameNow(p) {
     return p.m.raw || p.raw;
 }

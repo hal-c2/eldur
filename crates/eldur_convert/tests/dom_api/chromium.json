@@ -363,6 +363,12 @@
     "T previous B [B] B true",
     "T done"
   ],
+  "object_data_removed": [
+    "T loaded fa 0 0x0",
+    "T removed fa 1 13x17 |null",
+    "T pending fb 1 13x17 loads 0",
+    "T done"
+  ],
   "object_fallback": [
     "T shown 1 54x17",
     "T hidden 0 0x0",
