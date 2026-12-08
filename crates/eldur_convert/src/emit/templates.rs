@@ -1026,12 +1026,26 @@ pub(crate) fn add(
         });
         dynamic::remove_markers(&mut obj);
         leave_table_grid(&mut obj, styles.computed(inst.node).map(|s| &s.style));
-        if styles
+        if let Some(style) = styles
             .computed(inst.node)
-            .is_some_and(|s| is_out_of_flow(&s.style))
+            .map(|s| &s.style)
+            .filter(|s| is_out_of_flow(s))
         {
             leave_flow(&mut obj, &doc, &styles, inst, targets, e.line, diags);
             has_out_of_flow = true;
+            // The runtime fits an out-of-flow box to its text unless its style
+            // gives it a height, zero too, which its own height cannot tell.
+            if style.height != eldur_css::Size::Auto {
+                let at = obj
+                    .members
+                    .iter()
+                    .take_while(|m| matches!(m, Member::PropertyDecl { .. }))
+                    .count();
+                obj.members.insert(
+                    at,
+                    decl("bool", "eldurOwnHeight", Value::expr("true"), true),
+                );
+            }
         }
         objects.push(Some(obj));
     }
