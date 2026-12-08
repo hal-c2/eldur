@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><title>Created out-of-flow text with a height of its own</title>
+<style>
+body { margin: 0; font: 16px/20px sans-serif; }
+span { position: absolute; left: 0; top: 40px; height: 0; }
+b { position: absolute; left: 0; top: 80px; height: 5px; }
+i { position: absolute; left: 0; top: 120px; }
+</style>
+</head>
+<body>
+<p>static</p>
+<script>
+// A box placed apart from the flow is as tall as its lines only at
+// `height: auto` (CSS 2 §10.6.4): one with a height of its own, zero too,
+// keeps it whatever text it holds.
+function h(e) {
+  return e.id + ' ' + e.offsetHeight + ' ' + Math.round(e.getBoundingClientRect().height);
+}
+setTimeout(function () {
+  var zero = document.createElement('span');
+  zero.id = 'zero';
+  zero.appendChild(document.createTextNode('two words'));
+  document.body.appendChild(zero);
+  var five = document.createElement('b');
+  five.id = 'five';
+  five.appendChild(document.createTextNode('two words'));
+  document.body.appendChild(five);
+  var auto = document.createElement('i');
+  auto.id = 'auto';
+  auto.appendChild(document.createTextNode('two words'));
+  document.body.appendChild(auto);
+  setTimeout(function () {
+    console.log('T ' + h(zero) + ' ' + h(five) + ' ' + h(auto));
+    console.log('T done');
+  }, 100);
+}, 50);
+</script>
+</body>
+</html>
