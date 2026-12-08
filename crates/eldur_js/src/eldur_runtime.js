@@ -13381,15 +13381,47 @@ function _imageDrawn(raw) {
 // presentational hint, so an inline value overrides it, a CSS-wide keyword
 // too: `width` does not inherit, so `initial` and `unset` are `auto`, and
 // `revert` goes back past the hint to the sheets the converter already read.
-// `revert-layer` goes back only as far as the hint. `inherit` takes the
-// parent's size, which is one.
+// `revert-layer` goes back only as far as the hint. A declaration's
+// priority is no part of its value. `inherit` takes the parent's size,
+// which `_imageInherited` finds.
 function _imageSized(raw, axis) {
-    var given = _meta(raw).styles[axis];
-    var v = typeof given === "string" ? given.trim().toLowerCase() : "";
+    var v = _imageDeclared(raw, axis);
+    if (v === "inherit") {
+        return _imageInherited(raw, axis) !== null ? "style" : null;
+    }
     if (v !== "" && v !== "revert-layer") {
         return /^(auto|initial|unset|revert)$/.test(v) ? null : "style";
     }
     return _imageAttrPx(raw, axis) !== null ? "attribute" : null;
+}
+
+// The inline value of an image's `axis`, lowercased, without its priority.
+function _imageDeclared(raw, axis) {
+    var given = _meta(raw).styles[axis];
+    return typeof given === "string" ? given.replace(/!\s*important\s*$/i, "").trim().toLowerCase() : "";
+}
+
+// What `inherit` gives an image's `axis`: the length its parent declares
+// (in its `style`, or its own `inherit` followed up), as `"<n>px"`, or null
+// when the parent declares none, whose `auto` leaves the axis to the image.
+// Without a run-time cascade a stylesheet's width is not known here, and is
+// taken as none.
+function _imageInherited(raw, axis) {
+    var at = raw;
+    for (var depth = 0; depth < 256; ++depth) {
+        var up = _logicalParent(at);
+        if (!up || up === at) {
+            return null;
+        }
+        var won = _winningDecl(_styleDecls(up, _meta(up)), axis);
+        var v = won ? String(won.value).trim().toLowerCase() : "";
+        if (v !== "inherit") {
+            var px = /^(\d*\.?\d+)(px)?$/.exec(v);
+            return px && (px[2] || parseFloat(px[1]) === 0) ? parseFloat(px[1]) + "px" : null;
+        }
+        at = up;
+    }
+    return null;
 }
 
 // HTML's rules for parsing dimension values (§2.3.4.4): leading whitespace,
@@ -13416,6 +13448,12 @@ function _imageAxes(raw) {
         width: a.width ? _imageSized(raw, "width") : "converter",
         height: a.height ? _imageSized(raw, "height") : "converter"
     };
+    // An inherited size is held as a length of its own would be.
+    ["width", "height"].forEach(function(axis) {
+        if (by[axis] === "style" && _imageDeclared(raw, axis) === "inherit") {
+            _inlinePx(raw, raw, axis, _imageInherited(raw, axis));
+        }
+    });
     // The attribute sizes the content box, which the insets surround.
     if (by.width === "attribute") {
         raw.width = _imageAttrPx(raw, "width") + across;

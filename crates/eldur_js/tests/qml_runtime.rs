@@ -11432,20 +11432,33 @@ log("set");"#,
 /// boxes' sizes once every image has loaded (`loaded …`), then again after
 /// each of the page's functions in `then` has run (`<name> …`).
 fn image_boxes_trace(ids: &[&str], script: &str, then: &[&str]) -> (Vec<String>, String, JsOutput) {
+    let boxes: String = ids
+        .iter()
+        .map(|id| format!("    {}\n", image_box(id)))
+        .collect();
+    image_boxes_trace_in(ids, &boxes, script, then)
+}
+
+/// A source-less `<img>` box as [`image_boxes_trace`] writes it.
+fn image_box(id: &str) -> String {
+    format!(
+        "Item {{ id: {id}; objectName: \"{id}\"; property string eldurTag: \"img\"; property string eldurAutoAxes: \"width height\"; implicitWidth: 0; implicitHeight: 0 }}"
+    )
+}
+
+/// [`image_boxes_trace`], the boxes placed as `boxes` (QML) places them.
+fn image_boxes_trace_in(
+    ids: &[&str],
+    boxes: &str,
+    script: &str,
+    then: &[&str],
+) -> (Vec<String>, String, JsOutput) {
     let resolver = ids
         .iter()
         .zip(1..)
         .fold(FakeResolver::default(), |r, (id, n)| {
             r.with_id(id, n, id, TargetKind::Image)
         });
-    let boxes: String = ids
-        .iter()
-        .map(|id| {
-            format!(
-                "    Item {{ id: {id}; objectName: \"{id}\"; property string eldurTag: \"img\"; property string eldurAutoAxes: \"width height\"; implicitWidth: 0; implicitHeight: 0 }}\n"
-            )
-        })
-        .collect();
     let steps: String = then
         .iter()
         .map(|f| format!("            Page.{f}(); console.log(\"FAPI {f} \" + root.sizes());\n"))
@@ -11542,6 +11555,54 @@ fn qml6_an_images_width_attribute_sizes_it() {
         [
             "set",
             "loaded a 100.0x50.0 | b 10.0x5.0 | c 0.0x0.0 | d 40.0x20.0 | ka 3.0x2.0 | ki 3.0x2.0 | ku 3.0x2.0 | kr 3.0x2.0 | kl 60.0x40.0 | j 3.0x2.0 | p 18.8x12.5 | n 3.0x2.0"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A declaration's priority is no part of its value: `width: auto
+/// !important` leaves the axis to the image, as `auto` does, whether it is
+/// written before the `src` or after the image loaded. `width: inherit`
+/// takes the parent's width, which sizes the axis when the parent declares
+/// a length, and is `auto` when it declares none. Chromium 159.0.8154.6
+/// (Playwright's), a 20×10 PNG: `cssText = "width: auto !important"` 20×10
+/// before the `src` and after the load; `style.width = "inherit"` in a
+/// `<div style="width:120px">` 120×60, in a `<div>` 20×10.
+#[test]
+fn qml6_an_images_width_keyword_is_read_without_its_priority() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let boxes = format!(
+        "    {}\n    {}\n    Item {{ objectName: \"sized\"; property string eldurTag: \"div\"; property string eldurStyle: \"width: 120px\"; width: 120; height: 100\n        {}\n    }}\n    Item {{ objectName: \"open\"; property string eldurTag: \"div\"; width: 300; height: 100\n        {}\n    }}\n",
+        image_box("ab"),
+        image_box("aa"),
+        image_box("ih"),
+        image_box("ia"),
+    );
+    let (said, output, out) = image_boxes_trace_in(
+        &["ab", "aa", "ih", "ia"],
+        &boxes,
+        r#"function start() {
+  var wide = png(WIDE);
+  el("ab").style.cssText = "width: auto !important";
+  el("ih").style.width = "inherit";
+  el("ia").style.width = "inherit";
+  ["ab", "aa", "ih", "ia"].forEach(function(id) { el(id).src = wide; });
+  log("set");
+}
+function after() {
+  el("aa").style.cssText = "width: auto !important";
+}"#,
+        &["after"],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded ab 20.0x10.0 | aa 20.0x10.0 | ih 120.0x60.0 | ia 20.0x10.0",
+            "after ab 20.0x10.0 | aa 20.0x10.0 | ih 120.0x60.0 | ia 20.0x10.0",
         ],
         "{output}\npage.js:\n{}",
         out.page_js
