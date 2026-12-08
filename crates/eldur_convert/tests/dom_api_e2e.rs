@@ -279,6 +279,11 @@ fn object_data_removed_by_load() {
 }
 
 #[test]
+fn created_fixed_height_text() {
+    check("created_fixed_height_text");
+}
+
+#[test]
 fn object_fixed_fallback() {
     check("object_fixed_fallback");
 }

@@ -7912,7 +7912,10 @@ function _outOfFlowFit(text) {
     m.outOfFlowFit = flow ? "flow" : "text";
     var inner = m.flowInner;
     var lines = function() { return text.text === "" ? 0 : text.contentHeight; };
-    text.height = Qt.binding(function() { return lines() + (flow ? inner() : 0); });
+    // A box with a height of its own, zero too (§10.6.4), keeps it.
+    if (!m.templateOwnHeight) {
+        text.height = Qt.binding(function() { return lines() + (flow ? inner() : 0); });
+    }
     var s = _gHasCascade() ? _gStyle(text) : null;
     if (s && (!s.width || s.width === "auto") && (s.left === "auto" || s.right === "auto")) {
         // A box placed by its right edge alone has its x from its width, so
@@ -18514,6 +18517,13 @@ function _swapRawItemCarried(oldRaw, component, fallbackQmlSrc) {
         // of an ancestor that is itself swapped and destroyed later, while
         // this item is kept and moved into the ancestor's replacement.
         next = component.createObject(_qobjectParent(), initProps);
+        // Qt keeps an item's height at its implicit height until something
+        // sets it: before anything here does, a height apart from it is one
+        // the template gave the box, from its style.
+        if (next && typeof next.implicitHeight === "number") {
+            // The element's record, which the item takes on, holds it too.
+            m.templateOwnHeight = _meta(next).templateOwnHeight = next.height !== next.implicitHeight;
+        }
         if (next && next.parent !== undefined) {
             next.parent = parentContainer;
             if (oldRaw.eldurSlot && next.eldurSlot !== undefined) {
