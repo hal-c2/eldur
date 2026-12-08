@@ -10679,6 +10679,61 @@ function held() { log("held " + Eldur._portTasksHeld()); }
     );
 }
 
+/// What a listener throws while the page on top has gone, with nothing
+/// ticking since, is that gone page's: the page under it, the document once
+/// the gone one is let go, does not hear it at its window (and so cannot
+/// cancel it), and the console has it.
+#[test]
+fn qml6_a_gone_roots_listener_error_is_not_the_page_unders() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function hear() {
+  window.addEventListener("error", function (e) { log("A heard " + e.message); e.preventDefault(); });
+}
+function fire() {
+  var t = new EventTarget();
+  t.addEventListener("x", function () { throw new Error("boom"); });
+  t.addEventListener("x", function () { log("next listener"); });
+  log("dispatched " + t.dispatchEvent(new Event("x")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var c
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
+        Page.hear();
+        root.c = pageMaker.createObject(root, { objectName: "C" });
+        (Page.__eldur_init || Page.begin)(root.c);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 200
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.c.destroy(); break;
+            case 1: Page.fire(); break;
+            case 2: Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    assert_eq!(
+        fapi_lines(&output),
+        ["Uncaught Error: boom", "next listener", "dispatched true"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A page's peer connections and the tracks they send are its own, as its
 /// camera and microphone are: they stay up while it is covered by another
 /// page of the engine, and go with it when it goes, though it never closed

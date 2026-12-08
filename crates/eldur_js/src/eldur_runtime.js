@@ -14843,6 +14843,10 @@ function _reportInPage(page, err, shown) {
     if (arguments.length < 3) {
         shown = err;
     }
+    // A root gone with nothing ticking since is let go first: its window is
+    // gone, and the page under it, which `_reportException` would make the
+    // document, must not hear (and cancel) what the gone page threw.
+    _pageGone();
     if (page === _root) {
         _reportException(err, shown);
     } else if (_live(page) && _pageCaches.has(page) && _roots.indexOf(page) !== -1) {
