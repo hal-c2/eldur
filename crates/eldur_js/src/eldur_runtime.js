@@ -37782,6 +37782,9 @@ function _gShowUnslotted(raw, display) {
 // with that item, as its `display` does, so lines it is moved to are told
 // on insertion (`_insertInFlow`), and lines it left forget it.
 var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
+// Those of them that are a formatting context's root, which no margin
+// collapses through however empty it is (CSS 2.2 §8.3.1).
+var _CONTEXT_ROOT = /^(flow-root|flex|grid|table)(?= |$)/;
 
 function _linesBlockLevel(raw, display) {
     // A `var()` is placed by what it resolves to, as `_displayHides` hides by
@@ -37799,12 +37802,14 @@ function _linesBlockLevel(raw, display) {
     }
     var placed = _shownItem(raw);
     _meta(placed).linesBlockLevel = _BLOCK_LEVEL.test(display);
+    _meta(placed).linesContextRoot = _CONTEXT_ROOT.test(display);
     _linesTakeLevel(placed.parent, placed);
 }
 
 function _linesTakeLevel(lines, item) {
     if (lines && typeof lines.setBlockLevel === "function") {
-        lines.setBlockLevel(item, _meta(item).linesBlockLevel === true);
+        var m = _meta(item);
+        lines.setBlockLevel(item, m.linesBlockLevel === true, m.linesContextRoot === true);
     }
 }
 

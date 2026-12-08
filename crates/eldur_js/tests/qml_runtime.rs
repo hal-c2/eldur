@@ -11692,6 +11692,61 @@ log("siblings " + (k.nextElementSibling === j) + " " + (j.previousElementSibling
     );
 }
 
+/// Lines a box is on hear whether a script's `display` makes it a
+/// formatting context's root (`flow-root`, `flex`, `grid`, `table`), which
+/// no margin collapses through however empty it is (CSS 2.2 §8.3.1), as
+/// well as whether it is block-level: `block` and `list-item` are not one,
+/// and an inline-level display is neither. `none` tells them nothing.
+#[test]
+fn qml6_lines_hear_whether_a_block_level_box_is_a_context_root() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("b", 1, "b", TargetKind::Box);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var b = document.getElementById("b");
+["flow-root", "block", "flex", "grid", "table", "list-item", "inline-block", "none", "block flow-root", "inline"]
+  .forEach(function (d) { log("display " + d); b.style.display = d; });"#,
+        r#"Item {
+        id: lines
+        objectName: "lines"
+        property string eldurTag: "p"
+        width: 300
+        height: 20
+        function setBlockLevel(item, on, root) { console.log("FAPI lines " + item.objectName + " " + on + " " + root); }
+        Item { id: b; objectName: "b"; property string eldurTag: "span"; width: 10; height: 20 }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "display flow-root",
+            "lines b true true",
+            "display block",
+            "lines b true false",
+            "display flex",
+            "lines b true true",
+            "display grid",
+            "lines b true true",
+            "display table",
+            "lines b true true",
+            "display list-item",
+            "lines b true false",
+            "display inline-block",
+            "lines b false false",
+            "display none",
+            "display block flow-root",
+            "lines b true true",
+            "display inline",
+            "lines b false false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A declaration's priority is no part of its value: `width: auto
 /// !important` leaves the axis to the image, as `auto` does, whether it is
 /// written before the `src` or after the image loaded. `width: inherit`
