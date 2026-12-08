@@ -857,7 +857,9 @@ fn form_depends_on_page(doc: &Document, scripts: &scripts::Scripts, selector: &s
                     && created.input_type.is_none()
             })
     };
-    let context = &selector.trim()[..selector.trim().len() - subject.len()];
+    // The subject is a suffix of the selector as written; trimming first would
+    // cut an escaped trailing space (`.a\ `) out of it.
+    let context = &selector[..selector.len() - subject.len()];
     analysis.created.iter().any(|created| {
         (tag.is_empty() || tag == "*" || tag.eq_ignore_ascii_case(&created.tag))
             && (created.open_classes
