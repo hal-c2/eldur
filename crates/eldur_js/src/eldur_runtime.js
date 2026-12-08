@@ -7793,8 +7793,9 @@ function _appendTarget(raw) {
     if (_gIsBox(raw)) {
         return raw;
     }
-    // What a scroller holds moves with it, so children belong in its content.
-    if (raw.eldurScroller) {
+    // What a scroller holds moves with it, so children belong in its content;
+    // what an item that clips inside one for a shadow holds is in that item.
+    if (raw.eldurScroller || raw.eldurClipBox) {
         return _childContainer(raw);
     }
     if (raw.contentItem) {
@@ -9884,8 +9885,10 @@ function _childContainer(raw) {
     if (!raw) {
         return null;
     }
+    // A box that clips and casts a shadow is an item for the shadow around
+    // the one that clips, which holds what the element does.
     var base = (typeof raw.contentHeight === "number" && raw.contentItem) ? raw.contentItem
-        : raw.eldurScroller ? raw.eldurScroller.contentItem : raw;
+        : raw.eldurScroller ? raw.eldurScroller.contentItem : raw.eldurClipBox || raw;
     var m = _meta(raw);
     if (m.btnLines) {
         return m.btnLines;
@@ -16010,7 +16013,7 @@ function _ioPadding(raw) {
 }
 
 function _ioClips(raw) {
-    return !raw.__eldurInline && _isQObject(raw) && (raw.clip === true || Boolean(raw.eldurScroller));
+    return !raw.__eldurInline && _isQObject(raw) && (raw.clip === true || Boolean(raw.eldurScroller || raw.eldurClipBox));
 }
 
 // `target` is the target's record: the caller has laid out, which can hand
@@ -37996,7 +37999,12 @@ function _gSyncScrollers() {
         for (var k = 0; k < content.length; ++k) {
             var kid = content[k];
             if (kid.visible) {
-                farX = Math.max(farX, kid.x + kid.width + (kid.eldurMr || 0));
+                // Text that does not wrap reaches past the width it is given.
+                var kidW = kid.width;
+                if (typeof kid.lineCount === "number" && typeof kid.contentWidth === "number") {
+                    kidW = Math.max(kidW, (kid.leftPadding || 0) + kid.contentWidth + (kid.rightPadding || 0));
+                }
+                farX = Math.max(farX, kid.x + kidW + (kid.eldurMr || 0));
                 farY = Math.max(farY, kid.y + kid.height + (kid.eldurMb || 0));
             }
         }

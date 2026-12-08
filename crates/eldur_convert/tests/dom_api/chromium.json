@@ -15,6 +15,12 @@
     "T onload function",
     "T done"
   ],
+  "clip_shadow_children": [
+    "T 2 one two",
+    "T 3 three true",
+    "T 2 two",
+    "T done"
+  ],
   "computed_overflow_pair": [
     "T x hidden/auto c clip/visible",
     "T made auto/scroll later auto/hidden",
@@ -29,6 +35,11 @@
     "T empty 1 1280x0",
     "T holdsblock 1 1280x20",
     "T inner 1 1280x20",
+    "T done"
+  ],
+  "created_nowrap_scroll": [
+    "T true 100",
+    "T 30",
     "T done"
   ],
   "data_clone": [

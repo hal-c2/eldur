@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><title>A clipping box with a shadow</title>
+<style>body { margin: 0; } #o { width: 200px; height: 100px; overflow: hidden; box-shadow: 0 0 4px black; border: 10px solid blue; }</style>
+</head>
+<body>
+<div id="o"><p>one</p><p>two</p></div>
+<script>
+// A box that clips and casts a shadow is drawn as an item for the shadow
+// around the one that clips; its children are still the elements it holds.
+var o = document.getElementById('o');
+setTimeout(function () {
+  console.log('T ' + o.children.length + ' ' + o.firstElementChild.textContent + ' ' + o.lastElementChild.textContent);
+  var p = document.createElement('p');
+  p.textContent = 'three';
+  o.appendChild(p);
+  console.log('T ' + o.children.length + ' ' + o.lastElementChild.textContent + ' ' + (p.parentNode === o));
+  o.removeChild(o.firstElementChild);
+  console.log('T ' + o.children.length + ' ' + o.firstElementChild.textContent);
+  console.log('T done');
+}, 0);
+</script>
+</body>
+</html>
