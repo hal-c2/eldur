@@ -44,42 +44,38 @@ ApplicationWindow {
             height: Math.max(flickable.height, flickable.contentHeight)
             z: -2
 
-            EldurBackgroundLayer {
-                id: canvasBackground
-                anchors.fill: parent
-                isGradient: true
-                areaLeft: page.x
-                areaTop: page.y
-                areaRight: width - page.x - page.width
-                areaBottom: height - page.y - page.height
+            Shape {
+                id: canvasGradient
+                x: page.x
+                y: page.y
+                width: page.width
+                height: page.height
 
-                Shape {
-                    id: canvasGradient
-                    anchors.fill: parent
+                ShapePath {
+                    strokeWidth: -1
+                    fillGradient: LinearGradient {
+                        x1: 0
+                        y1: canvasGradient.height * 0.5
+                        x2: canvasGradient.width
+                        y2: canvasGradient.height * 0.5
+                        spread: ShapeGradient.RepeatSpread
 
-                    ShapePath {
-                        strokeWidth: -1
-                        fillGradient: LinearGradient {
-                            x1: 0
-                            y1: canvasGradient.height * 0.5
-                            x2: canvasGradient.width
-                            y2: canvasGradient.height * 0.5
-
-                            GradientStop {
-                                position: 0
-                                color: "#fde68a"
-                            }
-
-                            GradientStop {
-                                position: 1
-                                color: "#a7f3d0"
-                            }
+                        GradientStop {
+                            position: 0
+                            color: "#fde68a"
                         }
 
-                        PathRectangle {
-                            width: canvasGradient.width
-                            height: canvasGradient.height
+                        GradientStop {
+                            position: 1
+                            color: "#a7f3d0"
                         }
+                    }
+
+                    PathRectangle {
+                        x: -canvasGradient.x
+                        y: -canvasGradient.y
+                        width: canvasGradient.parent.width
+                        height: canvasGradient.parent.height
                     }
                 }
             }
