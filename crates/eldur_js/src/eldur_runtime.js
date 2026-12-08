@@ -22425,7 +22425,7 @@ function _vReadRules(text) {
         } else {
             _vPushRule(out, table[i], unvisited, table[i].decls, "unvisited");
             _vPushRule(out, table[i], table[i].sel, table[i].decls.filter(function(d) {
-                return _visitedProps.indexOf(d[0]) !== -1;
+                return _visitedProps.indexOf(d[0]) !== -1 || _gSplitsLater(d);
             }), "visited");
             out.worlds = true;
         }
@@ -22444,13 +22444,19 @@ function _vPushRule(out, rule, sel, decls, world) {
         rank: rule.spec[0] * 1000000 + rule.spec[1] * 1000 + rule.spec[2],
         ua: rule.ua,
         layer: rule.layer,
-        paintsInline: sel.indexOf("::") === -1
-            && decls.some(function(d) { return _vProps.indexOf(d[0]) !== -1 || _vBoxProps.indexOf(d[0]) !== -1; }),
+        paintsInline: sel.indexOf("::") === -1 && decls.some(_vMayPaintInline),
         decls: decls,
         lastKind: last ? last[1] : null,
         lastName: last ? last[2] : null,
         list: undefined
     });
+}
+
+// Whether a declaration sets what an inline element paints, or may once the
+// `var()` it waits on is read (`_gSplitsLater`).
+function _vMayPaintInline(decl) {
+    var names = _gSplitsLater(decl) ? _gExpand(decl[0], "initial").map(function(l) { return l[0]; }) : [decl[0]];
+    return names.some(function(name) { return _vProps.indexOf(name) !== -1 || _vBoxProps.indexOf(name) !== -1; });
 }
 
 // The name a rule's subject must have, read off the selector's end so most
@@ -23210,7 +23216,8 @@ function _vCascade(v, pc) {
         var rule = rules[matched[i]];
         for (var d = 0; d < rule.decls.length; ++d) {
             var decl = rule.decls[d];
-            if (!_gCounts(rule, decl[0], _gScriptView)) {
+            var each = _gCountsEach(rule, decl, _gScriptView);
+            if (!each && !_gCounts(rule, decl[0], _gScriptView)) {
                 continue;
             }
             var written = decl[1];
@@ -23221,6 +23228,15 @@ function _vCascade(v, pc) {
                 if (written === null) {
                     continue;
                 }
+            }
+            if (each) {
+                var weight = _gWeight(rule, decl[2]);
+                _gExpand(decl[0], written).forEach(function(longhand) {
+                    if (each(longhand[0])) {
+                        offer(longhand[0], longhand[1], weight);
+                    }
+                });
+                continue;
             }
             offer(decl[0], written, _gWeight(rule, decl[2]));
         }
@@ -30372,6 +30388,22 @@ function _gScriptWorld() {
 // for (`_vReadRules`): what is drawn takes a link's colours from the world as
 // it is and the rest from the one where no link is visited; a script reads
 // only the latter.
+// A declaration that waits on `var()` is whatever its value turns out to
+// be: `background: var(--c)` sets a colour only once `--c` is read, so which
+// world each of its longhands is of is told then (`_gCountsEach`).
+function _gSplitsLater(decl) {
+    return decl[0].indexOf("--") !== 0 && decl[1].indexOf("var(") !== -1;
+}
+
+// Which of a declaration's longhands are of the world asked for: all of them
+// but for a rule of one world whose declaration waits on `var()`.
+function _gCountsEach(rule, decl, forScript) {
+    if (!rule.world || !_gSplitsLater(decl)) {
+        return null;
+    }
+    return function(longhand) { return _gCounts(rule, longhand, forScript); };
+}
+
 function _gCounts(rule, prop, forScript) {
     if (!rule.world) {
         return true;
@@ -32336,7 +32368,7 @@ function _gExpand(prop, value) {
     return out;
 }
 
-function _gOfferDecl(won, prop, value, weight, vars) {
+function _gOfferDecl(won, prop, value, weight, vars, keep) {
     var text = value;
     if (text.indexOf("var(") !== -1) {
         text = _gSubstitute(text, vars, []);
@@ -32351,7 +32383,9 @@ function _gOfferDecl(won, prop, value, weight, vars) {
         longhands = _gExpand(prop, "unset");
     }
     for (var i = 0; i < longhands.length; ++i) {
-        _gOffer(won, longhands[i][0], longhands[i][1], weight);
+        if (!keep || keep(longhands[i][0])) {
+            _gOffer(won, longhands[i][0], longhands[i][1], weight);
+        }
     }
 }
 
@@ -32544,8 +32578,9 @@ function _gStyleIn(raw, c, paint) {
         var rule = rules[matched[i]];
         for (var d = 0; d < rule.decls.length; ++d) {
             var decl = rule.decls[d];
-            if (decl[0].indexOf("--") !== 0 && _gCounts(rule, decl[0], forScript)) {
-                _gOfferDecl(won, decl[0], decl[1], _gWeight(rule, decl[2]), vars);
+            var each = decl[0].indexOf("--") !== 0 ? _gCountsEach(rule, decl, forScript) : null;
+            if (each || decl[0].indexOf("--") !== 0 && _gCounts(rule, decl[0], forScript)) {
+                _gOfferDecl(won, decl[0], decl[1], _gWeight(rule, decl[2]), vars, each);
             }
         }
     }
