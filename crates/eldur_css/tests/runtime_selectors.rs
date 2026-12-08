@@ -67,3 +67,10 @@ fn a_leading_name_decodes_its_escapes() {
     assert_eq!(leading_name("c-a:hover"), ("c-a".to_owned(), 3));
     assert_eq!(leading_name(":x"), (String::new(), 0));
 }
+
+#[test]
+fn a_comment_splits_no_list() {
+    // A quote or comma in a comment is no string's start and no part's end.
+    assert_eq!(selectors_of(r#"#x/*"*/, p { height: 1px }"#), ["#x", "p"]);
+    assert_eq!(selectors_of("#y/*,*/ , q { height: 1px }"), ["#y", "q"]);
+}
