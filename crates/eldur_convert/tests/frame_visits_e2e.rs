@@ -128,11 +128,16 @@ fn check(hrefs: &[&str], frames: &[&str], loads: u32, visited: &[bool]) {
     let main = dir.join("Main.qml");
     let main_text = std::fs::read_to_string(&main).expect("Main.qml");
     // The runtime is a library, so the root's import of it is the page's.
-    let main_text = main_text.replacen(
-        "import \"page.js\" as Page",
-        "import \"page.js\" as Page\nimport \"eldur_runtime.js\" as Eldur",
-        1,
-    );
+    let import = "import \"eldur_runtime.js\" as Eldur";
+    let main_text = if main_text.contains(import) {
+        main_text
+    } else {
+        main_text.replacen(
+            "import \"page.js\" as Page",
+            &format!("import \"page.js\" as Page\n{import}"),
+            1,
+        )
+    };
     let at = main_text.rfind('}').expect("root object");
     let hooks = "    function callForTest(name) { return Page[name](); }\n\
                  function drawnForTest(i) { const s = Eldur._vStyle(Eldur._unwrap(Page.links[i])); return s.color + ' ' + s.bg; }\n";
@@ -199,8 +204,13 @@ TestCase {{
 #[test]
 fn loaded_frame_visits_its_url() {
     // An inline link is drawn anew, in the visited colours, once a frame has
-    // loaded its URL.
-    check(&["_loaded.html"], &["_loaded.html"], 1, &[true]);
+    // loaded its URL; one to a URL nothing loaded keeps its own.
+    check(
+        &["_loaded.html", "_elsewhere.html"],
+        &["_loaded.html"],
+        1,
+        &[true, false],
+    );
 }
 
 #[test]

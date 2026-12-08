@@ -283,11 +283,9 @@ fn visited_hidden() {
     check("visited_hidden");
 }
 
-/// What a page draws, which no Chromium recording has: a visited link is
-/// drawn in its colours, and a script cannot read them. The page (`_`, so
-/// `gen.mjs` passes it by) reads the runtime's own items; its lines are the
-/// ones given.
-fn check_drawn(name: &str, want: &[&str]) {
+/// A page's lines that no Chromium recording has, as it reads the runtime's
+/// own names (a `_` page, which `gen.mjs` passes by): the ones given.
+fn check_given(name: &str, want: &[&str]) {
     if support::no_qt() || support::missing(&["qml6", "timeout"]) {
         return;
     }
@@ -297,17 +295,10 @@ fn check_drawn(name: &str, want: &[&str]) {
 }
 
 #[test]
-fn visited_drawn() {
-    // An inline link is drawn in the visited colours once a frame has loaded
-    // its URL, not in the ones it had before.
-    check_drawn(
-        "_visited_drawn",
-        &[
-            "T before rgb(0, 0, 255) rgba(0, 0, 0, 0)",
-            "T after rgb(255, 0, 0) rgb(0, 128, 0)",
-            "T done",
-        ],
-    );
+fn drawn_style_unreached() {
+    // How a link is drawn is the test's to read (`frame_visits_e2e`), from
+    // the page's root; the page's scripts cannot.
+    check_given("_drawn_style_unreached", &["T undefined", "T done"]);
 }
 
 #[test]
