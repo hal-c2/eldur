@@ -82,6 +82,8 @@ fn a_sheet_served_as_html_is_ignored_in_a_standards_mode_document() {
         let warnings = ignored_warnings(&out);
         assert_eq!(warnings.len(), 1, "{doctype}: {:?}", out.diagnostics);
         assert_eq!(warnings[0].stage, "css");
+        // Filed under the sheet, as the CSS stage's other sheet diagnostics are.
+        assert_eq!(warnings[0].source, url);
         assert!(
             warnings[0].message.contains(url) && warnings[0].message.contains("text/html"),
             "{:?}",

@@ -36,15 +36,18 @@ impl StylesheetLoader for Loader<'_, '_> {
                 } else {
                     "and the page is not in quirks mode"
                 };
-                self.diags.warning(
-                    "css",
-                    None,
-                    format!(
+                // Filed under the sheet, as the CSS stage files its own.
+                self.diags.push(crate::Diagnostic {
+                    severity: crate::Severity::Warning,
+                    stage: "css",
+                    source: r.resolved.clone(),
+                    line: None,
+                    message: format!(
                         "stylesheet `{}` is not applied: it was served as `{media_type}`, \
                          not text/css, {why}",
                         crate::quoted_reference(&r.resolved)
                     ),
-                );
+                });
                 return None;
             }
         }
