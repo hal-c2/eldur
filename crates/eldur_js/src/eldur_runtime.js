@@ -9958,7 +9958,13 @@ function _rawKids(raw, withText, withPseudo, asRuns) {
             }
             continue;
         }
+        // A marked placing item goes with its box wherever a script moves it,
+        // so it is unwrapped off a line too, as `_logicalParent` sees it.
         var wrapped = _isLines(container) ? _lineWrapperBox(child) : null;
+        if (!wrapped && child.eldurPlacesBox === true && !child.objectName
+            && typeof child.eldurTag !== "string" && !_meta(child).createdTag) {
+            wrapped = _placedBox(child);
+        }
         if (wrapped) {
             out.push(wrapped);
             continue;

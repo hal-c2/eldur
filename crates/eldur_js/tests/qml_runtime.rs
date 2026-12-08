@@ -11561,6 +11561,71 @@ fn qml6_an_images_width_attribute_sizes_it() {
     );
 }
 
+/// A box a margin puts in an item of its own (`eldurPlacesBox`) is its new
+/// parent's child once a script moves it off its line, though the item
+/// placing it goes with it: the parent's `children` and `childNodes` list
+/// the box, not that item, and sibling traversal finds it there, as its
+/// `parentNode` already says. Chromium: `dest.children` is `[k, j]` after
+/// `dest.appendChild(j)`.
+#[test]
+fn qml6_a_moved_placed_box_is_its_new_parents_child() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("line", 1, "line", TargetKind::Box)
+        .with_id("j", 2, "j", TargetKind::Box)
+        .with_id("after", 3, "after", TargetKind::Box)
+        .with_id("dest", 4, "dest", TargetKind::Box)
+        .with_id("k", 5, "k", TargetKind::Box);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"function el(id) { return document.getElementById(id); }
+function ids(list) { return Array.prototype.map.call(list, function (n) { return n.id || n.nodeName; }).join(","); }
+var j = el("j"), dest = el("dest"), k = el("k"), line = el("line");
+log("before " + ids(line.children) + " " + (j.parentNode === line));
+dest.appendChild(j);
+log("moved " + (j.parentNode === dest) + " " + ids(dest.children) + " " + ids(dest.childNodes) + " " + ids(line.children));
+log("siblings " + (k.nextElementSibling === j) + " " + (j.previousElementSibling === k) + " " + (dest.lastElementChild === j)
+  + " " + (dest.lastChild === j) + " " + dest.childElementCount + " " + dest.contains(j));"#,
+        r#"Item {
+        id: line
+        objectName: "line"
+        property string eldurTag: "p"
+        property real firstBaseline: 16
+        width: 300
+        height: 20
+        Item {
+            property bool eldurPlacesBox: true
+            width: 100
+            height: 20
+            Item { id: j; objectName: "j"; property string eldurTag: "input"; x: 10; width: 80; height: 20 }
+        }
+        Item { id: after; objectName: "after"; property string eldurTag: "span"; x: 100; width: 10; height: 20 }
+    }
+    Item {
+        id: dest
+        objectName: "dest"
+        property string eldurTag: "div"
+        y: 40
+        width: 300
+        height: 20
+        Item { id: k; objectName: "k"; property string eldurTag: "span"; width: 10; height: 20 }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "before j,after true",
+            "moved true k,j k,j after",
+            "siblings true true true true 2 true",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A declaration's priority is no part of its value: `width: auto
 /// !important` leaves the axis to the image, as `auto` does, whether it is
 /// written before the `src` or after the image loaded. `width: inherit`
