@@ -274,6 +274,11 @@ fn object_fixed_fallback() {
 }
 
 #[test]
+fn visited_mentions() {
+    check("visited_mentions");
+}
+
+#[test]
 fn created_nested_sizes() {
     check("created_nested_sizes");
 }

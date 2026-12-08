@@ -22381,31 +22381,76 @@ function _vLoadRules() {
     return _vRules;
 }
 
+// `sel` with each `:visited` it has made one nothing matches, or `sel` itself
+// when it has none: an escape, a string or an attribute's value that reads
+// ":visited" is no pseudo-class.
+function _vUnvisited(sel) {
+    var out = "";
+    var depth = 0;
+    for (var i = 0; i < sel.length; ++i) {
+        var c = sel.charAt(i);
+        if (c === "\\") {
+            out += sel.substr(i, 2);
+            ++i;
+        } else if (c === "\"" || c === "'") {
+            var end = i + 1;
+            while (end < sel.length && sel.charAt(end) !== c) {
+                end += sel.charAt(end) === "\\" ? 2 : 1;
+            }
+            out += sel.substring(i, end + 1);
+            i = end;
+        } else if (c === "[" || c === "]") {
+            depth += c === "[" ? 1 : -1;
+            out += c;
+        } else if (c === ":" && depth === 0 && sel.substr(i, 8).toLowerCase() === ":visited"
+                && !/[-_a-zA-Z0-9\u0080-\uffff\\]/.test(sel.charAt(i + 8))) {
+            out += ":not(*)";
+            i += 7;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
 function _vReadRules(text) {
     var out = [];
     var table = JSON.parse(text);
     for (var i = 0; i < table.length; ++i) {
-        var decls = table[i].decls;
-        if (table[i].sel.indexOf(":visited") !== -1) {
-            decls = decls.filter(function(d) { return _visitedProps.indexOf(d[0]) !== -1; });
-        }
-        if (decls.length > 0) {
-            var last = _vLastName(table[i].sel);
-            out.push({
-                sel: table[i].sel,
-                rank: table[i].spec[0] * 1000000 + table[i].spec[1] * 1000 + table[i].spec[2],
-                ua: table[i].ua,
-                layer: table[i].layer,
-                paintsInline: table[i].sel.indexOf("::") === -1
-                    && decls.some(function(d) { return _vProps.indexOf(d[0]) !== -1 || _vBoxProps.indexOf(d[0]) !== -1; }),
-                decls: decls,
-                lastKind: last ? last[1] : null,
-                lastName: last ? last[2] : null,
-                list: undefined
-            });
+        // Links are styled as a browser does (Selectors 4 §8.2): once as if
+        // none were visited, with all a rule sets, and once as they are, with
+        // only the colours of a rule that needs `:visited` to match. So
+        // `:not(:visited)`, or `:is(.x, :visited)` matched through `.x`, sets
+        // what it sets.
+        var unvisited = _vUnvisited(table[i].sel);
+        var passes = unvisited === table[i].sel
+            ? [{ sel: unvisited, decls: table[i].decls }]
+            : [{ sel: unvisited, decls: table[i].decls },
+               { sel: table[i].sel, decls: table[i].decls.filter(function(d) { return _visitedProps.indexOf(d[0]) !== -1; }) }];
+        for (var p = 0; p < passes.length; ++p) {
+            _vPushRule(out, table[i], passes[p].sel, passes[p].decls);
         }
     }
     return out;
+}
+
+function _vPushRule(out, rule, sel, decls) {
+    if (decls.length === 0) {
+        return;
+    }
+    var last = _vLastName(sel);
+    out.push({
+        sel: sel,
+        rank: rule.spec[0] * 1000000 + rule.spec[1] * 1000 + rule.spec[2],
+        ua: rule.ua,
+        layer: rule.layer,
+        paintsInline: sel.indexOf("::") === -1
+            && decls.some(function(d) { return _vProps.indexOf(d[0]) !== -1 || _vBoxProps.indexOf(d[0]) !== -1; }),
+        decls: decls,
+        lastKind: last ? last[1] : null,
+        lastName: last ? last[2] : null,
+        list: undefined
+    });
 }
 
 // The name a rule's subject must have, read off the selector's end so most

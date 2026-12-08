@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><title>A rule that only mentions :visited</title>
+<style>
+body { margin: 0; font: 16px/20px sans-serif; }
+a { display: block; width: 100px; height: 20px; }
+a.n:not(:visited) { width: 300px; }
+a[title=":visited"] { width: 250px; }
+:is(.z, a:visited) { width: 10px; }
+</style>
+</head>
+<body>
+<p>static</p>
+<script>
+// Only a rule that matches through :visited is held to colours (Selectors 4
+// §8.2): one where it is negated, or only text in an attribute value, sets
+// what it sets. These links go nowhere a frame loaded, so none is visited.
+function made(id, cls, title) {
+  var a = document.createElement('a');
+  a.id = id;
+  a.href = 'nowhere-' + id + '.html';
+  if (cls) a.className = cls;
+  if (title) a.title = title;
+  a.textContent = id;
+  document.body.appendChild(a);
+  return a;
+}
+setTimeout(function () {
+  var links = [made('negated', 'n'), made('quoted', '', ':visited'), made('either', 'z')];
+  setTimeout(function () {
+    links.forEach(function (a) { console.log('T ' + a.id + ' ' + a.offsetWidth); });
+    console.log('T done');
+  }, 100);
+}, 50);
+</script>
+</body>
+</html>

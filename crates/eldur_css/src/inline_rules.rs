@@ -365,8 +365,10 @@ pub(crate) fn split_list(text: &str) -> Vec<&str> {
                 }
             }
             '"' | '\'' => {
-                for (e, s) in chars.by_ref() {
-                    if s == c {
+                while let Some((e, s)) = chars.next() {
+                    if s == '\\' {
+                        chars.next();
+                    } else if s == c {
                         kept = e + 1;
                         break;
                     }

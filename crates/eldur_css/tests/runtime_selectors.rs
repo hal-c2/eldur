@@ -42,6 +42,11 @@ fn an_escaped_comma_or_one_in_a_string_splits_no_list() {
         selectors_of(r#"[title=","], #a\(b { height: 1px }"#),
         [r#"[title=","]"#, r"#a\(b"]
     );
+    // An escaped quote does not end the string.
+    assert_eq!(
+        selectors_of(r#"[title="a\",b"], .c { height: 1px }"#),
+        [r#"[title="a\",b"]"#, ".c"]
+    );
 }
 
 #[test]

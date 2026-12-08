@@ -551,6 +551,12 @@
     "T made iterator after removal X false next=Z",
     "T done"
   ],
+  "visited_mentions": [
+    "T negated 300",
+    "T quoted 250",
+    "T either 10",
+    "T done"
+  ],
   "window_declarations": [
     "T calls a,b 2",
     "T types function true undefined undefined undefined",
