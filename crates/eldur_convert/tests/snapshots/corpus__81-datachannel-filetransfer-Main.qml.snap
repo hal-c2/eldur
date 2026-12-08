@@ -268,7 +268,7 @@ ApplicationWindow {
     Flickable {
         id: flickable
         anchors.fill: parent
-        contentWidth: width
+        contentWidth: Math.max(width, page.x + page.width)
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         contentHeight: Math.max(page.implicitHeight, initialContainingBlock.childrenRect.y + initialContainingBlock.childrenRect.height)

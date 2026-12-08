@@ -700,6 +700,17 @@ impl<'a, 'd> Emitter<'a, 'd> {
             if mt != 0.0 {
                 page.set("y", number(mt));
             }
+            // The page scrolls sideways as far as the root's margin box
+            // reaches past the window, as Chromium's `scrollWidth` has it,
+            // whatever its `overflow-x`: keys and the wheel move it there too.
+            let mut reach = format!("{PAGE_ID}.x + {PAGE_ID}.width");
+            if mr != 0.0 {
+                reach = format!("{reach} + {}", units::fmt_number(units::round(mr)));
+            }
+            flickable.set(
+                "contentWidth",
+                Value::expr(format!("Math.max(width, {reach})")),
+            );
             content_height = format!("{PAGE_ID}.implicitHeight");
             if mt + mb != 0.0 {
                 content_height = format!(
