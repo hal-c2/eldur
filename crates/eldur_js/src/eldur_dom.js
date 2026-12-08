@@ -4447,12 +4447,20 @@ function navigateFrames(list) {
     }
 }
 
+// What waits is the element's record, not its item: an element a script put
+// together detached is made another item when it goes into the document,
+// and the record goes with it (`_swapRawItem`).
 function _frameNavigate(raw, url) {
-    _meta(raw).frameUrl = String(url);
-    if (_pendingFrames.indexOf(raw) < 0) {
-        _pendingFrames.push(raw);
+    var m = _meta(raw);
+    m.frameUrl = String(url);
+    if (!_pendingFrames.some(function(p) { return p.m === m; })) {
+        _pendingFrames.push({ m: m, raw: raw });
     }
     _queueFrameLoads();
+}
+
+function _pendingFrameNow(p) {
+    return p.m.raw || p.raw;
 }
 
 function _queueFrameLoads() {
@@ -4465,17 +4473,23 @@ function _queueFrameLoads() {
 
 function _runFrameLoads() {
     _frameLoadsQueued = false;
-    var due = _pendingFrames.filter(_isConnected);
-    _pendingFrames = _pendingFrames.filter(function(raw) { return due.indexOf(raw) < 0; });
-    due.forEach(function(raw) {
-        var m = _meta(raw);
+    var due = _pendingFrames.filter(function(p) { return _isConnected(_pendingFrameNow(p)); });
+    _pendingFrames = _pendingFrames.filter(function(p) { return due.indexOf(p) < 0; });
+    due.forEach(function(p) {
+        var raw = _pendingFrameNow(p);
+        var m = p.m;
         var spec = _frameSourceFor(m.frameUrl);
-        if (!spec && _nodeTag(raw) === "object") {
+        var object = _nodeTag(raw) === "object";
+        if (object) {
+            _objectShowsData(raw, Boolean(spec));
+        }
+        if (!spec && object) {
             return;
         }
         if (spec) {
             _frameLoad(raw, spec);
         }
+        _visit(m.frameUrl);
         var ev = createEvent("HTMLEvents");
         ev.initEvent("load", false, false);
         wrap(raw).dispatchEvent(ev);

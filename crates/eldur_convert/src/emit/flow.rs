@@ -365,6 +365,126 @@ pub(crate) struct Wrap {
     left: bool,
 }
 
+/// Floats that stand on the last line of the text before them, where they
+/// were in its paragraph: the paragraph is split there for the document's
+/// order, and its two parts lay out as one.
+pub(crate) struct Anchored {
+    /// The `Text` before the floats.
+    before: String,
+    /// The item holding the floats and what is beside them.
+    group: String,
+    /// The floats' row.
+    row: String,
+    left: bool,
+    /// The `Text` after the floats, whose first line goes on from the
+    /// last line of `before`.
+    after: Option<String>,
+}
+
+/// Has `text`, the `Text` before anchored floats, record where its last line
+/// ends, leave room on it for the first line of the text after the floats,
+/// and say where on it the floats stand.
+fn end_line(text: &mut Object, a: &Anchored) {
+    Emitter::wrap_lines_by(text, &a.row, a.left);
+    // Its lines are where it is laid out, not where its glyphs are moved to:
+    // the line just above the floats is not beside them.
+    let at = format!("const at = mapToItem({}, 0, 0);", a.row);
+    if let Some(Member::Function { body, .. }) = text
+        .members
+        .iter_mut()
+        .find(|m| matches!(m, Member::Function { name, .. } if name == "eldurCut"))
+    {
+        // Nor is it beside them for what rounding leaves of where they are.
+        let meets = format!("bottom > {}.childrenRect.y) {{", a.row);
+        for line in body.iter_mut() {
+            if *line == at {
+                *line = format!(
+                    "const at = mapToItem({}, 0, transform.length > 0 ? -(transform[0].y || 0) : 0);",
+                    a.row
+                );
+            } else if line == "    if (cut > 0) {" {
+                // What is on the line before the floats stays on it: they
+                // go below a line they do not fit beside (§9.5.1 rule 6),
+                // which this line, left whole, tells `eldurFloatTop`.
+                *line = "    if (cut > 0 && !(line.implicitWidth + cut > line.width + 0.01)) {"
+                    .to_owned();
+            } else if line.ends_with(&meets) {
+                *line = line.replace(
+                    &meets,
+                    &format!("bottom > {}.childrenRect.y + 0.01) {{", a.row),
+                );
+            }
+        }
+    }
+    text.members.push(Member::PropertyDecl {
+        ty: "var".to_owned(),
+        name: "eldurEnd".to_owned(),
+        value: Some(Value::expr(
+            "({ top: 0, height: 0, x: 0, width: 0, used: 0 })",
+        )),
+        readonly: false,
+        required: false,
+    });
+    let next = a
+        .after
+        .as_ref()
+        .map_or_else(|| "0".to_owned(), |after| format!("{after}.eldurFirst"));
+    text.members.push(Member::PropertyDecl {
+        ty: "real".to_owned(),
+        name: "eldurNext".to_owned(),
+        value: Some(Value::expr(next)),
+        readonly: false,
+        required: false,
+    });
+    text.members.push(Member::Handler {
+        name: "onEldurNextChanged".to_owned(),
+        params: Vec::new(),
+        body: vec!["Qt.callLater(forceLayout)".to_owned()],
+    });
+    // Where the last line ends before the text after the floats takes its
+    // part of it: recorded only when it changes, as what reads it lays
+    // this text out again.
+    let record = [
+        // Not in Qt's pass for the text's natural width, wider than it.
+        "if (line.isLast && line.width <= width - leftPadding - rightPadding + 0.5) {",
+        "    const end = {",
+        "        top: line.y,",
+        "        height: lineHeightMode === Text.FixedHeight ? lineHeight : line.height,",
+        "        x: line.x,",
+        "        width: line.width,",
+        "        used: Math.min(line.implicitWidth, line.width)",
+        "    };",
+        "    if (JSON.stringify(end) !== JSON.stringify(eldurEnd))",
+        "        eldurEnd = end;",
+        "    line.width = Math.max(0, line.width - eldurNext);",
+        "}",
+    ];
+    if let Some(Member::Handler { body, .. }) = text
+        .members
+        .iter_mut()
+        .find(|m| matches!(m, Member::Handler { name, .. } if name == "onLineLaidOut"))
+    {
+        if let Some(last) = body.last_mut()
+            && !last.ends_with(';')
+        {
+            last.push(';');
+        }
+        body.extend(record.iter().map(|l| (*l).to_owned()));
+    }
+    // A float goes on that line when it fits beside what is on it before
+    // the float, else below it (CSS 2.2 §9.5.1 rule 6 and the line-box
+    // rules of §9.4.2).
+    text.members.push(Member::Function {
+        name: "eldurFloatTop".to_owned(),
+        params: vec!["room".to_owned()],
+        body: vec![
+            "const at = eldurEnd;".to_owned(),
+            "const fits = at.used + room <= width - leftPadding - rightPadding + 0.01;".to_owned(),
+            "return topPadding + (fits ? at.top : at.top + at.height);".to_owned(),
+        ],
+    });
+}
+
 /// The condition on which an item that only holds hidden boxes, or boxes a
 /// script hides, has content, and whether one of them shows as loaded.
 fn shown_when(obj: &Object, b: &LayoutBox<'_>, cx: &mut Emitter<'_, '_>) -> Option<(String, bool)> {
@@ -644,6 +764,11 @@ impl Emitter<'_, '_> {
                 self.place_hoisted(stop, &mut layout);
                 continue;
             }
+            // The text just before, when it ends where these floats were in
+            // its paragraph: they stand on its last line.
+            let anchor = self.anchor_end.take().filter(|id| {
+                matches!(layout.members.last(), Some(Member::Child(c)) if c.id.as_deref() == Some(id.as_str()))
+            });
             let run = float_run(rest);
             let wrapped = rest.get(run..).map_or(0, |after| {
                 let side = child.style.float;
@@ -652,7 +777,8 @@ impl Emitter<'_, '_> {
                     .take_while(|b| float_run(std::slice::from_ref(b)) == 0 && !clears(b, side))
                     .count()
             });
-            if run > 0 && wrapped > 0 {
+            let anchor = anchor.filter(|_| run > 0);
+            if run > 0 && (wrapped > 0 || anchor.is_some()) {
                 let floats = &rest[..run];
                 let around = &rest[run..run + wrapped];
                 rest = &rest[run + wrapped..];
@@ -665,14 +791,20 @@ impl Emitter<'_, '_> {
                     MarginSet::of(self.vertical_margin(&b.style.margin.top, line))
                 });
                 let above = pending_cases.as_ref().filter(|_| !escapes);
-                let (mut obj, top, top_cases, bottom, bottom_cases) = self.float_group(
+                let (mut obj, top, top_cases, bottom, bottom_cases, anchored) = self.float_group(
                     floats,
                     around,
                     decoration,
                     (pending, above),
                     escapes,
                     clear_top,
+                    anchor.as_deref(),
                 );
+                if let Some(a) = &anchored
+                    && let Some(Member::Child(before)) = layout.members.last_mut()
+                {
+                    end_line(before, a);
+                }
                 if escapes {
                     escaped_top = Some(top);
                 } else if let Some(cases) = top_cases {
@@ -1177,6 +1309,7 @@ impl Emitter<'_, '_> {
     /// edge at their bottom unless the margins above it take it further,
     /// which absorbs them (§9.5.2). Returns the group, the margins above
     /// it, and those escaping through its bottom.
+    #[allow(clippy::too_many_arguments)]
     fn float_group(
         &mut self,
         floats: &[LayoutBox<'_>],
@@ -1187,7 +1320,16 @@ impl Emitter<'_, '_> {
         (pending, pending_cases): (MarginSet, Option<&Escape>),
         escapes: bool,
         clear_top: Option<MarginSet>,
-    ) -> (Object, MarginSet, Option<Escape>, MarginSet, Option<Escape>) {
+        // The `Text` before the floats whose last line they stand on.
+        anchor: Option<&str>,
+    ) -> (
+        Object,
+        MarginSet,
+        Option<Escape>,
+        MarginSet,
+        Option<Escape>,
+        Option<Anchored>,
+    ) {
         let left = floats[0].style.float == Float::Left;
         let mut row = self.float_row(floats, decoration);
         let row_id = row.id.clone().expect("a float row has an id");
@@ -1203,16 +1345,62 @@ impl Emitter<'_, '_> {
             row: row_id.clone(),
             left,
         });
+        self.continue_from = anchor.map(str::to_owned);
         let column = self.column(around, decoration, true, true);
+        self.continue_from = None;
+        let continued = self.continued.take().filter(|_| anchor.is_some());
         self.wrap = outer;
         let mut group = Object::new("Item");
         group.set("Layout.fillWidth", true);
+        // On the anchor's line: the text before is the group's sibling just
+        // before it, so that line is at the text's place less the group's.
+        let anchored = anchor.map(|before| {
+            let group_id = self.ids.claim("float group");
+            group.id = Some(group_id.clone());
+            row.members
+                .retain(|m| !matches!(m, Member::Property { name, .. } if name == "anchors.topMargin"));
+            row.set(
+                "anchors.topMargin",
+                Value::expr(format!(
+                    "{before}.y - {group_id}.y + {before}.eldurFloatTop({row_id}.childrenRect.width)"
+                )),
+            );
+            Anchored {
+                before: before.to_owned(),
+                group: group_id,
+                row: row_id.clone(),
+                left,
+                after: continued.clone(),
+            }
+        });
         let Some(mut col) = column.obj else {
+            if anchored.is_some() {
+                row.members.push(Member::Handler {
+                    name: "onYChanged".to_owned(),
+                    params: Vec::new(),
+                    body: vec![format!(
+                        "Qt.callLater({}.forceLayout);",
+                        anchor.unwrap_or_default()
+                    )],
+                });
+                row.members.push(Member::Handler {
+                    name: "onChildrenRectChanged".to_owned(),
+                    params: Vec::new(),
+                    body: vec![format!(
+                        "Qt.callLater({}.forceLayout);",
+                        anchor.unwrap_or_default()
+                    )],
+                });
+            }
             group.push_child(row);
             let Some(clear) = clear_top else {
                 group.set(
                     "implicitHeight",
-                    Value::expr(format!("{row_id}.implicitHeight")),
+                    Value::expr(if anchored.is_some() {
+                        format!("Math.max(0, {row_id}.y + {row_id}.implicitHeight)")
+                    } else {
+                        format!("{row_id}.implicitHeight")
+                    }),
                 );
                 // Every block beside the floats collapsed through: their
                 // margins go on past the floats.
@@ -1222,6 +1410,7 @@ impl Emitter<'_, '_> {
                     pending_cases.cloned(),
                     column.escaped_top,
                     None,
+                    anchored,
                 );
             };
             // A clearing block's top margin collapses with those before it
@@ -1256,6 +1445,7 @@ impl Emitter<'_, '_> {
                 pending_cases.cloned(),
                 MarginSet::default(),
                 None,
+                anchored,
             );
         };
         let mut top = pending;
@@ -1275,6 +1465,7 @@ impl Emitter<'_, '_> {
             None => Gap::Number(round(pending.value() - top.value())),
         };
         match shift {
+            _ if anchored.is_some() => {}
             Gap::Number(0.0) => {}
             Gap::Number(n) => {
                 row.set("anchors.topMargin", Value::Number(n));
@@ -1293,6 +1484,22 @@ impl Emitter<'_, '_> {
         }
         let mut texts = Vec::new();
         self.cut_texts(&mut col, &row_id, &mut texts);
+        if let Some(a) = &anchored {
+            // The text after the floats starts on the anchor's line; where
+            // the lines of either text are not told to it (ljos tells
+            // plain text's only), so that one cannot be placed after the
+            // other, it starts below the anchor's text.
+            if let Some(after) = &a.after {
+                col.set(
+                    "anchors.topMargin",
+                    Value::expr(format!(
+                        "{0}.y + {0}.topPadding + ({after}.eldurLaid && {0}.eldurEnd.height > 0 ? {0}.eldurEnd.top : {0}.contentHeight) - {1}.y - {after}.y - {after}.topPadding",
+                        a.before, a.group
+                    )),
+                );
+            }
+            texts.insert(0, a.before.clone());
+        }
         if !texts.is_empty() {
             row.members.push(Member::Handler {
                 name: "onChildrenRectChanged".to_owned(),
@@ -1302,6 +1509,17 @@ impl Emitter<'_, '_> {
                     .map(|t| format!("Qt.callLater({t}.forceLayout);"))
                     .collect(),
             });
+            if anchored.is_some() {
+                // The lines beside the floats move with them.
+                row.members.push(Member::Handler {
+                    name: "onYChanged".to_owned(),
+                    params: Vec::new(),
+                    body: texts
+                        .iter()
+                        .map(|t| format!("Qt.callLater({t}.forceLayout);"))
+                        .collect(),
+                });
+            }
         }
         // Not the wrapped text's: its unwrapped width only settles after the
         // first polish, and an ancestor its layout has not sized yet takes
@@ -1349,12 +1567,24 @@ impl Emitter<'_, '_> {
                 column.escaped_bottom_cases,
             ),
         };
+        // Its column starts a line up, on the anchor's line.
+        let height = match &anchored {
+            Some(_) => format!(
+                "Math.max(0, {})",
+                height.replacen(
+                    &format!("{col_id}.implicitHeight"),
+                    &format!("{col_id}.y + {col_id}.implicitHeight"),
+                    1
+                )
+            ),
+            None => height,
+        };
         set_reach(&mut group, height, negative);
         // Floats are painted over the blocks' backgrounds (CSS 2.2
         // Appendix E); the lines beside them do not reach them.
         group.push_child(col);
         group.push_child(row);
-        (group, top, top_cases, bottom, bottom_cases)
+        (group, top, top_cases, bottom, bottom_cases, anchored)
     }
 
     /// Gives line boxes the floats around them as their `exclusion`, in
@@ -1383,12 +1613,108 @@ impl Emitter<'_, '_> {
         });
     }
 
+    /// `text`'s id, given one when it has none.
+    pub(super) fn claim_text_id(&mut self, text: &mut Object, hint: &str) -> String {
+        if let Some(id) = &text.id {
+            return id.clone();
+        }
+        let id = self.ids.claim(hint);
+        text.id = Some(id.clone());
+        id
+    }
+
+    /// Has `text`, the text after anchored floats, start its first line
+    /// where the last line of `before` ends, and say how much of it that
+    /// line takes.
+    pub(super) fn continue_line(&mut self, text: &mut Object, before: &str) {
+        text.members.push(Member::PropertyDecl {
+            ty: "var".to_owned(),
+            name: "eldurBefore".to_owned(),
+            value: Some(Value::expr(format!("{before}.eldurEnd"))),
+            readonly: false,
+            required: false,
+        });
+        text.members.push(Member::PropertyDecl {
+            ty: "real".to_owned(),
+            name: "eldurFirst".to_owned(),
+            value: Some(Value::Number(0.0)),
+            readonly: false,
+            required: false,
+        });
+        text.members.push(Member::PropertyDecl {
+            ty: "bool".to_owned(),
+            name: "eldurLaid".to_owned(),
+            value: Some(Value::Bool(false)),
+            readonly: false,
+            required: false,
+        });
+        text.members.push(Member::Handler {
+            name: "onEldurBeforeChanged".to_owned(),
+            params: Vec::new(),
+            body: vec!["Qt.callLater(forceLayout)".to_owned()],
+        });
+        // In `eldurCut`, so the runtime's measuring twin lays it out the same.
+        let first = vec![
+            "if (line.number === 0 && eldurBefore.height > 0) {".to_owned(),
+            "    if (lineHeightMode === Text.FixedHeight)".to_owned(),
+            "        line.y = 0;".to_owned(),
+            "    const end = eldurBefore;".to_owned(),
+            format!("    const dx = mapToItem({before}, 0, 0).x;"),
+            format!("    line.x = end.x + end.used + {before}.leftPadding - leftPadding - dx;"),
+            "    line.width = Math.max(0, end.width - end.used);".to_owned(),
+            "    return;".to_owned(),
+            "}".to_owned(),
+        ];
+        match text
+            .members
+            .iter_mut()
+            .find(|m| matches!(m, Member::Function { name, .. } if name == "eldurCut"))
+        {
+            Some(Member::Function { body, .. }) => {
+                body.splice(0..0, first);
+            }
+            _ => {
+                text.members.push(Member::Function {
+                    name: "eldurCut".to_owned(),
+                    params: vec!["line".to_owned()],
+                    body: first,
+                });
+                text.members.push(Member::Handler {
+                    name: "onLineLaidOut".to_owned(),
+                    params: vec!["line".to_owned()],
+                    body: vec!["eldurCut(line)".to_owned()],
+                });
+            }
+        }
+        if let Some(Member::Handler { body, .. }) = text
+            .members
+            .iter_mut()
+            .find(|m| matches!(m, Member::Handler { name, .. } if name == "onLineLaidOut"))
+        {
+            if let Some(last) = body.last_mut()
+                && !last.ends_with(';')
+            {
+                last.push(';');
+            }
+            body.push("if (line.number === 0) {".to_owned());
+            body.push("    eldurFirst = Math.min(line.implicitWidth, line.width);".to_owned());
+            body.push("    eldurLaid = true;".to_owned());
+            body.push("}".to_owned());
+        }
+    }
+
     /// Shortens each line of `text` that is beside the floats around it.
     pub(super) fn wrap_lines(&mut self, text: &mut Object) {
         let Some(wrap) = &self.wrap else {
             return;
         };
         let (row_id, left) = (wrap.row.clone(), wrap.left);
+        Self::wrap_lines_by(text, &row_id, left);
+    }
+
+    /// Cuts `text`'s lines where `row_id`'s floats, to its `left` or right,
+    /// stand beside them.
+    fn wrap_lines_by(text: &mut Object, row_id: &str, left: bool) {
         let rect = format!("{row_id}.childrenRect");
         let cut = if left {
             format!("{rect}.x + {rect}.width - at.x")
@@ -1618,10 +1944,14 @@ impl Emitter<'_, '_> {
                 obj.set("y", Value::expr(mt.clone()));
             }
             let mut cell = Object::new("Item");
-            cell.set(
-                "width",
-                Value::expr(format!("{child_id}.width + {ml} + {mr}").replace(" + 0", "")),
-            );
+            let mut width = format!("{child_id}.width + {ml} + {mr}").replace(" + 0", "");
+            // Negative margins can leave the margin box no room, and Qt's
+            // positioners neither place nor show an item of no width: a
+            // hundredth of a pixel still is one.
+            if ml.contains('-') || mr.contains('-') {
+                width = format!("Math.max(0.01, {width})");
+            }
+            cell.set("width", Value::expr(width));
             cell.set(
                 "height",
                 Value::expr(format!("{child_id}.height + {mt} + {mb}").replace(" + 0", "")),
@@ -2185,7 +2515,7 @@ impl Emitter<'_, '_> {
                     || (!is_context(s.style) && s.children.iter().any(|c| self.restacked_inline(c)))
             }
             Inline::Atomic(b) => self.restacked_held(b),
-            Inline::Text(_) | Inline::LineBreak => false,
+            Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor => false,
         }
     }
 

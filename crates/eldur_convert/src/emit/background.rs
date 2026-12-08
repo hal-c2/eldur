@@ -18,9 +18,9 @@ use eldur_css::{
 };
 use eldur_qml::{Object, Value};
 
-use super::Emitter;
 use super::decoration::{Insets, border_width, is_visible, set_radii, sides};
 use super::units::{color, fmt_number};
+use super::{Emitter, FLICKABLE_ID, PAGE_ID};
 
 pub(crate) const ELDUR_BACKGROUND_LAYER_QML: &str = include_str!("EldurBackgroundLayer.qml");
 
@@ -487,12 +487,100 @@ impl Emitter<'_, '_> {
         item
     }
 
+    /// The canvas's background images (CSS Backgrounds 3 §2.11.2), in an item
+    /// as big as the canvas under the page: `from`'s layers, the root's or the
+    /// body's, sized and placed against the root's box as if the root had
+    /// them, and painting the whole canvas whatever their `background-clip`.
+    /// `None` when `from` has no image.
+    pub(super) fn canvas_layers(
+        &mut self,
+        root: &ComputedStyle,
+        from: &ComputedStyle,
+        line: Option<u32>,
+    ) -> Option<Object> {
+        if !from.background_layers.iter().any(|l| l.image.is_some()) {
+            return None;
+        }
+        let mut own = root.clone();
+        own.border_radius = Default::default();
+        own.border_radius_calc = Default::default();
+        own.background_layers = from
+            .background_layers
+            .iter()
+            .map(|l| BackgroundLayer {
+                clip: BackgroundClip::BorderBox,
+                ..l.clone()
+            })
+            .collect();
+        let layers = self.gradient_layers(&own, "canvas", false, line);
+        if layers.is_empty() {
+            return None;
+        }
+        let id = self.ids.claim("canvas layers");
+        let mut canvas = Object::new("Item").with_id(id);
+        canvas.set(
+            "width",
+            Value::expr(format!(
+                "Math.max({FLICKABLE_ID}.width, {FLICKABLE_ID}.contentWidth)"
+            )),
+        );
+        canvas.set(
+            "height",
+            Value::expr(format!(
+                "Math.max({FLICKABLE_ID}.height, {FLICKABLE_ID}.contentHeight)"
+            )),
+        );
+        // Under the page and what a negative `z-index` puts under it.
+        canvas.set("z", Value::Number(-2.0));
+        for mut layer in layers {
+            // The layer fills the canvas: the root's box is in from its edges
+            // by where the page is.
+            let inset = |name: &str| match layer.get(name) {
+                Some(Value::Number(v)) => *v,
+                _ => 0.0,
+            };
+            let plus = |e: String, v: f64| {
+                if v == 0.0 {
+                    e
+                } else {
+                    format!("{e} + {}", fmt_number(v))
+                }
+            };
+            let area = [
+                ("areaLeft", plus(format!("{PAGE_ID}.x"), inset("areaLeft"))),
+                ("areaTop", plus(format!("{PAGE_ID}.y"), inset("areaTop"))),
+                (
+                    "areaRight",
+                    plus(
+                        format!("width - {PAGE_ID}.x - {PAGE_ID}.width"),
+                        inset("areaRight"),
+                    ),
+                ),
+                (
+                    "areaBottom",
+                    plus(
+                        format!("height - {PAGE_ID}.y - {PAGE_ID}.height"),
+                        inset("areaBottom"),
+                    ),
+                ),
+            ];
+            for (name, value) in area {
+                layer.set(name, Value::expr(value));
+            }
+            canvas.push_child(layer);
+        }
+        Some(canvas)
+    }
+
     /// One `Shape` per gradient layer, bottom layer first, each filling the
-    /// box. `hint` names the shapes' ids.
+    /// box. `hint` names the shapes' ids. Without `own_box` the layers paint
+    /// more than the box they are placed against (the canvas), so none is a
+    /// plain fill of its parent.
     pub(super) fn gradient_layers(
         &mut self,
         style: &ComputedStyle,
         hint: &str,
+        own_box: bool,
         line: Option<u32>,
     ) -> Vec<Object> {
         let mut shapes = Vec::new();
@@ -549,7 +637,7 @@ impl Emitter<'_, '_> {
                     continue;
                 }
             };
-            let plain = fills_the_box(style, layer);
+            let plain = own_box && fills_the_box(style, layer);
             self.imports.insert("QtQuick.Shapes");
             let id = self.ids.claim(&format!("{hint} gradient"));
             let mut path = Object::new("ShapePath");

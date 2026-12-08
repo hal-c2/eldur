@@ -26,6 +26,8 @@ pub(crate) enum Raw<'a> {
     /// Inside an empty element a script reaches: the element keeps its place
     /// in the line, and the line its model, though nothing shows.
     Kept,
+    /// Where floats were among the text ([`Inline::FloatAnchor`]).
+    FloatAnchor,
 }
 
 enum Token<'a> {
@@ -39,6 +41,7 @@ enum Token<'a> {
     },
     Break,
     Atomic(Box<LayoutBox<'a>>),
+    FloatAnchor,
 }
 
 /// Collapses white space in an inline formatting context. Returns no items
@@ -69,6 +72,7 @@ fn flatten<'a>(raw: Vec<Raw<'a>>, out: &mut Vec<Token<'a>>) {
             Raw::LineBreak => out.push(Token::Break),
             Raw::Atomic(b) => out.push(Token::Atomic(b)),
             Raw::Kept => out.push(Token::Kept),
+            Raw::FloatAnchor => out.push(Token::FloatAnchor),
             Raw::Span {
                 node,
                 style,
@@ -205,7 +209,7 @@ fn remove_line_edge_spaces(tokens: Vec<Token<'_>>) -> Vec<Token<'_>> {
 fn trim_trailing_space(out: &mut Vec<Token<'_>>) {
     for i in (0..out.len()).rev() {
         match &mut out[i] {
-            Token::Open(..) | Token::Close | Token::Kept => {}
+            Token::Open(..) | Token::Close | Token::Kept | Token::FloatAnchor => {}
             Token::Break | Token::Atomic(_) => return,
             Token::Text { text, collapsible } => {
                 if *collapsible && text.ends_with(' ') {
@@ -269,6 +273,7 @@ fn rebuild<'a>(tokens: Vec<Token<'a>>, keep_empty: bool, block: &ComputedStyle) 
             Token::Text { text, .. } => Inline::Text(text),
             Token::Break => Inline::LineBreak,
             Token::Atomic(b) => Inline::Atomic(b),
+            Token::FloatAnchor => Inline::FloatAnchor,
         };
         let parent = stack.last_mut().map_or(&mut root, |s| &mut s.children);
         // Adjacent text (from split text nodes) is merged.

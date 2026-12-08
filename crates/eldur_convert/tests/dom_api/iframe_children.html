@@ -1,0 +1,44 @@
+<!doctype html>
+<html><head><title>What an iframe holds</title>
+<style>
+body { margin: 0; font: 16px/20px sans-serif; }
+iframe { float: left; width: 0; height: 0; border: 0; }
+</style>
+</head>
+<body>
+<p id="before">before</p>
+<map><iframe src="_frame_loads.html"></iframe><iframe src="_frame_loads.html"></iframe></map>
+<p id="after">after</p>
+<script>
+// An iframe draws the document it shows, never the elements in it (HTML
+// §4.8.5): what a script appends to one has no box, wherever it moves to
+// (Acid3's test 55 moves checkboxes from one iframe to another), and takes
+// no room from what follows.
+function rects(e) {
+  return e.id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+var frames = document.getElementsByTagName('iframe');
+var after = document.getElementById('after');
+var was = after.offsetTop;
+var made = [];
+for (var i = 0; i < 3; ++i) {
+  var input = document.createElement('input');
+  input.id = 'box' + i;
+  input.type = 'checkbox';
+  frames[0].appendChild(input);
+  input.checked = true;
+  made.push(input);
+}
+var text = document.createElement('div');
+text.id = 'text';
+text.textContent = 'FAIL';
+frames[0].appendChild(text);
+made.forEach(function (input) { frames[1].appendChild(input); });
+setTimeout(function () {
+  made.concat([text]).forEach(function (e) { console.log('T ' + rects(e)); });
+  console.log('T after moved ' + (after.offsetTop - was));
+  console.log('T done');
+}, 100);
+</script>
+</body>
+</html>

@@ -63,6 +63,7 @@ fn print_inline(doc: &Document, items: &[Inline<'_>], out: &mut String) {
         match item {
             Inline::Text(t) => out.push_str(&format!("{t:?}")),
             Inline::LineBreak => out.push_str("BR"),
+            Inline::FloatAnchor => out.push_str("FLOAT"),
             Inline::Span(span) => {
                 let name = span
                     .node
@@ -86,6 +87,60 @@ fn inline_run_next_to_block_gets_anonymous_box() {
     assert_eq!(
         outline("<body>Hello <b>world</b><p>para</p>tail</body>"),
         "block <html>\n  block <body>\n    block anon [\"Hello \"b[\"world\"]]\n    block <p> [\"para\"]\n    block anon [\"tail\"]\n"
+    );
+}
+
+#[test]
+fn a_float_after_text_keeps_its_paragraph_whole() {
+    // CSS 2.2 §9.5.1 rule 6: the float goes at the top of the line its
+    // anchor is on, so the text after it continues that line. The float
+    // keeps its place in the tree, which scripts walk.
+    assert_eq!(
+        outline("<p>To pass the test,<span style='float:right'></span> a browser</p>"),
+        "block <html>\n  block <body>\n    block <p>\n      \
+         block anon [\"To pass the test,\"FLOAT]\n      block <span>\n      \
+         block anon [FLOAT\" a browser\"]\n"
+    );
+}
+
+#[test]
+fn the_space_where_a_float_was_goes_after_it() {
+    // Collapsed as one text, so one space stays; it starts the text after the
+    // float, which continues the line.
+    assert_eq!(
+        outline("<p>aa <span style='float:right'></span> bb</p>"),
+        "block <html>\n  block <body>\n    block <p>\n      \
+         block anon [\"aa\"FLOAT]\n      block <span>\n      \
+         block anon [FLOAT\" bb\"]\n"
+    );
+}
+
+#[test]
+fn a_float_at_the_end_of_its_text_is_anchored_there() {
+    assert_eq!(
+        outline("<p>aa<br>bb<span style='float:left'></span></p>"),
+        "block <html>\n  block <body>\n    block <p>\n      \
+         block anon [\"aa\"BR\"bb\"FLOAT]\n      block <span>\n"
+    );
+}
+
+#[test]
+fn a_float_with_no_text_before_it_needs_no_anchor() {
+    assert_eq!(
+        outline("<p> <span style='float:left'></span>aa</p>"),
+        "block <html>\n  block <body>\n    block <p>\n      block <span>\n      \
+         block anon [\"aa\"]\n"
+    );
+}
+
+#[test]
+fn floats_at_two_places_in_a_paragraph_split_it() {
+    // Not anchored: one float row cannot stand at two lines.
+    assert_eq!(
+        outline("<p>aa<span style='float:left'></span>bb<span style='float:left'></span>cc</p>"),
+        "block <html>\n  block <body>\n    block <p>\n      block anon [\"aa\"]\n      \
+         block <span>\n      block anon [\"bb\"]\n      block <span>\n      \
+         block anon [\"cc\"]\n"
     );
 }
 

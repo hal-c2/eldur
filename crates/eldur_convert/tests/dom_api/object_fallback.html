@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><title>What an object shows</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } object { display: block; }</style>
+</head>
+<body>
+<script>
+// An object shows what its data is (HTML §4.8.7): a document it loads is
+// what it draws, and what it holds, its fallback, is not drawn. One whose
+// data does not load draws what it holds instead (Acid3's test 16).
+function rects(id) {
+  var e = document.getElementById(id);
+  return id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+var oA = document.createElement('object');
+oA.id = 'a';
+oA.data = '_missing.png';
+var shown = document.createElement('span');
+shown.id = 'shown';
+shown.textContent = 'fallback';
+oA.appendChild(shown);
+var oB = document.createElement('object');
+oB.id = 'b';
+var oC = document.createElement('object');
+oC.id = 'c';
+var hidden = document.createElement('span');
+hidden.id = 'hidden';
+hidden.textContent = 'FAIL';
+oC.appendChild(hidden);
+oB.data = '_frame_loads.html';
+oB.appendChild(oC);
+oA.appendChild(oB);
+var late = document.createElement('span');
+late.id = 'late';
+document.body.appendChild(oA);
+var reported = false;
+oB.onload = function () {
+  // Its document loads once more when it moves into the page.
+  if (reported) return;
+  reported = true;
+  late.textContent = 'later';
+  oB.appendChild(late);
+  setTimeout(function () {
+    console.log('T ' + rects('shown'));
+    console.log('T ' + rects('hidden'));
+    console.log('T ' + rects('late'));
+    console.log('T ' + rects('c'));
+    console.log('T done');
+  }, 100);
+};
+</script>
+</body>
+</html>

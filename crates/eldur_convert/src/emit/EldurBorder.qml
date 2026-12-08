@@ -92,8 +92,68 @@ Item {
             const run = (r, across) => r > 0 ? 1 + r / Math.max(Math.min(across, deep), 1) : 1;
             const a = run(radii[side], before);
             const b = run(radii[(side + 1) % 4], after);
-            polygon(ctx, side, [[0, 0], [length, 0], [length - after * b, deep * b], [before * a, deep * a]]);
+            if (radii[side] === 0 && radii[(side + 1) % 4] === 0) {
+                squareClip(ctx, side);
+            } else {
+                polygon(ctx, side, [[0, 0], [length, 0], [length - after * b, deep * b], [before * a, deep * a]]);
+            }
             ctx.clip();
+        }
+
+        // Where a square corner's cut runs through a pixel row: the column the
+        // horizontal side's pixels start at (`right`) or end before. A pixel goes
+        // wholly to the side its centre is on, and one the cut halves to the side
+        // of its upper half, as in Acid2's reference rendering; an antialiased cut
+        // would leave it a blend of both colours.
+        function cut(outer, inner, row, right) {
+            const y = row + 0.5 - 1e-3;
+            const x = outer[0] + (y - outer[1]) * (inner[0] - outer[0]) / (inner[1] - outer[1]);
+            return right ? Math.floor(x - 0.5) + 1 : Math.ceil(x - 0.5);
+        }
+
+        // A side whose corners are both square, as rectangles on whole pixel rows
+        // through its corners and one along its straight part.
+        function squareClip(ctx, side) {
+            const [t, r, b, l] = sideWidths;
+            const w = width;
+            const h = height;
+            const box = (x0, y0, x1, y1) => {
+                if (x1 > x0 && y1 > y0) {
+                    ctx.rect(x0, y0, x1 - x0, y1 - y0);
+                }
+            };
+            // The corner x0..x1 by y0..y1, cut from `outer` to `inner`: `take`
+            // gives the part of a row this side has, from where the cut is.
+            const corner = (x0, y0, x1, y1, outer, inner, right, take) => {
+                for (let row = Math.floor(y0); row < y1; ++row) {
+                    const at = Math.max(x0, Math.min(x1, cut(outer, inner, row, right)));
+                    const [from, to] = take(at);
+                    box(from, Math.max(row, y0), to, Math.min(row + 1, y1));
+                }
+            };
+            ctx.beginPath();
+            switch (side) {
+            case 0:
+                box(l, 0, w - r, t);
+                corner(0, 0, l, t, [0, 0], [l, t], true, at => [at, l]);
+                corner(w - r, 0, w, t, [w, 0], [w - r, t], false, at => [w - r, at]);
+                break;
+            case 1:
+                box(w - r, t, w, h - b);
+                corner(w - r, 0, w, t, [w, 0], [w - r, t], false, at => [at, w]);
+                corner(w - r, h - b, w, h, [w, h], [w - r, h - b], false, at => [at, w]);
+                break;
+            case 2:
+                box(l, h - b, w - r, h);
+                corner(0, h - b, l, h, [0, h], [l, h - b], true, at => [at, l]);
+                corner(w - r, h - b, w, h, [w, h], [w - r, h - b], false, at => [w - r, at]);
+                break;
+            default:
+                box(0, t, l, h - b);
+                corner(0, 0, l, t, [0, 0], [l, t], true, at => [0, at]);
+                corner(0, h - b, l, h, [0, h], [l, h - b], true, at => [0, at]);
+                break;
+            }
         }
 
         function roundedBox(ctx, top, right, bottom, left) {

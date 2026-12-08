@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><title>What a placed box a script made measures</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } div { position: fixed; left: 130px; top: 84px; }</style>
+</head>
+<body>
+<p>static</p>
+<script>
+// A box placed out of the flow is as wide and as tall as what is in its flow
+// (CSS 2 §10.3.7, §10.6.7): one with nothing in it, or only another placed
+// box, is 0x0; one holding a text node is as wide as that text.
+function rects(e) {
+  return e.id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+setTimeout(function () {
+  var empty = document.createElement('div');
+  empty.id = 'empty';
+  document.body.appendChild(empty);
+  var holds = document.createElement('div');
+  holds.id = 'holdsplaced';
+  var inner = document.createElement('div');
+  inner.id = 'inner';
+  inner.appendChild(document.createTextNode('x'));
+  holds.appendChild(inner);
+  document.body.appendChild(holds);
+  setTimeout(function () {
+    [empty, holds, inner].forEach(function (e) { console.log('T ' + rects(e)); });
+    console.log('T done');
+  }, 100);
+}, 50);
+</script>
+</body>
+</html>

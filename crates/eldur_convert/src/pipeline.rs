@@ -743,7 +743,7 @@ fn class_takes_out_of_flow(rule: &eldur_css::RuntimeRule, analysis: &eldur_js::A
             analysis
                 .class_writes
                 .iter()
-                .any(|w| w.names.iter().any(|n| n == name))
+                .any(|w| w.names.contains(&name))
         })
 }
 
@@ -761,18 +761,18 @@ fn class_gives_pseudo_box(rule: &eldur_css::RuntimeRule, analysis: &eldur_js::An
             analysis
                 .class_writes
                 .iter()
-                .any(|w| w.names.iter().any(|n| n == name))
+                .any(|w| w.names.contains(&name))
         })
 }
 
-fn names_after(selector: &str, mark: char) -> impl Iterator<Item = &str> {
-    selector.match_indices(mark).map(move |(at, _)| {
-        let rest = &selector[at + mark.len_utf8()..];
-        let rest = rest.trim_start();
-        let end = rest
-            .find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
-            .unwrap_or(rest.len());
-        &rest[..end]
+/// The names after each `mark` (`.`, `#` or `[`) as the rules match them, escapes
+/// decoded: `#a\.b` names the id "a.b" and no class, `#\ ` the id " ".
+fn names_after(selector: &str, mark: char) -> impl Iterator<Item = String> + '_ {
+    let mut escaped = false;
+    selector.char_indices().filter_map(move |(at, c)| {
+        let hit = c == mark && !escaped;
+        escaped = c == '\\' && !escaped;
+        hit.then(|| eldur_css::leading_name(selector[at + c.len_utf8()..].trim_start()).0)
     })
 }
 
@@ -815,7 +815,7 @@ fn displays_by_written_attributes(
 
 fn names_written_id(selector: &str, analysis: &eldur_js::Analysis) -> bool {
     names_after(selector, '#')
-        .any(|name| analysis.writes_computed_id || analysis.written_ids.contains(name))
+        .any(|name| analysis.writes_computed_id || analysis.written_ids.contains(&name))
 }
 
 /// The converter's variants answer for an attribute on a page's own elements; a
@@ -842,7 +842,7 @@ fn form_depends_on_page(doc: &Document, scripts: &scripts::Scripts, selector: &s
     let subject = last_compound(selector);
     // An id no script writes is on no element a script creates.
     if names_after(subject, '#')
-        .any(|name| !analysis.writes_computed_id && !analysis.written_ids.contains(name))
+        .any(|name| !analysis.writes_computed_id && !analysis.written_ids.contains(&name))
     {
         return false;
     }
@@ -927,8 +927,8 @@ impl Around {
             }
         }
         for want in names_after(compound, '#') {
-            if id.as_deref() != Some(want) {
-                if analysis.writes_computed_id || analysis.written_ids.contains(want) {
+            if id.as_deref() != Some(want.as_str()) {
+                if analysis.writes_computed_id || analysis.written_ids.contains(&want) {
                     fit = Fit::Later;
                 } else {
                     return Fit::Never;
@@ -1093,8 +1093,15 @@ fn ancestors_of(
 fn last_compound(selector: &str) -> &str {
     let mut depth = 0_u32;
     let mut start = 0;
+    let mut escaped = false;
     for (at, c) in selector.char_indices() {
+        if escaped {
+            // `#\ ` is one compound: the id " ".
+            escaped = false;
+            continue;
+        }
         match c {
+            '\\' => escaped = true,
             '(' | '[' => depth += 1,
             ')' | ']' => depth = depth.saturating_sub(1),
             ' ' | '>' | '+' | '~' if depth == 0 => start = at + c.len_utf8(),
@@ -1109,15 +1116,18 @@ fn last_compound(selector: &str) -> &str {
 fn compound_names(compound: &str) -> (String, Vec<String>) {
     let mut outer = String::new();
     let mut depth = 0_u32;
+    let mut escaped = false;
     for c in compound.chars() {
+        let mark = !escaped;
+        escaped = c == '\\' && !escaped;
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => depth = depth.saturating_sub(1),
+            '(' | '[' if mark => depth += 1,
+            ')' | ']' if mark => depth = depth.saturating_sub(1),
             _ if depth == 0 => outer.push(c),
             _ => {}
         }
     }
     let tag_end = outer.find(['.', '#', ':']).unwrap_or(outer.len());
-    let classes = names_after(&outer, '.').map(str::to_owned).collect();
+    let classes = names_after(&outer, '.').collect();
     (outer[..tag_end].to_owned(), classes)
 }
