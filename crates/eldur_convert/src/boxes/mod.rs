@@ -1140,6 +1140,11 @@ fn anchored_split<'a>(
             Child::Block(_) => None,
         })
         .collect();
+    let raw_before = raw
+        .iter()
+        .take_while(|r| !matches!(r, whitespace::Raw::FloatAnchor))
+        .cloned()
+        .collect::<Vec<_>>();
     let Content::Inline(mut merged) = inline_content(raw, parent) else {
         return None;
     };
@@ -1157,10 +1162,11 @@ fn anchored_split<'a>(
     let mut before = merged;
     // The space between is the line's either way: the text after keeps it,
     // as a line's last space is not measured.
+    // Only a collapsible space: preserved ones are the line's own.
     let ends_in_space = matches!(
         before.as_slice(),
         [.., Inline::Text(t), Inline::FloatAnchor] if t.ends_with(' ')
-    );
+    ) && last_text_collapses(&raw_before);
     if ends_in_space {
         let text = before.len() - 2;
         if let Inline::Text(t) = &mut before[text] {
@@ -1179,6 +1185,29 @@ fn anchored_split<'a>(
         after
     });
     Some((before, after))
+}
+
+/// Whether the last text in `raw` has its spaces collapsed.
+fn last_text_collapses(raw: &[whitespace::Raw<'_>]) -> bool {
+    raw.iter()
+        .rev()
+        .find_map(last_white_space)
+        .is_some_and(|ws| {
+            matches!(
+                ws,
+                eldur_css::WhiteSpace::Normal
+                    | eldur_css::WhiteSpace::NoWrap
+                    | eldur_css::WhiteSpace::PreLine
+            )
+        })
+}
+
+fn last_white_space(raw: &whitespace::Raw<'_>) -> Option<eldur_css::WhiteSpace> {
+    match raw {
+        whitespace::Raw::Text { white_space, .. } => Some(*white_space),
+        whitespace::Raw::Span { children, .. } => children.iter().rev().find_map(last_white_space),
+        _ => None,
+    }
 }
 
 fn inline_content<'a>(raw: Vec<whitespace::Raw<'a>>, parent: &ComputedStyle) -> Content<'a> {
