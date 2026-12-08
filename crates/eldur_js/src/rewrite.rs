@@ -90,6 +90,10 @@ struct PageBuffers {
     /// The run functions of modules run at load, emitted after every
     /// declaration they assign.
     module_fns: Vec<String>,
+    /// A classic script's top-level `var` left out of page.js, as it names
+    /// an element its reads name directly: its name -> that element's QML id.
+    /// The window's property of that name reads the element.
+    elided_window_elements: HashMap<String, String>,
 }
 
 struct PageBuilder<'a> {
@@ -1422,6 +1426,14 @@ impl<'a> PageBuilder<'a> {
                     } else {
                         name
                     };
+                    // No binding is left to read: the element its reads name
+                    // is the value, which nothing the static lowering
+                    // follows writes.
+                    if !self.out.var_func_slots.contains_key(name)
+                        && let Some(qml_id) = self.out.elided_window_elements.get(name)
+                    {
+                        return format!("    {key}: function () {{ return Eldur.wrap({qml_id}); }}");
+                    }
                     format!(
                         "    {key}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
                     )
@@ -1712,9 +1724,14 @@ impl PageBuffers {
                     && let Some(query) = bindings.symbol_queries.get(&sym_id)
                     && let Some(target) =
                         crate::lower::resolve_query_to_single_target(query, resolver)
-                    && let Some(me) = mod_exports.as_deref_mut()
                 {
-                    me.insert(bind_id.name.to_string(), target.qml_id, false, false);
+                    if is_classic {
+                        self.elided_window_elements
+                            .insert(bind_id.name.to_string(), target.qml_id.clone());
+                    }
+                    if let Some(me) = mod_exports.as_deref_mut() {
+                        me.insert(bind_id.name.to_string(), target.qml_id, false, false);
+                    }
                 }
                 continue;
             }

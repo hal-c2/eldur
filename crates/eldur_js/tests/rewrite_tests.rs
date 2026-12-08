@@ -5651,3 +5651,38 @@ fn a_page_binding_named_like_the_runtime_is_renamed() {
     assert!(!free_runtime_name(&mut none).changed);
     assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
 }
+
+/// A classic script's `var` that holds an element found by a static lookup
+/// leaves page.js, its reads naming the element; the window's property of
+/// that name is still the element, as `window.save` is in a browser, and a
+/// write through the window gives the name nothing new to read.
+#[test]
+fn a_window_read_of_an_elided_element_var_is_the_element() {
+    let resolver = FakeResolver::default().with_id("save", 1, "saveBtn", TargetKind::Button);
+    let s = classic(
+        "s.js",
+        r#"
+var save = document.getElementById("save");
+save.textContent = "Kept";
+console.log(window.save === save);
+"#,
+    );
+    let out = run_rewrite_resolved(&[s], &resolver);
+    assert!(
+        !out.page_js.contains("var save"),
+        "the lookup is elided: {}",
+        out.page_js
+    );
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_realm.js" as Eldur
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.declareWindowNames({
+            save: function () { return Eldur.wrap(saveBtn); }
+        });
+        saveBtn.text = "Kept";
+        console.log(Eldur.wrap(Eldur.window.save) === Eldur.wrap(saveBtn));
+    }
+    "#);
+}
