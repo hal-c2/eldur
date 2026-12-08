@@ -437,6 +437,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: implicitHeight - accBody2.eldurCarry
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -540,6 +542,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: implicitHeight - accBody3.eldurCarry
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top

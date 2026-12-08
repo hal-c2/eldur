@@ -186,6 +186,8 @@ ApplicationWindow {
 
                                                 Shape {
                                                     id: menuItemInset
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.fill: parent
 
                                                     ShapePath {
@@ -718,6 +720,8 @@ ApplicationWindow {
                                             Layout.preferredHeight: implicitHeight - searchFlow.eldurCarry
 
                                             Rectangle {
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.left: parent.left
                                                 anchors.right: parent.right
                                                 anchors.bottom: parent.bottom
@@ -1180,6 +1184,8 @@ ApplicationWindow {
                                                             Layout.preferredHeight: implicitHeight - pill2.eldurCarry
 
                                                             Rectangle {
+                                                                readonly property bool eldurChrome: true
+
                                                                 anchors.left: parent.left
                                                                 anchors.right: parent.right
                                                                 anchors.top: parent.top
@@ -1274,6 +1280,8 @@ ApplicationWindow {
                                                             Layout.preferredHeight: implicitHeight - pill3.eldurCarry
 
                                                             Rectangle {
+                                                                readonly property bool eldurChrome: true
+
                                                                 anchors.left: parent.left
                                                                 anchors.right: parent.right
                                                                 anchors.top: parent.top
@@ -1377,6 +1385,8 @@ ApplicationWindow {
                                             Layout.preferredHeight: implicitHeight - a.eldurCarry
 
                                             Rectangle {
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.left: parent.left
                                                 anchors.right: parent.right
                                                 anchors.top: parent.top

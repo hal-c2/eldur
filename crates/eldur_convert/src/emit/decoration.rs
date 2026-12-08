@@ -76,6 +76,29 @@ fn argb(c: eldur_css::Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", c.a, c.r, c.g, c.b)
 }
 
+/// Paint of the box it is on, no child of it: the runtime leaves what declares
+/// `eldurChrome` out of the box's children, so that what folds or counts
+/// them, an `<object>` showing its fallback, leaves the box's border and
+/// background drawn. Eldur's own paint types declare it themselves.
+pub(super) fn chrome(mut paint: Object) -> Object {
+    if !matches!(
+        paint.type_name.as_str(),
+        "EldurBorder" | "EldurBackgroundLayer"
+    ) {
+        paint.members.insert(
+            0,
+            Member::PropertyDecl {
+                ty: "bool".to_owned(),
+                name: "eldurChrome".to_owned(),
+                value: Some(Value::expr("true")),
+                readonly: true,
+                required: false,
+            },
+        );
+    }
+    paint
+}
+
 fn drawn_border(sides: [&BorderSide; 4], radii: [f32; 4]) -> Object {
     let mut drawn = Object::new("EldurBorder");
     let list = |items: Vec<String>| Value::expr(format!("[{}]", items.join(", ")));
@@ -499,14 +522,14 @@ impl Emitter<'_, '_> {
         let painted = !gradients.is_empty() || colour_box.is_some();
         if let Some(by_content) = colour_box {
             let colour = self.clipped_colour(style, by_content, line);
-            wrapper.push_child(colour);
+            wrapper.push_child(chrome(colour));
         }
         for shape in gradients {
-            wrapper.push_child(shape);
+            wrapper.push_child(chrome(shape));
         }
         if deco.inset_shadows {
             let shape = self.inset_shadows(style, &deco.hint, line);
-            wrapper.push_child(shape);
+            wrapper.push_child(chrome(shape));
         }
         let borders: Vec<&BorderSide> = sides(style).to_vec();
         let uniform = borders.iter().all(|s| **s == *borders[0]) && is_visible(borders[0]);
@@ -518,7 +541,7 @@ impl Emitter<'_, '_> {
             let radii = self.corner_radii(style, line);
             let mut border = drawn_border(sides(style), radii);
             border.set("anchors.fill", Value::expr("parent"));
-            wrapper.push_child(border);
+            wrapper.push_child(chrome(border));
         } else if uniform && painted {
             // The background is painted under the border (`background-clip:
             // border-box`), and a Rectangle draws its border below its
@@ -529,7 +552,7 @@ impl Emitter<'_, '_> {
             self.radius(&mut outline, style, line);
             outline.set("border.width", number(borders[0].width));
             outline.set("border.color", color(borders[0].color));
-            wrapper.push_child(outline);
+            wrapper.push_child(chrome(outline));
         } else if uniform {
             wrapper.set("border.width", number(borders[0].width));
             wrapper.set("border.color", color(borders[0].color));
@@ -691,7 +714,7 @@ impl Emitter<'_, '_> {
                         shape.set("z", above);
                     }
                     shape.push_child(path);
-                    wrapper.push_child(shape);
+                    wrapper.push_child(chrome(shape));
                 }
                 None if holds => {
                     let mut mask = Object::new("EldurRoundClip");
@@ -713,7 +736,7 @@ impl Emitter<'_, '_> {
             if above > 0.0 {
                 outline.set("z", above);
             }
-            wrapper.push_child(outline);
+            wrapper.push_child(chrome(outline));
         }
     }
 
@@ -746,7 +769,7 @@ impl Emitter<'_, '_> {
             }
             shadow.set("color", color(s.color));
             self.radius(&mut shadow, style, line);
-            wrapper.push_child(shadow);
+            wrapper.push_child(chrome(shadow));
         }
     }
 
@@ -870,7 +893,7 @@ impl Emitter<'_, '_> {
         drawn.set("anchors.fill", Value::expr("parent"));
         drawn.set("anchors.margins", number(-out));
         drawn.set("z", 1.0);
-        wrapper.push_child(drawn);
+        wrapper.push_child(chrome(drawn));
     }
 
     /// Non-uniform borders: one thin `Rectangle` per visible side, and per
@@ -932,7 +955,7 @@ impl Emitter<'_, '_> {
                     }),
                 );
             }
-            wrapper.push_child(strip);
+            wrapper.push_child(chrome(strip));
         }
         let r = &style.border_radius;
         if any

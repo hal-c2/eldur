@@ -91,6 +91,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
 
                     Rectangle {
+                        readonly property bool eldurChrome: true
+
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
@@ -390,6 +392,8 @@ ApplicationWindow {
 
                         Shape {
                             id: heroGradient
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -1292,6 +1296,8 @@ ApplicationWindow {
 
                                                     Shape {
                                                         id: featureIconGradient
+                                                        readonly property bool eldurChrome: true
+
                                                         anchors.fill: parent
 
                                                         ShapePath {
@@ -1421,6 +1427,8 @@ ApplicationWindow {
 
                                                     Shape {
                                                         id: featureIconGradient2
+                                                        readonly property bool eldurChrome: true
+
                                                         anchors.fill: parent
 
                                                         ShapePath {
@@ -1550,6 +1558,8 @@ ApplicationWindow {
 
                                                     Shape {
                                                         id: featureIconGradient3
+                                                        readonly property bool eldurChrome: true
+
                                                         anchors.fill: parent
 
                                                         ShapePath {
@@ -2678,6 +2688,8 @@ ApplicationWindow {
                                     Layout.preferredHeight: implicitHeight - span.eldurCarry
 
                                     Rectangle {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.top: parent.top

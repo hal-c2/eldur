@@ -221,6 +221,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: mainCorners
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -242,6 +244,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     color: "transparent"
                                     radius: 8
@@ -282,6 +286,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: imgCorners
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -303,6 +309,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     color: "transparent"
                                     radius: 8
@@ -343,6 +351,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: imgCorners2
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -364,6 +374,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     color: "transparent"
                                     radius: 8
@@ -404,6 +416,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: imgCorners3
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -425,6 +439,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     color: "transparent"
                                     radius: 8
@@ -1093,6 +1109,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: implicitHeight - p.eldurCarry
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1224,6 +1242,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: implicitHeight - p2.eldurCarry
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top

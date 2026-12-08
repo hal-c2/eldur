@@ -39,6 +39,8 @@ Button {
         }
 
         Rectangle {
+            readonly property bool eldurChrome: true
+
             anchors.fill: parent
             color: "transparent"
             border.width: 1

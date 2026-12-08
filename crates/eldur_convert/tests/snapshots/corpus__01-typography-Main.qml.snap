@@ -179,6 +179,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -491,6 +493,8 @@ ApplicationWindow {
                             Layout.topMargin: 42 - p6.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -629,6 +633,8 @@ ApplicationWindow {
                             Layout.topMargin: 42 - pFlow2.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -671,6 +677,8 @@ ApplicationWindow {
                             Layout.preferredHeight: implicitHeight - cite.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -746,6 +754,8 @@ ApplicationWindow {
                             Layout.topMargin: 42 - blockquote.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -915,6 +925,8 @@ ApplicationWindow {
 
                             Shape {
                                 id: preCorners
+                                readonly property bool eldurChrome: true
+
                                 anchors.fill: parent
 
                                 ShapePath {
@@ -1116,6 +1128,8 @@ ApplicationWindow {
                             Layout.topMargin: 32 - ul.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -1159,6 +1173,8 @@ ApplicationWindow {
                         Layout.preferredHeight: implicitHeight - p10.eldurCarry
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top

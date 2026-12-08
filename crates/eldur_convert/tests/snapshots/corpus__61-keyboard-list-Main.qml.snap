@@ -202,6 +202,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -252,6 +254,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -302,6 +306,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -352,6 +358,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom

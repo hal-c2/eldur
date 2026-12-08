@@ -743,6 +743,8 @@ ApplicationWindow {
                             Layout.topMargin: -collapseParent.eldurCarry
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top

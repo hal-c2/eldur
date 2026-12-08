@@ -118,6 +118,8 @@ ApplicationWindow {
                                     antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                     RectangularShadow {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
                                         z: -1
                                         offset: Qt.vector2d(0, 6)
@@ -366,6 +368,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: mediaGradient
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -449,6 +453,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: mediaCorners
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -603,6 +609,8 @@ ApplicationWindow {
                         y: 0
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(0, 1)

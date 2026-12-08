@@ -343,6 +343,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid.rowHeights[0] + collapseGrid.rowHeights[1] + 1 * collapseGrid.rowSpacing
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -351,6 +353,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -397,6 +401,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid.rowHeights[0]
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -405,6 +411,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.right: parent.right
@@ -413,6 +421,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -503,6 +513,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid.rowHeights[1]
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -511,6 +523,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.right: parent.right
@@ -519,6 +533,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -613,6 +629,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid.rowHeights[2]
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -621,6 +639,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.right: parent.right
@@ -629,6 +649,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -637,6 +659,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -1062,6 +1086,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[0]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1070,6 +1096,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1113,6 +1141,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[0]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1121,6 +1151,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1164,6 +1196,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[0]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1172,6 +1206,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.right: parent.right
@@ -1180,6 +1216,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1223,6 +1261,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[1]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1231,6 +1271,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1274,6 +1316,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[1]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1282,6 +1326,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1325,6 +1371,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[1]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1333,6 +1381,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.right: parent.right
@@ -1341,6 +1391,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1384,6 +1436,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[2]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1392,6 +1446,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1400,6 +1456,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1443,6 +1501,8 @@ ApplicationWindow {
                                 Layout.preferredHeight: fixedGrid.rowHeights[2]
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
@@ -1451,6 +1511,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1459,6 +1521,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     anchors.left: parent.left
@@ -1622,6 +1686,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid2.rowHeights[0]
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -1630,6 +1696,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -1638,6 +1706,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left
@@ -1682,6 +1752,8 @@ ApplicationWindow {
                             Layout.preferredHeight: collapseGrid2.rowHeights[0]
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -1690,6 +1762,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -1698,6 +1772,8 @@ ApplicationWindow {
                             }
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left

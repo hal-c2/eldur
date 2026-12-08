@@ -194,6 +194,8 @@ ApplicationWindow {
                                     }
 
                                     RectangularShadow {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
                                         z: -1
                                         offset: Qt.vector2d(0, 0)
@@ -268,6 +270,8 @@ ApplicationWindow {
                                     }
 
                                     RectangularShadow {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
                                         z: -1
                                         offset: Qt.vector2d(0, 0)
@@ -342,6 +346,8 @@ ApplicationWindow {
                                     }
 
                                     RectangularShadow {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
                                         z: -1
                                         offset: Qt.vector2d(0, 0)
@@ -409,6 +415,8 @@ ApplicationWindow {
                                     antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                     RectangularShadow {
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
                                         z: -1
                                         offset: Qt.vector2d(0, 0)
@@ -510,6 +518,8 @@ ApplicationWindow {
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: liftCardHover.hovered ? Qt.vector2d(0, 14) : Qt.vector2d(0, 2)
@@ -616,6 +626,8 @@ ApplicationWindow {
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: liftCard2Hover.hovered ? Qt.vector2d(0, 14) : Qt.vector2d(0, 2)
@@ -722,6 +734,8 @@ ApplicationWindow {
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: liftCard3Hover.hovered ? Qt.vector2d(0, 14) : Qt.vector2d(0, 2)
@@ -986,6 +1000,8 @@ ApplicationWindow {
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
