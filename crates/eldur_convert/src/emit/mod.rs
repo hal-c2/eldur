@@ -1182,11 +1182,11 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     .then(|| self.continue_from.take())
                     .flatten();
                 // Not continuing a line, the text after floats starts its own,
-                // whose first space collapses away.
+                // whose first space collapses away when it is collapsible.
                 let trimmed;
                 let items = match items.as_slice() {
-                    [Inline::FloatAnchor(_), Inline::Text(t), rest @ ..]
-                        if continues.is_none() && t.starts_with(' ') =>
+                    [Inline::FloatAnchor(spaces), Inline::Text(t), rest @ ..]
+                        if continues.is_none() && spaces.after && t.starts_with(' ') =>
                     {
                         let t = t[1..].to_owned();
                         trimmed = (!t.is_empty())
