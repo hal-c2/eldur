@@ -265,11 +265,15 @@ impl Emitter<'_, '_> {
         wrapper: &mut Object,
         style: &ComputedStyle,
         deco: &Decoration,
-        (scroll_x, scroll_y): (bool, bool),
+        (user_x, user_y): (bool, bool),
         inner: Option<(Object, String)>,
         extra: Vec<Object>,
         fill_height: bool,
     ) {
+        // An axis whose overflow is `hidden` beside one the user scrolls still
+        // scrolls for a script (CSS Overflow 3 §3), and only for one.
+        let scroll_x = user_x || style.overflow_x == Overflow::Hidden;
+        let scroll_y = user_y || style.overflow_y == Overflow::Hidden;
         let [top, right, bottom, left] = sides(style).map(border_width);
         let id = self.ids.claim(&format!("{} scroller", deco.hint));
         let mut scroller = Object::new("EldurScroller");
@@ -286,9 +290,13 @@ impl Emitter<'_, '_> {
         );
         if !scroll_x {
             scroller.set("scrollsX", false);
+        } else if !user_x {
+            scroller.set("userScrollsX", false);
         }
         if !scroll_y {
             scroller.set("scrollsY", false);
+        } else if !user_y {
+            scroller.set("userScrollsY", false);
         }
         let pad_x = deco.insets.left - left;
         let pad_y = deco.insets.top - top;

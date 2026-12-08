@@ -38007,6 +38007,8 @@ function _gSyncScrollers() {
         port.scrollsY = scrollsY;
         // `hidden` scrolls for scripts alone.
         port.userScrolls = s["overflow-x"] !== "hidden" || s["overflow-y"] !== "hidden";
+        port.userScrollsX = scrollsX && s["overflow-x"] !== "hidden";
+        port.userScrollsY = scrollsY && s["overflow-y"] !== "hidden";
         port.stickPadTop = e.pt;
         port.stickPadRight = e.pr;
         port.stickPadBottom = e.pb;

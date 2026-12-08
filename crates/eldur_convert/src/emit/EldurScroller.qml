@@ -7,12 +7,16 @@ import QtQuick.Controls.Basic
 Flickable {
     id: scrollBox
 
-    // Whether an axis's overflow can be scrolled by the user.
     property bool eldurSmooth: false
+    // Whether an axis's overflow scrolls at all, for a script at least.
     property bool scrollsX: true
     property bool scrollsY: true
     // Whether the user can scroll at all, or only scripts can.
     property bool userScrolls: true
+    // Whether the user scrolls along an axis: not one whose overflow is
+    // `hidden`, which a script still scrolls.
+    property bool userScrollsX: scrollsX
+    property bool userScrollsY: scrollsY
     // A created box's scroller lies under the box's children, which stay the
     // box's: its bars go above them, on the box.
     property Item overlaidOn: null
@@ -26,11 +30,11 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     clip: true
     interactive: userScrolls
-    flickableDirection: scrollsX && scrollsY ? Flickable.AutoFlickIfNeeded
-        : scrollsX ? Flickable.HorizontalFlick : Flickable.VerticalFlick
+    flickableDirection: userScrollsX && userScrollsY ? Flickable.AutoFlickIfNeeded
+        : userScrollsX ? Flickable.HorizontalFlick : Flickable.VerticalFlick
     ScrollBar.vertical: ScrollBar {
         readonly property bool eldurChrome: true
-        enabled: scrollBox.scrollsY
+        enabled: scrollBox.userScrollsY
         visible: scrollBox.userScrolls
         parent: scrollBox.overlaidOn ?? scrollBox
         z: scrollBox.overlaidOn ? 1000 : 0
@@ -40,7 +44,7 @@ Flickable {
     }
     ScrollBar.horizontal: ScrollBar {
         readonly property bool eldurChrome: true
-        enabled: scrollBox.scrollsX
+        enabled: scrollBox.userScrollsX
         visible: scrollBox.userScrolls
         parent: scrollBox.overlaidOn ?? scrollBox
         z: scrollBox.overlaidOn ? 1000 : 0
@@ -52,6 +56,8 @@ Flickable {
     EldurScrollInput {
         scroller: scrollBox
         enabled: scrollBox.userScrolls
+        userScrollsX: scrollBox.userScrollsX
+        userScrollsY: scrollBox.userScrollsY
         overlaidOn: scrollBox.overlaidOn
     }
 }

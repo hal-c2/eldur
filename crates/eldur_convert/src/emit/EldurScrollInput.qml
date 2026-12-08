@@ -16,6 +16,10 @@ Item {
     property var keyGate: null
     // A key let go over no control is still the page's.
     property var keyUpGate: null
+    // Whether the user moves it along each axis: `overflow-x: hidden` stops the
+    // keys and the wheel sideways, not a script or a reveal.
+    property bool userScrollsX: true
+    property bool userScrollsY: true
 
     // What its handlers take, a tap on nothing among them, is no control.
     Accessible.ignored: true
@@ -27,6 +31,10 @@ Item {
         scroller.contentX = nextX;
         scroller.contentY = nextY;
         return moved;
+    }
+
+    function userMoveTo(x, y) {
+        return moveTo(userScrollsX ? x : scroller.contentX, userScrollsY ? y : scroller.contentY);
     }
 
     // The steps Chromium takes for each key: 40px an arrow, and a page less the
@@ -44,7 +52,7 @@ Item {
         else if (key === Qt.Key_Right) x += 40;
         else if (key === Qt.Key_Left) x -= 40;
         else return false;
-        moveTo(x, y);
+        userMoveTo(x, y);
         return true;
     }
 
@@ -111,14 +119,45 @@ Item {
         return Math.abs(start) < Math.abs(end - port) ? start : end - port;
     }
 
+    // A wheel this scroller cannot follow goes on to the one around it, as in
+    // Chromium. It is passed on here, as one left unaccepted would reach the
+    // Flickable's own wheel, which takes it without moving anything around.
+    function wheeled(event) {
+        const dx = event.pixelDelta.x || event.angleDelta.x / 2;
+        const dy = event.pixelDelta.y || event.angleDelta.y / 2;
+        event.accepted = scroller.interactive;
+        for (let at = event.accepted ? input : null; at; at = at.outer()) {
+            if (at.userMoveTo(at.scroller.contentX - dx, at.scroller.contentY - dy)) return;
+        }
+    }
+
+    // The input of the nearest scroller around this one that the user moves.
+    function outer() {
+        for (let item = scroller.parent; item; item = item.parent) {
+            const around = item as Flickable;
+            if (!around || !around.interactive) continue;
+            for (const kid of around.contentItem.children) {
+                const other = kid as EldurScrollInput;
+                if (other && other.scroller === around && other.enabled) return other;
+            }
+        }
+        return null;
+    }
+
+    // A handler takes the wheel of one orientation, vertical unless told: a
+    // wheel turned only sideways would otherwise reach the Flickable's own fling.
     WheelHandler {
         parent: input.scroller
         target: null
+        onWheel: (event) => input.wheeled(event)
+    }
+    WheelHandler {
+        parent: input.scroller
+        target: null
+        orientation: Qt.Horizontal
         onWheel: (event) => {
-            const dx = event.pixelDelta.x || event.angleDelta.x / 2;
-            const dy = event.pixelDelta.y || event.angleDelta.y / 2;
-            event.accepted = input.scroller.interactive
-                && input.moveTo(input.scroller.contentX - dx, input.scroller.contentY - dy);
+            // One turned both ways is the vertical handler's.
+            if (event.angleDelta.y === 0 && event.pixelDelta.y === 0) input.wheeled(event);
         }
     }
 

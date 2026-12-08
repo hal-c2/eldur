@@ -264,9 +264,9 @@ ApplicationWindow {
                             y: 0
                             width: parent.width
                             height: parent.height
-                            scrollsY: false
+                            userScrollsY: false
                             contentWidth: Math.max(width, oWideContent.childrenRect.x + oWideContent.childrenRect.width)
-                            contentHeight: height
+                            contentHeight: Math.max(height, oWideContent.implicitHeight)
 
                             ColumnLayout {
                                 id: oWideContent
