@@ -4420,6 +4420,8 @@ function _frameWindow(raw, doc) {
 var _frameSources = Object.create(null);
 var _pendingFrames = [];
 var _frameLoadsQueued = false;
+// The loads that have come and whose events `_runFrameLoads` is firing.
+var _dueFrames = [];
 
 function frameDocument(url, spec) {
     _frameSources[url] = spec;
@@ -4465,6 +4467,11 @@ function _frameNavigate(raw, url) {
 function _objectDataRemoved(raw) {
     var m = _meta(raw);
     _pendingFrames = _pendingFrames.filter(function(p) { return p.m !== m; });
+    _dueFrames.forEach(function(p) {
+        if (p.m === m) {
+            p.dropped = true;
+        }
+    });
     delete m.frameUrl;
     delete m.frameDocument;
     _objectShowsData(raw, false);
@@ -4486,14 +4493,26 @@ function _runFrameLoads() {
     _frameLoadsQueued = false;
     var due = _pendingFrames.filter(function(p) { return _isConnected(_pendingFrameNow(p)); });
     _pendingFrames = _pendingFrames.filter(function(p) { return due.indexOf(p) < 0; });
-    due.forEach(function(p) {
-        var raw = _pendingFrameNow(p);
-        var m = p.m;
-        // The loaded document's scripts run as it loads, and one may send the
-        // frame on: the URL visited is the one this load is of.
-        var url = m.frameUrl;
-        var spec = _frameSourceFor(url);
-        var object = _nodeTag(raw) === "object";
+    // These loads have come together, so the URL each is of is fixed now: a
+    // loaded document's scripts, or another frame's load listener, may send
+    // a frame on, and that is a load of its own.
+    due.forEach(function(p) { p.url = p.m.frameUrl; });
+    _dueFrames = due;
+    try {
+        due.forEach(_frameLoaded);
+    } finally {
+        _dueFrames = [];
+    }
+}
+
+function _frameLoaded(p) {
+    var raw = _pendingFrameNow(p);
+    var object = _nodeTag(raw) === "object";
+    // An object whose `data` a listener took away after its load had come
+    // keeps its fallback, but the load event, already due, still fires, as
+    // in Chromium.
+    if (!p.dropped) {
+        var spec = _frameSourceFor(p.url);
         if (object) {
             _objectShowsData(raw, Boolean(spec));
         }
@@ -4503,11 +4522,11 @@ function _runFrameLoads() {
         if (spec) {
             _frameLoad(raw, spec);
         }
-        _visit(url);
-        var ev = createEvent("HTMLEvents");
-        ev.initEvent("load", false, false);
-        wrap(raw).dispatchEvent(ev);
-    });
+    }
+    _visit(p.url);
+    var ev = createEvent("HTMLEvents");
+    ev.initEvent("load", false, false);
+    wrap(raw).dispatchEvent(ev);
 }
 
 function _frameLoad(raw, spec) {

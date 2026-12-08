@@ -369,6 +369,12 @@
     "T pending fb 1 13x17 loads 0",
     "T done"
   ],
+  "object_data_removed_by_load": [
+    "T removed fb 1 13x17 |null",
+    "T loads after removal 1",
+    "T others 1 1",
+    "T done"
+  ],
   "object_fallback": [
     "T shown 1 54x17",
     "T hidden 0 0x0",

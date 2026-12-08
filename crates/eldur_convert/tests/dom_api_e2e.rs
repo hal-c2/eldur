@@ -274,6 +274,11 @@ fn object_data_removed() {
 }
 
 #[test]
+fn object_data_removed_by_load() {
+    check("object_data_removed_by_load");
+}
+
+#[test]
 fn object_fixed_fallback() {
     check("object_fixed_fallback");
 }
