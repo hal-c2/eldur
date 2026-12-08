@@ -46,9 +46,15 @@ var TABLE = /*TABLE*/{
 
 var _installed = null;
 
+// `table[key]` when it is the table's own: a family is any name, and one an
+// Object has as a member (`constructor`) is none of the table's.
+function _own(table, key) {
+    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
 function _isInstalled(name) {
     if (_installed === null) {
-        _installed = {};
+        _installed = Object.create(null);
         var all = Qt.fontFamilies();
         for (var i = 0; i < all.length; ++i) {
             // fontconfig's foundry: "Nimbus Sans [UKWN]".
@@ -68,11 +74,13 @@ function _firstInstalled(candidates) {
     return null;
 }
 
-var _families = {};
+// Keyed by any stack or family a page writes: no prototype, so none of them
+// is taken for an Object's member.
+var _families = Object.create(null);
 
-// The page's `@font-face` rules: each family's FontLoaders, one per source in
-// the order of its `src`, as the page's root registers them.
-var _webFaces = {};
+// The page's `@font-face` rules: each family's FontLoaders, one per source,
+// with its place in the rules' `src` lists, in that order.
+var _webFaces = Object.create(null);
 var _faceNotice = null;
 
 // What every binding that resolves a stack reads, so that it runs again when
@@ -85,14 +93,23 @@ function _faceGeneration() {
     return _faceNotice.generation;
 }
 
-// Registers `loader` (a FontLoader) as a source of the CSS family `name`.
-function addFace(name, loader) {
+// Registers `loader` (a FontLoader) as a source of the CSS family `name`, the
+// `order`th of the page's sources: Qt completes the loaders in no set order,
+// and the first in the list that loads is the one used. One with no `order`
+// comes after those registered.
+function addFace(name, loader, order) {
     var key = String(name).toLowerCase();
-    if (_webFaces[key] === undefined) {
-        _webFaces[key] = [];
+    var place = typeof order === "number" ? order : Infinity;
+    var entries = _webFaces[key];
+    if (entries === undefined) {
+        entries = _webFaces[key] = [];
     }
-    _webFaces[key].push(loader);
-    _families = {};
+    var at = entries.length;
+    while (at > 0 && entries[at - 1].order > place) {
+        --at;
+    }
+    entries.splice(at, 0, { loader: loader, order: place });
+    _families = Object.create(null);
     _faceGeneration();
     // What resolved a stack once, as `EldurLines` does its runs', hears of the
     // load too (`watchFaces`).
@@ -130,16 +147,34 @@ function _names(stack) {
 // could not load. Reading the loaders' status and name makes the binding that
 // asked run again once one loads.
 function _webFace(name) {
-    var loaders = _webFaces[name.toLowerCase()];
-    if (loaders === undefined) {
+    var entries = _webFaces[name.toLowerCase()];
+    if (entries === undefined) {
         return undefined;
     }
-    for (var i = 0; i < loaders.length; ++i) {
-        if (loaders[i].status === 1 && loaders[i].name !== "") {
-            return loaders[i].name;
+    for (var i = 0; i < entries.length; ++i) {
+        var loader = entries[i].loader;
+        if (loader.status === 1 && loader.name !== "") {
+            return loader.name;
         }
     }
     return null;
+}
+
+// The family a source of a page's face loaded as, by that name: what a stack
+// resolved to resolves to itself, as an installed family does, though Qt
+// added it after the installed ones were listed. `undefined` for any other.
+function _loadedFace(name) {
+    var low = name.toLowerCase();
+    for (var key in _webFaces) {
+        var entries = _webFaces[key];
+        for (var i = 0; i < entries.length; ++i) {
+            var loader = entries[i].loader;
+            if (loader.status === 1 && loader.name !== "" && loader.name.toLowerCase() === low) {
+                return loader.name;
+            }
+        }
+    }
+    return undefined;
 }
 
 // The family to give Qt for a CSS stack: the first name the machine can show,
@@ -160,12 +195,15 @@ function family(stack) {
     var live = false;
     for (var i = 0; i < names.length && found === null; ++i) {
         var web = _webFace(names[i]);
+        if (web === undefined) {
+            web = _loadedFace(names[i]);
+        }
         if (web !== undefined) {
             live = true;
             found = web;
             continue;
         }
-        var candidates = TABLE.families[names[i].toLowerCase()];
+        var candidates = _own(TABLE.families, names[i].toLowerCase());
         if (candidates !== undefined) {
             found = _firstInstalled(candidates);
         } else {
@@ -201,7 +239,7 @@ function _qtFont(name, pixels, weight, italic) {
 // A face's hhea ascent, descent and line gap in em, which is what Chromium lays
 // out with and Qt does not expose: `null` for a face nobody measured.
 function _face(name, bold, italic) {
-    var face = TABLE.faces[name.toLowerCase()];
+    var face = _own(TABLE.faces, name.toLowerCase());
     if (face === undefined) {
         return null;
     }
@@ -361,7 +399,7 @@ function fontUnit(unit, box) {
     var name = family(box.family);
     var size = box.size;
     if (unit === "ex") {
-        return _xHeightOf(TABLE.faces[name.toLowerCase()], box) * size;
+        return _xHeightOf(_own(TABLE.faces, name.toLowerCase()), box) * size;
     }
     var pixels = Math.max(1, Math.round(size));
     return _qtFont(name, pixels, box.weight || 400, !!box.italic).advanceWidth("0") * size / pixels;
@@ -375,7 +413,7 @@ function inlineBox(box) {
     var e = _extents(name, Math.max(1, Math.round(size)), box.weight || 400, !!box.italic, size);
     var line = box.line > 0 ? _unit(box.line) : e.ascent + e.descent + e.gap;
     var above = e.ascent + Math.floor((line - e.ascent - e.descent) / 2 + 1e-4);
-    var face = TABLE.faces[name.toLowerCase()];
+    var face = _own(TABLE.faces, name.toLowerCase());
     return { size: size, ascent: e.ascent, descent: e.descent, above: above, below: line - above,
              xHeight: _xHeightOf(face, box) * size };
 }

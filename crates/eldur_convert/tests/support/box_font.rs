@@ -219,3 +219,45 @@ pub fn ttf() -> Vec<u8> {
     out.0[head_at + 8..head_at + 12].copy_from_slice(&adjustment.to_be_bytes());
     out.0
 }
+
+/// The font as a WOFF 1.0 file, its tables stored uncompressed (which the
+/// format allows when compressing would not make one smaller).
+#[must_use]
+pub fn woff() -> Vec<u8> {
+    let ttf = ttf();
+    let at = |i: usize| u32::from_be_bytes([ttf[i], ttf[i + 1], ttf[i + 2], ttf[i + 3]]);
+    let count = u16::from_be_bytes([ttf[4], ttf[5]]);
+    let n = usize::from(count);
+    let mut out = Out(Vec::new());
+    let mut offset = 44 + 20 * u32::from(count);
+    let mut directory = Out(Vec::new());
+    let mut data = Out(Vec::new());
+    for i in 0..n {
+        let record = 12 + 16 * i;
+        let (start, length) = (at(record + 8) as usize, at(record + 12));
+        directory
+            .bytes(&ttf[record..record + 4])
+            .u32(offset)
+            .u32(length)
+            .u32(length)
+            .u32(at(record + 4));
+        data.bytes(&ttf[start..start + length as usize]);
+        while !data.0.len().is_multiple_of(4) {
+            data.0.push(0);
+        }
+        offset = 44 + 20 * u32::from(count) + data.0.len() as u32;
+    }
+    out.bytes(b"wOFF")
+        .u32(at(0))
+        .u32(44 + 20 * u32::from(count) + data.0.len() as u32)
+        .u16(count)
+        .u16(0)
+        .u32(ttf.len() as u32)
+        .u16(1)
+        .u16(0);
+    for _ in 0..5 {
+        out.u32(0);
+    }
+    out.bytes(&directory.0).bytes(&data.0);
+    out.0
+}

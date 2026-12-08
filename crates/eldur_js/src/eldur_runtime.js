@@ -24007,6 +24007,7 @@ function _vPutRuns(line, models, runs, base, model) {
         font.weight = base.weight;
         font.italic = base.italic;
         m.text.font = font;
+        _gKeepStack(m.text, boxes.leaf.family);
         line.setRunLevels(m.text, boxes.levels);
         m.twinText = null;
         m.onLine = true;
@@ -28397,6 +28398,7 @@ function _vToReal(v, moving) {
         made.font.pixelSize = look.size;
         if (look.family) {
             made.font.family = EldurFonts.family(look.family);
+            _gKeepStack(made, look.family);
         }
     }
     // The element is an item now, as its children are: a created element taking
@@ -37332,6 +37334,22 @@ function _gRepaintFont(text, s) {
             text.font[part] = font[part];
         }
     });
+    _gKeepStack(text, s["font-family"]);
+}
+
+// The family a script's style gave a run is the run's from here on, though it
+// may be the font the run already showed, which Qt does not hear as a change:
+// the lines resolve `stack` again when a face loads, and no longer the one the
+// converter wrote (`EldurRun.eldurFont`). Written only when it moved, as the
+// font is: each write is a change the end-of-turn settle hears.
+function _gKeepStack(text, stack) {
+    if (text.eldurFont === undefined || typeof stack !== "string" || stack === "") {
+        return;
+    }
+    var had = text.eldurFont;
+    if (!had || had.stack !== stack || had.family !== text.font.family) {
+        text.eldurFont = { stack: stack, family: text.font.family };
+    }
 }
 
 function _gRepadStatic(raw, content, e) {

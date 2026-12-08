@@ -9,6 +9,8 @@
 //! Widths, faces and real pixels are compared with
 //! `tests/font_face/chromium.json`, recorded by
 //! `node crates/eldur_convert/tests/font_face/gen.mjs` from the same files.
+//! `tests/font_face/script.html`, converted under `script/`, has a script
+//! that sets a run's family before a face of the run's stack loads.
 
 mod support;
 
@@ -22,11 +24,35 @@ use eldur_convert::{Input, Options, Resource, Resources, RootKind, Severity, con
 
 const PAGE: &str = include_str!("font_face/page.html");
 const CHROMIUM: &str = include_str!("font_face/chromium.json");
+const SCRIPT_PAGE: &str = include_str!("font_face/script.html");
+
+/// A directory of its own for one run, removed however the test ends.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("eldur-font-face-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 const TEST: &str = r##"
 import QtQuick
 import QtTest
 import "eldur_fonts.js" as EldurFonts
+import "script/eldur_fonts.js" as ScriptFonts
+import "script/eldur_runtime.js" as ScriptRuntime
 
 Item {
     id: host
@@ -129,6 +155,151 @@ TestCase {
         loader.destroy()
     }
 
+    // What a test registers in place of a FontLoader: the module reads a
+    // source's status and name.
+    function fakeLoader(status, name) {
+        return Qt.createQmlObject(`
+            import QtQuick
+            QtObject { property int status: ${status}; property string name: "${name}" }`,
+            host, Qt.resolvedUrl("fake.qml"))
+    }
+
+    // Qt completes sibling loaders in no set order: a later source that
+    // registers first serves until the one before it loads, and no longer.
+    function test_faces_follow_the_src_order() {
+        const second = fakeLoader(1, "Second Face")
+        const first = fakeLoader(2, "")
+        EldurFonts.addFace("Order Box", second, 1)
+        EldurFonts.addFace("Order Box", first, 0)
+        compare(EldurFonts.family("Order Box, serif"), "Second Face")
+        first.name = "First Face"
+        first.status = 1
+        compare(EldurFonts.family("Order Box, serif"), "First Face")
+        second.destroy()
+        first.destroy()
+    }
+
+    // What a stack resolves to resolves to itself, a loaded face's family as
+    // an installed one: the lines leave a family bound to a class as it is.
+    function test_a_resolved_family_resolves_to_itself() {
+        const mono = EldurFonts.family("monospace")
+        compare(EldurFonts.family(mono), mono)
+        const loader = fakeLoader(1, "Self Face")
+        EldurFonts.addFace("Self Box", loader, 0)
+        compare(EldurFonts.family("Self Box, monospace"), "Self Face")
+        compare(EldurFonts.family("Self Face"), "Self Face")
+        loader.destroy()
+    }
+
+    // A family is any name: one an Object has as a member is no face until
+    // a rule declares it.
+    function test_a_family_named_like_an_object_member() {
+        const mono = EldurFonts.family("monospace")
+        for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+            verify(!EldurFonts.namesFace(name), name)
+            compare(EldurFonts.family(name + ", monospace"), mono, name)
+        }
+        const loader = fakeLoader(1, "Constructor Face")
+        EldurFonts.addFace("Constructor", loader, 0)
+        verify(EldurFonts.namesFace("constructor"))
+        compare(EldurFonts.family("constructor, monospace"), "Constructor Face")
+        loader.destroy()
+    }
+
+    // A run another block's lines take over keeps the stack it was written
+    // with, after the lines that first resolved it are gone.
+    function test_a_moved_run_keeps_its_stack() {
+        const make = () => Qt.createQmlObject(`
+            import QtQuick
+            import "eldur_fonts.js" as EldurFonts
+            EldurLines {
+                width: 400
+                font.family: EldurFonts.family("sans-serif")
+                font.pixelSize: 10
+                lineHeight: 10
+            }`, host, Qt.resolvedUrl("moved.qml"))
+        const before = make()
+        const run = Qt.createQmlObject(`
+            import QtQuick
+            EldurRun { text: "moved"; font.family: "Moved Box, monospace"; font.pixelSize: 20 }`,
+            host, Qt.resolvedUrl("run.qml"))
+        run.parent = before
+        tryVerify(() => before.implicitHeight > 0, 2000)
+        compare(run.font.family, EldurFonts.family("monospace"))
+        const after = make()
+        run.parent = after
+        before.destroy()
+        tryVerify(() => after.implicitHeight > 0, 2000)
+        const loader = fakeLoader(1, "Moved Face")
+        EldurFonts.addFace("Moved Box", loader, 0)
+        tryVerify(() => run.font.family === "Moved Face", 2000, "family " + run.font.family)
+        after.destroy()
+        loader.destroy()
+    }
+
+    function findHaving(item, text) {
+        if (typeof item.text === "string" && item.text.indexOf(text) === 0 && item.font !== undefined)
+            return item
+        for (let i = 0; i < item.children.length; i++) {
+            const found = findHaving(item.children[i], text)
+            if (found !== null)
+                return found
+        }
+        return null
+    }
+
+    // The family a class a script sets gives a run replaces the one the
+    // lines resolved, and a face of the stack the run had leaves it.
+    function test_a_family_a_script_set_stays() {
+        const component = Qt.createComponent("script/Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const scripted = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        tryVerify(() => {
+            const set = findHaving(scripted, "set")
+            return set !== null && Qt.colorEqual(set.color, "blue")
+        }, 2000, "the script ran")
+        compare(findHaving(scripted, "kept").font.family, ScriptFonts.family("monospace"))
+        const serif = ScriptFonts.family("serif")
+        compare(findHaving(scripted, "set").font.family, serif)
+        const loader = fakeLoader(1, "Script Face")
+        ScriptFonts.addFace("Script Box", loader, 0)
+        tryVerify(() => findHaving(scripted, "kept").font.family === "Script Face", 2000,
+            "kept " + findHaving(scripted, "kept").font.family)
+        wait(100)
+        compare(findHaving(scripted, "set").font.family, serif)
+        loader.destroy()
+    }
+
+    // A family the runtime writes on a script's behalf is the run's from then
+    // on, though it resolves to the font the run already had: a face of the
+    // stack the converter wrote no longer reaches it.
+    function test_a_family_the_runtime_writes_is_the_runs() {
+        const lines = Qt.createQmlObject(`
+            import QtQuick
+            import "eldur_fonts.js" as EldurFonts
+            EldurLines {
+                width: 400
+                font.family: EldurFonts.family("sans-serif")
+                font.pixelSize: 10
+                lineHeight: 10
+                EldurRun { text: "written"; font.family: "Written Box, monospace"; font.pixelSize: 20 }
+            }`, host, Qt.resolvedUrl("script/written.qml"))
+        const run = find(lines, "written")
+        tryVerify(() => lines.implicitHeight > 0, 2000)
+        const mono = ScriptFonts.family("monospace")
+        compare(run.font.family, mono)
+        ScriptRuntime._gRepaintFont(run, {
+            fontSize: 20, "font-weight": "400", "font-style": "normal", "font-family": "monospace"
+        })
+        compare(run.font.family, mono)
+        const loader = fakeLoader(1, "Written Face")
+        ScriptFonts.addFace("Written Box", loader, 0)
+        wait(100)
+        compare(run.font.family, mono)
+        lines.destroy()
+        loader.destroy()
+    }
+
     function test_pixels() {
         tryVerify(() => find(page, element("face").text).font.family === element("face").face, 2000)
         waitForRendering(page)
@@ -223,9 +394,31 @@ fn declared_faces_load_as_in_chromium() {
         return;
     }
     let out = converted();
-    let dir = std::env::temp_dir().join(format!("eldur-font-face-{}", std::process::id()));
+    let dir = TempDir::new();
+    let dir = dir.0.as_path();
     for file in &out.files {
         let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    // The page with a script goes under `script/`, with the font module it
+    // reaches, which the test calls as that page does.
+    let scripted = convert(
+        &Input {
+            html: SCRIPT_PAGE.to_owned(),
+            url: "script.html".to_owned(),
+        },
+        &Options {
+            root: RootKind::Item,
+            runtime_uses: ["addFace", "family", "_gRepaintFont"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Options::default()
+        },
+        &mut files(),
+    );
+    for file in &scripted.files {
+        let path = dir.join("script").join(&file.path);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("dir");
         std::fs::write(path, &file.contents).expect("write output");
     }
@@ -241,7 +434,6 @@ fn declared_faces_load_as_in_chromium() {
         .env("QT_QUICK_BACKEND", "software")
         .output()
         .expect("run qmltestrunner");
-    std::fs::remove_dir_all(&dir).expect("remove temp dir");
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),

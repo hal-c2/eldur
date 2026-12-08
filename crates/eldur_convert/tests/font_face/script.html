@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+/* No rule declares "Script Box": the test registers a face for it once the
+   page is laid out, as a face Qt fetches itself loads late. */
+body { margin: 0; background: white; color: black }
+p { font: 20px/1 "Script Box", monospace; margin: 0 0 10px }
+p.plain { font-family: serif; color: blue }
+b { display: inline-block; width: 10px; height: 10px; background: red }
+</style></head><body>
+<p id="kept">kept <b></b></p>
+<p id="set">set <b></b></p>
+<script>
+// After the lines are laid out: the family the class gives replaces the run's.
+setTimeout(function() {
+  document.getElementById("set").className = "plain";
+}, 50);
+</script>
+</body></html>
