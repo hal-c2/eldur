@@ -1720,6 +1720,8 @@ ApplicationWindow {
 
                     // <button id="prev">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: prev.implicitWidth + 4
                         width: prev.width + 4
                         height: prev.height
@@ -1757,7 +1759,7 @@ ApplicationWindow {
                             }
                             implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
                             objectName: "prev"
-                            width: Math.min(implicitWidth, Math.max(pagerFlow.width - 4, Math.ceil((prevWords.font && (Math.max(...prev.text.split(/\s+/).map(w => prevWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+                            width: Math.min(implicitWidth, Math.max(Math.max(0, pagerFlow.width - 4), Math.ceil((prevWords.font && (Math.max(...prev.text.split(/\s+/).map(w => prevWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
 
                             FontMetrics {
                                 id: prevWords
@@ -1779,6 +1781,8 @@ ApplicationWindow {
 
                     // <button id="next">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: next.implicitWidth + 4
                         width: next.width + 4
                         height: next.height
@@ -1815,7 +1819,7 @@ ApplicationWindow {
                             }
                             implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
                             objectName: "next"
-                            width: Math.min(implicitWidth, Math.max(pagerFlow.width - 4, Math.ceil((nextWords.font && (Math.max(...next.text.split(/\s+/).map(w => nextWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+                            width: Math.min(implicitWidth, Math.max(Math.max(0, pagerFlow.width - 4), Math.ceil((nextWords.font && (Math.max(...next.text.split(/\s+/).map(w => nextWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
 
                             FontMetrics {
                                 id: nextWords

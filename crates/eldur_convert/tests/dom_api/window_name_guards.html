@@ -1,0 +1,70 @@
+<!doctype html>
+<html><head><title>Window name guards</title></head>
+<body>
+<div id="AliasProbe"></div><div id="StrictEl"></div><div id="CompEl"></div><div id="CallEl"></div>
+<script>
+// A logical assignment to a name a sloppy script assigns reads and writes
+// the binding it resolved to at its start: a getter that deletes its own
+// property leaves the write to make the property again.
+function gone(name, value) {
+  Object.defineProperty(window, name, {
+    configurable: true,
+    get: function() { delete window[name]; return value; }
+  });
+}
+gone('Probe', 0);
+Probe ||= 7;
+console.log('T or ' + window.Probe + ' ' + Probe);
+gone('Both', 1);
+Both &&= 8;
+console.log('T and ' + window.Both + ' ' + Both);
+gone('Unset', undefined);
+Unset ??= 9;
+console.log('T nullish ' + window.Unset + ' ' + Unset);
+var ran = 0;
+gone('Kept', 3);
+Kept ||= (ran = 1, 4);
+console.log('T kept ' + window.Kept + ' ' + ran + ' ' + ('Kept' in window));
+try { Missing ||= (ran = 2, 1); } catch (e) { console.log('T missing ' + e.name + ' ' + ran); }
+(function() {
+  'use strict';
+  gone('Strict', 0);
+  try { Strict ||= (ran = 3, 7); } catch (e) { console.log('T strict ' + e.name + ' ' + ran + ' ' + ('Strict' in window)); }
+})();
+</script>
+<script>
+// Where the window has no such property, an element of that id is what the
+// name is, as the window's named properties are; a name neither has throws.
+AliasProbe = 42;
+delete AliasProbe;
+console.log('T alias ' + AliasProbe.id);
+(function() {
+  'use strict';
+  try { StrictEl = 5; } catch (e) { console.log('T strict element ' + e.name + ' ' + window.StrictEl.id); }
+  try { StrictEl += 5; } catch (e) { console.log('T strict compound ' + e.name); }
+})();
+StrictEl = 6;
+CompEl += 1;
+console.log('T compound ' + typeof CompEl + ' ' + CompEl.slice(-2));
+try { CallEl(); } catch (e) { console.log('T call ' + e.name); CallEl = 0; }
+try { NoSuchProbe = 1; delete NoSuchProbe; NoSuchProbe; } catch (e) { console.log('T none ' + e.name); }
+</script>
+<script>
+// A right-hand side that names `await` in a string, yields or awaits keeps
+// the binding its read resolved: the write makes the property again.
+gone('Quoted', 0);
+Quoted ||= "await";
+console.log('T quoted ' + window.Quoted);
+gone('Yielded', 0);
+function* yielding() { Yielded ||= yield 1; }
+var steps = yielding();
+steps.next();
+steps.next(6);
+console.log('T yielded ' + window.Yielded);
+gone('Awaited', 0);
+(async function() { Awaited ||= await 4; })().then(function() {
+  console.log('T awaited ' + window.Awaited + ' ' + Awaited);
+  console.log('T done');
+});
+</script>
+</body></html>

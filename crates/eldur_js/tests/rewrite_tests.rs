@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use eldur_js::{
     DomQuery, DomResolver, ElementKey, EventBinding, JsOutput, QmlTarget, ScriptInput, ScriptKind,
-    Severity, TargetKind, analyze, resolve_named_elements, rewrite,
+    Severity, TargetKind, analyze, free_runtime_name, resolve_named_elements, rewrite,
 };
 
 #[derive(Default)]
@@ -171,7 +171,7 @@ function syncForm() {
     notesArea.readOnly = !agreeCheck.checked;
     optRadio.checked = true;
     const prevRole = roleCombo.currentValue;
-    ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
+    0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
     roleCombo.currentIndex = 1;
     volSlider.value = 75;
     volSlider.value++;
@@ -265,7 +265,7 @@ function __eldur_init(rootItem) {
     delete Eldur.dataset(panel).oldKey;
     Eldur.setAttribute(panel, "aria-expanded", "true");
     expanded = Eldur.getAttribute(panel, "aria-expanded");
-    ((__v) => (Eldur.setInnerHTML(panel, __v), __v))("<b>Hello</b>");
+    0, ((__v) => (Eldur.setInnerHTML(panel, __v), __v))("<b>Hello</b>");
     chips = Eldur.document.querySelectorAll(".chip");
 }
 "###);
@@ -334,8 +334,8 @@ function updateDynamic(id, node) {
 function updateDynamic(id, node) {
     const el = Eldur.document.getElementById(id);
     const missing = Eldur.document.getElementById("missing");
-    ((__v) => (Eldur.setText(node, __v), __v))("updated");
-    ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + ("!"));
+    0, ((__v) => (Eldur.setText(node, __v), __v))("updated");
+    0, ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + ("!"));
     Eldur.listen(node, "click", onHit);
     return [el, missing, Eldur.getText(node), Eldur.classList(node), Eldur.dataset(node)];
 }
@@ -632,7 +632,7 @@ function isolated(document, window, setTimeout, localStorage, fetch, hdr) {
     setTimeout(() => {}, 10);
     localStorage.setItem("k", "v");
     fetch("/api");
-    ((__v) => (Eldur.setText(hdr, __v), __v))("local");
+    0, ((__v) => (Eldur.setText(hdr, __v), __v))("local");
     return [document.title, window.innerWidth];
 }
 function realAccess() {
@@ -678,7 +678,7 @@ function runGlobals() {
     Eldur.cancelAnimationFrame(raf);
     Eldur.localStorage.setItem("a", "1");
     Eldur.sessionStorage.setItem("b", "2");
-    ((__v) => (Eldur.setTitle(__v), __v))("Dashboard");
+    0, ((__v) => (Eldur.setTitle(__v), __v))("Dashboard");
     const t = Eldur.getTitle();
     const size = [Eldur.window.innerWidth, Eldur.window.innerHeight];
     Eldur.consoleTable([{ t }]);
@@ -1222,14 +1222,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
 
 function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
 
-    ((__v) => (Eldur.setTitle(__v), __v))(Eldur.getTitle() + (suffix));
+    0, ((__v) => (Eldur.setTitle(__v), __v))(Eldur.getTitle() + (suffix));
     Eldur.getTitle() || ((__v) => (Eldur.setTitle(__v), __v))("Untitled");
     Eldur.getTitle() && ((__v) => (Eldur.setTitle(__v), __v))("Prefixed: " + suffix);
     Eldur.getTitle() ?? ((__v) => (Eldur.setTitle(__v), __v))("DefaultTitle");
 
     !saveBtn.enabled || !(saveBtn.enabled = false);
     !saveBtn.enabled && !(saveBtn.enabled = true);
-    (!saveBtn.enabled) ?? !(saveBtn.enabled = false);
+    0, (!saveBtn.enabled) ?? !(saveBtn.enabled = false);
     Eldur.wrap(saveBtn).hidden && (Eldur.wrap(saveBtn).hidden = false);
     Eldur.wrap(saveBtn).hidden || (Eldur.wrap(saveBtn).hidden = true);
     Eldur.wrap(saveBtn).hidden ?? (Eldur.wrap(saveBtn).hidden = false);
@@ -1239,14 +1239,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
     roleCombo.currentValue || ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(fallbackRole);
     roleCombo.currentValue && ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Admin");
     roleCombo.currentValue ?? ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))("Viewer");
-    ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (suffix));
+    0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (suffix));
 
-    ((__v) => (Eldur.setClassName(cardBox, __v), __v))(Eldur.getClassName(cardBox) + (extraClass));
+    0, ((__v) => (Eldur.setClassName(cardBox, __v), __v))(Eldur.getClassName(cardBox) + (extraClass));
     Eldur.getClassName(cardBox) || ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-default");
     Eldur.getClassName(cardBox) && ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-active");
     Eldur.getClassName(cardBox) ?? ((__v) => (Eldur.setClassName(cardBox, __v), __v))("card-fallback");
 
-    ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))(Eldur.getInnerHTML(cardBox) + (htmlChunk));
+    0, ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))(Eldur.getInnerHTML(cardBox) + (htmlChunk));
     Eldur.getInnerHTML(cardBox) || ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<b>empty</b>");
     Eldur.getInnerHTML(cardBox) && ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<i>ready</i>");
     Eldur.getInnerHTML(cardBox) ?? ((__v) => (Eldur.setInnerHTML(cardBox, __v), __v))("<u>init</u>");
@@ -1261,14 +1261,14 @@ function updateDom(suffix, extraClass, htmlChunk, fallbackRole, node, state) {
     agreeCheck.checked && (agreeCheck.checked = true);
     avatarImg.source || (avatarImg.source = "qrc:/fallback.png");
 
-    ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))(Eldur.getStyle(cardBox, "color") + ("00"));
+    0, ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))(Eldur.getStyle(cardBox, "color") + ("00"));
     Eldur.getStyle(cardBox, "color") || ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#112233");
     Eldur.getStyle(cardBox, "color") && ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#445566");
     Eldur.getStyle(cardBox, "color") ?? ((__v) => (Eldur.setStyle(cardBox, "color", __v), __v))("#778899");
     Eldur.getStyle(cardBox, "display") || ((__v) => (Eldur.setStyle(cardBox, "display", __v), __v))("none");
     Eldur.getStyle(cardBox, "display") && ((__v) => (Eldur.setStyle(cardBox, "display", __v), __v))("flex");
 
-    ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + (htmlChunk));
+    0, ((__v) => (Eldur.setInnerHTML(node, __v), __v))(Eldur.getInnerHTML(node) + (htmlChunk));
     Eldur.getInnerHTML(node) || ((__v) => (Eldur.setInnerHTML(node, __v), __v))("<span>node</span>");
     Eldur.getText(node) || ((__v) => (Eldur.setText(node, __v), __v))("plain");
 
@@ -3292,6 +3292,610 @@ console.log(GoogleAnalyticsObject, Kept, Moved, Called);
     }
 }
 
+/// A spread argument fills an unknown number of parameters, so the ones after
+/// it may or may not be the arguments written beside them; and in a sloppy
+/// function with simple parameters `arguments[i] = v` writes the parameter
+/// itself. Neither parameter is known to be the window: a name written
+/// through either may be set on the window or not.
+#[test]
+fn a_parameter_after_a_spread_or_written_through_arguments_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(a, b) { b.Spread = 1; })(...[{}, {}], window);
+(function(w) { arguments[0] = {}; w.Mapped = 1; })(window);
+(function(w) { var f = () => { arguments[0] = {}; }; f(); w.Arrow = 1; })(window);
+(function(w) { 'use strict'; arguments[0] = {}; w.Strict = 1; })(window);
+(function(w, x = 1) { arguments[0] = {}; w.Defaulted = 1; })(window);
+(function(w) { function inner() { return arguments; } inner(); w.Inner = 1; })(window);
+console.log(Spread, Mapped, Arrow, Strict, Defaulted, Inner);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({spread}, {mapped}, {arrow}, Eldur.window.Strict, \
+                Eldur.window.Defaulted, Eldur.window.Inner)",
+        spread = maybe_window("Spread"),
+        mapped = maybe_window("Mapped"),
+        arrow = maybe_window("Arrow"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// An argument after a spread may fill any parameter from its own place, less
+/// one for each spread before it, onwards: the spread may pass nothing or
+/// any number of values. A name written through such a parameter, or named
+/// by one, may be set on the window; one before the spread is its argument.
+#[test]
+fn an_argument_after_a_spread_may_fill_a_later_parameter() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function (_, w) { w.SpreadAnswer = 42; })(...[0], window);
+(function (w, x, y) { w[y] = 1; })(window, ...[], "Shifted");
+(function (w, j, k) { w[k] = 1; w.Before = 2; })(window, ...[], "Either", "Or");
+(function (a, b) { a.NotWindow = 1; })(...[], {}, window);
+console.log(SpreadAnswer, Shifted, Either, Or, Before, NotWindow);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({spread}, {shifted}, {either}, {or}, Eldur.window.Before, NotWindow)",
+        spread = maybe_window("SpreadAnswer"),
+        shifted = maybe_window("Shifted"),
+        either = maybe_window("Either"),
+        or = maybe_window("Or"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// Code a function runs through a direct `eval`, in its own body or in a
+/// function nested in it, can assign its parameters (`eval("w = {}")`,
+/// strict or not) or reach them through `arguments`, which the resolver
+/// cannot see: a parameter of such a function given the window may no longer
+/// be it. `eval?.()` and `(0, eval)()` are indirect: their code sees only
+/// globals.
+#[test]
+fn a_parameter_of_a_function_that_calls_eval_may_not_be_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function (w) { var arguments = eval("arguments"); arguments[0] = {}; w.Aliased = 1; })(window);
+(function (w) { eval("arguments[0] = {}"); w.Indexed = 1; })(window);
+(function (w) { (eval)("w = {}"); w.Parens = 1; })(window);
+(function (w) { function inner() { eval("w = {}"); } inner(); w.Nested = 1; })(window);
+((w) => { eval("w = {}"); w.Arrow = 1; })(window);
+(function (w) { 'use strict'; eval("w = {}"); w.Strict = 1; })(window);
+(function (w) { eval?.("0"); (0, eval)("0"); w.Indirect = 1; })(window);
+console.log(Aliased, Indexed, Parens, Nested, Arrow, Strict, Indirect);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({}, {}, {}, {}, {}, {}, Eldur.window.Indirect)",
+        maybe_window("Aliased"),
+        maybe_window("Indexed"),
+        maybe_window("Parens"),
+        maybe_window("Nested"),
+        maybe_window("Arrow"),
+        maybe_window("Strict"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// Reading `arguments` (its length, an element as a value) leaves the
+/// parameters as passed, so a parameter given the window stays the window.
+/// Writing an element, calling through one (which binds `this` to
+/// `arguments`) or letting `arguments` itself escape may change them.
+#[test]
+fn a_parameter_beside_arguments_only_read_is_still_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments.length; w.Length = 1; })(window);
+(function(w) { var n = arguments[0]; w.Indexed = n; })(window);
+(function(w) { var f = () => arguments.length; f(); w.ArrowRead = 1; })(window);
+(function(w) { arguments[0].deep = 1; w.Deep = 1; })(window);
+(function(w) { keep(arguments); w.Escaped = 1; })(window);
+(function(w) { var a = arguments; a[0] = {}; w.Aliased = 1; })(window);
+(function(w) { arguments[0]++; w.Bumped = 1; })(window);
+(function(w) { [arguments[0]] = [{}]; w.Destructured = 1; })(window);
+(function(w) { arguments[1](); w.Called = 1; })(window, function() { this[0] = {}; });
+console.log(Length, Indexed, ArrowRead, Deep, Escaped, Aliased, Bumped, Destructured, Called);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log(Eldur.window.Length, Eldur.window.Indexed, \
+                Eldur.window.ArrowRead, Eldur.window.Deep, {escaped}, {aliased}, {bumped}, \
+                {destructured}, {called})",
+        escaped = maybe_window("Escaped"),
+        aliased = maybe_window("Aliased"),
+        bumped = maybe_window("Bumped"),
+        destructured = maybe_window("Destructured"),
+        called = maybe_window("Called"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// A read of a property `arguments` does not own (a name it lacks, an element
+/// the call did not pass, an index not known until run time) may run a getter
+/// on `Object.prototype` with `this` bound to `arguments`, and the getter can
+/// write an element; `length`, `callee` and passed elements are its own data.
+#[test]
+fn a_parameter_beside_a_read_that_may_run_a_getter_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments.swap; w.Getter = 1; })(window);
+(function(w) { void arguments[1]; w.Unpassed = 1; })(window);
+(function(w) { var i = 0; void arguments[i]; w.Indexed = 1; })(window);
+(function(w) { void arguments["swap"]; w.Keyed = 1; })(window);
+(function(w) { void arguments.callee; void arguments["length"]; w.Own = 1; })(window);
+console.log(Getter, Unpassed, Indexed, Keyed, Own);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({getter}, {unpassed}, {indexed}, {keyed}, Eldur.window.Own)",
+        getter = maybe_window("Getter"),
+        unpassed = maybe_window("Unpassed"),
+        indexed = maybe_window("Indexed"),
+        keyed = maybe_window("Keyed"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// A parameter named `arguments` is an ordinary binding, not the mapped
+/// object, so writing its elements leaves the other parameters as passed. A
+/// `var arguments` adds no binding of its own: it is the mapped object
+/// (ECMA-262 FunctionDeclarationInstantiation) until its initializer runs.
+/// After a `var arguments = []` at the top of the body nothing names the
+/// mapped object again: what follows runs after it, a nested function has
+/// its own, and an arrow is not hoisted. A write before it, in its own
+/// initializer, in an arrow called before it, or one behind a declarator in
+/// a branch that may not run, may still change `w`.
+#[test]
+fn a_binding_named_arguments_does_not_map_the_parameters() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w, arguments) { arguments[0] = {}; w.Answer = 42; })(window, []);
+(function(w) { var arguments = []; arguments[0] = {}; w.Declared = 1; })(window);
+(function(w) { arguments[0] = {}; var arguments = []; w.Before = 1; })(window);
+(function(w) { if (c) { var arguments = []; } arguments[0] = {}; w.Branch = 1; })(window);
+(function(w) { var arguments = arguments; arguments[0] = {}; w.Itself = 1; })(window);
+(function(w) { var f = () => { arguments[0] = {}; }; f(); var arguments = []; w.Earlier = 1; })(window);
+(function(w) { arguments[0] = {}; w.Mapped = 1; })(window);
+console.log(Answer, Declared, Before, Branch, Itself, Earlier, Mapped);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log(Eldur.window.Answer, Eldur.window.Declared, {before}, {branch}, \
+                {itself}, {earlier}, {mapped})",
+        before = maybe_window("Before"),
+        branch = maybe_window("Branch"),
+        itself = maybe_window("Itself"),
+        earlier = maybe_window("Earlier"),
+        mapped = maybe_window("Mapped"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// `arguments` is the function's mapped object only where no other binding
+/// of that name is in scope: a parameter, a top-level `let` or function
+/// declaration named `arguments` leaves the function none (ECMA-262
+/// FunctionDeclarationInstantiation), and one declared in a block or an
+/// arrow's parameters hides it there. A `var arguments` is the mapped object
+/// itself, and a function's own name or a binding outside it is hidden by it.
+#[test]
+fn a_parameter_beside_another_binding_named_arguments_is_still_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+var arguments = [];
+(function(w, arguments) { arguments[0] = {}; w.Answer = 42; })(window, []);
+(function(w) { let arguments = []; arguments[0] = {}; w.Lexical = 1; })(window);
+(function(w) { function arguments() {} arguments[0] = {}; w.Declared = 1; })(window);
+(function(w) { { let arguments = []; arguments[0] = {}; } w.Block = 1; })(window);
+(function(w) { var f = (arguments) => { arguments[0] = {}; }; f([]); w.ArrowParam = 1; })(window);
+(function(w) { var arguments; arguments[0] = {}; w.VarMapped = 1; })(window);
+(function arguments(w) { arguments[0] = {}; w.Named = 1; })(window);
+(function(w) { arguments[0] = {}; w.Outer = 1; })(window);
+(function(w) { { let arguments = []; } arguments[0] = {}; w.BesideBlock = 1; })(window);
+console.log(Answer, Lexical, Declared, Block, ArrowParam, VarMapped, Named, Outer, BesideBlock);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log(Eldur.window.Answer, Eldur.window.Lexical, \
+                Eldur.window.Declared, Eldur.window.Block, Eldur.window.ArrowParam, \
+                {varmapped}, {named}, {outer}, {besideblock})",
+        varmapped = maybe_window("VarMapped"),
+        named = maybe_window("Named"),
+        outer = maybe_window("Outer"),
+        besideblock = maybe_window("BesideBlock"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// A member of `arguments` that is not its own data property is read from
+/// its prototype, where a getter gets `arguments` as `this` and can replace
+/// a mapped parameter. Its `length`, `callee` and the elements passed are
+/// its own; any other name, an element past those passed, a key not known
+/// until run time, or one deleted first may be a getter's.
+#[test]
+fn a_parameter_beside_an_inherited_arguments_member_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+Object.defineProperty(Object.prototype, "swap", {
+  configurable: true,
+  get: function() { this[0] = {}; }
+});
+(function(w) { void arguments.swap; w.Phantom = 42; })(window);
+(function(w) { void arguments["swap"]; w.Keyed = 1; })(window);
+(function(w, k) { void arguments[k]; w.Computed = 1; })(window, "swap");
+(function(w) { void arguments[1]; w.Beyond = 1; })(window);
+(function(w) { delete arguments.length; void arguments.length; w.Deleted = 1; })(window);
+(function(w) { void arguments?.swap; w.Optional = 1; })(window);
+(function(w) { void arguments.callee; w.Callee = 1; })(window);
+(function(w) { void arguments["length"]; w.KeyedLength = 1; })(window);
+(function(w, x) { void arguments[1]; w.Second = 1; })(window, 2);
+(function(w) { void arguments["0"]; w.KeyedElement = 1; })(window);
+delete Object.prototype.swap;
+console.log(Phantom, Keyed, Computed, Beyond, Deleted, Optional, Callee, KeyedLength, Second, KeyedElement);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({phantom}, {keyed}, {computed}, {beyond}, {deleted}, {optional}, \
+                Eldur.window.Callee, Eldur.window.KeyedLength, Eldur.window.Second, \
+                Eldur.window.KeyedElement)",
+        phantom = maybe_window("Phantom"),
+        keyed = maybe_window("Keyed"),
+        computed = maybe_window("Computed"),
+        beyond = maybe_window("Beyond"),
+        deleted = maybe_window("Deleted"),
+        optional = maybe_window("Optional"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// An optional member of `arguments` called or used as a tag through
+/// parentheses, `(arguments?.[1])()`, still binds `this` to `arguments`, so
+/// the callee may change a parameter; read as a value, it changes none.
+#[test]
+fn a_parameter_beside_an_optional_arguments_call_is_not_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { (arguments?.[1])(); w.Phantom = 42; })(window, function() { this[0] = {}; });
+(function(w) { (arguments?.cb)(); w.Named = 1; })(window);
+(function(w) { ((arguments?.[1]))`t`; w.Tagged = 1; })(window, function() { this[0] = {}; });
+(function(w) { void arguments?.length; w.OptLength = 1; })(window);
+(function(w) { var n = arguments?.[0]; w.OptElement = n; })(window);
+(function(w) { (arguments?.[0].f)(); w.Deeper = 1; })(window);
+console.log(Phantom, Named, Tagged, OptLength, OptElement, Deeper);
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!(
+        "console.log({phantom}, {named}, {tagged}, Eldur.window.OptLength, \
+                Eldur.window.OptElement, Eldur.window.Deeper)",
+        phantom = maybe_window("Phantom"),
+        named = maybe_window("Named"),
+        tagged = maybe_window("Tagged"),
+    );
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// Whether the window answers to `name`: its own property, or an element by
+/// that id, which named access finds and `in` does not.
+fn maybe_window_has(name: &str) -> String {
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== void 0")
+}
+
+/// What a bare read of `name` becomes when a script may have set it on the
+/// window: what the window answers to it, the bare name otherwise.
+fn maybe_window(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window.{name} : {name})")
+}
+
+/// What a bare call of `name` is made on when a script may have set it on
+/// the window: the window, as for a name a script surely set there.
+fn maybe_window_callee(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window : {{ {name}: {name} }}).{name}")
+}
+
+/// A name written through a parameter that may no longer be the window, as
+/// its function reads an element of `arguments` the call did not pass, may
+/// be a window property or not. A bare read of it is the window's property
+/// when the window has one, as in a browser, and the bare name otherwise,
+/// which throws ReferenceError as a name nothing declares does. `typeof` and
+/// `delete` name the window property, `undefined` or absent when not set; a
+/// call is made on the window and a write sets the window property, as for a
+/// name a script surely set there. A name a classic script declares, or
+/// QML's global object has, stays its own binding. A guard that starts a
+/// statement is not taken for the call of a line without a semicolon.
+#[test]
+fn a_bare_name_a_script_may_set_on_the_window_is_read_from_it_when_set() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w, k) {
+  void arguments[2];
+  w.Answer = 42; w.Fn = function() { return this; }; w[k] = 1;
+  w.Local = 2; w.Map = 3; w.Proved = 4;
+})(window, "Keyed");
+window.Proved = 5;
+var Local = 1;
+var observed = Answer;
+console.log(typeof Answer, Fn(), (Fn)(), Fn?.(), Keyed, Local, new Map(), Proved, { Answer });
+Fn`t`;
+Answer = 1;
+Answer++;
+delete Answer;
+function later() {
+  var gap = function() {}
+  Fn().x = Answer
+  if (gap) Answer.y = 1
+}
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let answer = maybe_window("Answer");
+    let fn_ = maybe_window_callee("Fn");
+    let keyed = maybe_window("Keyed");
+    for want in [
+        format!("observed = {answer};"),
+        format!(
+            "console.log(typeof Eldur.window.Answer, {fn_}(), ({fn_})(), {fn_}?.(), {keyed}, \
+             Local, new Map(), Eldur.window.Proved, {{ Answer: {answer} }})"
+        ),
+        format!("{fn_}`t`;"),
+        "Eldur.window.Answer = 1;".to_string(),
+        format!("0, {}++;", maybe_window_place("Answer")),
+        "delete Eldur.window.Answer;".to_string(),
+        format!(
+            "var gap = function() {{}}\n  0, {fn_}().x = {answer}\n  if (gap) 0, {answer}.y = 1\n"
+        ),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
+/// A bare call of a name a script may have set on the window is made on the
+/// window even when the function it finds is strict. A browser calls it with
+/// `this` undefined (ECMA-262 EvaluateCall: a global binding has no base
+/// object), which a sloppy function replaces with the window and a strict
+/// one keeps. Qt replaces it with QML's global object rather than the
+/// window, and a strict function cannot be told from a sloppy one at run
+/// time (they have the same own properties, and strictness can come from an
+/// enclosing scope), so the window is passed to both: a sloppy callee sees
+/// `this === window` as in a browser, a strict one sees the window where a
+/// browser gives `undefined`. This records that deviation.
+#[test]
+fn a_bare_call_of_a_strict_function_the_window_may_have_is_made_on_the_window() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) {
+  void arguments[1];
+  w.Strict = function() { "use strict"; return this; };
+})(window);
+var seen = Strict();
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let want = format!("seen = {}();", maybe_window_callee("Strict"));
+    assert!(js.contains(&want), "{want} missing:\n{js}");
+}
+
+/// What a write of `name` that reads it first, or must find it, names when a
+/// script may have set it on the window: the window's property when the
+/// window answers to it, else accessors that use the bare name, which
+/// throws ReferenceError.
+fn maybe_window_place(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!(
+        "({has} ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
+}
+
+/// An update or a compound assignment of a name a script may have set on the
+/// window reads it before it writes: when the window has no such property, it
+/// throws ReferenceError, as the bare name does in a browser, before its
+/// right-hand side runs and without setting the property. A logical
+/// assignment reads it first too. A simple assignment in sloppy code, which
+/// reads nothing, sets the window property, as one to a name nothing
+/// declares does.
+#[test]
+fn an_update_of_a_name_a_script_may_set_on_the_window_reads_it_first() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+Never++;
+--Never;
+Never += f();
+Never ||= 2;
+Never = 3;
+[Never] = [4];
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let place = maybe_window_place("Never");
+    for want in [
+        format!("0, {place}++;"),
+        format!("--{place};"),
+        format!("0, {place} += f();"),
+        format!(
+            "0, ({} || (Eldur.window.Never = 2));",
+            maybe_window("Never")
+        ),
+        "Eldur.window.Never = 3;".to_string(),
+        "[Eldur.window.Never] = [4];".to_string(),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
+/// A sloppy logical assignment chooses its window place once whatever its
+/// right-hand side holds: a name that spells `await` or `yield`, a property
+/// of that name, a nested function's `await`, and its own function's `await`
+/// all write the window the read found the name on, with no second choice.
+#[test]
+fn a_logical_assignment_chooses_its_window_place_once_whatever_its_right_side_holds() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+Never ||= yieldValue + awaitCount + o.yield + o.await;
+Never ||= async () => await p;
+async function later() { Never ||= await p; }
+"#,
+    );
+    let out = run_rewrite(&[snippet], &resolver);
+    let js = &out.page_js;
+    let read = maybe_window("Never");
+    for want in [
+        format!("({read} || (Eldur.window.Never = yieldValue + awaitCount + o.yield + o.await))"),
+        format!(
+            "({read} || (Eldur.window.Never = () => Eldur.asyncRun(this, function*() {{ return (yield (p)); }})))"
+        ),
+        format!("({read} || (Eldur.window.Never = (yield (p))))"),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+    assert!(
+        !js.contains("__eldurPlace"),
+        "a logical assignment chose its window place twice:\n{js}"
+    );
+}
+
+/// Where a strict write of `name` goes when a script may have set it on the
+/// window: the window's own property, and only that; an element by that id
+/// does not make the name resolvable, and Chromium throws ReferenceError.
+fn strict_maybe_window_place(name: &str) -> String {
+    format!(
+        "(\"{name}\" in Eldur.window ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
+}
+
+/// A simple assignment of a name a script may have set on the window, in
+/// strict code (a `"use strict"` function, a module), throws ReferenceError
+/// when the window has no such property, after its value is evaluated
+/// (ECMA-262 PutValue), where a sloppy one sets it; so does a strict write
+/// through a pattern or a `for` head. When the window has it, it is set.
+#[test]
+fn a_strict_write_of_a_name_a_script_may_set_on_the_window_finds_it_first() {
+    let resolver = FakeResolver::default();
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Never = 1; })(window);
+function strict() {
+  "use strict";
+  Never = 5;
+  [Never] = [6];
+  ({ Never } = { Never: 7 });
+  for (Never of [8]) {}
+}
+function sloppy() {
+  Never = 10;
+}
+"#,
+    );
+    let module = module_script("probe.mjs", "Never = 9;\n");
+    let out = run_rewrite(&[snippet, module], &resolver);
+    let js = &out.page_js;
+    let place = strict_maybe_window_place("Never");
+    for want in [
+        format!("0, {place} = 5;"),
+        format!("[{place}] = [6];"),
+        format!("({{ Never: {place} }} = {{ Never: 7 }});"),
+        format!("for ({place} of [8]) {{}}"),
+        format!("{place} = 9;"),
+        "Eldur.window.Never = 10;".to_string(),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
+/// A statement the lowering rewrites into text that starts with a
+/// parenthesis, a bracket or a template follows `0, `: after a line without
+/// a semicolon it would otherwise continue that line's expression, as a call,
+/// a member or a tag. One already written that way is left as it was, and so
+/// is the same text inside a larger expression. A guard the statement's first
+/// name becomes takes the `0, ` once, before the whole statement, and not as
+/// an argument of the call the statement is lowered to.
+#[test]
+fn a_lowered_statement_that_starts_with_a_parenthesis_does_not_continue_the_line_before() {
+    let resolver = FakeResolver::default().with_id("role", 2, "roleCombo", TargetKind::ComboBox);
+    let snippet = classic(
+        "probe.js",
+        r#"
+(function(w) { void arguments[1]; w.Answer = 1; })(window);
+var r = document.getElementById("role");
+function prepare() {}
+function run() {
+  prepare()
+  r.value += "a"
+  prepare()
+  r.value ||= "b"
+  prepare()
+  Answer.textContent = "t"
+  prepare()
+  var kept = (r.value += "c")
+  ;(r.value += "d")
+}
+"#,
+    );
+    let out = run_rewrite_resolved(&[snippet], &resolver);
+    let js = &out.page_js;
+    let answer = maybe_window("Answer");
+    for want in [
+        "prepare()\n  0, ((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (\"a\"))\n".to_string(),
+        "prepare()\n  roleCombo.currentValue || ((__v) =>".to_string(),
+        format!("prepare()\n  0, ((__v) => (Eldur.setText({answer}, __v), __v))(\"t\")\n"),
+        "var kept = (((__v) => (roleCombo.currentIndex = roleCombo.indexOfValue(__v), __v))(roleCombo.currentValue + (\"c\")))\n".to_string(),
+        "  ;(((__v) =>".to_string(),
+    ] {
+        assert!(js.contains(&want), "{want} missing:\n{js}");
+    }
+}
+
 /// A polyfill sets a browser name the QML global object lacks, then calls it
 /// bare: the bare name is that window property, or it throws ReferenceError.
 /// A name QML's global object has (`JSON`) keeps its own binding.
@@ -3334,6 +3938,78 @@ fn a_name_set_on_the_window_is_not_the_element_with_that_id() {
     assert_eq!(
         scripts[1].source,
         "console.log(panel.open, document.getElementById(\"card\").id);\n"
+    );
+}
+
+/// A name a script may have set on the window, through a parameter its
+/// function may have replaced, is that window property when the script did
+/// set it and the element with that id when it did not: a use of it reads
+/// the window first. A call is made on the window, as a bare call of a window
+/// property is; a guard that starts a statement is not taken for a call on
+/// the line before. Where `window` is a local binding, `globalThis` names
+/// the window, and where all three of its names are, the runtime's; where
+/// `document` is one, the element is the runtime's document's. A `delete`
+/// of it deletes the window's property, leaving the element.
+#[test]
+fn a_name_the_window_may_have_is_the_element_with_that_id_only_when_unset() {
+    let mut scripts = [
+        classic(
+            "a.js",
+            "(function(w) { void arguments[1]; w.AliasProbe = 1; })(window);\n",
+        ),
+        classic(
+            "b.js",
+            "prepare()\nAliasProbe.hidden = true\n\
+             console.log(AliasProbe, typeof AliasProbe, { AliasProbe });\n\
+             AliasProbe();\nfunction f(window) { return AliasProbe; }\n\
+             function g(window, globalThis, self) { return AliasProbe; }\n\
+             function h(document) { return AliasProbe; }\n\
+             delete AliasProbe;\ndelete(AliasProbe);\n\
+             function k(window) { return delete (AliasProbe); }\n",
+        ),
+    ];
+    let ids = ["AliasProbe"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    assert!(resolve_named_elements(&mut scripts, &ids, &analysis));
+    let el = "document.getElementById(\"AliasProbe\")";
+    let read = format!("(\"AliasProbe\" in window ? window.AliasProbe : {el})");
+    assert_eq!(
+        scripts[1].source,
+        format!(
+            "prepare()\n0, {read}.hidden = true\n\
+             console.log({read}, typeof (\"AliasProbe\" in window ? window.AliasProbe : \
+             ({el} || undefined)), {{ AliasProbe: {read} }});\n\
+             0, (\"AliasProbe\" in window ? window : {{ AliasProbe: {el} }}).AliasProbe();\n\
+             function f(window) {{ return (\"AliasProbe\" in globalThis ? \
+             globalThis.AliasProbe : {el}); }}\n\
+             function g(window, globalThis, self) {{ return (\"AliasProbe\" in Eldur.window ? \
+             Eldur.window.AliasProbe : {el}); }}\n\
+             function h(document) {{ return (\"AliasProbe\" in window ? window.AliasProbe : \
+             Eldur.document.getElementById(\"AliasProbe\")); }}\n\
+             delete window.AliasProbe;\ndelete(window.AliasProbe);\n\
+             function k(window) {{ return delete (globalThis.AliasProbe); }}\n"
+        )
+    );
+}
+
+/// An argument repeated after a spread may fill a parameter twice; it is one
+/// candidate for it, so calls nested through such parameters stay as cheap
+/// as one, however deep, and what may be the window still is.
+#[test]
+fn a_repeated_argument_after_a_spread_is_one_candidate() {
+    let depth = 40;
+    let mut setter = "var s = [];\n".to_owned();
+    setter.push_str(&"(function(p, q) {\n".repeat(depth));
+    setter.push_str("q.Deep = 1;\n");
+    setter.push_str(&"})(...s, q, q);\n".repeat(depth - 1));
+    setter.push_str("})(...s, window, window);\n");
+    let mut scripts = [classic("a.js", &setter), classic("b.js", "log(Deep);\n")];
+    let ids = ["Deep"].map(str::to_owned).into_iter().collect();
+    let analysis = analyze(&scripts);
+    assert!(resolve_named_elements(&mut scripts, &ids, &analysis));
+    assert_eq!(
+        scripts[1].source,
+        "log((\"Deep\" in window ? window.Deep : document.getElementById(\"Deep\")));\n"
     );
 }
 
@@ -4401,6 +5077,35 @@ URL.revokeObjectURL(url);
     "#);
 }
 
+/// An `<img>` is converted to a box that keeps its CSS size, holding the
+/// `Image` that draws it, or nothing when it has no `src`. A box has no
+/// `source`: any `src` written on one goes through the runtime, which gives
+/// the box an `Image` when it has none.
+#[test]
+fn a_boxs_src_goes_to_the_runtime() {
+    let resolver = FakeResolver::default().with_id("preview", 1, "preview", TargetKind::Box);
+    let script = classic(
+        "preview.js",
+        r#"
+const preview = document.getElementById("preview");
+preview.src = "photo.png";
+preview.src += "?v=2";
+"#,
+    );
+
+    let out = run_rewrite_resolved(&[script], &resolver);
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_realm.js" as Eldur
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.wrap(preview).src = "photo.png";
+        Eldur.wrap(preview).src += "?v=2";
+    }
+    "#);
+}
+
 /// `PromiseRejectionEvent` is the runtime's, as the window's other event
 /// constructors are; `window.onunhandledrejection = f` stays an assignment,
 /// which the runtime's window takes as its handler.
@@ -4507,6 +5212,77 @@ function use(s, o) {
     assert!(!js.contains(r#"[("other")]"#), "{js}");
 }
 
+/// A `const` the page writes to keeps its declaration where it was, so the
+/// write after initialization still throws `TypeError` rather than changing
+/// the binding a closure reads. Expected (Playwright's Chromium, launched with
+/// `--disable-gpu`): `written()` returns `"TypeError 1"`.
+#[test]
+fn a_const_written_to_keeps_its_declaration_where_it_was() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "const.js",
+        r#"
+function written() {
+  const read = () => x;
+  const x = 1;
+  let caught = "none";
+  try {
+    x = 2;
+  } catch (e) {
+    caught = e.name;
+  }
+  return caught + " " + read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(js.contains("const x = 1;"), "{js}");
+    assert!(!js.contains("let x;"), "{js}");
+}
+
+/// A binding a closure names first is declared ahead of the first statement
+/// that stays: an elided DOM lookup that opens the body is removed with its
+/// line, which must not take the declaration with it.
+#[test]
+fn a_late_binding_is_declared_when_the_bodys_first_statement_is_elided() {
+    let resolver = FakeResolver::default().with_id("button", 1, "button", TargetKind::Button);
+    let script = classic(
+        "elided.js",
+        r#"
+function run() {
+  "use strict";
+  const button = document.getElementById("button");
+  const read = () => x;
+  let x = 1;
+  button.disabled = true;
+  return read();
+}
+function nested(flag) {
+  if (flag) {
+    const button = document.getElementById("button");
+    const show = () => step;
+    const step = "s";
+    return show();
+  }
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    for expected in [
+        "let x = __eldur_tdz; const read = () => \
+         (x === __eldur_tdz ? __eldur_tdz_error(\"x\") : x);",
+        "x = 1;",
+        "let step = __eldur_tdz; const show = () => \
+         (step === __eldur_tdz ? __eldur_tdz_error(\"step\") : step);",
+        "step = \"s\";",
+    ] {
+        assert!(js.contains(expected), "{expected:?} missing from\n{js}");
+    }
+    assert!(!js.contains("getElementById"), "{js}");
+}
+
 /// Qt 6.12.0 warns for a name used before its declaration in the text. A
 /// binding only a nested function names first is declared at the top of its
 /// scope and assigned where it was declared; a direct use first is the page's
@@ -4543,14 +5319,15 @@ async function load() {
     let out = run_rewrite(&[script], &resolver);
     let js = &out.page_js;
     for expected in [
-        "\"use strict\";\n  let readSlice; var counter; const onLoad",
+        "\"use strict\";\n  let readSlice = __eldur_tdz; var counter; const onLoad",
         "readSlice = o => o;",
         "counter = 1;",
-        "{\n    let step; const show = () => step;\n    step = \"s\";",
+        "{\n    let step = __eldur_tdz; const show = () => \
+         (step === __eldur_tdz ? __eldur_tdz_error(\"step\") : step);\n    step = \"s\";",
         "const tooSoon = () => 1;",
         "const plain = 2;",
         "const later = () => 1;",
-        "let after; const run",
+        "let after = __eldur_tdz; const run",
     ] {
         assert!(js.contains(expected), "{expected:?} missing from\n{js}");
     }
@@ -4632,4 +5409,280 @@ fn the_runtime_is_not_named_access() {
     let analysis = analyze(&scripts);
     resolve_named_elements(&mut scripts, &ids, &analysis);
     assert_eq!(scripts[0].source, "Eldur.frameDocument(\"a.html\", {});\n");
+}
+
+/// The TDZ helpers' names avoid every name the page declares, a local in a
+/// nested scope too: a moved `let __eldur_tdz` would otherwise be declared
+/// holding itself, `let __eldur_tdz = __eldur_tdz;`, and throw.
+#[test]
+fn tdz_helpers_avoid_a_local_named_like_them() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "shadow.js",
+        r#"
+function run() {
+  const read = () => __eldur_tdz + __eldur_tdz_error + __eldur_tdz_set + __eldur_const_write;
+  let __eldur_tdz = 1;
+  let __eldur_tdz_error = 2;
+  let __eldur_tdz_set = 3;
+  const __eldur_const_write = 4;
+  return read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    for helper in [
+        "__eldur_tdz",
+        "__eldur_tdz_error",
+        "__eldur_tdz_set",
+        "__eldur_const_write",
+    ] {
+        assert!(
+            !js.contains(&format!("function {helper}(")),
+            "{helper} shadows the page's local\n{js}"
+        );
+    }
+    assert!(!js.contains("__eldur_tdz = __eldur_tdz;"), "{js}");
+    assert!(js.contains("function __eldur_tdz_2() {}"), "{js}");
+}
+
+/// A global a sloppy script creates by assigning it is the page's name as
+/// much as a declared one: the TDZ sentinel must not be that global, which
+/// the assignment would overwrite.
+#[test]
+fn tdz_helpers_avoid_an_implicit_global_named_like_them() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "implicit.js",
+        r#"
+function setup() { __eldur_tdz = "page"; }
+function run() {
+  const read = () => x;
+  let x = 1;
+  return read();
+}
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(!js.contains("function __eldur_tdz()"), "{js}");
+    assert!(js.contains("function __eldur_tdz_2() {}"), "{js}");
+    assert!(js.contains("let x = __eldur_tdz_2;"), "{js}");
+}
+
+/// The names lowering gives a param-less `catch`, a derived class's
+/// constructor and an object rest's or a class expression's temporary hide
+/// none of the page's own bindings.
+#[test]
+fn lowered_temporaries_avoid_the_pages_names() {
+    let resolver = FakeResolver::default();
+    let script = classic(
+        "temps.js",
+        r#"
+var __eldur_err = "outer";
+var __eldur_args = "args";
+var __eldurCls_0 = "c0", __eldurCls_1 = "c1", __eldurCls_2 = "c2";
+function risky() {
+  try { throw 1; } catch { return __eldur_err; }
+}
+class A {}
+class B extends A { seen = __eldur_args; }
+function rest(o) {
+  const __eldur_obj_0 = 0, __eldur_obj_1 = 1, __eldur_obj_2 = 2;
+  const { a, ...others } = o;
+  return __eldur_obj_0 + __eldur_obj_1 + __eldur_obj_2 + a + others;
+}
+const C = class { static seen = __eldurCls_0 + __eldurCls_1 + __eldurCls_2; };
+"#,
+    );
+    let out = run_rewrite(&[script], &resolver);
+    let js = &out.page_js;
+    assert!(!js.contains("catch (__eldur_err)"), "{js}");
+    assert!(!js.contains("...__eldur_args)"), "{js}");
+    // Whichever counter value the temporaries take, none is a page name.
+    for n in 0..3 {
+        assert!(!js.contains(&format!("__eldur_obj_{n} = o")), "{js}");
+        assert!(
+            !js.contains(&format!("const __eldurCls_{n} = class")),
+            "{js}"
+        );
+    }
+    assert!(js.contains("return __eldur_err;"), "{js}");
+}
+
+/// A classic script's top-level `Eldur`, renamed off the runtime's name, is
+/// still the window's `Eldur`: the window reads and writes the renamed binding
+/// under the name the page gave it.
+#[test]
+fn a_renamed_global_eldur_is_still_the_windows_eldur() {
+    let resolver = FakeResolver::default();
+    let mut scripts = vec![classic(
+        "a.js",
+        "var Eldur = 7; console.log(window.Eldur); window.Eldur = 9; console.log(Eldur);\n",
+    )];
+    let freed = free_runtime_name(&mut scripts);
+    assert_eq!(freed.global.as_deref(), Some("Eldur_"));
+    let mut analysis = analyze(&scripts);
+    analysis.renamed_runtime_global = freed.global;
+    let js = rewrite(&scripts, &analysis, &resolver).page_js;
+    let want = "    Eldur: function (__eldurValue) { if (arguments.length) { Eldur_ = __eldurValue; } return Eldur_; }";
+    assert!(js.contains(want), "{want} missing:\n{js}");
+    assert!(
+        !js.contains("    Eldur_: function"),
+        "the window has no Eldur_:\n{js}"
+    );
+}
+
+/// The lowering names the runtime `Eldur`, so a page's own binding of that
+/// name would stand in for it wherever it is in scope. Every such binding, in
+/// a classic script or a module at any depth, takes a name no script uses,
+/// and so does each reference to it: shorthand properties keep their key,
+/// imports and exports keep the name the modules share, and a bare name a
+/// classic script's top-level `Eldur` answers follows it.
+#[test]
+fn a_page_binding_named_like_the_runtime_is_renamed() {
+    let mut scripts = [
+        classic(
+            "a.js",
+            "var Eldur_ = 0;\nfunction read(window, Eldur) { return [Eldur, { Eldur }, Eldur.x]; }\n\
+             function take({ Eldur }, [Eldur2]) { ({ Eldur } = Eldur); }\n\
+             function dflt({ Eldur = 1 }) { ({ Eldur = 2 } = {}); return Eldur; }\n\
+             try {} catch (Eldur) { Eldur; }\nclass C { Eldur() { return this.Eldur; } }\n",
+        ),
+        classic("b.js", "var Eldur = 1;\n"),
+        classic(
+            "c.js",
+            "Eldur += 1; console.log(typeof Eldur, window.Eldur);\n",
+        ),
+        module_script(
+            "d.js",
+            "const Eldur = 2;\nfunction inner() { let Eldur = 3; return Eldur; }\nexport { Eldur };\n",
+        ),
+    ];
+    let freed = free_runtime_name(&mut scripts);
+    assert!(freed.changed);
+    assert_eq!(freed.global.as_deref(), Some("Eldur_2"));
+    assert_eq!(
+        scripts[0].source,
+        "var Eldur_ = 0;\nfunction read(window, Eldur_2) { return [Eldur_2, { Eldur: Eldur_2 }, Eldur_2.x]; }\n\
+         function take({ Eldur: Eldur_2 }, [Eldur2]) { ({ Eldur: Eldur_2 } = Eldur_2); }\n\
+         function dflt({ Eldur: Eldur_2 = 1 }) { ({ Eldur: Eldur_2 = 2 } = {}); return Eldur_2; }\n\
+         try {} catch (Eldur_2) { Eldur_2; }\nclass C { Eldur() { return this.Eldur; } }\n"
+    );
+    assert_eq!(scripts[1].source, "var Eldur_2 = 1;\n");
+    assert_eq!(
+        scripts[2].source,
+        "Eldur_2 += 1; console.log(typeof Eldur_2, window.Eldur);\n"
+    );
+    assert_eq!(
+        scripts[3].source,
+        "const Eldur_2 = 2;\nfunction inner() { let Eldur_2 = 3; return Eldur_2; }\n\
+         export { Eldur_2 as Eldur };\n"
+    );
+    // Across modules, the exported and imported name stays `Eldur`: an export
+    // list keeps it with `as`, and so does an import; an exported declaration
+    // loses its `export` to a list after it, with every name it declares.
+    let imported = |name, source| ScriptInput {
+        kind: ScriptKind::ImportedModule,
+        ..module_script(name, source)
+    };
+    let mut modules = [
+        imported(
+            "f.js",
+            "export const Eldur = 2, other = 3\nexport function inner(Eldur) { return Eldur; }\n\
+             export { Eldur as alias };\nexport { Eldur as y } from \"./g.js\";\n",
+        ),
+        module_script(
+            "h.js",
+            "import { Eldur, other } from \"./f.js\";\nexport { Eldur };\nexport default Eldur;\n",
+        ),
+        imported(
+            "i.js",
+            "import Eldur from \"./g.js\";\nconsole.log(Eldur);\n",
+        ),
+        imported(
+            "j.js",
+            "export default function Eldur() { return Eldur; }\n",
+        ),
+        imported(
+            "k.js",
+            "export const { Eldur, b = Eldur } = o;\nexport class C {}\n",
+        ),
+        imported("l.js", "export class Eldur { m() { return Eldur; } }\n"),
+        // A `var` declared again: its first declaration is outside the
+        // export, which still exports every name it declares.
+        imported("m.js", "var Eldur; export var Eldur = 7, other = 2;\n"),
+        imported("n.js", "var other; export var Eldur = 7, other = 2;\n"),
+    ];
+    let freed = free_runtime_name(&mut modules);
+    assert!(freed.changed);
+    // No classic script declares one: the window has no `Eldur` of the page's.
+    assert_eq!(freed.global, None);
+    let sources: Vec<&str> = modules.iter().map(|m| m.source.as_str()).collect();
+    assert_eq!(
+        sources,
+        [
+            "const Eldur_ = 2, other = 3; export { Eldur_ as Eldur, other };\n\
+             export function inner(Eldur_) { return Eldur_; }\n\
+             export { Eldur_ as alias };\nexport { Eldur as y } from \"./g.js\";\n",
+            "import { Eldur as Eldur_, other } from \"./f.js\";\nexport { Eldur_ as Eldur };\n\
+             export default Eldur_;\n",
+            "import Eldur_ from \"./g.js\";\nconsole.log(Eldur_);\n",
+            "export default function Eldur_() { return Eldur_; }\n",
+            "const { Eldur: Eldur_, b = Eldur_ } = o; export { Eldur_ as Eldur, b };\n\
+             export class C {}\n",
+            "class Eldur_ { m() { return Eldur_; } } export { Eldur_ as Eldur };\n",
+            "var Eldur_; var Eldur_ = 7, other = 2; export { Eldur_ as Eldur, other };\n",
+            "var other; var Eldur_ = 7, other = 2; export { Eldur_ as Eldur, other };\n",
+        ]
+    );
+    // Written with an escape, the name is still the runtime's.
+    let mut escaped = [classic(
+        "g.js",
+        "function f(\\u0045ldur) { window.q = 1; return \\u{45}ldur; }\n",
+    )];
+    assert!(free_runtime_name(&mut escaped).changed);
+    assert_eq!(
+        escaped[0].source,
+        "function f(Eldur_) { window.q = 1; return Eldur_; }\n"
+    );
+    let mut none = [classic("e.js", "var Eldur2 = 1; window.Eldur = 2;\n")];
+    assert!(!free_runtime_name(&mut none).changed);
+    assert_eq!(none[0].source, "var Eldur2 = 1; window.Eldur = 2;\n");
+}
+
+/// A classic script's `var` that holds an element found by a static lookup
+/// leaves page.js, its reads naming the element; the window's property of
+/// that name is still the element, as `window.save` is in a browser, and a
+/// write through the window gives the name nothing new to read.
+#[test]
+fn a_window_read_of_an_elided_element_var_is_the_element() {
+    let resolver = FakeResolver::default().with_id("save", 1, "saveBtn", TargetKind::Button);
+    let s = classic(
+        "s.js",
+        r#"
+var save = document.getElementById("save");
+save.textContent = "Kept";
+console.log(window.save === save);
+"#,
+    );
+    let out = run_rewrite_resolved(&[s], &resolver);
+    assert!(
+        !out.page_js.contains("var save"),
+        "the lookup is elided: {}",
+        out.page_js
+    );
+    insta::assert_snapshot!(out.page_js, @r#"
+    .import "eldur_realm.js" as Eldur
+
+    function __eldur_init(rootItem) {
+        Eldur.init(rootItem || (typeof root !== "undefined" ? root : null));
+        Eldur.declareWindowNames({
+            save: function () { return Eldur.wrap(saveBtn); }
+        });
+        saveBtn.text = "Kept";
+        console.log(Eldur.wrap(Eldur.window.save) === Eldur.wrap(saveBtn));
+    }
+    "#);
 }

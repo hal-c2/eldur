@@ -120,6 +120,7 @@ fn tracks_listeners_and_property_writes_across_variables_functions_and_loops() {
         computed_tag_lookups: _,
         walks_document: _,
         reads_style_sheets: _,
+        renamed_runtime_global: _,
     } = analyze(&[s1, s2]);
     // Nothing here can add, remove or rename an element, but
     // `setAttribute("class", …)` can take any class off one.
@@ -1811,4 +1812,27 @@ fn a_scripts_handler_sources_are_its_literal_on_attributes() {
         "f.setAttribute(\"onload\", \"go(1)\");\nf.setAttribute('onclick', 'go(2)');\nf.setAttribute('ONLOAD', 'go(1)');\nf.setAttribute('title', 'go(3)');\nf.setAttribute('onload', code);\n",
     );
     assert_eq!(eldur_js::handler_sources(&input), vec!["go(1)", "go(2)"]);
+}
+
+/// A name a script assigns and nothing declares is the window's property while
+/// it has one, and an element by that id otherwise (HTML's named access):
+/// before the assignment, or after a `delete`. A read of it may look the id up,
+/// so the element has to be there to find; a declared name never reaches it.
+#[test]
+fn a_read_of_a_name_a_script_assigns_may_look_up_the_element_of_that_id() {
+    let script = classic(
+        "s.js",
+        r#"
+        AliasProbe = 42;
+        delete AliasProbe;
+        console.log(AliasProbe.id);
+        OnlyWritten = 1;
+        var Declared;
+        Declared = 2;
+        console.log(Declared);
+        "#,
+    );
+    let res = analyze(&[script]);
+    assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+    assert_eq!(res.queries, vec![DomQuery::ById("AliasProbe".to_string())]);
 }

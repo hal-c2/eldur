@@ -110,6 +110,8 @@ ApplicationWindow {
 
                         // <input id="search">
                         Item {
+                            readonly property bool eldurPlacesBox: true
+
                             implicitWidth: search.implicitWidth
                             width: search.width
                             height: search.height + 12

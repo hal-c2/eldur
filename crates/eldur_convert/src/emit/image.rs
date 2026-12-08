@@ -7,12 +7,13 @@ use eldur_css::{
     html_dimension,
 };
 use eldur_dom::{NodeId, collapse_whitespace};
-use eldur_qml::{Object, Value};
+use eldur_js::TargetKind;
+use eldur_qml::{Member, Object, Value};
 
 use super::accessible;
 use super::flow::{Emitted, MarginSet};
 use super::units::{fmt_number, number, round};
-use super::{Emitter, hint};
+use super::{Emitter, Target, hint};
 use crate::boxes::LayoutBox;
 use crate::images::{ImageAsset, Natural, svg_natural, without_invalid_root};
 
@@ -101,7 +102,9 @@ impl Emitter<'_, '_> {
         // A percentage or `max-width`, or no intrinsic size, makes the
         // width the layout's: the height follows it through the ratio.
         let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
-        let fills = content.is_none() && width.is_none();
+        // With no source there is nothing to fill the line with: Chromium
+        // draws an unsized `<img>` without `src` 0×0 until it is given one.
+        let fills = content.is_none() && width.is_none() && asset.is_some();
         let follows =
             height.is_none() && (percent_width || fills || !matches!(style.max_width, Size::None));
 
@@ -109,13 +112,25 @@ impl Emitter<'_, '_> {
         if let Some(a) = &asset {
             image.set("source", Value::string(a.source.clone()));
         } else if !inline_svg && element.attr("src").is_none_or(|s| s.trim().is_empty()) {
-            // A missing file was reported when the files were read.
+            // A missing file was reported when the files were read. On a
+            // page with scripts one may give it a source (a file's preview),
+            // which the runtime draws in the box.
             let what = super::describe(self.doc, node);
-            self.diags.warning(
-                "html",
-                line,
-                format!("{what} has no `src`; an empty placeholder keeps its space"),
-            );
+            if self.scripted {
+                self.diags.info(
+                    "html",
+                    line,
+                    format!(
+                        "{what} has no `src`: an empty box keeps its space until a script gives it one"
+                    ),
+                );
+            } else {
+                self.diags.warning(
+                    "html",
+                    line,
+                    format!("{what} has no `src`; an empty placeholder keeps its space"),
+                );
+            }
         }
         let fill_mode = match style.object_fit {
             ObjectFit::Fill => None,
@@ -178,6 +193,18 @@ impl Emitter<'_, '_> {
                 if let Some(alt) = element.attr("alt").filter(|a| !a.is_empty()) {
                     drawn.set("Accessible.name", Value::string(alt.to_owned()));
                 }
+                if self.scripted {
+                    // A new `src` goes to this layer, which the runtime
+                    // cannot tell from a box's `background-image` without
+                    // being told.
+                    drawn.members.push(Member::PropertyDecl {
+                        ty: "bool".to_owned(),
+                        name: "eldurDrawsImage".to_owned(),
+                        value: Some(Value::Bool(true)),
+                        readonly: true,
+                        required: false,
+                    });
+                }
                 vec![drawn]
             }
             (None, Some(_)) => vec![image],
@@ -189,6 +216,51 @@ impl Emitter<'_, '_> {
         obj.set("implicitHeight", number(ch + insets.vertical()));
         if fills {
             obj.set("Layout.fillWidth", true);
+        }
+        if asset.is_none() && !inline_svg && self.scripted {
+            // A source a script gives fills the axes CSS left `auto`, which
+            // the runtime cannot tell from the 0 written for a relative size.
+            let axes: Vec<&str> = [("width", &style.width), ("height", &style.height)]
+                .into_iter()
+                .filter(|(_, s)| matches!(s, Size::Auto))
+                .map(|(axis, _)| axis)
+                .collect();
+            obj.members.push(Member::PropertyDecl {
+                ty: "string".to_owned(),
+                name: "eldurAutoAxes".to_owned(),
+                value: Some(Value::string(axes.join(" "))),
+                readonly: false,
+                required: false,
+            });
+            // Its `object-fit` is the `Image`'s fill mode, which the
+            // runtime creates only with that source. `scale-down` has no
+            // fill mode: the runtime picks `contain` or `none` by the
+            // source's size, which only it knows.
+            let fit = match style.object_fit {
+                ObjectFit::ScaleDown => Some("ScaleDown"),
+                _ => fill_mode.map(|mode| mode.trim_start_matches("Image.")),
+            };
+            if let Some(fit) = fit {
+                obj.members.push(Member::PropertyDecl {
+                    ty: "string".to_owned(),
+                    name: "eldurImageFit".to_owned(),
+                    value: Some(Value::string(fit.to_owned())),
+                    readonly: true,
+                    required: false,
+                });
+            }
+            // Its padding and border stay around that source, which the
+            // runtime only sees as the box's whole size.
+            if insets.horizontal() != 0.0 || insets.vertical() != 0.0 {
+                let sides = [insets.top, insets.right, insets.bottom, insets.left];
+                obj.members.push(Member::PropertyDecl {
+                    ty: "var".to_owned(),
+                    name: "eldurImageInsets".to_owned(),
+                    value: Some(Value::List(sides.into_iter().map(number).collect())),
+                    readonly: true,
+                    required: false,
+                });
+            }
         }
         if follows && let Some(r) = ratio {
             let inner = if insets.horizontal() == 0.0 {
@@ -202,11 +274,29 @@ impl Emitter<'_, '_> {
             }
             obj.set("Layout.preferredHeight", Value::expr(expr));
         }
-        if let Some(id) = element.id() {
-            obj.id = Some(self.claim_html_id(id));
-            if self.wanted.contains(&node) {
-                obj.set("objectName", Value::String(id.to_owned()));
+        let wanted = self.wanted.contains(&node);
+        // A script reaches every image it may select, with an id or not: one
+        // left without a target would drop out of a static node list.
+        let qml_id = match element.id() {
+            Some(id) => {
+                if wanted {
+                    obj.set("objectName", Value::String(id.to_owned()));
+                }
+                Some(self.claim_html_id(id))
             }
+            None if wanted => Some(self.ids.claim(&hint(self.doc, b))),
+            None => None,
+        };
+        obj.id.clone_from(&qml_id);
+        if let Some(qml_id) = qml_id.filter(|_| wanted) {
+            // The object is the box, whatever draws the image inside it.
+            self.targets.insert(
+                node,
+                Target {
+                    qml_id,
+                    kind: TargetKind::Box,
+                },
+            );
         }
         self.visibility(&mut obj, style);
         let mt = self.vertical_margin(&style.margin.top, line);

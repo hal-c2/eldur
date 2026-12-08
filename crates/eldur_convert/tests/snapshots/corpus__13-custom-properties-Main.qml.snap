@@ -813,7 +813,7 @@ ApplicationWindow {
                                         radius: 6
                                         implicitWidth: tagText.implicitWidth + 16
                                         implicitHeight: tagText.implicitHeight + 8
-                                        width: Math.min(implicitWidth, blockFlow2.width - 12)
+                                        width: Math.min(implicitWidth, Math.max(0, blockFlow2.width - 12))
                                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                         Text {
@@ -860,7 +860,7 @@ ApplicationWindow {
                                         radius: 6
                                         implicitWidth: tagText2.implicitWidth + 16
                                         implicitHeight: tagText2.implicitHeight + 8
-                                        width: Math.min(implicitWidth, blockFlow2.width - 12)
+                                        width: Math.min(implicitWidth, Math.max(0, blockFlow2.width - 12))
                                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                         Text {
@@ -907,7 +907,7 @@ ApplicationWindow {
                                         radius: 6
                                         implicitWidth: tagText3.implicitWidth + 16
                                         implicitHeight: tagText3.implicitHeight + 8
-                                        width: Math.min(implicitWidth, blockFlow2.width - 12)
+                                        width: Math.min(implicitWidth, Math.max(0, blockFlow2.width - 12))
                                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                         Text {
@@ -954,7 +954,7 @@ ApplicationWindow {
                                         radius: 6
                                         implicitWidth: tagText4.implicitWidth + 16
                                         implicitHeight: tagText4.implicitHeight + 8
-                                        width: Math.min(implicitWidth, blockFlow2.width - 12)
+                                        width: Math.min(implicitWidth, Math.max(0, blockFlow2.width - 12))
                                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                         Text {

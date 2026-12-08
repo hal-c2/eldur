@@ -26,6 +26,8 @@ struct Reply {
     /// The `Content-Length` sent, when it is not the body's: a body that
     /// breaks off.
     length: Option<usize>,
+    /// The `Authorization` a request must carry, else it is answered 401.
+    authorization: Option<&'static str>,
 }
 
 fn ok(body: &[u8]) -> Reply {
@@ -34,6 +36,7 @@ fn ok(body: &[u8]) -> Reply {
         headers: Vec::new(),
         body: body.to_vec(),
         length: None,
+        authorization: None,
     }
 }
 
@@ -43,6 +46,15 @@ fn redirect(to: &str) -> Reply {
         headers: vec![("Location".to_owned(), to.to_owned())],
         body: Vec::new(),
         length: None,
+        authorization: None,
+    }
+}
+
+/// `ok(body)` only for a request with the `u:p` user and password.
+fn ok_for_u_p(body: &[u8]) -> Reply {
+    Reply {
+        authorization: Some("Basic dTpw"),
+        ..ok(body)
     }
 }
 
@@ -87,12 +99,19 @@ fn serve(
     if reader.read_line(&mut request_line).is_err() {
         return;
     }
+    let mut authorization = None;
     loop {
         let mut header = String::new();
         match reader.read_line(&mut header) {
             Ok(0) | Err(_) => break,
             Ok(_) if header == "\r\n" || header == "\n" => break,
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some((name, value)) = header.split_once(':')
+                    && name.eq_ignore_ascii_case("authorization")
+                {
+                    authorization = Some(value.trim().to_owned());
+                }
+            }
         }
     }
     let path = request_line
@@ -101,12 +120,24 @@ fn serve(
         .unwrap_or("/")
         .to_owned();
     asked.lock().expect("lock asked").push(path.clone());
-    let reply = replies.get(path.as_str()).cloned().unwrap_or(Reply {
-        status: "404 Not Found",
+    let not = |status, body: &[u8]| Reply {
+        status,
         headers: Vec::new(),
-        body: b"not found".to_vec(),
+        body: body.to_vec(),
         length: None,
-    });
+        authorization: None,
+    };
+    let reply = match replies.get(path.as_str()) {
+        Some(reply)
+            if reply
+                .authorization
+                .is_some_and(|want| authorization.as_deref() != Some(want)) =>
+        {
+            not("401 Unauthorized", b"who are you")
+        }
+        Some(reply) => reply.clone(),
+        None => not("404 Not Found", b"not found"),
+    };
     let mut head = format!("HTTP/1.1 {}\r\n", reply.status);
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
@@ -410,6 +441,71 @@ fn a_request_that_takes_too_long_is_a_warning() {
     assert!(http.read(&url, "https://example.com/").is_none());
     let text = messages(&http).join("\n");
     assert!(text.contains(&url) && text.contains("timed out"), "{text}");
+    drop(listener);
+}
+
+/// Names each limit, as a program that sets them says how.
+fn raise(limit: Limit) -> Option<String> {
+    Some(format!("raise {limit:?}"))
+}
+
+fn messages_with_hints(resources: &HttpResources) -> Vec<String> {
+    resources
+        .diagnostics_with(raise)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn a_refusal_by_a_limit_names_the_limit() {
+    let server = Server::start(BTreeMap::from([
+        ("/a.css", ok(&[b'a'; 6])),
+        ("/b.css", ok(&[b'b'; 6])),
+        ("/big.css", ok(&[b'c'; 9])),
+        ("/d.css", ok(b"d")),
+    ]));
+    let base = server.url("/");
+    let mut http = local_http_with(Limits {
+        max_resource_bytes: 8,
+        max_total_bytes: 10,
+        max_fetches: 4,
+        ..Limits::default()
+    });
+    assert!(http.read("missing.css", &base).is_none());
+    assert!(http.read("big.css", &base).is_none(), "9 > 8");
+    assert!(http.read("a.css", &base).is_some());
+    assert!(http.read("b.css", &base).is_none(), "6 + 6 > 10");
+    assert!(http.read("d.css", &base).is_none(), "a fifth request");
+    let text = messages_with_hints(&http);
+    let about = |name: &str| {
+        text.iter()
+            .find(|m| m.contains(&server.url(name)))
+            .unwrap_or_else(|| panic!("{name}: {text:#?}"))
+            .clone()
+    };
+    assert!(
+        about("/big.css").contains("raise ResourceBytes"),
+        "{text:#?}"
+    );
+    assert!(about("/b.css").contains("raise TotalBytes"), "{text:#?}");
+    assert!(about("/d.css").contains("raise Fetches"), "{text:#?}");
+    assert!(!about("/missing.css").contains("raise"), "{text:#?}");
+    // Without hints, the same warnings as before.
+    assert!(messages(&http).iter().all(|m| !m.contains("raise")));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/slow.css", listener.local_addr().expect("addr"));
+    let mut http = local_http_with(Limits {
+        timeout: Duration::from_millis(200),
+        ..Limits::default()
+    });
+    assert!(http.read(&url, "https://example.com/").is_none());
+    let text = messages_with_hints(&http).join("\n");
+    assert!(
+        text.contains("timed out") && text.contains("raise Timeout"),
+        "{text}"
+    );
     drop(listener);
 }
 
@@ -923,4 +1019,329 @@ fn a_remote_image_a_fetching_resolver_refused_is_not_handed_to_qt() {
         .join("\n");
     assert!(text.contains("not on the public internet"), "{text}");
     assert_eq!(resources.fetch_count(), 0);
+}
+
+#[test]
+fn a_media_stream_reaches_only_what_a_reference_may() {
+    // Refused before any connection, as a reference to the same place is.
+    let to_private_ip = "http://127.0.0.2:9/secret.mp4";
+    let to_private_name = "http://private.test:9/secret.mp4";
+    let mut movie = ok(b"not read");
+    movie.length = Some(1 << 30);
+    let server = Server::start(BTreeMap::from([
+        ("/movie.mp4", movie),
+        ("/moved.mp4", redirect("/movie.mp4")),
+        ("/to-ip.mp4", redirect(to_private_ip)),
+        ("/to-name.mp4", redirect(to_private_name)),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let mut http = HttpResources::with_public(Limits::default(), only_the_server_is_public, Names);
+    let at = |path: &str| format!("http://public.test:{port}{path}");
+    // A public stream is the player's to read: its body is not downloaded,
+    // however large, and the URL handed on is where its redirects end, the
+    // address that was checked, with the media fragment the player reads.
+    assert_eq!(http.stream(&at("/movie.mp4")), Some(at("/movie.mp4")));
+    assert_eq!(
+        http.stream(&at("/moved.mp4#t=10")),
+        Some(at("/movie.mp4#t=10"))
+    );
+    assert_eq!(http.total_bytes(), 0);
+    // A redirect to a private address, one to a name resolving to it, a
+    // name that does, a literal one and this machine's name are refused.
+    for url in [
+        at("/to-ip.mp4"),
+        at("/to-name.mp4"),
+        format!("http://private.test:{port}/movie.mp4"),
+        "http://169.254.169.254/latest/meta-data/".to_owned(),
+        "http://localhost:8080/private".to_owned(),
+    ] {
+        assert_eq!(http.stream(&url), None, "{url}");
+    }
+    // A scheme a fetched page does not read is no stream either.
+    assert_eq!(http.stream("rtsp://10.0.0.1/cam"), None);
+    let diags = messages(&http);
+    assert_eq!(diags.len(), 6, "{diags:#?}");
+    assert!(
+        diags[..5]
+            .iter()
+            .all(|d| d.contains("not on the public internet")),
+        "{diags:#?}"
+    );
+    assert!(diags[5].contains("rtsp"), "{diags:#?}");
+    // Asked again, the answer is the first one, without a request.
+    let asked = server.asked().len();
+    assert_eq!(http.stream(&at("/movie.mp4")), Some(at("/movie.mp4")));
+    assert_eq!(http.stream(&at("/to-ip.mp4")), None);
+    assert_eq!(server.asked().len(), asked);
+    assert_eq!(
+        server.asked(),
+        [
+            "/movie.mp4",
+            "/moved.mp4",
+            "/movie.mp4",
+            "/to-ip.mp4",
+            "/to-name.mp4"
+        ]
+    );
+}
+
+#[test]
+fn with_any_reach_a_media_stream_is_left_to_the_player() {
+    let mut any = local_http();
+    let url = "http://127.0.0.1:9/live.m3u8#t=5";
+    assert_eq!(any.stream(url), Some(url.to_owned()));
+    assert_eq!(any.fetch_count(), 0);
+    assert_eq!(any.stream("ftp://127.0.0.1/x.mp4"), None);
+}
+
+#[test]
+fn a_mixed_resolver_streams_web_media_by_the_web_s_rules() {
+    let mut mixed = MixedResources::new(Local::default());
+    assert_eq!(mixed.stream("http://10.0.0.1/cam.mp4"), None);
+    assert_eq!(mixed.remote.diagnostics().len(), 1);
+    // A local file URL is the local resolver's, which leaves it to Qt.
+    assert_eq!(
+        mixed.stream("file:///home/me/clip.webm"),
+        Some("file:///home/me/clip.webm".to_owned())
+    );
+}
+
+#[test]
+fn a_fetched_page_s_media_on_a_private_address_is_not_handed_to_qt() {
+    let input = Input {
+        html: r#"<video src="http://127.0.0.1:8080/private" autoplay></video>
+            <audio autoplay><source src="http://169.254.169.254/latest/meta-data/"></audio>"#
+            .to_owned(),
+        url: "https://example.com/page.html".to_owned(),
+    };
+    let mut resources = HttpResources::new();
+    let output = eldur_convert::convert(&input, &Options::default(), &mut resources);
+    let qml = output.main_qml().expect("Main.qml");
+    assert!(
+        !qml.contains("127.0.0.1") && !qml.contains("169.254.169.254"),
+        "{qml}"
+    );
+    let text = messages(&resources).join("\n");
+    assert!(text.contains("not on the public internet"), "{text}");
+    assert_eq!(resources.fetch_count(), 0);
+}
+
+/// Converts `html` as the page at `url` that `http` fetched, giving the QML,
+/// the copied files and the fetch warnings.
+fn convert_fetched(
+    http: &mut HttpResources,
+    url: &str,
+) -> (String, Vec<eldur_convert::OutputFile>, Vec<String>) {
+    let input = http.fetch_page(url).expect("the page");
+    let output = eldur_convert::convert(&input, &Options::default(), http);
+    let qml = output.main_qml().expect("Main.qml").to_owned();
+    (qml, output.files, messages(http))
+}
+
+fn copied<'a>(files: &'a [eldur_convert::OutputFile], path: &str) -> Option<&'a [u8]> {
+    files
+        .iter()
+        .find(|f| f.path == std::path::Path::new(path))
+        .map(|f| f.contents.as_slice())
+}
+
+#[test]
+fn a_public_page_s_media_is_fetched_and_played_from_a_copy() {
+    // What the player would read is fetched by the resolver, each hop
+    // checked and counted, so a request Qt makes later cannot be sent
+    // elsewhere: no URL of the server reaches the QML.
+    const PAGE: &[u8] = br#"<video src="movie.mp4" autoplay></video>
+<video src="moved.mp4"></video>
+<video src="to-private.mp4"></video>
+<audio autoplay><source src="big.ogg"></audio>"#;
+    let to_private = "http://127.0.0.2:9/private";
+    let server = Server::start(BTreeMap::from([
+        ("/films/page.html", ok(PAGE)),
+        ("/films/movie.mp4", ok(b"movie bytes")),
+        ("/films/moved.mp4", redirect("/films/clip.webm")),
+        ("/films/clip.webm", ok(b"clip bytes")),
+        ("/films/to-private.mp4", redirect(to_private)),
+        ("/films/big.ogg", ok(&[7; 201])),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let limits = Limits {
+        max_resource_bytes: 200,
+        ..Limits::default()
+    };
+    assert!(PAGE.len() <= 200);
+    let mut http = HttpResources::with_public(limits, only_the_server_is_public, Names);
+    let at = |path: &str| format!("http://public.test:{port}{path}");
+    let (qml, files, warnings) = convert_fetched(&mut http, &at("/films/page.html"));
+    assert_eq!(
+        copied(&files, "assets/films/movie.mp4"),
+        Some(&b"movie bytes"[..])
+    );
+    assert_eq!(
+        copied(&files, "assets/films/moved.mp4"),
+        Some(&b"clip bytes"[..])
+    );
+    assert!(qml.contains(r#"source: "assets/films/movie.mp4""#), "{qml}");
+    assert!(qml.contains(r#"source: "assets/films/moved.mp4""#), "{qml}");
+    assert!(
+        !qml.contains("public.test") && !qml.contains("127.0.0"),
+        "{qml}"
+    );
+    // The redirect to a private address and the file past its cap are
+    // refused, each named with why; neither element has a source.
+    assert_eq!(warnings.len(), 2, "{warnings:#?}");
+    assert!(
+        warnings[0].contains(&at("/films/to-private.mp4"))
+            && warnings[0].contains("127.0.0.2 is not on the public internet"),
+        "{warnings:#?}"
+    );
+    assert!(
+        warnings[1].contains(&at("/films/big.ogg"))
+            && warnings[1].contains("larger than 200 bytes"),
+        "{warnings:#?}"
+    );
+    assert_eq!(qml.matches("source: ").count(), 2, "{qml}");
+    assert_eq!(qml.matches("play()").count(), 1, "{qml}");
+    // The page, a file, a redirect and its hop, the redirect whose hop was
+    // refused before it was made, and the file past its cap, refused unread.
+    assert_eq!(http.fetch_count(), 6);
+    assert_eq!(http.total_bytes(), PAGE.len() as u64 + 11 + 10);
+}
+
+#[test]
+fn a_public_page_s_media_counts_toward_its_limits() {
+    let server = Server::start(BTreeMap::from([
+        (
+            "/page.html",
+            ok(br#"<video src="a.mp4"></video><video src="b.mp4"></video>"#),
+        ),
+        ("/a.mp4", ok(&[1; 40])),
+        ("/b.mp4", ok(&[2; 40])),
+    ]));
+    let port = server.origin.rsplit(':').next().expect("a port").to_owned();
+    let page = br#"<video src="a.mp4"></video><video src="b.mp4"></video>"#.len() as u64;
+    let limits = Limits {
+        max_total_bytes: page + 60,
+        ..Limits::default()
+    };
+    let mut http = HttpResources::with_public(limits, only_the_server_is_public, Names);
+    let url = format!("http://public.test:{port}/page.html");
+    let (qml, files, warnings) = convert_fetched(&mut http, &url);
+    assert!(copied(&files, "assets/a.mp4").is_some());
+    assert!(copied(&files, "assets/b.mp4").is_none());
+    assert!(qml.contains(r#"source: "assets/a.mp4""#), "{qml}");
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(
+        warnings[0].contains("/b.mp4")
+            && warnings[0].contains(&format!("past {} bytes in all", page + 60)),
+        "{warnings:#?}"
+    );
+}
+
+#[test]
+fn a_page_s_media_is_fetched_with_its_credentials_and_none_reach_the_qml() {
+    // Qt's player has none of the page's credentials: a same-origin file is
+    // fetched with them and copied, under any reach. Another origin's is
+    // streamed under `Reach::Any`, and is sent none.
+    let server = Server::start(BTreeMap::from([
+        (
+            "/films/page.html",
+            ok_for_u_p(br#"<video src="movie.mp4"></video><video src="__OTHER__"></video>"#),
+        ),
+        ("/films/movie.mp4", ok_for_u_p(b"movie bytes")),
+    ]));
+    let other = server
+        .url("/films/other.mp4")
+        .replace("127.0.0.1", "localhost");
+    let mut http = local_http();
+    let page = server
+        .url("/films/page.html")
+        .replace("http://", "http://u:p@");
+    let input = http.fetch_page(&page).expect("the page");
+    let input = Input {
+        html: input.html.replace("__OTHER__", &other),
+        ..input
+    };
+    let output = eldur_convert::convert(&input, &Options::default(), &mut http);
+    let qml = output.main_qml().expect("Main.qml");
+    assert_eq!(
+        copied(&output.files, "assets/films/movie.mp4"),
+        Some(&b"movie bytes"[..])
+    );
+    assert!(qml.contains(r#"source: "assets/films/movie.mp4""#), "{qml}");
+    assert!(qml.contains(&format!(r#"source: "{other}""#)), "{qml}");
+    assert!(!qml.contains("u:p") && !qml.contains("u@"), "{qml}");
+    assert!(messages(&http).is_empty(), "{:#?}", messages(&http));
+    assert_eq!(server.asked(), ["/films/page.html", "/films/movie.mp4"]);
+}
+
+#[test]
+fn without_credentials_a_page_s_media_is_streamed_under_any_reach() {
+    let server = Server::start(BTreeMap::from([(
+        "/films/page.html",
+        ok(br#"<video src="movie.mp4"></video>"#),
+    )]));
+    let mut http = local_http();
+    let (qml, files, warnings) = convert_fetched(&mut http, &server.url("/films/page.html"));
+    assert!(
+        qml.contains(&format!(r#"source: "{}""#, server.url("/films/movie.mp4"))),
+        "{qml}"
+    );
+    assert!(copied(&files, "assets/films/movie.mp4").is_none());
+    assert!(warnings.is_empty(), "{warnings:#?}");
+    assert_eq!(server.asked(), ["/films/page.html"]);
+}
+
+#[test]
+fn what_was_not_served_is_reported_by_the_side_that_reported_it() {
+    // A local resolver that reports nothing: the converter's own warning
+    // is the only one for a file it does not have.
+    struct NoFiles;
+    impl Resources for NoFiles {
+        fn read(&mut self, _url: &str, _base: &str) -> Option<Resource> {
+            None
+        }
+    }
+    let server = Server::start(BTreeMap::new());
+    let mut mixed = MixedResources {
+        local: NoFiles,
+        remote: local_http(),
+    };
+    let page = "/home/me/site/index.html";
+    let gone = server.url("/gone.png");
+    assert!(!mixed.reported(&gone, page), "not asked for yet");
+    assert!(mixed.read(&gone, page).is_none());
+    assert!(mixed.reported(&gone, page));
+    assert!(mixed.read("pic.png", page).is_none());
+    assert!(!mixed.reported("pic.png", page));
+    // Relative to a fetched sheet, and with a fragment: the URL fetched.
+    let sheet = server.url("/css/site.css");
+    assert!(mixed.read("../img/a.png#x", &sheet).is_none());
+    assert!(mixed.reported("../img/a.png", &sheet));
+    assert!(mixed.remote.reported(&server.url("/img/a.png#y"), page));
+}
+
+#[test]
+fn a_long_data_url_it_refused_is_reported_and_shown_by_its_start() {
+    // The refusal is kept under the whole URL, which `reported` is asked
+    // with; only what is shown is shortened.
+    let mut http = local_http_with(Limits {
+        max_resource_bytes: 1,
+        ..Limits::default()
+    });
+    let long = format!("data:,{}", "a".repeat(80));
+    let base = "https://example.com/";
+    assert!(http.read(&long, base).is_none());
+    assert!(http.reported(&long, base));
+    let other = format!("data:,{}b", "a".repeat(80));
+    assert!(!http.reported(&other, base), "not asked for");
+    let shown: Vec<String> = http
+        .diagnostics()
+        .iter()
+        .map(|d| d.source.clone())
+        .collect();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(
+        shown[0].starts_with("data:,aaa") && shown[0].chars().count() < 60,
+        "{shown:?}"
+    );
 }

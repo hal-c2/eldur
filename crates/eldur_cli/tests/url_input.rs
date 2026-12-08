@@ -755,3 +755,318 @@ fn a_url_on_this_machine_is_refused_unless_private_hosts_are_allowed() {
     outcome.expect("allowed, the page converts");
     assert!(td.0.join("out/Main.qml").exists());
 }
+
+const MIB: u64 = 1024 * 1024;
+
+/// A page whose URL gives credentials and plays `video`, a file of its
+/// origin: such a file is fetched with them and copied even under
+/// `--allow-private-hosts`, which the stand-in server needs, as every
+/// media file of a public page is.
+fn page_with_video(video: Vec<u8>) -> (Server, String) {
+    let server = Server::start(BTreeMap::from([
+        (
+            "/page.html",
+            (
+                "text/html",
+                br#"<!doctype html><html><body><video src="big.mp4" autoplay></video></body></html>"#
+                    .to_vec(),
+            ),
+        ),
+        ("/big.mp4", ("video/mp4", video)),
+    ]));
+    let url = server
+        .url("/page.html")
+        .replacen("http://", "http://user:sesame@", 1);
+    (server, url)
+}
+
+fn convert_with(args: &mut ConvertArgs, out: &Path) -> eldur_cli::ConvertOutcome {
+    args.output = Some(out.to_path_buf());
+    args.quiet = true;
+    args.allow_private_hosts = true;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    run_convert_with_io(args, &RealConverter, &mut stdout, &mut stderr).expect("convert the page")
+}
+
+#[test]
+fn a_media_file_past_the_default_size_is_copied_once_the_limit_is_raised() {
+    let video = vec![7; usize::try_from(16 * MIB + 1).expect("fits")];
+    let (server, url) = page_with_video(video.clone());
+    let big = server.url("/big.mp4");
+    let td = TempDir::new("limits");
+
+    let out = td.0.join("default");
+    let outcome = convert_with(&mut ConvertArgs::new(&url), &out);
+    assert!(!out.join("assets/big.mp4").exists());
+    assert!(
+        outcome
+            .diagnostics
+            .iter()
+            .any(|d| d.starts_with("warning[fetch]")
+                && d.contains(&big)
+                && d.contains("--max-resource-size")),
+        "the refusal names the option that raises it: {:#?}",
+        outcome.diagnostics
+    );
+
+    let out = td.0.join("raised");
+    let mut args = ConvertArgs::new(&url);
+    args.max_resource_size = Some(17 * MIB);
+    let outcome = convert_with(&mut args, &out);
+    assert_eq!(
+        fs::read(out.join("assets/big.mp4")).expect("the video is copied"),
+        video
+    );
+    assert!(
+        !outcome.diagnostics.iter().any(|d| d.contains(&big)),
+        "{:#?}",
+        outcome.diagnostics
+    );
+    let qml = fs::read_to_string(out.join("Main.qml")).expect("Main.qml");
+    assert!(qml.contains(r#"source: "assets/big.mp4""#), "{qml}");
+}
+
+#[test]
+fn a_file_at_a_raised_limit_is_fetched_beside_the_page_and_its_other_files() {
+    // Only `--max-resource-size` is raised, to the video's size and past
+    // the default total: the total not given leaves room for the page and
+    // its image beside the video.
+    let video = vec![7; usize::try_from(65 * MIB).expect("fits")];
+    let server = Server::start(BTreeMap::from([
+        (
+            "/page.html",
+            (
+                "text/html",
+                br#"<!doctype html><html><body><img src="dot.png" alt="">
+<video src="big.mp4" autoplay></video></body></html>"#
+                    .to_vec(),
+            ),
+        ),
+        ("/dot.png", ("image/png", black_dot())),
+        ("/big.mp4", ("video/mp4", video.clone())),
+    ]));
+    // The page's credentials make its media a copy (`Reach::Any`).
+    let url = server
+        .url("/page.html")
+        .replacen("http://", "http://user:sesame@", 1);
+    let td = TempDir::new("room");
+    let out = td.0.join("out");
+    let mut args = ConvertArgs::new(&url);
+    args.max_resource_size = Some(65 * MIB);
+    let outcome = convert_with(&mut args, &out);
+    assert!(
+        !outcome
+            .diagnostics
+            .iter()
+            .any(|d| d.starts_with("warning[fetch]")),
+        "{:#?}",
+        outcome.diagnostics
+    );
+    assert_eq!(
+        fs::read(out.join("assets/big.mp4")).expect("the video is copied"),
+        video
+    );
+    assert!(out.join("assets/dot.png").exists(), "the image is copied");
+}
+
+#[test]
+fn a_media_file_past_the_total_size_names_the_option_that_raises_it() {
+    let (server, url) = page_with_video(vec![7; 2 * 1024 * 1024]);
+    let td = TempDir::new("total");
+    let mut args = ConvertArgs::new(&url);
+    args.max_total_size = Some(MIB);
+    let outcome = convert_with(&mut args, &td.0.join("out"));
+    assert!(
+        outcome
+            .diagnostics
+            .iter()
+            .any(|d| d.starts_with("warning[fetch]")
+                && d.contains(&server.url("/big.mp4"))
+                && d.contains("in all")
+                && d.contains("--max-total-size")),
+        "{:#?}",
+        outcome.diagnostics
+    );
+}
+
+#[test]
+fn a_fetch_that_takes_too_long_names_the_option_that_gives_it_longer() {
+    // Never accepted: the kernel takes the connection and the request, and
+    // no answer comes while the listener is held.
+    let slow = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let slow_url = format!("http://{}/slow.gif", slow.local_addr().expect("addr"));
+    let html = format!(
+        r#"<!doctype html><html><body><img src="{slow_url}" width="1" height="1" alt=""></body></html>"#
+    );
+    let server = Server::start(BTreeMap::from([(
+        "/index.html",
+        ("text/html", html.into_bytes()),
+    )]));
+    let td = TempDir::new("timeout");
+    let mut args = ConvertArgs::new(server.url("/index.html"));
+    args.fetch_timeout = Some(1);
+    let started = std::time::Instant::now();
+    let outcome = convert_with(&mut args, &td.0.join("out"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    assert!(
+        outcome.diagnostics.iter().any(|d| d.contains(&slow_url)
+            && d.contains("timed out")
+            && d.contains("--fetch-timeout")),
+        "{:#?}",
+        outcome.diagnostics
+    );
+    drop(slow);
+}
+
+#[test]
+fn the_limits_are_given_as_sizes_and_seconds_on_the_command_line() {
+    use clap::Parser as _;
+    let cli = eldur_cli::Cli::try_parse_from([
+        "eldur",
+        "convert",
+        "https://example.com/",
+        "--max-resource-size",
+        "256M",
+        "--max-total-size",
+        "1G",
+        "--fetch-timeout",
+        "120",
+    ])
+    .expect("parse");
+    let eldur_cli::Command::Convert(args) = cli.command else {
+        panic!("convert");
+    };
+    let limits = args.fetch_limits();
+    assert_eq!(limits.max_resource_bytes, 256 * MIB);
+    assert_eq!(limits.max_total_bytes, 1024 * MIB);
+    assert_eq!(limits.timeout, std::time::Duration::from_secs(120));
+    assert_eq!(
+        limits.max_fetches,
+        eldur_fetch::Limits::default().max_fetches
+    );
+    assert_eq!(
+        ConvertArgs::new("https://example.com/").fetch_limits(),
+        eldur_fetch::Limits::default()
+    );
+    for bad in [
+        ["--max-resource-size", "0"],
+        ["--max-resource-size", "12X"],
+        ["--max-total-size", "-1M"],
+        ["--max-total-size", "99999999999G"],
+        ["--fetch-timeout", "0"],
+    ] {
+        let parsed = eldur_cli::Cli::try_parse_from(
+            ["eldur", "convert", "https://example.com/"]
+                .into_iter()
+                .chain(bad),
+        );
+        assert!(parsed.is_err(), "{bad:?} is refused");
+    }
+}
+
+/// Raising only the per-file limit leaves the page and its other files the
+/// default total beside one file at the raised limit: the total not given
+/// is the default plus that limit, since the page counts toward it too.
+#[test]
+fn a_raised_file_limit_raises_a_total_not_given() {
+    use clap::Parser as _;
+    let limits_of = |extra: &[&str]| {
+        let cli = eldur_cli::Cli::try_parse_from(
+            ["eldur", "convert", "https://example.com/"]
+                .into_iter()
+                .chain(extra.iter().copied()),
+        )
+        .expect("parse");
+        let eldur_cli::Command::Convert(args) = cli.command else {
+            panic!("convert");
+        };
+        args.fetch_limits()
+    };
+    let default_total = eldur_fetch::Limits::default().max_total_bytes;
+    assert_eq!(
+        limits_of(&["--max-resource-size", "200M"]).max_total_bytes,
+        default_total + 200 * MIB
+    );
+    assert_eq!(
+        limits_of(&["--max-resource-size", "17M"]).max_total_bytes,
+        default_total + 17 * MIB
+    );
+    assert_eq!(
+        limits_of(&["--max-resource-size", "1M"]).max_total_bytes,
+        default_total
+    );
+    // A total given is the total, even one below the file limit.
+    assert_eq!(
+        limits_of(&["--max-resource-size", "200M", "--max-total-size", "100M"]).max_total_bytes,
+        100 * MIB
+    );
+}
+
+#[test]
+fn a_file_the_fetcher_refused_is_reported_once() {
+    let page = Server::start(BTreeMap::from([(
+        "/index.html",
+        (
+            "text/html",
+            br#"<!doctype html><html><body>
+<img src="missing.gif" width="1" height="1" alt="">
+<video poster="no-poster.gif"></video>
+</body></html>"#
+                .to_vec(),
+        ),
+    )]));
+    let td = TempDir::new("once");
+    let mut args = ConvertArgs::new(page.url("/index.html"));
+    let outcome = convert_with(&mut args, &td.0.join("out"));
+    for name in ["missing.gif", "no-poster.gif"] {
+        let about: Vec<&String> = outcome
+            .diagnostics
+            .iter()
+            .filter(|d| d.contains(name))
+            .collect();
+        assert!(
+            about.len() == 1 && about[0].starts_with("warning[fetch]") && about[0].contains("404"),
+            "{name}: {:#?}",
+            outcome.diagnostics
+        );
+    }
+    // With private hosts allowed, media is fetched (and copied) for a page
+    // whose URL gives credentials, as every public page's is.
+    let video = Server::start(BTreeMap::from([(
+        "/page.html",
+        (
+            "text/html",
+            br#"<!doctype html><html><body><video src="gone.mp4"></video></body></html>"#.to_vec(),
+        ),
+    )]));
+    let url = video
+        .url("/page.html")
+        .replacen("http://", "http://user:sesame@", 1);
+    let outcome = convert_with(&mut ConvertArgs::new(&url), &td.0.join("video"));
+    let about: Vec<&String> = outcome
+        .diagnostics
+        .iter()
+        .filter(|d| d.contains("gone.mp4"))
+        .collect();
+    assert!(
+        about.len() == 1 && about[0].starts_with("warning[fetch]") && about[0].contains("404"),
+        "{:#?}",
+        outcome.diagnostics
+    );
+
+    let video = vec![7; usize::try_from(MIB + 1).expect("fits")];
+    let (_server, url) = page_with_video(video);
+    let mut args = ConvertArgs::new(&url);
+    args.max_resource_size = Some(MIB);
+    let outcome = convert_with(&mut args, &td.0.join("big"));
+    let about: Vec<&String> = outcome
+        .diagnostics
+        .iter()
+        .filter(|d| d.contains("big.mp4"))
+        .collect();
+    assert!(
+        about.len() == 1 && about[0].contains("--max-resource-size"),
+        "{:#?}",
+        outcome.diagnostics
+    );
+}

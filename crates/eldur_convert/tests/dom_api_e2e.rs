@@ -223,6 +223,26 @@ fn implicit_globals() {
     check("implicit_globals");
 }
 
+/// The name is the window's only once the assignment has run.
+#[test]
+fn implicit_global_early() {
+    check("implicit_global_early");
+}
+
+/// A name a sloppy script assigns: a logical assignment resolves it once, and
+/// once the window lets it go, the name is its element again.
+#[test]
+fn window_name_guards() {
+    check("window_name_guards");
+}
+
+/// The guard of a name a script may set on the window holds where a
+/// parameter named `undefined` is in scope.
+#[test]
+fn window_name_undefined() {
+    check("window_name_undefined");
+}
+
 #[test]
 fn style_attribute() {
     check("style_attribute");

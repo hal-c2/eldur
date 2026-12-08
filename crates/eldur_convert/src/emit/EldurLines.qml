@@ -22,6 +22,10 @@ Item {
     property real spacing: 0
     property real firstBaseline: 0
     property real lastBaseline: 0
+    // Whether a line box is left to give `lastBaseline`: with only
+    // block-level boxes in it, an inline-block has none and sits on its
+    // bottom margin edge (CSS 2.2 §10.8.1).
+    property bool hasLines: false
     // Floats beside the lines, in this item's terms: `left`, `from`, `to`, `top`,
     // `bottom`. A line that passes them is shortened by them (CSS 2.2 §9.5).
     property var exclusion: null
@@ -39,6 +43,22 @@ Item {
     // The fractional CSS size, where the font's own is rounded to a whole one.
     property real cssSize: 0
     property var _ownLeading: new Map()
+    // Boxes a script made block-level, which the converter wrote as boxes on
+    // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
+    property var _blockLevel: new Set()
+    // Those of them that are a formatting context's root (`flow-root`,
+    // `flex`, `grid`, `table`): no margin collapses through one, however
+    // empty it is (CSS 2.2 §8.3.1).
+    property var _contextRoots: new Set()
+    // Lines inside these, on a line, with whether they wrap of their own
+    // (`white-space`): on a line they are kept to one, and that is theirs
+    // again once they are block-level, or gone.
+    property var _ownWrap: new Map()
+    // The lines and block-level boxes the running layout has built so far,
+    // each with its `top` once it is complete, and where the last of them
+    // ends: `top`, and the margins `open` the next entry may collapse with
+    // (`_adjoin`).
+    property var _flow: ({ built: [], top: 0, open: null, strut: null, step: 0 })
     property bool _running: false
     property bool _scheduled: false
     property bool _laidOut: false
@@ -125,6 +145,131 @@ Item {
     // again: the room they take at the run's ends, in place of the converter's
     // `eldurMarginLeft`/`eldurMarginRight`, and the `EldurInlineBox`es that
     // paint them on the run's lines.
+    // `root` says a block-level box is a formatting context's root.
+    function setBlockLevel(item, on, root) {
+        const isRoot = on && root === true;
+        if (on === _blockLevel.has(item) && isRoot === _contextRoots.has(item)) {
+            return;
+        }
+        if (on) {
+            _blockLevel.add(item);
+        } else {
+            _blockLevel.delete(item);
+        }
+        if (isRoot) {
+            _contextRoots.add(item);
+        } else {
+            _contextRoots.delete(item);
+        }
+        schedule();
+    }
+
+    // A block-level box's vertical margins, apart from its height. A box a
+    // margin put in an item of its own (`eldurPlacesBox`) has them in that
+    // item's height, above and below the box it holds: `inset` is how far
+    // down the item the box starts, and `start` how far across, `breadth`
+    // being the box's own width.
+    function _blockEdges(item) {
+        const margin = item.Layout;
+        const edges = { top: margin.topMargin, bottom: margin.bottomMargin, inset: 0, height: item.height,
+                        start: 0, breadth: item.width };
+        if (item.eldurPlacesBox === true) {
+            const box = Array.from(item.children).find(k => !_layerPart(k));
+            if (box) {
+                edges.inset = box.y;
+                edges.top += box.y;
+                edges.bottom += item.height - box.y - box.height;
+                edges.height = box.height;
+                edges.start = box.x;
+                edges.breadth = box.width;
+            }
+        }
+        return edges;
+    }
+
+    // Replaced content made block-level is a box no float may overlap
+    // (CSS 2.2 §9.5). As Chromium places it, it stays beside the float
+    // when its border box fits there, a margin on the float's side lying
+    // under the float, and otherwise goes down past the float at its own
+    // margin. A box with no height at the float's top is beside it.
+    function _besideFloat(entry, edges) {
+        const ex = exclusion;
+        if (!ex || !_replaced(entry.block)) {
+            return;
+        }
+        const top = entry.top;
+        const height = edges.height;
+        if (top >= ex.bottom || (height > 0 ? top + height <= ex.top : top < ex.top)) {
+            return;
+        }
+        const own = entry.x + edges.start;
+        const left = ex.left ? Math.max(own, ex.to) : own;
+        const end = ex.left ? width : ex.from;
+        if (left + edges.breadth <= end) {
+            entry.x = left - edges.start;
+        } else {
+            entry.top = ex.bottom;
+        }
+    }
+
+    // Adjoining margins are one: the largest positive one less the most
+    // negative one's size (CSS 2.2 §8.3.1). Each is kept, not their sum so
+    // far: a margin that comes next may be larger than all but one of them.
+    // A null group is no margin.
+    function _adjoin(group, margin) {
+        return { most: Math.max(group ? group.most : 0, margin),
+                 least: Math.min(group ? group.least : 0, margin) };
+    }
+
+    function _gap(group) {
+        return group === null ? 0 : group.most + group.least;
+    }
+
+    // Replaced content, which has a size of its own however empty it is:
+    // its margins do not collapse through it (CSS 2.2 §8.3.1).
+    readonly property var _replacedTags: ["audio", "canvas", "embed", "iframe", "img", "input",
+                                          "object", "select", "textarea", "video"]
+
+    // Whether margins collapse through a block-level box: one with no
+    // height, no line box and nothing in flow with a height, that is not
+    // replaced content or a formatting context's root (CSS 2.2 §8.3.1).
+    function _collapsesThrough(item, edges) {
+        if (edges.height !== 0 || _contextRoots.has(item) || _replaced(item)) {
+            return false;
+        }
+        const box = item.eldurPlacesBox === true
+            ? Array.from(item.children).find(k => !_layerPart(k)) || item : item;
+        return !_holdsContent(box);
+    }
+
+    // Text drawn on a line, lines, or a box with a height, in `item` or what
+    // it holds in flow: text that is only collapsible spaces makes no line.
+    function _holdsContent(item) {
+        if (_isText(item)) {
+            return item.visible && /[^ \t\n\r\f]/.test(_plain(item));
+        }
+        if (typeof item.firstBaseline === "number" && item.hasLines === true) {
+            return true;
+        }
+        for (const kid of Array.from(item.children)) {
+            // A box taken out of flow has a slot where it would be.
+            if (!kid.visible || _layerPart(kid) || kid.eldurSlot !== undefined) {
+                continue;
+            }
+            if (kid.height > 0 || _replaced(kid) || _holdsContent(kid)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function _replaced(item) {
+        const box = item.eldurPlacesBox === true
+            ? Array.from(item.children).find(k => !_layerPart(k)) || item : item;
+        return _replacedTags.indexOf(box.eldurTag) !== -1 || box instanceof Image
+            || box.eldurPlayer !== undefined;
+    }
+
     function setRunBox(item, left, right, paints) {
         _boxes.set(item, { left: left, right: right, paints: paints });
         schedule();
@@ -282,8 +427,15 @@ Item {
         if (line.number === 0) {
             line.width = Math.max(1, run.room);
         } else if (exclusion && !run.place) {
-            const cut = _cut(run.firstLine + line.number);
+            const cut = _runCut(item, run, line.number);
             line.width = Math.max(1, run.wraps - cut.start - cut.end);
+            if (cut.start + cut.end > 0) {
+                run.cuts[line.number] = line.width;
+            }
+        } else if (run.place && run.cuts && run.cuts[line.number] !== undefined) {
+            // Laid out again at the run's width, a line beside a float
+            // would take more words than were placed on it.
+            line.width = run.cuts[line.number];
         }
         // A last word that cannot part from what comes next goes down with it.
         if (run.squeeze && run.squeeze.number === line.number) {
@@ -306,6 +458,7 @@ Item {
 
     function _measure(item, run) {
         run.measured = [];
+        run.cuts = [];
         run.place = null;
         item.forceLayout();
         // Qt's width of a line reaches past the last glyph's advance to its ink;
@@ -417,7 +570,7 @@ Item {
             return null;
         }
         if (typeof item.lastBaseline === "number" && item.textAlign !== undefined) {
-            return item.lastBaseline;
+            return item.hasLines === false ? null : item.lastBaseline;
         }
         if (_isText(item)) {
             const count = Math.max(1, item.lineCount);
@@ -496,16 +649,181 @@ Item {
         return { texts: [], boxes: [], blanks: [], end: 0, empty: true };
     }
 
-    // What the floats take from line `index` at its start and end. Where it
-    // lies is counted in the strut's line heights, as the lines are not built yet.
+    // Where line `index` starts: a complete entry says, and the line being
+    // filled starts where the last complete one ends. The lines of a run
+    // past the one being filled are `_runLineTop`'s.
+    function _lineTop(index) {
+        const flow = _flow;
+        const built = flow.built;
+        if (index < built.length) {
+            return built[index].top;
+        }
+        return flow.top + _gap(flow.open);
+    }
+
+    // Where the next entry starts, once `entry` is built: a line is counted
+    // at its own height, which its tallest box may set, a block-level box as
+    // its margin box with adjoining margins collapsed, and an empty line as
+    // nothing.
+    function _complete(entry) {
+        const flow = _flow;
+        if (entry.block) {
+            const edges = _blockEdges(entry.block);
+            const above = _adjoin(flow.open, edges.top);
+            entry.top = flow.top + _gap(above);
+            entry.inset = edges.inset;
+            _besideFloat(entry, edges);
+            if (_collapsesThrough(entry.block, edges)) {
+                // Its margins adjoin each other, and so do those before it
+                // and those after it: it is where it would be without its
+                // bottom one, and the flow has not moved.
+                flow.open = _adjoin(above, edges.bottom);
+            } else {
+                flow.top = entry.top + edges.height;
+                flow.open = _adjoin(null, edges.bottom);
+            }
+        } else if (entry.empty) {
+            entry.top = flow.top;
+        } else {
+            // A line after a block-level box starts past its bottom margin.
+            flow.top += _gap(flow.open);
+            flow.open = null;
+            _lineBox(entry, flow.strut);
+            entry.top = flow.top;
+            flow.top += entry.above + entry.below;
+        }
+        flow.built.push(entry);
+    }
+
+    // How far line `l` reaches above and below its baseline, with what its
+    // runs and boxes need to be placed on it, worked out once it is
+    // complete: the floats beside later lines are measured from it.
+    function _lineBox(l, strutBox) {
+        let above = strutBox.above;
+        let below = strutBox.below;
+        const late = [];
+        const groups = new Map();
+        // Every inline box with something on this line takes part, its own
+        // font and line height on its own baseline (layout.md §1.3).
+        const reach = function(placed) {
+            for (const b of placed.boxes) {
+                if (b.group) {
+                    const g = groups.get(b.group.id) || { align: b.group.align, above: 0, below: 0 };
+                    g.above = Math.max(g.above, b.above);
+                    g.below = Math.max(g.below, b.below);
+                    groups.set(b.group.id, g);
+                } else {
+                    above = Math.max(above, b.above);
+                    below = Math.max(below, b.below);
+                }
+            }
+        };
+        for (const t of l.texts) {
+            t.placed = EldurFonts.placeRun(_runLevels(t.item), strutBox);
+            reach(t.placed);
+        }
+        for (const blank of l.blanks) {
+            if (blank.box) {
+                blank.placed = EldurFonts.placeRun(_runLevels(blank.item), strutBox);
+                reach(blank.placed);
+            }
+        }
+        for (const b of l.boxes) {
+            const item = b.item;
+            const align = item.eldurVAlign || "baseline";
+            const h = item.height;
+            if (align === "top" || align === "bottom") {
+                late.push(b);
+                continue;
+            }
+            let from;
+            if (align === "middle") {
+                from = -metrics.xHeight / 2 - h / 2;
+            } else if (align === "text-top") {
+                from = -lines.fontExtents.ascent;
+            } else if (align === "text-bottom") {
+                from = lines.fontExtents.descent - h;
+            } else {
+                const own = b.wholeAscent ? Math.round(item.baselineOffset) : _baselineOf(item);
+                from = -(own === null ? h + b.bottom : own);
+                if (align === "sub") {
+                    from += lines.font.pixelSize / 5 + 1;
+                } else if (align === "super") {
+                    from -= lines.font.pixelSize / 3 + 1;
+                } else if (align === "length") {
+                    from -= item.eldurVShift;
+                }
+            }
+            b.from = from;
+            above = Math.max(above, b.top - from);
+            below = Math.max(below, from + h + b.bottom);
+        }
+        for (const b of late) {
+            const missing = b.item.height + b.top + b.bottom - above - below;
+            if (missing > 0) {
+                if (b.item.eldurVAlign === "top") {
+                    below += missing;
+                } else {
+                    above += missing;
+                }
+            }
+        }
+        groups.forEach(function(g) {
+            const missing = g.above + g.below - above - below;
+            if (missing > 0) {
+                if (g.align === "top") {
+                    below += missing;
+                } else {
+                    above += missing;
+                }
+            }
+        });
+        l.above = above;
+        l.below = below;
+        l.groups = groups;
+    }
+
+    // Where line `number` of `item`'s run starts while the run is being
+    // broken into lines, before any of them is complete. The lines before
+    // it are known all the same: the first holds what the line being
+    // filled had and the run's first line, each after it a line of the run
+    // alone, so each is as tall as it will be once complete, and the floats
+    // a line's words are broken for are the ones it is placed beside.
+    function _runLineTop(item, run, number) {
+        if (number === 0) {
+            return run.top;
+        }
+        if (!run.heights) {
+            const own = { item: item };
+            const first = { texts: run.line.texts.concat([own]), boxes: run.line.boxes,
+                            blanks: run.line.blanks };
+            const alone = { texts: [{ item: item }], boxes: [], blanks: [] };
+            _lineBox(first, _flow.strut);
+            _lineBox(alone, _flow.strut);
+            run.heights = { first: first.above + first.below, alone: alone.above + alone.below };
+        }
+        return run.top + run.heights.first + (number - 1) * run.heights.alone;
+    }
+
+    // What the floats take from line `number` of a run being broken.
+    function _runCut(item, run, number) {
+        return _cutAt(_runLineTop(item, run, number));
+    }
+
+    // What the floats take from line `index` at its start and end.
     function _cut(index) {
+        return _cutAt(_lineTop(index));
+    }
+
+    // What the floats take from a line starting at `top`.
+    function _cutAt(top) {
         const ex = exclusion;
         if (!ex) {
             return { start: 0, end: 0 };
         }
-        const box = lineStrut();
-        const step = box.above + box.below;
-        const top = index * step;
+        // A line is taken to be the strut's height, as it is while it is
+        // filled, so it is placed beside what its words were broken for.
+        const step = _flow.step;
         if (top >= ex.bottom || top + step <= ex.top) {
             return { start: 0, end: 0 };
         }
@@ -519,21 +837,48 @@ Item {
         _running = true;
         _laidOut = true;
         const children = Array.from(lines.children).filter(k => !_layerPart(k));
+        // A box moved away is the lines' it went to; one coming back is told again.
+        for (const item of Array.from(_blockLevel)) {
+            if (children.indexOf(item) === -1) {
+                _blockLevel.delete(item);
+                _contextRoots.delete(item);
+            }
+        }
+        for (const [item, own] of Array.from(_ownWrap)) {
+            if (children.indexOf(item) === -1) {
+                _ownWrap.delete(item);
+                if (item && typeof item.noWrap === "boolean") {
+                    item.noWrap = own;
+                }
+            }
+        }
         const wraps = !noWrap && width > 0;
         const room = wraps ? width : 1e6;
         const space = metrics.advanceWidth(" ");
         const built = [];
+        // Lines add up as the block's do, so a fractional line height stays fractional.
+        const strutBox = lineStrut();
+        _flow = { built: built, top: 0, open: null, strut: strutBox, step: strutBox.above + strutBox.below };
         let line = _newLine();
         let pending = false;
         // The last thing on the line was a word with no space after it.
         let inWord = false;
         let natural = 0;
         let naturalPending = false;
+        // The widest of the stretches block-level boxes part.
+        let naturalWidest = 0;
         const runs = new Map();
         // The room on the line being filled, past what the floats take.
         const roomAt = function(index) {
             const cut = _cut(index);
             return room - (wraps ? cut.start + cut.end : 0);
+        };
+        // Breaks `item`'s run into lines from the line being filled.
+        const measure = function(item, run) {
+            run.line = line;
+            run.top = _lineTop(run.firstLine);
+            run.heights = null;
+            _measure(item, run);
         };
 
         for (const item of children) {
@@ -541,9 +886,48 @@ Item {
             if (!item.visible) {
                 continue;
             }
+            if (!_isText(item) && _blockLevel.has(item)) {
+                // What came before ends its line, and a space either side of
+                // the box collapses away as one at a line's edge does.
+                if (!line.empty || line.blanks.length > 0) {
+                    _complete(line);
+                }
+                // That line ends an anonymous block: it is a last line, which
+                // justification leaves as it is.
+                for (let k = built.length - 1; k >= 0 && !built[k].block; --k) {
+                    if (!built[k].empty) {
+                        built[k].last = true;
+                        break;
+                    }
+                }
+                const margin = item.Layout;
+                // Lines inside these are a block's: as wide as these past
+                // their margins, wrapping as they would.
+                if (typeof item.firstBaseline === "number") {
+                    if (_ownWrap.has(item)) {
+                        item.noWrap = _ownWrap.get(item);
+                        _ownWrap.delete(item);
+                    }
+                    item.width = Math.max(0, width - margin.leftMargin - margin.rightMargin);
+                }
+                _complete({ block: item, x: margin.leftMargin, empty: false });
+                line = _newLine();
+                pending = false;
+                inWord = false;
+                naturalWidest = Math.max(naturalWidest, natural,
+                    (item.implicitWidth || item.width) + margin.leftMargin + margin.rightMargin);
+                natural = 0;
+                naturalPending = false;
+                continue;
+            }
             if (!_isText(item)) {
                 // A line a script put inside this one is as wide as its content.
                 if (typeof item.firstBaseline === "number") {
+                    // Kept to one line here, it wraps only as the script
+                    // has said since.
+                    if (!_ownWrap.has(item) || !item.noWrap) {
+                        _ownWrap.set(item, item.noWrap);
+                    }
                     item.noWrap = true;
                     item.width = Math.min(item.implicitWidth, room);
                 }
@@ -551,7 +935,7 @@ Item {
                 const across = margin.leftMargin + margin.rightMargin;
                 let start = line.end + (pending && !line.empty ? space : 0);
                 if (wraps && !line.empty && start + across + item.width > roomAt(built.length)) {
-                    built.push(line);
+                    _complete(line);
                     line = _newLine();
                     start = 0;
                 }
@@ -610,13 +994,13 @@ Item {
             if (justified && item.font.wordSpacing !== 0) {
                 item.font.wordSpacing = 0;
             }
-            const run = { room: room, measured: [], place: null, squeeze: null,
+            const run = { room: room, measured: [], cuts: [], place: null, squeeze: null,
                           firstLine: built.length, wraps: room };
             runs.set(item, run);
             _runs.set(item, run);
             item.width = room;
             run.room = roomAt(built.length) - start + leadWidth;
-            _measure(item, run);
+            measure(item, run);
             let first = run.measured[0];
             const glued = wraps && !trail ? _glued(children, children.indexOf(item)) : 0;
             const single = run.measured.length === 1;
@@ -624,21 +1008,22 @@ Item {
             if (wraps && !line.empty && first && !(inWord && !lead && !pending)
                 && start + first.width - leadWidth - (single ? trailWidth : 0)
                    + (single && !/\s/.test(plain.trim()) ? glued : 0) > roomAt(built.length) + 0.01) {
-                built.push(line);
+                _complete(line);
                 line = _newLine();
                 start = marginLeft;
                 ownLead = 0;
                 run.firstLine = built.length;
                 run.room = roomAt(built.length) + leadWidth - marginLeft;
-                _measure(item, run);
+                measure(item, run);
                 first = run.measured[0];
             }
             if (glued > 0 && first) {
                 const last = run.measured.length - 1;
-                const left = last === 0 ? run.room : roomAt(run.firstLine + last);
+                const cut = _runCut(item, run, last);
+                const left = last === 0 ? run.room : room - cut.start - cut.end;
                 if (run.measured[last].width + glued > left + 0.01 && /\s/.test(plain.trim())) {
                     run.squeeze = { number: last, width: left - glued };
-                    _measure(item, run);
+                    measure(item, run);
                     first = run.measured[0];
                 }
             }
@@ -671,13 +1056,13 @@ Item {
                 line.end = x + width + (last ? marginRight : 0);
                 line.empty = false;
                 if (!last) {
-                    built.push(line);
+                    _complete(line);
                     line = _newLine();
                 }
             }
             const broken = /\n$/.test(plain);
             if (broken) {
-                built.push(line);
+                _complete(line);
                 line = _newLine();
             }
             pending = trail;
@@ -695,21 +1080,25 @@ Item {
                 + ((naturalPending || lead) && natural > 0 ? space : 0);
             naturalPending = trail;
         }
-        built.push(line);
+        _complete(line);
 
         const round = Math.round;
-        const extents = lines.fontExtents;
-        const fontAscent = extents.ascent;
-        const fontDescent = extents.descent;
-        // Lines add up as the block's do, so a fractional line height stays fractional.
-        const strutBox = lineStrut();
         const strutAbove = strutBox.above;
-        const strutBelow = strutBox.below;
-        const size = lines.font.pixelSize;
-        let top = 0;
         let baseline = 0;
+        // A block-level box first is no line: the first baseline is the first line's.
+        let first = null;
+        // Each entry is where it was built: what was built after it was
+        // measured from there.
         built.forEach(function(l, index) {
-            // A line with nothing on it has no strut (CSS 2.2 §9.4.2).
+            const top = l.top;
+            // A block-level box is no line box: no strut, no alignment.
+            if (l.block) {
+                l.block.x = l.x;
+                l.block.y = top - l.inset;
+                return;
+            }
+            // A line with nothing on it has no strut (CSS 2.2 §9.4.2), and is
+            // as if it were not there to the margins either side of it.
             if (l.empty) {
                 for (const blank of l.blanks) {
                     blank.item.x = blank.x;
@@ -717,85 +1106,9 @@ Item {
                 }
                 return;
             }
-            let above = strutAbove;
-            let below = strutBelow;
-            const late = [];
-            const groups = new Map();
-            // Every inline box with something on this line takes part, its own
-            // font and line height on its own baseline (layout.md §1.3).
-            const reach = function(placed) {
-                for (const b of placed.boxes) {
-                    if (b.group) {
-                        const g = groups.get(b.group.id) || { align: b.group.align, above: 0, below: 0 };
-                        g.above = Math.max(g.above, b.above);
-                        g.below = Math.max(g.below, b.below);
-                        groups.set(b.group.id, g);
-                    } else {
-                        above = Math.max(above, b.above);
-                        below = Math.max(below, b.below);
-                    }
-                }
-            };
-            for (const t of l.texts) {
-                t.placed = EldurFonts.placeRun(_runLevels(t.item), strutBox);
-                reach(t.placed);
-            }
-            for (const blank of l.blanks) {
-                if (blank.box) {
-                    blank.placed = EldurFonts.placeRun(_runLevels(blank.item), strutBox);
-                    reach(blank.placed);
-                }
-            }
-            for (const b of l.boxes) {
-                const item = b.item;
-                const align = item.eldurVAlign || "baseline";
-                const h = item.height;
-                if (align === "top" || align === "bottom") {
-                    late.push(b);
-                    continue;
-                }
-                let from;
-                if (align === "middle") {
-                    from = -metrics.xHeight / 2 - h / 2;
-                } else if (align === "text-top") {
-                    from = -fontAscent;
-                } else if (align === "text-bottom") {
-                    from = fontDescent - h;
-                } else {
-                    const own = b.wholeAscent ? round(item.baselineOffset) : _baselineOf(item);
-                    from = -(own === null ? h + b.bottom : own);
-                    if (align === "sub") {
-                        from += size / 5 + 1;
-                    } else if (align === "super") {
-                        from -= size / 3 + 1;
-                    } else if (align === "length") {
-                        from -= item.eldurVShift;
-                    }
-                }
-                b.from = from;
-                above = Math.max(above, b.top - from);
-                below = Math.max(below, from + h + b.bottom);
-            }
-            for (const b of late) {
-                const missing = b.item.height + b.top + b.bottom - above - below;
-                if (missing > 0) {
-                    if (b.item.eldurVAlign === "top") {
-                        below += missing;
-                    } else {
-                        above += missing;
-                    }
-                }
-            }
-            groups.forEach(function(g) {
-                const missing = g.above + g.below - above - below;
-                if (missing > 0) {
-                    if (g.align === "top") {
-                        below += missing;
-                    } else {
-                        above += missing;
-                    }
-                }
-            });
+            const above = l.above;
+            const below = l.below;
+            const groups = l.groups;
             baseline = top + above;
             // The baseline a run hangs from: the line's, or its aligned box's.
             const hung = function(placed) {
@@ -805,14 +1118,14 @@ Item {
                 const g = groups.get(placed.group.id);
                 return placed.group.align === "top" ? top + g.above : top + above + below - g.below;
             };
-            if (index === 0) {
-                firstBaseline = baseline;
+            if (first === null) {
+                first = baseline;
             }
             const cut = _cut(index);
             let shift = cut.start;
             const free = width - cut.start - cut.end - l.end;
             // The last line stays as it is, as a browser leaves it.
-            if (free > 0 && textAlign === Text.AlignJustify && !noWrap && index < built.length - 1) {
+            if (free > 0 && textAlign === Text.AlignJustify && !noWrap && index < built.length - 1 && !l.last) {
                 _justify(l, free);
             }
             if (free > 0 && !(noWrap && textAlign === Text.AlignLeft)) {
@@ -873,9 +1186,13 @@ Item {
                     }
                 }
             }
-            top += above + below;
         });
+        const height = _flow.top + _gap(_flow.open);
+        // With no line, where an empty first line's strut would put it, not
+        // the last layout's.
+        firstBaseline = first === null ? strutAbove : first;
         lastBaseline = baseline;
+        hasLines = first !== null;
 
         // A Text covers only what it draws, so it neither catches a press
         // beside its words nor measures wider than they are.
@@ -915,8 +1232,8 @@ Item {
                 box.paints.forEach(function(paint) { paint.fragments = place; });
             }
         });
-        implicitHeight = top;
-        implicitWidth = natural;
+        implicitHeight = height;
+        implicitWidth = Math.max(naturalWidest, natural);
         _running = false;
     }
 
@@ -936,6 +1253,9 @@ Item {
     onChildrenChanged: schedule()
     // Not at once: a table reads implicit sizes while working out this width.
     onWidthChanged: schedule()
+    // Lines on lines are kept to one, and wrap again once block-level, often
+    // at a width that has not changed.
+    onNoWrapChanged: schedule()
     onFontChanged: schedule()
     onExclusionChanged: schedule()
     Component.onCompleted: {

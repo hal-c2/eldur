@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body { margin: 0 }
+video { display: block }
+#framed, #framed-half { padding: 5px; border: 2px solid }
+</style></head><body>
+<video id="bare" src="clip.webm"></video>
+<video id="framed" src="clip.webm"></video>
+<video id="wide" src="clip.webm" width="100"></video>
+<video id="half" src="clip.webm" style="width: 50%"></video>
+<video id="framed-half" src="clip.webm" style="width: 25%"></video>
+<video id="capped" src="clip.webm" style="max-width: 16px"></video>
+<video id="square-wide" src="clip.webm" width="100" height="100" style="height: auto"></video>
+<video id="square-tall" src="clip.webm" width="100" height="48" style="width: auto"></video>
+<script>
+var named = ["bare", "framed", "wide", "half", "framed-half", "capped", "square-wide", "square-tall"].map(function(id) { return document.getElementById(id); });
+</script>
+</body></html>

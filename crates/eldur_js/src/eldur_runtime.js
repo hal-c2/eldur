@@ -541,6 +541,7 @@ function init(rootItem, baseUrl, documentUrl) {
         }
         _roots.push(rootItem);
         _rootRecords.push({ root: rootItem, record: _meta(rootItem) });
+        _watchPageGoing(rootItem);
     }
     if (rootItem) {
         _setRoot(rootItem);
@@ -581,6 +582,9 @@ function init(rootItem, baseUrl, documentUrl) {
     _gPaintTable = null;
     _gWarned = {};
     _gStateRules = null;
+    // What the old page's rules named is no answer for this page's.
+    _gNamedWords = new Map();
+    _gSeenWords = new Map();
     if (_vHasRules() && _root) {
         // What the converter wrote for a `Text` holds until the rules that
         // match its nodes change, so they must be read before any write.
@@ -658,6 +662,8 @@ function _resetPageState() {
     _timerTurnQueued = false;
     // A job the last page queued would run in this one's document.
     _portPost({ kind: "reset" });
+    // The realm dropped every timer and job that would have run these.
+    _portTasks = {};
     _mo = _moFresh();
     _obs = _obsFresh();
     _pageGen += 1;
@@ -1311,6 +1317,7 @@ function _pageCacheSave() {
         vModels: _vModels, vRules: _vRules, vStateRules: _vStateRules,
         gCascadeRules: _gCascadeRules, gPaintTable: _gPaintTable, gWarned: _gWarned,
         gStateRules: _gStateRules, gLive: _gLive, gLiveTemplates: _gLiveTemplates,
+        gNamedWords: _gNamedWords, gSeenWords: _gSeenWords,
         gStaticBase: _gStaticBase, gStaticControls: _gStaticControls,
         gClosedHidden: _gClosedHidden, gStaticRoot: _gStaticRoot, gSchemed: _gSchemed,
         documentListeners: _documentListeners, windowListeners: _windowListeners,
@@ -1340,6 +1347,7 @@ function _pageCacheLoad(c, keepHistory) {
     _vModels = c.vModels; _vRules = c.vRules; _vStateRules = c.vStateRules;
     _gCascadeRules = c.gCascadeRules; _gPaintTable = c.gPaintTable; _gWarned = c.gWarned;
     _gStateRules = c.gStateRules; _gLive = c.gLive; _gLiveTemplates = c.gLiveTemplates;
+    _gNamedWords = c.gNamedWords; _gSeenWords = c.gSeenWords;
     _gStaticBase = c.gStaticBase; _gStaticControls = c.gStaticControls;
     _gClosedHidden = c.gClosedHidden; _gStaticRoot = c.gStaticRoot; _gSchemed = c.gSchemed;
     _documentListeners = c.documentListeners; _windowListeners = c.windowListeners;
@@ -1363,6 +1371,7 @@ function _pageForgetDead() {
             }
         });
     });
+    _blobUrlsForgetDead();
     _detachDeadRoots();
 }
 
@@ -1811,6 +1820,18 @@ function portTask(id) {
     }
 }
 
+// A task whose page is gone is let go without running: what it holds (a
+// connection's state, say) would stay for as long as another page is up.
+function portTaskDrop(id) {
+    delete _portTasks[id];
+}
+
+// How many of the host's tasks the realm has yet to run or drop (a test's
+// probe, `Eldur._portTasksHeld`).
+function _portTasksHeld() {
+    return Object.keys(_portTasks).length;
+}
+
 // The host's microtask checkpoint: the realm runs the page's jobs.
 function _microCheckpoint() {
     _portPost({ kind: "microtasks" });
@@ -1826,12 +1847,17 @@ var _portEntered = [];
 
 // The page the code running now is for, by number; 0 when there is none.
 function portPage() {
-    if (!_root) {
+    return _portPageOf(_root);
+}
+
+// The number page `root` goes by; 0 for none.
+function _portPageOf(root) {
+    if (!root) {
         return 0;
     }
-    var at = _portPages.indexOf(_root);
+    var at = _portPages.indexOf(root);
     if (at < 0) {
-        _portPages.push(_root);
+        _portPages.push(root);
         at = _portPages.length - 1;
     }
     return at + 1;
@@ -1856,6 +1882,14 @@ function portLeave() {
 // Whether page `id` is still up (0, no page in particular, always is).
 function portLive(id) {
     return !id || _live(_portPages[id - 1]);
+}
+
+// Reports what a listener of page `id` threw, in that page: `err` is the
+// realm's handle of it, which the `error` event carries back to the page,
+// and `shown` the value itself, which its message and the console's line
+// are made from.
+function portReport(id, err, shown) {
+    _reportInPage(id ? _portPages[id - 1] : _root, err, arguments.length > 2 ? shown : err);
 }
 
 // Settles a covered page's pending cascade work in that page, and an error in
@@ -1966,13 +2000,22 @@ function _timerRunOne() {
 
 // A task of the host's own that runs page code (a frame's scripts, a media
 // element's or a connection's events), queued with the page's timers, as a
-// browser queues both on the event loop; `ms` later, as a timer's.
-function _queueHostTask(fn, ms) {
+// browser queues both on the event loop; `ms` later, as a timer's. `page`,
+// when given, is the page whose task it is, run in it and dropped with it;
+// otherwise it is the page on top's.
+function _queueHostTask(fn, ms, page) {
     var wait = Math.max(0, Number(ms) || 0);
+    if (page !== undefined && !_portReceive) {
+        var own = fn;
+        fn = function() {
+            _asPage(page, own);
+        };
+    }
     if (_portReceive) {
         var id = ++_portTaskCount;
         _portTasks[id] = fn;
-        _portPost({ kind: "task", id: id, ms: wait });
+        _portPost({ kind: "task", id: id, ms: wait,
+            page: page === undefined ? undefined : _portPageOf(page) });
     } else if (wait === 0) {
         Qt.callLater(fn);
     } else {
@@ -2971,8 +3014,8 @@ var _TARGET_ON_TYPES = {
 };
 
 // The window's events with no QML signal: the runtime fires them
-// (`_rejFire`), and the realm's Window has their handlers.
-var _WINDOW_ON_EVENT_TYPES = ["unhandledrejection", "rejectionhandled"];
+// (`_rejFire`, `_reportException`), and the realm's Window has their handlers.
+var _WINDOW_ON_EVENT_TYPES = ["unhandledrejection", "rejectionhandled", "error"];
 
 // An event target of the host's: the realm's interface it is is its
 // `__eldurIface` (`portDescribe`), a statement beside each, which goes with
@@ -3443,6 +3486,26 @@ function _fileListOf(raw) {
     return m.fileList;
 }
 
+// Empties a file input: its files, the FileList a script may hold, and the
+// names it shows. A selection still being read is no longer the input's.
+function _fileClear(raw) {
+    var m = _meta(raw);
+    m.fileSelection = (m.fileSelection || 0) + 1;
+    _fileListSet(_fileListOf(raw), []);
+    raw.eldurChosen = [];
+}
+
+// A reset button's generated handler (with no listener to dispatch to, a
+// form's reset is QML's own) empties a file input here, as `form.reset()`
+// does: the FileList a script kept is the runtime's, which a QML write to
+// `eldurChosen` cannot reach.
+function resetFiles(item) {
+    var raw = _unwrap(item);
+    if (_isFileInput(raw)) {
+        _fileClear(raw);
+    }
+}
+
 function _fileListSet(list, files) {
     for (var old = 0; old < list._files.length; ++old) {
         delete list[old];
@@ -3634,10 +3697,12 @@ function chooseFiles(item, urls) {
     }
     var page = _pageOf(raw);
     var gen = _pageGen;
+    var m = _meta(raw);
+    var selection = m.fileSelection = (m.fileSelection || 0) + 1;
     var files = new Array(chosen.length);
     var left = chosen.length;
     var announce = function() {
-        if (gen !== _pageGen) {
+        if (gen !== _pageGen || m.fileSelection !== selection) {
             return;
         }
         _asPage(page, function() {
@@ -3656,10 +3721,47 @@ function chooseFiles(item, urls) {
         _fileRead(raw, url, function(file) {
             files[at] = file;
             if (--left === 0) {
-                announce();
+                if (_fileReadsHeld !== null) {
+                    _fileReadsHeld.push(announce);
+                } else {
+                    announce();
+                }
             }
         });
     });
+}
+
+// A test's hold on the end of each selection's reads (`_holdFileReads`):
+// what a page does while a selection is read is otherwise a race with the
+// disk, which a test cannot order.
+var _fileReadsHeld = null;
+
+// Holds each selection's announcement once its reads have ended, until
+// `_releaseFileReads`; `false` lets the held ones go and holds no more.
+function _holdFileReads(on) {
+    if (on) {
+        _fileReadsHeld = _fileReadsHeld || [];
+        return 0;
+    }
+    var count = _releaseFileReads();
+    _fileReadsHeld = null;
+    return count;
+}
+
+// How many read selections are held.
+function _fileReadsWaiting() {
+    return _fileReadsHeld !== null ? _fileReadsHeld.length : 0;
+}
+
+// Announces the held selections, as their reads' ends would have; one the
+// page cleared meanwhile says nothing. How many there were.
+function _releaseFileReads() {
+    var held = _fileReadsHeld || [];
+    if (_fileReadsHeld !== null) {
+        _fileReadsHeld = [];
+    }
+    held.forEach(function(announce) { announce(); });
+    return held.length;
 }
 
 function ProgressEvent(type, init) {
@@ -3801,7 +3903,46 @@ function _blobDataUrl(bytes, type) {
 
 // --- Object URLs (FileAPI §8) ----------------------------------------------
 
+// Each URL's Blob and the page that made it: a page's URLs are revoked when
+// it unloads (FileAPI §8.3), so a page gone without revoking them leaves
+// none of its Blobs kept here.
 var _blobUrls = {};
+
+// A page can go while the one left up does nothing, and then nothing else
+// lets its Blobs go: its root's destruction does. The watcher is a child the
+// root destroys first, while the root is still the object its entries name.
+function _watchPageGoing(rootItem) {
+    var watcher = Qt.createQmlObject("import QtQml; QtObject { property var gone; Component.onDestruction: if (gone) gone() }",
+        rootItem, "eldur_page_going");
+    watcher.gone = function() {
+        Object.keys(_blobUrls).forEach(function(url) {
+            if (_blobUrls[url].page === rootItem) {
+                delete _blobUrls[url];
+            }
+        });
+        _blobUrlsForgetDead();
+        if (_pageUrlsGone !== null) {
+            _pageUrlsGone(rootItem);
+        }
+    };
+}
+
+// Told each page whose object URLs its going has just let go, in that same
+// deletion. Another handler on the page's root cannot tell when that is,
+// as Qt runs sibling `Component.onDestruction` handlers in no set order:
+// this is how a test sees the table as the page's going left it.
+var _pageUrlsGone = null;
+function _whenPageUrlsGone(fn) {
+    _pageUrlsGone = typeof fn === "function" ? fn : null;
+}
+
+function _blobUrlsForgetDead() {
+    Object.keys(_blobUrls).forEach(function(url) {
+        if (!_live(_blobUrls[url].page)) {
+            delete _blobUrls[url];
+        }
+    });
+}
 
 function _uuid4() {
     var hex = "";
@@ -3825,7 +3966,15 @@ function _blobAt(url) {
     }
     var hash = s.indexOf("#");
     var key = hash === -1 ? s : s.slice(0, hash);
-    return Object.prototype.hasOwnProperty.call(_blobUrls, key) ? _blobUrls[key] : null;
+    if (!Object.prototype.hasOwnProperty.call(_blobUrls, key)) {
+        return null;
+    }
+    // Its page may have gone with no other page made since to forget it.
+    if (!_live(_blobUrls[key].page)) {
+        delete _blobUrls[key];
+        return null;
+    }
+    return _blobUrls[key].blob;
 }
 
 var _warnedOnce = {};
@@ -3877,7 +4026,7 @@ _URL.createObjectURL = function(obj) {
         throw new TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.");
     }
     var url = "blob:" + location.origin + "/" + _uuid4();
-    _blobUrls[url] = obj;
+    _blobUrls[url] = { blob: obj, page: _root };
     return url;
 };
 _URL.revokeObjectURL = function(url) {
@@ -4041,7 +4190,7 @@ MediaStreamTrack.prototype.stop = function() {
         return;
     }
     // `stop` ends it without an `ended` event (Media Capture §4.3.1).
-    this.readyState = "ended";
+    _trackEnd(this);
     _trackFeeds(this);
 };
 MediaStreamTrack.prototype.getSettings = function() {
@@ -4071,39 +4220,66 @@ MediaStreamTrack.prototype.applyConstraints = function(constraints) {
     return _portSettled(true, undefined);
 };
 MediaStreamTrack.prototype.clone = function() {
-    var copy = _track(this.kind, this._device, this._qml, this._constraints);
+    var copy = _track(this.kind, this._device, this._qml, this._constraints, this._source, this.readyState === "ended");
     copy._enabled = this._enabled;
-    copy.readyState = this.readyState;
     return copy;
 };
 
-function _track(kind, device, qml, constraints) {
+// `source` is the device's live tracks, a clone's with its original's; a
+// track born `ended` (a clone of an ended one) is none of them.
+function _track(kind, device, qml, constraints, source, ended) {
     var t = Object.create(MediaStreamTrack.prototype);
     Object.defineProperty(t, "_qml", { value: qml, writable: true });
+    Object.defineProperty(t, "_source", { value: source || { tracks: [] } });
     Object.defineProperty(t, "_device", { value: device });
     Object.defineProperty(t, "_enabled", { value: true, writable: true });
     Object.defineProperty(t, "_constraints", { value: constraints, writable: true });
     Object.defineProperty(t, "_deviceId", { value: _mediaText(device.id) });
+    Object.defineProperty(t, "_failed", { value: null, writable: true });
     t.kind = kind;
     t.id = _mediaId();
     t.label = String(device.description || "");
-    t.readyState = "live";
+    t.readyState = ended ? "ended" : "live";
     t.contentHint = "";
+    if (ended) {
+        return t;
+    }
+    t._source.tracks.push(t);
     if (qml && typeof qml.errorOccurred === "function") {
         // A device that fails (unplugged, taken) ends the track.
-        qml.errorOccurred.connect(function() {
+        t._failed = function() {
             if (t.readyState === "live") {
-                t.readyState = "ended";
+                _trackEnd(t);
                 _trackFeeds(t);
                 _mtDispatch(t, Event("ended"));
             }
-        });
+        };
+        qml.errorOccurred.connect(t._failed);
     }
     return t;
 }
 
+// An ended track leaves its device's source, and stops hearing of the
+// device's failure: a page that clones and stops again and again keeps
+// none of them.
+function _trackEnd(t) {
+    t.readyState = "ended";
+    // A received track has no device, nor source.
+    var members = t._source ? t._source.tracks : [];
+    var at = members.indexOf(t);
+    if (at >= 0) {
+        members.splice(at, 1);
+    }
+    // A device its page took with it has no signals left to leave.
+    if (t._failed && typeof t._qml.errorOccurred === "function") {
+        t._qml.errorOccurred.disconnect(t._failed);
+    }
+    t._failed = null;
+}
+
 // What a track's device does now: a camera runs while some live track of it
-// is enabled; a microphone is muted while none is.
+// is enabled, a clone's as much as its original's; a microphone is muted
+// while none is.
 function _trackFeeds(track) {
     // What a connection sends of it (WebRTC): Ljós's track, which ends with
     // it, and sends a camera only while enabled.
@@ -4119,9 +4295,14 @@ function _trackFeeds(track) {
     if (!q) {
         return;
     }
-    var on = track.readyState === "live" && track._enabled;
+    var on = track._source.tracks.some(function(t) { return t.readyState === "live" && t._enabled; });
     if (track.kind === "video") {
         q.active = on;
+        // The camera runs for any track of it, but each element shows only
+        // its own track's pictures.
+        (track._source.previews || []).forEach(function(p) {
+            _mediaStreamFlow(p.raw, p.st);
+        });
     } else if (typeof q.muted === "boolean") {
         q.muted = !on;
     }
@@ -4177,9 +4358,17 @@ MediaStream.prototype.clone = function() {
     return new MediaStream(this._tracks.map(function(t) { return t.clone(); }));
 };
 
+// What holds a page's capture devices and peer connections, and the tracks
+// those send: the page itself, so that a page gone without stopping its
+// tracks or closing its connections leaves no camera, microphone or
+// connection running.
+function _deviceParent() {
+    return _live(_root) ? _root : _helperParent();
+}
+
 // A camera of the devices', started as `getUserMedia` starts it.
 function _openCamera(device) {
-    var camera = Qt.createQmlObject("import QtMultimedia; Camera {}", _helperParent(), "eldur_camera");
+    var camera = Qt.createQmlObject("import QtMultimedia; Camera {}", _deviceParent(), "eldur_camera");
     camera.cameraDevice = device;
     camera.active = true;
     if (!camera.active || camera.error) {
@@ -4194,7 +4383,7 @@ function _openCamera(device) {
 function _openMicrophone(device) {
     var input;
     try {
-        input = Qt.createQmlObject("import QtMultimedia; AudioInput {}", _helperParent(), "eldur_microphone");
+        input = Qt.createQmlObject("import QtMultimedia; AudioInput {}", _deviceParent(), "eldur_microphone");
     } catch (err) {
         console.warn("eldur: this runtime has no QtMultimedia AudioInput: a microphone cannot be opened");
         return { error: _domError("NotReadableError", "Could not start audio source") };
@@ -4363,10 +4552,13 @@ function _mediaState(raw) {
         session: null,
         sessionAudio: null,
         remoteVideo: null,
+        cameraTrack: null,
         pending: [],
         error: null,
         sinkId: "",
-        metadata: false,
+        // A player that loaded before the page first asked is ready now; the
+        // events of that load went before anyone could listen to them.
+        metadata: player.mediaStatus >= _MP.LoadedMedia && player.mediaStatus <= _MP.EndOfMedia,
         lastTime: -1,
         defaultMuted: Boolean(player.audioOutput && player.audioOutput.muted)
     };
@@ -4425,37 +4617,107 @@ function _mediaState(raw) {
     var output = raw.eldurVideoOutput;
     if (output && typeof output.sourceRectChanged === "function") {
         output.sourceRectChanged.connect(function() {
-            if (!st.stream || st.metadata || !(output.sourceRect.width > 0)) {
+            if (!st.stream) {
                 return;
             }
-            // A stream's first frame: its size is known, and it plays if asked.
-            st.metadata = true;
-            ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
-                _mediaFire(raw, t);
-            });
-            if (!st.paused) {
-                _mediaPlaying(raw, st);
+            // The last stream's size, still on the output, has changed: what
+            // the output holds now is this stream's, or nothing.
+            _mediaFreshFrame(st);
+            if (!(output.sourceRect.width > 0)) {
+                return;
+            }
+            // Kept for while a pause has taken the output off the session,
+            // which can clear `sourceRect` though the frame stays shown.
+            st.frameSize = { width: output.sourceRect.width, height: output.sourceRect.height };
+            if (!st.metadata) {
+                _mediaFirstFrame(raw, st);
             }
         });
     }
     return st;
 }
 
+// A stream's first frame: its size is known, and it plays if asked.
+function _mediaFirstFrame(raw, st) {
+    st.metadata = true;
+    _mediaStreamFlow(raw, st);
+    ["loadedmetadata", "loadeddata", "canplay", "canplaythrough"].forEach(function(t) {
+        _mediaFire(raw, t);
+    });
+    if (!st.paused) {
+        _mediaPlaying(raw, st);
+    }
+}
+
+// A new stream's output can still hold the last stream's frame, and its
+// `sourceRect` (Qt 6.11's FFmpeg backend keeps it): that is no frame of
+// the new one, which is only told by the rect changing or, a frame the same
+// size, by the sink's next frame, watched for until then. An empty frame
+// (the renderer sends one for a frame it could not decode, or as it hands
+// the sink over) is none: the sink's size, which is that frame's, says so.
+function _mediaStaleFrame(raw, st) {
+    var out = raw.eldurVideoOutput;
+    if (!out || !(out.sourceRect.width > 0)) {
+        return;
+    }
+    st.staleFrame = true;
+    var sink = out.videoSink;
+    if (!sink || typeof sink.videoFrameChanged !== "function") {
+        return;
+    }
+    var watch = function() {
+        if (!st.staleFrame || !st.stream) {
+            return;
+        }
+        var size = sink.videoSize;
+        if (!size || !(size.width > 0)) {
+            return;
+        }
+        _mediaFreshFrame(st);
+        st.frameSize = { width: size.width, height: size.height };
+        if (!st.metadata) {
+            _mediaFirstFrame(raw, st);
+        }
+    };
+    st.frameWatch = { sink: sink, watch: watch };
+    sink.videoFrameChanged.connect(watch);
+}
+
+// The output's frame is the stream's own from now on: no more watching
+// every frame for it.
+function _mediaFreshFrame(st) {
+    st.staleFrame = false;
+    if (st.frameWatch) {
+        st.frameWatch.sink.videoFrameChanged.disconnect(st.frameWatch.watch);
+        st.frameWatch = null;
+    }
+}
+
 // `MediaMetaData.Resolution`, which a `.pragma library` cannot name.
 var _META_RESOLUTION = 27;
 
-// The frame's size: the shown frame's, else, before one is shown, what the
+// The frame's size: the shown frame's (a stream's last one, while a pause
+// has taken the output off its session), else, before one is shown, what the
 // file says of its video track.
 function _mediaVideoSize(raw) {
     var out = raw.eldurVideoOutput;
     if (!out) {
         return { width: 0, height: 0 };
     }
+    var st = _mediaState(raw);
+    if (st.stream) {
+        // Before its first frame a stream has no size, whatever the last
+        // one's left on the output.
+        if (!st.metadata) {
+            return { width: 0, height: 0 };
+        }
+        return out.sourceRect.width > 0 ? out.sourceRect : st.frameSize || { width: 0, height: 0 };
+    }
     if (out.sourceRect.width > 0) {
         return out.sourceRect;
     }
     var player = raw.eldurPlayer;
-    if (_mediaState(raw).stream || !player) {
+    if (!player) {
         return { width: 0, height: 0 };
     }
     var holders = [];
@@ -4484,11 +4746,27 @@ function _mediaHasSource(raw, st) {
 // A stream has its first frame when a video track has shown one, or at once
 // when there is no video to wait for.
 function _streamReady(raw, st) {
+    // Its first frame came: one a pause took the output from since is no
+    // longer in `sourceRect`.
+    if (st.metadata) {
+        return true;
+    }
     var hasVideo = st.stream.getVideoTracks().length > 0 && raw.eldurVideoOutput;
-    return hasVideo ? raw.eldurVideoOutput.sourceRect.width > 0 : true;
+    return hasVideo ? !st.staleFrame && raw.eldurVideoOutput.sourceRect.width > 0 : true;
 }
 
 function _mediaDropSession(raw, st) {
+    var track = st.cameraTrack;
+    if (track) {
+        var previews = track._source.previews;
+        for (var i = 0; i < previews.length; i++) {
+            if (previews[i].st === st) {
+                previews.splice(i, 1);
+                break;
+            }
+        }
+        st.cameraTrack = null;
+    }
     if (st.session) {
         st.session.destroy();
         st.session = null;
@@ -4521,16 +4799,22 @@ function _mediaSetStream(raw, stream) {
     _mediaSettle(st, false, _domError("AbortError", "The play() request was interrupted by a new load request."));
     st.stream = stream;
     st.metadata = false;
+    st.frameSize = null;
+    _mediaFreshFrame(st);
     st.ended = false;
     st.error = null;
-    _mediaFire(raw, "emptied");
     if (!stream) {
+        // Setting `srcObject` runs the load algorithm (HTML §4.8.11.2): the
+        // `src` it hid plays now.
+        _MEDIA_MEMBERS.load.call(wrap(raw));
         return;
     }
+    _mediaFire(raw, "emptied");
     player.stop();
     if (raw.eldurPoster) {
         raw.eldurPoster.visible = false;
     }
+    _mediaStaleFrame(raw, st);
     var session = Qt.createQmlObject("import QtMultimedia; CaptureSession {}", raw, "eldur_capture");
     st.session = session;
     var video = stream.getVideoTracks().filter(function(t) { return t._qml; })[0];
@@ -4538,6 +4822,11 @@ function _mediaSetStream(raw, stream) {
         player.videoOutput = null;
         session.camera = video._qml;
         session.videoOutput = raw.eldurVideoOutput;
+        // Its camera can run for another track of it: the element shows
+        // what this one gives, which `_trackFeeds` tells it of.
+        st.cameraTrack = video;
+        var source = video._source;
+        (source.previews || (source.previews = [])).push({ raw: raw, st: st });
     }
     // A track a connection receives (WebRTC): Ljós shows its pictures in a
     // `VideoOutput` itself. Its sound is not played yet.
@@ -4557,7 +4846,6 @@ function _mediaSetStream(raw, stream) {
         st.sessionAudio.muted = player.audioOutput ? player.audioOutput.muted : false;
         st.sessionAudio.volume = player.audioOutput ? player.audioOutput.volume : 1;
         session.audioInput = audio._qml;
-        session.audioOutput = st.sessionAudio;
     }
     if (st.autoplay) {
         st.paused = false;
@@ -4572,6 +4860,51 @@ function _mediaSetStream(raw, stream) {
             _mediaPlaying(raw, st);
         }
     }
+    _mediaStreamFlow(raw, st);
+}
+
+// A paused element shows no new pictures of its stream and plays none of its
+// sound (HTML §4.8.11.8: its playback position does not advance), but the
+// tracks go on, for a connection or another element that has them. Until
+// its first frame it keeps the pictures, which tell it the video's size, and
+// shows that frame. Nor does it show its camera track's pictures while that
+// track is disabled (a browser shows black frames, Media Capture §4.3.1) or
+// ended, though a clone of it keeps the camera running.
+function _mediaStreamFlow(raw, st) {
+    if (!st.stream) {
+        return;
+    }
+    var track = st.cameraTrack;
+    var dark = Boolean(track) && !(track.readyState === "live" && track._enabled);
+    var out = !dark && (!st.paused || !st.metadata) ? raw.eldurVideoOutput || null : null;
+    if (st.session && st.session.camera) {
+        st.session.videoOutput = out;
+    }
+    var shown = raw.eldurVideoOutput;
+    if (dark && track.readyState === "live" && shown && typeof shown.clearOutput === "function") {
+        shown.clearOutput();
+    }
+    if (st.remoteVideo) {
+        st.remoteVideo.videoOutput = out;
+    }
+    if (st.session && st.sessionAudio) {
+        st.session.audioOutput = st.paused ? null : st.sessionAudio;
+    }
+}
+
+// A media element's `src` attribute was set: what it names is loaded, unless
+// `srcObject`, which wins while it is set, is (HTML §4.8.11.5); clearing that
+// loads it then.
+function _mediaSetSource(raw, url) {
+    var st = _mediaState(raw);
+    raw.eldurPlayer.source = url;
+    if (st.stream) {
+        return;
+    }
+    if (url.indexOf("blob:") === 0) {
+        _warnOnce("media-blob", "eldur: a media element cannot play a blob: URL: QtMultimedia has no source for an object URL");
+    }
+    _MEDIA_MEMBERS.load.call(wrap(raw));
 }
 
 function _mediaOutputs(raw, st) {
@@ -4618,6 +4951,7 @@ var _MEDIA_MEMBERS = {
                 _mediaFire(raw, "play");
             }
             if (st.stream) {
+                _mediaStreamFlow(raw, st);
                 if (_streamReady(raw, st) && wasPaused) {
                     st.pending.push({ resolve: resolve, reject: reject });
                     _mediaPlaying(raw, st);
@@ -4647,6 +4981,7 @@ var _MEDIA_MEMBERS = {
         if (!st.stream) {
             raw.eldurPlayer.pause();
         }
+        _mediaStreamFlow(raw, st);
     },
     load: function() {
         var raw = this._item;
@@ -4815,19 +5150,9 @@ var _MEDIA_ACCESSORS = {
             var source = this._item.eldurPlayer.source;
             return source ? String(source) : "";
         },
+        // It reflects the attribute, whose write loads it.
         set: function(url) {
-            var raw = this._item;
-            var st = _mediaState(raw);
-            if (st.stream) {
-                // `srcObject` wins while it is set (HTML §4.8.11.5).
-                raw.eldurPlayer.source = String(url);
-                return;
-            }
-            if (String(url).indexOf("blob:") === 0) {
-                _warnOnce("media-blob", "eldur: a media element cannot play a blob: URL: QtMultimedia has no source for an object URL");
-            }
-            raw.eldurPlayer.source = String(url);
-            this.load();
+            _setAttributeAt(this._item, "src", url);
         }
     },
     currentSrc: {
@@ -4959,7 +5284,7 @@ function _rtcMake() {
     }
     var q = null;
     try {
-        q = Qt.createQmlObject("import Ljos.WebRtc 1.0; PeerConnection {}", _helperParent(), "eldur_rtc_peer_connection");
+        q = Qt.createQmlObject("import Ljos.WebRtc 1.0; PeerConnection {}", _deviceParent(), "eldur_rtc_peer_connection");
     } catch (err) {
         q = null;
     }
@@ -5355,13 +5680,7 @@ function _rtcChannel(pc, qc, announced) {
     };
     Object.defineProperty(ch, "_dc", { value: d });
     st.channels.push(ch);
-    var task = function(fn) {
-        _queueHostTask(function() {
-            if (!st.closed) {
-                fn();
-            }
-        }, 0);
-    };
+    var task = st.task;
     qc.opened.connect(function() {
         task(function() {
             if (d.readyState === "closing" || d.readyState === "closed") {
@@ -5740,7 +6059,7 @@ function _rtcSendTrack(track) {
         return track._send;
     }
     var kind = track.kind === "video" ? "video" : "audio";
-    var send = Qt.createQmlObject("import Ljos.WebRtc 1.0; MediaTrack { kind: \"" + kind + "\" }", _helperParent(), "eldur_rtc_track");
+    var send = Qt.createQmlObject("import Ljos.WebRtc 1.0; MediaTrack { kind: \"" + kind + "\" }", _deviceParent(), "eldur_rtc_track");
     send.label = String(track.label);
     var live = track.readyState === "live";
     if (kind === "video" && live && track._qml) {
@@ -5867,12 +6186,17 @@ function RTCPeerConnection(config) {
         transceivers: [], final: null, streams: {}, task: null
     };
     Object.defineProperty(this, "_rtc", { value: st });
+    // Ljós tells of the connection whichever page is on top then; its tasks
+    // are the page's that made it, which may be covered, or outlive the page
+    // that was on top (WebRTC §4.4.1.1: its tasks are queued on its
+    // document's networking task source).
+    var page = _root;
     var task = function(fn) {
         _queueHostTask(function() {
             if (!st.closed) {
                 fn();
             }
-        }, 0);
+        }, 0, page);
     };
     st.task = task;
     _rtcTrackEventProto();
@@ -9198,7 +9522,9 @@ function _takeOut(raw) {
     var zFrom = _zLeaving([raw]);
     var from = _elementParent(raw);
     var box = raw.eldurBox || raw;
-    var place = _slotOf(box) || box;
+    // The item placing it by margin or width is its room on the line, and
+    // holds whether it shows: both go with it (`_insertRawNodesBefore`).
+    var place = _slotOf(box) || _shownItem(box);
     if (place.parent) {
         _layoutChanged(place.parent);
         place.parent = null;
@@ -9219,10 +9545,22 @@ function _setShown(raw, shown) {
     _zShowing(raw, function() { _setShownNow(raw, shown); });
 }
 
+// The item whose `visible` says whether `raw` shows: the converter places a
+// box a margin or a width sets around it in an item of its own
+// (`eldurPlacesBox`), which would keep the box's room on its line were the box
+// hidden in it. The converter puts the box's own `visible` there too.
+function _shownItem(raw) {
+    var at = raw;
+    while (at.parent && at.parent.eldurPlacesBox === true && _placedBox(at.parent) === at) {
+        at = at.parent;
+    }
+    return at;
+}
+
 function _setShownNow(raw, shown) {
     _holdFocus();
-    _layoutChanged(raw.parent);
     var slot = raw.eldurSlot;
+    _layoutChanged(slot ? raw.parent : _shownItem(raw).parent);
     if (slot && raw.eldurBlock === undefined) {
         raw.visible = Qt.binding(function() {
             return shown && (slot.parent ? slot.parent.visible : false);
@@ -9232,7 +9570,7 @@ function _setShownNow(raw, shown) {
             _inlineHold(raw, slot, "visible", shown);
         }
     } else {
-        _inlineHold(raw, raw, "visible", shown);
+        _inlineHold(raw, _shownItem(raw), "visible", shown);
     }
 }
 
@@ -9620,7 +9958,13 @@ function _rawKids(raw, withText, withPseudo, asRuns) {
             }
             continue;
         }
+        // A marked placing item goes with its box wherever a script moves it,
+        // so it is unwrapped off a line too, as `_logicalParent` sees it.
         var wrapped = _isLines(container) ? _lineWrapperBox(child) : null;
+        if (!wrapped && child.eldurPlacesBox === true && !child.objectName
+            && typeof child.eldurTag !== "string" && !_meta(child).createdTag) {
+            wrapped = _placedBox(child);
+        }
         if (wrapped) {
             out.push(wrapped);
             continue;
@@ -9800,6 +10144,13 @@ function _logicalParent(raw) {
     if (_isAnonLines(p)) {
         return _logicalParent(p);
     }
+    // The item placing it by margin goes with it when it is taken out or
+    // moved (`_insertRawNodesBefore`), off a line too: its parent is the
+    // wrapper's, none once detached.
+    if (p.eldurPlacesBox === true && !p.objectName && !pm.createdTag && typeof p.eldurTag !== "string"
+        && _placedBox(p) === raw) {
+        return _logicalParent(p);
+    }
     var floatGroup = _floatGroupAbove(p);
     if (floatGroup) {
         return _logicalParent(floatGroup);
@@ -9861,7 +10212,9 @@ function _inferTagName(raw) {
     if (typeof raw.readOnly === "boolean" && typeof raw.placeholderText === "string") {
         return raw.textFormat !== undefined ? "TEXTAREA" : "INPUT";
     }
-    if (raw.source !== undefined) {
+    // An `<img>` converted without a source is an empty box, untagged on a
+    // page without a run-time DOM; only it names its auto axes.
+    if (raw.source !== undefined || typeof raw.eldurAutoAxes === "string") {
         return "IMG";
     }
     if (typeof raw.text === "string") {
@@ -11503,7 +11856,7 @@ function _setStyleAt(item, prop, value) {
                             return slot.parent ? slot.parent.visible : false;
                         });
                     } else {
-                        _inlineRelease(raw, raw, "visible");
+                        _inlineRelease(raw, _shownItem(raw), "visible");
                     }
                 });
             } else {
@@ -11511,6 +11864,9 @@ function _setStyleAt(item, prop, value) {
                 // this display when it opens.
                 _setShown(raw, !_displayHides(raw, str) && !_gFoldedAway(raw));
                 _gShownInline(raw, str === "inline");
+            }
+            if (!_gHasCascade()) {
+                _linesBlockLevel(raw, str);
             }
         }
     } else if (name === "visibility" || name === "opacity") {
@@ -11561,12 +11917,12 @@ function _setStyleAt(item, prop, value) {
         // The next pass adopts it: only the box form has all of a box's answers.
         // A replaced element (a frame, an image) keeps its item, which takes
         // the size itself.
-    } else if (name === "width") {
-        _inlinePx(raw, raw, "width", str);
+    } else if (name === "width" || name === "height") {
+        _inlinePx(raw, raw, name, str);
         _inlineInLayout(raw);
-    } else if (name === "height") {
-        _inlinePx(raw, raw, "height", str);
-        _inlineInLayout(raw);
+        if (m.imageAuto) {
+            _imageAxes(raw);
+        }
     } else if (name === "backgroundColor" || name === "background") {
         if (raw.background && raw.background.color !== undefined) {
             _inlinePaint(raw, raw.background, "color", str);
@@ -11779,6 +12135,12 @@ function _gFadeMoved(nodes) {
         }
         _meta(n).fadeMoved = true;
         _gRefade(n);
+        // The item placing it moved with it, and carries the fade of the
+        // elements it was in until it takes the fade of where it is now.
+        if (_fadeCarrier(n.parent)) {
+            _meta(n.parent).fadeMoved = true;
+            _gRefade(n.parent);
+        }
     });
 }
 
@@ -12478,6 +12840,8 @@ function _varDisplaysFollow(raw) {
             _gShowAsRules(at);
         } else {
             _setShown(at, !_displayHides(at, m.styles.display) && !_gFoldedAway(at));
+            // What it resolves to now may be block-level where it was inline.
+            _linesBlockLevel(at, m.styles.display);
         }
     }
     return checked;
@@ -12693,7 +13057,9 @@ function _isProgress(raw) {
 function _progressMax(raw) {
     var attr = getAttribute(raw, "max");
     if (attr === null) {
-        return raw.to > 0 ? raw.to : 1;
+        // Once the page has written or removed a `max`, the attribute alone
+        // says what it is: a removed one is the default again.
+        return !_meta(raw).progressMaxWritten && raw.to > 0 ? raw.to : 1;
     }
     var n = _htmlFloat(attr);
     return n !== null && n > 0 ? n : 1;
@@ -12709,24 +13075,118 @@ function _progressValue(raw) {
         return 0;
     }
     var attr = getAttribute(raw, "value");
-    var n = attr === null ? raw.value : _htmlFloat(attr);
+    var n = attr === null ? _progressConverted(raw) : _htmlFloat(attr);
     if (n === null || n < 0) {
         return 0;
     }
     return Math.min(n, _progressMax(raw));
 }
 
+// A bar converted without its attributes drew its `value` attribute as
+// its `value`. A clamp to a smaller `max` changes what the bar draws, not
+// that attribute, so the number is kept aside before the first clamp.
+function _progressConverted(raw) {
+    var m = _meta(raw);
+    if (m.progressConverted === undefined) {
+        m.progressConverted = raw.value;
+    }
+    return m.progressConverted;
+}
+
 // The reflected attributes are doubles, and WebIDL refuses a non-finite one.
-function _progressDouble(v, prop) {
+function _progressDouble(v, prop, iface) {
     var n = Number(v);
     if (!isFinite(n)) {
-        throw new TypeError("Failed to set the '" + prop
-            + "' property on 'HTMLProgressElement': The provided double value is non-finite.");
+        throw new TypeError("Failed to set the '" + prop + "' property on '"
+            + (iface || "HTMLProgressElement") + "': The provided double value is non-finite.");
     }
     return n;
 }
 
+// A `<meter>`'s state is its attributes (HTML §4.10.14); the `ProgressBar`
+// draws `value` between `from` and `to`.
+function _isMeter(raw) {
+    return typeof raw.value === "number" && _nodeTag(raw) === "meter";
+}
+
+var _METER_NUMBERS = /^(value|min|max|low|high|optimum)$/;
+
+// Each of the meter's numbers: its attribute parsed as a float, else its
+// default, clamped in the spec's order. A bar converted without its
+// attributes took `min`, `max` and `value` as its `from`, `to` and `value`,
+// which stand for them until the page writes or removes one. Those are the
+// bar's numbers as converted, kept aside on first use: once a write syncs
+// the bar, its range is what it draws in (stretched past an equal `min` and
+// `max`, the value clamped into it), no longer a default for the others.
+function _meterNumbers(raw) {
+    var m = _meta(raw);
+    var written = m.meterWritten || {};
+    var converted = m.meterConverted;
+    if (!converted) {
+        converted = m.meterConverted = { min: raw.from, max: raw.to, value: raw.value };
+    }
+    var num = function(name, own) {
+        var attr = getAttribute(raw, name);
+        if (attr === null) {
+            return own !== undefined && !written[name] ? own : null;
+        }
+        return _htmlFloat(attr);
+    };
+    var clamp = function(n, lo, hi) { return Math.min(Math.max(n, lo), hi); };
+    var min = num("min", converted.min);
+    min = min === null ? 0 : min;
+    var max = num("max", converted.max);
+    max = Math.max(max === null ? 1 : max, min);
+    var value = num("value", converted.value);
+    var low = num("low");
+    low = clamp(low === null ? min : low, min, max);
+    var high = num("high");
+    var optimum = num("optimum");
+    return {
+        value: clamp(value === null ? 0 : value, min, max),
+        min: min,
+        max: max,
+        low: low,
+        high: clamp(high === null ? max : high, low, max),
+        optimum: clamp(optimum === null ? (min + max) / 2 : optimum, min, max)
+    };
+}
+
+// A meter reflects `name` as a double; another element as the string written.
+function _meterOr(raw, name, v) {
+    setAttribute(raw, name, _isMeter(raw) ? String(_progressDouble(v, name, "HTMLMeterElement")) : String(v));
+}
+
+function _meterOwn(raw, m, name) {
+    if (_isMeter(raw)) {
+        return _meterNumbers(raw)[name];
+    }
+    return (m.meterOwn || {})[name];
+}
+
+function _meterOwnSet(raw, m, name, v) {
+    if (_isMeter(raw)) {
+        _meterOr(raw, name, v);
+        return;
+    }
+    m.meterOwn = m.meterOwn || {};
+    m.meterOwn[name] = v;
+}
+
+function _meterSync(raw, name) {
+    var m = _meta(raw);
+    m.meterWritten = m.meterWritten || {};
+    m.meterWritten[name] = true;
+    var n = _meterNumbers(raw);
+    raw.from = n.min;
+    // A bar needs room to draw in; the meter's is then empty.
+    raw.to = n.max > n.min ? n.max : n.min + 1;
+    raw.value = n.value;
+}
+
 function _progressSync(raw, valueRemoved) {
+    // Read before `to` moves: a smaller `to` clamps the bar's own value.
+    var converted = _progressConverted(raw);
     var max = _progressMax(raw);
     raw.to = max;
     if (getAttribute(raw, "value") !== null) {
@@ -12736,7 +13196,7 @@ function _progressSync(raw, valueRemoved) {
         raw.indeterminate = true;
         raw.value = 0;
     } else {
-        raw.value = Math.min(Math.max(raw.value, 0), max);
+        raw.value = Math.min(Math.max(converted, 0), max);
     }
 }
 
@@ -12787,8 +13247,9 @@ function _setAttributeAt(item, attrName, attrValue) {
     var val = String(attrValue);
     var m = _meta(raw);
     var was = name === "id" ? _elementIdOf(raw, m) : "";
+    var given = !Object.prototype.hasOwnProperty.call(m.attrs, name);
     m.attrs[name] = val;
-    _attributeSet(raw, m, name, val);
+    _attributeSet(raw, m, name, val, given);
     // Marked once the element is as written: what the mark re-renders now
     // reads it. A bar's numbers no rule names restyle nothing.
     if (_gAttrUnseen(raw, name)) {
@@ -12799,7 +13260,8 @@ function _setAttributeAt(item, attrName, attrValue) {
     _gNameChanged(raw, ["a:" + name.toLowerCase()].concat(name === "id" ? ["i:" + was, "i:" + val] : []));
 }
 
-function _attributeSet(raw, m, name, val) {
+// `given`: the element had no such attribute before.
+function _attributeSet(raw, m, name, val, given) {
     if (name.indexOf("data-") === 0 && name.length > 5) {
         m.dataset[_kebabToCamel(name.slice(5))] = val;
     } else if (name === "id" && typeof raw.objectName === "string") {
@@ -12827,7 +13289,10 @@ function _attributeSet(raw, m, name, val) {
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = true;
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, false);
+    } else if (_METER_NUMBERS.test(name) && _isMeter(raw)) {
+        _meterSync(raw, name);
     } else if (name === "value") {
         if (typeof raw.find === "function" && typeof raw.currentIndex === "number") {
             raw.currentIndex = raw.find(val);
@@ -12844,8 +13309,18 @@ function _attributeSet(raw, m, name, val) {
     } else if (name.length > 2 && name.slice(0, 2) === "on") {
         // The realm keeps the functions compiled from such text.
         _portPost({ kind: "attribute", item: raw, type: name.slice(2), source: String(val) });
-    } else if (name === "src" && _sourceItem(raw)) {
-        var shown = _sourceItem(raw);
+    } else if (name === "src" && m.createdTag === "script") {
+        // HTML §4.12.1.1: a connected script is prepared when it gets a
+        // `src` it had none of; one already started stays as it is.
+        if (given && !m.scriptStarted && _isConnected(raw)) {
+            _scriptPrepare(raw, m);
+        }
+    } else if ((name === "width" || name === "height") && m.imageAuto) {
+        _imageAxes(raw);
+    } else if (name === "src" && _isMedia(raw)) {
+        _mediaSetSource(raw, val);
+    } else if (name === "src" && (_sourceItem(raw) || _nodeTag(raw) === "img")) {
+        var shown = _sourceItem(raw) || _imageDrawn(raw);
         shown.source = _imageSource(val);
         m.lastSyncedSource = String(shown.source);
     } else if (name === "placeholder" && typeof raw.placeholderText === "string") {
@@ -12853,15 +13328,188 @@ function _attributeSet(raw, m, name, val) {
     }
 }
 
-// What shows an element's `src`: the item itself, or the `Image` a page's
-// `<img>` is drawn with, filling the item that keeps its CSS size. The
-// converter does not always name that item's tag, so the `Image` it holds
-// alone tells it.
+// An `<img>` the page gave no `src` is converted to a box with nothing to draw
+// a source with: its first one gets an `Image` filling it, as `object-fit`'s
+// initial `fill` does. A box nothing sized (0×0, as an unsized `<img>` with
+// no source is written) takes the image's natural size, as an unsized
+// `<img>` does; the CSS size of one that has it stays. One sized on a
+// single axis is written with the other as 0, its size left to follow that
+// 0: the image's ratio scales the axis CSS gave into it. An axis CSS set to
+// 0 is a size of its own, which no implicit size moves. A box whose CSS
+// width is relative is written 0 wide with a width of its own, which the
+// implicit sizes cannot tell from an unsized one: the converter names the
+// axes CSS left auto in `eldurAutoAxes` ("width", "height", "width height"
+// or ""). A box with padding or a border names them in `eldurImageInsets`
+// ([top, right, bottom, left]): the image fills the content box inside them
+// and the auto axes are its size plus them, as the box's own size is.
+function _imageDrawn(raw) {
+    // The converter names the box's `object-fit` in `eldurImageFit` as the
+    // `Image` fill mode it was converted to; `fill` is the default `Stretch`.
+    // `scale-down` is the smaller of `none` and `contain` (CSS Images 3
+    // §5.5): `contain` when the source overflows the box, `none` otherwise.
+    var fit = "";
+    if (raw.eldurImageFit === "ScaleDown") {
+        fit = "; fillMode: implicitWidth > width || implicitHeight > height ? Image.PreserveAspectFit : Image.Pad";
+    } else if (typeof raw.eldurImageFit === "string" && /^(PreserveAspectFit|PreserveAspectCrop|Pad)$/.test(raw.eldurImageFit)) {
+        fit = "; fillMode: Image." + raw.eldurImageFit;
+    }
+    var shown = Qt.createQmlObject("import QtQuick; Image { anchors.fill: parent" + fit + " }", raw, "eldur_img");
+    var inset = Array.isArray(raw.eldurImageInsets) ? raw.eldurImageInsets : [0, 0, 0, 0];
+    shown.anchors.topMargin = inset[0];
+    shown.anchors.rightMargin = inset[1];
+    shown.anchors.bottomMargin = inset[2];
+    shown.anchors.leftMargin = inset[3];
+    var across = inset[1] + inset[3];
+    var down = inset[0] + inset[2];
+    var autoWidth, autoHeight;
+    if (typeof raw.eldurAutoAxes === "string") {
+        var axes = raw.eldurAutoAxes.split(" ");
+        autoWidth = axes.indexOf("width") !== -1;
+        autoHeight = axes.indexOf("height") !== -1;
+    } else {
+        autoWidth = raw.implicitWidth === 0;
+        autoHeight = raw.implicitHeight === 0;
+    }
+    _meta(raw).imageAuto = {
+        width: autoWidth, height: autoHeight, shown: shown, across: across, down: down,
+        implicitWidth: raw.implicitWidth, implicitHeight: raw.implicitHeight,
+        // An inline size cleared before the `src` left its axis a size of
+        // its own, which `_imageAxes` takes away.
+        sized: { width: Boolean(_inlineFind(raw, raw, "width")), height: Boolean(_inlineFind(raw, raw, "height")) }
+    };
+    _imageAxes(raw);
+    return shown;
+}
+
+// What sizes an axis the converter left auto in a drawn `<img>`, now: its
+// inline `style` ("style"), its `width` or `height` attribute ("attribute"),
+// or nothing (null), when the image's own size does. The attribute is a
+// presentational hint, so an inline value overrides it, a CSS-wide keyword
+// too: `width` does not inherit, so `initial` and `unset` are `auto`, and
+// `revert` goes back past the hint to the sheets the converter already read.
+// `revert-layer` goes back only as far as the hint. A declaration's
+// priority is no part of its value. `inherit` takes the parent's size,
+// which `_imageInherited` finds.
+function _imageSized(raw, axis) {
+    var v = _imageDeclared(raw, axis);
+    if (v === "inherit") {
+        return _imageInherited(raw, axis) !== null ? "style" : null;
+    }
+    if (v !== "" && v !== "revert-layer") {
+        return /^(auto|initial|unset|revert)$/.test(v) ? null : "style";
+    }
+    return _imageAttrPx(raw, axis) !== null ? "attribute" : null;
+}
+
+// The inline value of an image's `axis`, lowercased, without its priority.
+function _imageDeclared(raw, axis) {
+    var given = _meta(raw).styles[axis];
+    return typeof given === "string" ? given.replace(/!\s*important\s*$/i, "").trim().toLowerCase() : "";
+}
+
+// What `inherit` gives an image's `axis`: the length its parent declares
+// (in its `style`, or its own `inherit` followed up), as `"<n>px"`, or null
+// when the parent declares none, whose `auto` leaves the axis to the image.
+// Without a run-time cascade a stylesheet's width is not known here, and is
+// taken as none.
+function _imageInherited(raw, axis) {
+    var at = raw;
+    for (var depth = 0; depth < 256; ++depth) {
+        var up = _logicalParent(at);
+        if (!up || up === at) {
+            return null;
+        }
+        var won = _winningDecl(_styleDecls(up, _meta(up)), axis);
+        var v = won ? String(won.value).trim().toLowerCase() : "";
+        if (v !== "inherit") {
+            var px = /^(\d*\.?\d+)(px)?$/.exec(v);
+            return px && (px[2] || parseFloat(px[1]) === 0) ? parseFloat(px[1]) + "px" : null;
+        }
+        at = up;
+    }
+    return null;
+}
+
+// HTML's rules for parsing dimension values (§2.3.4.4): leading whitespace,
+// then digits, a fraction, and anything after them ignored; no digit is no
+// size. A percentage is relative to the containing block, which this does
+// not follow: it is taken as no size.
+function _imageAttrPx(raw, axis) {
+    var v = getAttribute(raw, axis);
+    var at = typeof v === "string" ? /^[\t\n\f\r ]*(\d+(?:\.\d+)?)(%?)/.exec(v) : null;
+    return at && at[2] === "" ? parseFloat(at[1]) : null;
+}
+
+// Which axes of a drawn `<img>` follow its image: both, at its natural size;
+// one, scaled from the other by the image's ratio; or neither. A size a
+// script gave an axis the converter wrote auto takes it out of them, so a
+// script that sizes the box or takes a size away has them picked again.
+// An axis CSS set to 0 is a size of its own, which no implicit size moves.
+function _imageAxes(raw) {
+    var a = _meta(raw).imageAuto;
+    var shown = a.shown;
+    var across = a.across;
+    var down = a.down;
+    var by = {
+        width: a.width ? _imageSized(raw, "width") : "converter",
+        height: a.height ? _imageSized(raw, "height") : "converter"
+    };
+    // An inherited size is held as a length of its own would be.
+    ["width", "height"].forEach(function(axis) {
+        if (by[axis] === "style" && _imageDeclared(raw, axis) === "inherit") {
+            _inlinePx(raw, raw, axis, _imageInherited(raw, axis));
+        }
+    });
+    // The attribute sizes the content box, which the insets surround.
+    if (by.width === "attribute") {
+        raw.width = _imageAttrPx(raw, "width") + across;
+    }
+    if (by.height === "attribute") {
+        raw.height = _imageAttrPx(raw, "height") + down;
+    }
+    // An axis whose size went (an inline one cleared, which gives back the
+    // value the box had before it, or an attribute removed) is given back
+    // to its implicit size, which follows the image.
+    if (by.width === null && a.sized.width) {
+        raw.width = undefined;
+    }
+    if (by.height === null && a.sized.height) {
+        raw.height = undefined;
+    }
+    a.sized = { width: by.width !== null, height: by.height !== null };
+    raw.implicitWidth = a.implicitWidth;
+    raw.implicitHeight = a.implicitHeight;
+    if (by.width === null && by.height === null) {
+        raw.implicitWidth = Qt.binding(function() { return shown.implicitWidth + across; });
+        raw.implicitHeight = Qt.binding(function() { return shown.implicitHeight + down; });
+    } else if (by.height === null) {
+        raw.implicitHeight = Qt.binding(function() {
+            var w = Math.max(0, raw.width - across);
+            return (shown.implicitWidth > 0 ? w * shown.implicitHeight / shown.implicitWidth : 0) + down;
+        });
+    } else if (by.width === null) {
+        raw.implicitWidth = Qt.binding(function() {
+            var h = Math.max(0, raw.height - down);
+            return (shown.implicitHeight > 0 ? h * shown.implicitWidth / shown.implicitHeight : 0) + across;
+        });
+    }
+}
+
+// What shows an element's `src`: the item itself, the background layer a
+// rounded, scaled-down or placed `<img>` is drawn with (which the converter
+// marks `eldurDrawsImage`), or the `Image` a page's `<img>` is drawn with,
+// filling the item that keeps its CSS size. The converter does not always
+// name that item's tag, so the `Image` it holds alone tells it.
 function _sourceItem(raw) {
     if (raw.source !== undefined) {
         return raw;
     }
     var kids = raw.children || [];
+    for (var j = 0; j < kids.length; ++j) {
+        if (kids[j].eldurDrawsImage === true) {
+            return kids[j];
+        }
+    }
     var tagged = typeof raw.eldurTag === "string" && raw.eldurTag !== "";
     if (tagged ? raw.eldurTag !== "img" : kids.length !== 1) {
         return null;
@@ -13005,7 +13653,12 @@ function _attributeRemoved(raw, m, name) {
     } else if (name === "readonly" && typeof raw.readOnly === "boolean") {
         raw.readOnly = false;
     } else if ((name === "value" || name === "max") && _isProgress(raw)) {
+        m.progressMaxWritten = m.progressMaxWritten || name === "max";
         _progressSync(raw, name === "value");
+    } else if (_METER_NUMBERS.test(name) && _isMeter(raw)) {
+        _meterSync(raw, name);
+    } else if ((name === "width" || name === "height") && m.imageAuto) {
+        _imageAxes(raw);
     } else if (name === "class") {
         _setClassNameAt(raw, "");
         m.classAttr = false;
@@ -14141,6 +14794,68 @@ function _ceReport(err) {
     _reportUncaught("Uncaught", err);
 }
 
+// HTML §8.1.4.6, report an exception: an `error` event at the window, and
+// the console's `Uncaught` unless a listener cancelled it. One thrown while
+// that event is heard goes to the console alone, as a browser's does.
+var _reportingException = false;
+
+// `shown`, when given, is what `err` stands for (a value of the realm's
+// `err` is the handle of), which the message is made from.
+function _reportException(err, shown) {
+    if (arguments.length < 2) {
+        shown = err;
+    }
+    if (_reportingException) {
+        _reportUncaught("Uncaught", shown);
+        return;
+    }
+    var message;
+    try {
+        message = "Uncaught " + String(shown);
+    } catch (formatError) {
+        message = "Uncaught exception";
+    }
+    var ev = Event("error", { cancelable: true });
+    ev.isTrusted = true;
+    ev.message = message;
+    ev.error = err;
+    ev.filename = "";
+    ev.lineno = 0;
+    ev.colno = 0;
+    // What `window.onerror` is called with the parts of: see `_setOnSlot`.
+    ev._reported = true;
+    _reportingException = true;
+    var told;
+    try {
+        // At the window alone: no document or element is on its path.
+        told = _dispatchOnPage(_listenerHome(window, "error"), "error", ev);
+    } finally {
+        _reportingException = false;
+    }
+    if (told) {
+        _reportUncaught("Uncaught", shown);
+    }
+}
+
+// Reports `err` through `page`'s window. A page gone meanwhile has no window
+// left to hear it, and the console still has it.
+function _reportInPage(page, err, shown) {
+    if (arguments.length < 3) {
+        shown = err;
+    }
+    // A root gone with nothing ticking since is let go first: its window is
+    // gone, and the page under it, which `_reportException` would make the
+    // document, must not hear (and cancel) what the gone page threw.
+    _pageGone();
+    if (page === _root) {
+        _reportException(err, shown);
+    } else if (_live(page) && _pageCaches.has(page) && _roots.indexOf(page) !== -1) {
+        _asPage(page, _reportException, null, [err, shown]);
+    } else {
+        _reportUncaught("Uncaught", shown);
+    }
+}
+
 function _reportUncaught(head, err) {
     var text;
     try {
@@ -14300,7 +15015,7 @@ function _scriptsInserted(nodes) {
 
 function _scriptPrepare(raw, m) {
     var src = getAttribute(raw, "src");
-    var text = typeof raw.text === "string" ? raw.text : "";
+    var text = String(getText(raw) || "");
     if (src === null && text === "") {
         return;
     }
@@ -15736,6 +16451,12 @@ function _listenerHome(item, eventType) {
     if (item === document || item === window) {
         _pageGone();
     }
+    // The window's `error` is fired at the window alone when an exception is
+    // reported, which the document, whose `error` listeners the root keeps,
+    // does not hear.
+    if (item === window && String(eventType) === "error") {
+        return item;
+    }
     // A script's own event type is in no table, and goes up to the document as any other.
     if ((item === document || item === window)
         && (_BUBBLES[String(eventType)] === true || _DOCUMENT_HEARS[String(eventType)] === true
@@ -15885,6 +16606,12 @@ function _startsEvents(item) {
         && (typeof item.clicked === "function" || typeof item.editingFinished === "function"
             || typeof item.activated === "function" || typeof item.moved === "function"
             || typeof item.valueModified === "function");
+}
+
+// A file input on a page with scripts opens its dialog from here, once its
+// click has been dispatched (`_clickedControlWith`): a listener may cancel it.
+function opensOnClick(item) {
+    _connectSignalOnce(_unwrap(item), "click");
 }
 
 // A listener on a known element can get both a connection and the generated
@@ -17156,9 +17883,9 @@ function _insertRawNodesBefore(container, rawNodes, rawRef) {
     var places = [];
     for (var n = 0; n < rawNodes.length; ++n) {
         var node = rawNodes[n];
-        places.push(node && _blockOf(node) !== undefined ? _slotFor(node) : (node && _slotOf(node)) || node);
+        places.push(node && _blockOf(node) !== undefined ? _slotFor(node) : (node && (_slotOf(node) || _shownItem(node))));
     }
-    _insertInFlow(container, places, (rawRef && _slotOf(rawRef)) || rawRef);
+    _insertInFlow(container, places, rawRef && (_slotOf(rawRef) || _shownItem(rawRef)));
     _wsEnter(rawNodes.length, rawRef, container);
     for (var o = 0; o < rawNodes.length; ++o) {
         var put = rawNodes[o];
@@ -17256,6 +17983,14 @@ function _insertInFlow(container, rawNodes, rawRef) {
     }
     _reflowFilled(container, true, { at: placed, count: rawNodes.length });
     rawNodes.forEach(_noteNumbered);
+    // Lines that take a box hear what it is, whatever lines it was on before.
+    if (typeof container.setBlockLevel === "function") {
+        rawNodes.forEach(function(item) {
+            if (item) {
+                _linesTakeLevel(container, item);
+            }
+        });
+    }
     // Before the script reads styles back; removals settle with the layouts.
     _renumber(container);
 }
@@ -19154,7 +19889,11 @@ function _wrapNew(rawItem, m) {
                 this.removeAttribute("selected");
             }
         },
-        get text() { return rawItem.eldurTag === "option" ? _vOptionText(rawItem) : undefined; },
+        // A script's `text` is its child text content (HTML §4.12.1).
+        get text() {
+            return rawItem.eldurTag === "option" ? _vOptionText(rawItem)
+                : m.createdTag === "script" ? String(getText(rawItem) || "") : undefined;
+        },
         set text(v) { setText(rawItem, v); },
         get label() {
             var labelAttr = rawItem.__eldurInline ? _vGetAttr(rawItem, "label") : null;
@@ -19210,6 +19949,9 @@ function _wrapNew(rawItem, m) {
             }
             if (_isProgress(rawItem)) {
                 return _progressValue(rawItem);
+            }
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).value;
             }
             var valueOf = _vSelectModel(rawItem);
             if (valueOf) {
@@ -19268,12 +20010,15 @@ function _wrapNew(rawItem, m) {
                     throw _domError("InvalidStateError", "Failed to set the 'value' property on 'HTMLInputElement': "
                         + "This input element accepts a filename, which may only be programmatically set to the empty string.");
                 }
-                _fileListSet(_fileListOf(rawItem), []);
-                rawItem.eldurChosen = [];
+                _fileClear(rawItem);
                 return;
             }
             if (_isProgress(rawItem)) {
                 setAttribute(rawItem, "value", String(Math.max(_progressDouble(v, "value"), 0)));
+                return;
+            }
+            if (_isMeter(rawItem)) {
+                setAttribute(rawItem, "value", String(_progressDouble(v, "value", "HTMLMeterElement")));
                 return;
             }
             var valueTo = _vSelectModel(rawItem);
@@ -19419,6 +20164,9 @@ function _wrapNew(rawItem, m) {
         get alt() { return getAttribute(rawItem, "alt") || ""; },
         set alt(v) { setAttribute(rawItem, "alt", String(v)); },
         get min() {
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).min;
+            }
             var attr = getAttribute(rawItem, "min");
             if (attr !== null) {
                 return attr;
@@ -19428,10 +20176,13 @@ function _wrapNew(rawItem, m) {
             }
             return "";
         },
-        set min(v) { setAttribute(rawItem, "min", String(v)); },
+        set min(v) { _meterOr(rawItem, "min", v); },
         get max() {
             if (_isProgress(rawItem)) {
                 return _progressMax(rawItem);
+            }
+            if (_isMeter(rawItem)) {
+                return _meterNumbers(rawItem).max;
             }
             var attr = getAttribute(rawItem, "max");
             if (attr !== null) {
@@ -19451,8 +20202,15 @@ function _wrapNew(rawItem, m) {
                 }
                 return;
             }
-            setAttribute(rawItem, "max", String(v));
+            _meterOr(rawItem, "max", v);
         },
+        // A meter's; any other element's is a script's own property.
+        get low() { return _meterOwn(rawItem, m, "low"); },
+        set low(v) { _meterOwnSet(rawItem, m, "low", v); },
+        get high() { return _meterOwn(rawItem, m, "high"); },
+        set high(v) { _meterOwnSet(rawItem, m, "high", v); },
+        get optimum() { return _meterOwn(rawItem, m, "optimum"); },
+        set optimum(v) { _meterOwnSet(rawItem, m, "optimum", v); },
         // -1 while indeterminate; otherwise how far along, from 0 to 1. Any
         // other element's is a script's own property.
         get position() {
@@ -25470,7 +26228,11 @@ function _inElementOf(deep, scene) {
             var local = at.mapFromItem(null, scene.x, scene.y);
             return _vHitAt(model, local.x, local.y) || _vHostElement(model);
         }
-        if (!_isInternalHelperNode(at) && (_vIsTagged(at) || Boolean(_meta(at).createdTag))) {
+        // A file input without an id is untagged on a page without a
+        // run-time DOM, and so looks like a helper of the box it is in, yet
+        // only a click dispatched to it opens its dialog.
+        if (_isFileInput(at)
+            || !_isInternalHelperNode(at) && (_vIsTagged(at) || Boolean(_meta(at).createdTag))) {
             return at;
         }
     }
@@ -26196,6 +26958,10 @@ function _clickedControlWith(raw, ev, own) {
             return;
         }
     }
+    // A file input's click opens its dialog, unless a listener said no.
+    if (!ev.defaultPrevented && _isFileInput(raw) && raw.enabled && typeof raw.eldurOpen === "function") {
+        raw.eldurOpen();
+    }
     if (_in && !ev.defaultPrevented) {
         _inActivate(raw);
     }
@@ -26517,8 +27283,11 @@ function _inIsField(raw) {
     return typeof raw.cursorPosition === "number";
 }
 
+// A CheckBox or RadioButton. The Button a file input or a submit input is
+// drawn with has `checked` too, but is not checkable.
 function _inIsCheck(raw) {
-    return _nodeTag(raw) === "input" && typeof raw.checked === "boolean" && typeof raw.clicked === "function";
+    return _nodeTag(raw) === "input" && raw.checkable === true && typeof raw.checked === "boolean"
+        && typeof raw.clicked === "function";
 }
 
 function _inIsRadio(raw) {
@@ -27510,6 +28279,8 @@ function _formReset(form) {
         var tag = _nodeTag(raw);
         if (tag === "select") {
             _selectReset(raw);
+        } else if (_isFileInput(raw)) {
+            _fileClear(raw);
         } else if (_inIsCheck(raw)) {
             raw.checked = getAttribute(raw, "checked") !== null;
         } else if (_inIsField(raw) && typeof raw.text === "string") {
@@ -28702,6 +29473,18 @@ function _formEntries(form) {
         if (tag === "select" && el.multiple) {
             Array.prototype.forEach.call(el.selectedOptions, function(option) {
                 entries.push([el.name, String(option.value)]);
+            });
+            return;
+        }
+        // Each file chosen, in order; with none, an empty file stands for the
+        // input (HTML §4.10.21.4, "constructing the entry list").
+        if (_isFileInput(_unwrap(el))) {
+            var chosen = Array.prototype.slice.call(el.files);
+            if (chosen.length === 0) {
+                chosen.push(new File([], "", { type: "application/octet-stream" }));
+            }
+            chosen.forEach(function(file) {
+                entries.push([el.name, file]);
             });
             return;
         }
@@ -36971,22 +37754,62 @@ function _gShowAsRules(raw) {
 function _gShowUnslotted(raw, display) {
     {
         _holdFocus();
-        _layoutChanged(raw.parent);
-        _inlineRelease(raw, raw, "visible");
+        var shown = _shownItem(raw);
+        _layoutChanged(shown.parent);
+        _inlineRelease(raw, shown, "visible");
         var written = String(_meta(raw).styles.display || "") !== "";
-        if (raw.parent && raw.parent.visible === false) {
+        if (shown.parent && shown.parent.visible === false) {
             // `visible` reads false under a hidden parent, whatever it was told.
             if (display === "none") {
-                _inlineHold(raw, raw, "visible", false);
+                _inlineHold(raw, shown, "visible", false);
             }
             _gWatchShown(raw);
-        } else if (written || (display === "none") === (raw.visible === true)) {
+        } else if (written || (display === "none") === (shown.visible === true)) {
             // A class change must not reach what an inline display decides.
-            _inlineHold(raw, raw, "visible", display !== "none");
+            _inlineHold(raw, shown, "visible", display !== "none");
             if (!written) {
                 _gWatchShown(raw);
             }
         }
+    }
+}
+
+// A box the converter put among a block's lines is inline-level there, as
+// its own `display` was; a script's block-level one gives it a line of its
+// own, and clearing it, or an inline-level one, puts it back on the lines.
+// `none` leaves it where it is, hidden. What the lines place is the item a
+// margin wrapped the box in (`_shownItem`), not the box. Which it is stays
+// with that item, as its `display` does, so lines it is moved to are told
+// on insertion (`_insertInFlow`), and lines it left forget it.
+var _BLOCK_LEVEL = /^(block|flow|flow-root|flex|grid|table|list-item)(?= |$)/;
+// Those of them that are a formatting context's root, which no margin
+// collapses through however empty it is (CSS 2.2 §8.3.1).
+var _CONTEXT_ROOT = /^(flow-root|flex|grid|table)(?= |$)/;
+
+function _linesBlockLevel(raw, display) {
+    // A `var()` is placed by what it resolves to, as `_displayHides` hides by
+    // it; one that does not resolve, or not to a display, is invalid then,
+    // and `display` falls back to its initial `inline`. What it resolves to
+    // is read as a written value is, so `flow-root inline` is `inline-block`
+    // and not block-level by its first word.
+    if (/var\(/i.test(display)) {
+        var got = _gSubstitute(display, _ownVars(raw), []);
+        var v = got === null ? "" : _unescapeIdent(got.trim()).toLowerCase().replace(/\s+/g, " ");
+        display = _validDisplay(v) ? _serializeDisplay(v) : "inline";
+    }
+    if (display === "none") {
+        return;
+    }
+    var placed = _shownItem(raw);
+    _meta(placed).linesBlockLevel = _BLOCK_LEVEL.test(display);
+    _meta(placed).linesContextRoot = _CONTEXT_ROOT.test(display);
+    _linesTakeLevel(placed.parent, placed);
+}
+
+function _linesTakeLevel(lines, item) {
+    if (lines && typeof lines.setBlockLevel === "function") {
+        var m = _meta(item);
+        lines.setBlockLevel(item, m.linesBlockLevel === true, m.linesContextRoot === true);
     }
 }
 

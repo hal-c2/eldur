@@ -55,6 +55,21 @@ impl Default for Limits {
     }
 }
 
+/// A bound of [`Limits`], named with a reference it refused, so that a
+/// program that sets the bounds can say how to raise it
+/// ([`HttpResources::diagnostics_with`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Limit {
+    /// [`Limits::timeout`]: the request took longer.
+    Timeout,
+    /// [`Limits::max_resource_bytes`]: the body is larger.
+    ResourceBytes,
+    /// [`Limits::max_total_bytes`]: the body would take the page past it.
+    TotalBytes,
+    /// [`Limits::max_fetches`]: the page has made as many requests.
+    Fetches,
+}
+
 /// Which machines a page and what it references may reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reach {
@@ -104,8 +119,42 @@ pub fn is_http_url(input: &str) -> bool {
 /// A reference that was not served, kept to report it.
 #[derive(Debug, Clone)]
 struct Failure {
+    /// The whole URL, as [`Resources::reported`] is asked for it; a long
+    /// `data:` URL is shortened only where it is shown.
     url: String,
+    refusal: Refusal,
+}
+
+/// Why a reference was not served, and the bound that refused it when one
+/// of [`Limits`] did.
+#[derive(Debug, Clone)]
+struct Refusal {
     reason: String,
+    limit: Option<Limit>,
+}
+
+impl Refusal {
+    fn by(limit: Limit, reason: String) -> Self {
+        Self {
+            reason,
+            limit: Some(limit),
+        }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            limit: None,
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 /// The most redirects one request follows, as browsers allow (Fetch's
@@ -132,7 +181,10 @@ pub struct HttpResources {
     fetches: usize,
     total_bytes: u64,
     /// By request URL: the resource, or why it was not served.
-    answers: HashMap<String, Result<Resource, String>>,
+    answers: HashMap<String, Result<Resource, Refusal>>,
+    /// By stream URL (without its fragment): where its redirects end, or
+    /// why it was refused.
+    streams: HashMap<String, Result<Url, Refusal>>,
     failures: Vec<Failure>,
     fetched: Vec<String>,
     /// The page's origin and the user name and password its URL gave.
@@ -232,6 +284,7 @@ impl HttpResources {
             fetches: 0,
             total_bytes: 0,
             answers: HashMap::new(),
+            streams: HashMap::new(),
             failures: Vec::new(),
             fetched: Vec::new(),
             credentials: None,
@@ -269,6 +322,7 @@ impl HttpResources {
         target.set_fragment(None);
         self.credentials = None;
         self.answers.clear();
+        self.streams.clear();
         self.fetches = 0;
         self.total_bytes = 0;
         self.failures.clear();
@@ -294,9 +348,9 @@ impl HttpResources {
                     url: resource.resolved,
                 })
             }
-            Err(reason) => Err(FetchError::Failed {
+            Err(refusal) => Err(FetchError::Failed {
                 url: target.to_string(),
-                reason,
+                reason: refusal.reason,
             }),
         }
     }
@@ -307,16 +361,31 @@ impl HttpResources {
     /// out.
     #[must_use]
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.diagnostics_with(|_| None)
+    }
+
+    /// [`HttpResources::diagnostics`], each refusal by a bound of
+    /// [`Limits`] followed by what `raise` says of that bound, in
+    /// parentheses: how the program that set it lets it be raised (a
+    /// command-line option, say). `None` adds nothing.
+    #[must_use]
+    pub fn diagnostics_with(&self, raise: impl Fn(Limit) -> Option<String>) -> Vec<Diagnostic> {
         self.failures
             .iter()
-            .map(|f| Diagnostic {
-                severity: Severity::Warning,
-                stage: STAGE,
-                // Shown without the user, query and fragment a reference
-                // or a redirect's URL can carry.
-                source: redacted(&eldur_convert::quoted_reference(&f.url)),
-                line: None,
-                message: redacted_in(&format!("not fetched: {}", f.reason)),
+            .map(|f| {
+                let mut message = format!("not fetched: {}", f.refusal.reason);
+                if let Some(hint) = f.refusal.limit.and_then(&raise) {
+                    message = format!("{message} ({hint})");
+                }
+                Diagnostic {
+                    severity: Severity::Warning,
+                    stage: STAGE,
+                    // Shown without the user, query and fragment a
+                    // reference or a redirect's URL can carry.
+                    source: redacted(&eldur_convert::quoted_reference(&f.url)),
+                    line: None,
+                    message: redacted_in(&message),
+                }
             })
             .collect()
     }
@@ -342,46 +411,67 @@ impl HttpResources {
     }
 
     /// Reports `url` as not served, once however often it is asked for.
-    fn fail(&mut self, url: String, reason: String) {
+    fn fail(&mut self, url: String, refusal: impl Into<Refusal>) {
         if !self.failures.iter().any(|f| f.url == url) {
-            self.failures.push(Failure { url, reason });
+            self.failures.push(Failure {
+                url,
+                refusal: refusal.into(),
+            });
         }
     }
 
     /// Room for one more request, which it takes, and for some bytes.
-    fn take_request(&mut self) -> Result<(), String> {
-        if self.fetches >= self.limits.max_fetches {
-            return Err(format!(
-                "refused: the page has made {} requests, the most allowed",
-                self.limits.max_fetches
-            ));
-        }
+    fn take_request(&mut self) -> Result<(), Refusal> {
+        self.count_request()?;
         self.room()?;
         self.fetches += 1;
         Ok(())
     }
 
+    /// Whether the page may make one more request.
+    fn count_request(&self) -> Result<(), Refusal> {
+        if self.fetches >= self.limits.max_fetches {
+            return Err(Refusal::by(
+                Limit::Fetches,
+                format!(
+                    "refused: the page has made {} requests, the most allowed",
+                    self.limits.max_fetches
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// The bytes one more resource may have: within its own cap and what is
     /// left of the page's.
-    fn room(&self) -> Result<u64, String> {
+    fn room(&self) -> Result<u64, Refusal> {
         let room = self.limits.max_total_bytes.saturating_sub(self.total_bytes);
         if room == 0 {
-            return Err(format!(
-                "refused: the page has fetched {} bytes, the most allowed",
-                self.limits.max_total_bytes
+            return Err(Refusal::by(
+                Limit::TotalBytes,
+                format!(
+                    "refused: the page has fetched {} bytes, the most allowed",
+                    self.limits.max_total_bytes
+                ),
             ));
         }
         Ok(self.limits.max_resource_bytes.min(room))
     }
 
-    fn too_large(&self, cap: u64) -> String {
+    fn too_large(&self, cap: u64) -> Refusal {
         if cap < self.limits.max_resource_bytes {
-            format!(
-                "refused: it would take the page past {} bytes in all",
-                self.limits.max_total_bytes
+            Refusal::by(
+                Limit::TotalBytes,
+                format!(
+                    "refused: it would take the page past {} bytes in all",
+                    self.limits.max_total_bytes
+                ),
             )
         } else {
-            format!("refused: it is larger than {cap} bytes")
+            Refusal::by(
+                Limit::ResourceBytes,
+                format!("refused: it is larger than {cap} bytes"),
+            )
         }
     }
 
@@ -390,10 +480,8 @@ impl HttpResources {
     fn request_url(&self, at: &Url) -> Url {
         let mut request = at.clone();
         request.set_fragment(None);
-        if let Some((origin, user, password)) = &self.credentials
-            && at.origin() == *origin
-            && at.username().is_empty()
-            && at.password().is_none()
+        if let Some((_, user, password)) = &self.credentials
+            && self.sends_credentials(at)
         {
             let _ = request.set_username(user);
             let _ = request.set_password(password.as_deref());
@@ -401,7 +489,15 @@ impl HttpResources {
         request
     }
 
-    fn fetch(&mut self, target: &Url) -> Result<Resource, String> {
+    /// Whether a request to `at` carries the page's credentials: it is the
+    /// page's origin and gives none of its own.
+    fn sends_credentials(&self, at: &Url) -> bool {
+        self.credentials.as_ref().is_some_and(|(origin, ..)| {
+            at.origin() == *origin && at.username().is_empty() && at.password().is_none()
+        })
+    }
+
+    fn fetch(&mut self, target: &Url) -> Result<Resource, Refusal> {
         let mut at = target.clone();
         for _ in 0..=MAX_REDIRECTS {
             // Checked before each hop is counted: the page and every
@@ -423,7 +519,7 @@ impl HttpResources {
             if let Some(location) = location {
                 let location = location
                     .to_str()
-                    .map_err(|_| "a redirect whose Location is not text".to_owned())?;
+                    .map_err(|_| "a redirect whose Location is not text")?;
                 let mut next = at.join(location).map_err(|err| {
                     format!(
                         "a redirect to `{}`: {err}",
@@ -434,7 +530,8 @@ impl HttpResources {
                     return Err(format!(
                         "refused: a redirect to {}:, not http or https",
                         next.scheme()
-                    ));
+                    )
+                    .into());
                 }
                 // A redirect without a fragment of its own keeps the one
                 // asked for (Fetch, "location URL").
@@ -463,12 +560,63 @@ impl HttpResources {
                 bytes,
             });
         }
-        Err(format!("refused: more than {MAX_REDIRECTS} redirects"))
+        Err(format!("refused: more than {MAX_REDIRECTS} redirects").into())
+    }
+
+    /// Where a stream at `target` is played from: its redirects followed,
+    /// each hop checked as [`HttpResources::fetch`] checks it, and counted
+    /// as a request; the body is not read, since the player streams it.
+    /// The first byte is asked for, so a server that honours `Range` sends
+    /// no more; one that sends the whole stream is hung up on.
+    fn probe(&mut self, target: &Url) -> Result<Url, Refusal> {
+        let mut at = target.clone();
+        for _ in 0..=MAX_REDIRECTS {
+            if self.reach == Reach::Public {
+                refuse_written_host(&at, self.public)?;
+            }
+            // A request, but no bytes: what the player reads is not the
+            // page's to meter.
+            self.count_request()?;
+            self.fetches += 1;
+            let response = self
+                .agent
+                .get(self.request_url(&at).as_str())
+                .header(ureq::http::header::RANGE, "bytes=0-0")
+                .call()
+                .map_err(|err| describe(&err))?;
+            let location = response
+                .status()
+                .is_redirection()
+                .then(|| response.headers().get(ureq::http::header::LOCATION))
+                .flatten();
+            let Some(location) = location else {
+                return Ok(at);
+            };
+            let location = location
+                .to_str()
+                .map_err(|_| "a redirect whose Location is not text")?;
+            let mut next = at.join(location).map_err(|err| {
+                format!(
+                    "a redirect to `{}`: {err}",
+                    eldur_convert::quoted_reference(location)
+                )
+            })?;
+            if !matches!(next.scheme(), "http" | "https") {
+                return Err(format!(
+                    "refused: a redirect to {}:, not http or https",
+                    next.scheme()
+                )
+                .into());
+            }
+            next.set_fragment(None);
+            at = next;
+        }
+        Err(format!("refused: more than {MAX_REDIRECTS} redirects").into())
     }
 
     /// The body, each byte counted toward the page's total as it arrives,
     /// so a body that breaks off is charged what it brought.
-    fn read_body(&mut self, body: &mut ureq::Body) -> Result<Vec<u8>, String> {
+    fn read_body(&mut self, body: &mut ureq::Body) -> Result<Vec<u8>, Refusal> {
         use std::io::Read as _;
         let cap = self.room()?;
         // ureq's own limit is turned off: `cap` is enforced here.
@@ -493,7 +641,7 @@ impl HttpResources {
         }
     }
 
-    fn decode_data(&mut self, url: &str) -> Result<Resource, String> {
+    fn decode_data(&mut self, url: &str) -> Result<Resource, Refusal> {
         let data = data_url::DataUrl::process(url).map_err(|_| "a malformed data: URL")?;
         let (bytes, _) = data
             .decode_to_vec()
@@ -510,23 +658,25 @@ impl HttpResources {
     }
 }
 
-fn describe(err: &ureq::Error) -> String {
+fn describe(err: &ureq::Error) -> Refusal {
     match err {
-        ureq::Error::StatusCode(code) => format!("HTTP status {code}"),
-        ureq::Error::Timeout(_) => "timed out".to_owned(),
-        ureq::Error::Other(inner) if inner.is::<NotPublic>() => inner.to_string(),
-        other => other.to_string(),
+        ureq::Error::StatusCode(code) => format!("HTTP status {code}").into(),
+        ureq::Error::Timeout(_) => Refusal::by(Limit::Timeout, "timed out".to_owned()),
+        ureq::Error::Other(inner) if inner.is::<NotPublic>() => inner.to_string().into(),
+        other => other.to_string().into(),
     }
 }
 
-fn describe_io(err: &std::io::Error) -> String {
+fn describe_io(err: &std::io::Error) -> Refusal {
     match err
         .get_ref()
         .and_then(|inner| inner.downcast_ref::<ureq::Error>())
     {
         Some(inner) => describe(inner),
-        None if err.kind() == std::io::ErrorKind::TimedOut => "timed out".to_owned(),
-        None => err.to_string(),
+        None if err.kind() == std::io::ErrorKind::TimedOut => {
+            Refusal::by(Limit::Timeout, "timed out".to_owned())
+        }
+        None => err.to_string().into(),
     }
 }
 
@@ -758,7 +908,8 @@ impl Resources for HttpResources {
                     "data" => self.decode_data(written),
                     scheme => Err(format!(
                         "refused: a fetched page reads only http, https and data URLs, not {scheme}:"
-                    )),
+                    )
+                    .into()),
                 };
                 self.answers.insert(key.clone(), answer.clone());
                 answer
@@ -767,14 +918,10 @@ impl Resources for HttpResources {
         match answer {
             Ok(resource) => Some(resource),
             Err(reason) => {
-                // A data: URL is named by its start: it can be the size of
-                // the file it holds.
-                let name = if target.scheme() == "data" {
-                    written.chars().take(64).collect()
-                } else {
-                    key
-                };
-                self.fail(name, reason);
+                // Kept under the whole URL, which `reported` looks up; a
+                // data: URL, which can be the size of the file it holds, is
+                // shown by its start (`diagnostics`).
+                self.fail(key, reason);
                 None
             }
         }
@@ -791,6 +938,84 @@ impl Resources for HttpResources {
 
     fn fetches_web(&self) -> bool {
         true
+    }
+
+    /// Under [`Reach::Public`], every media file: the player follows
+    /// redirects and resolves names again at run time, where no check of
+    /// this resolver holds, so the bytes it plays are the ones fetched here,
+    /// each hop checked and counted against [`Limits`]. Under [`Reach::Any`],
+    /// a file of the page's origin when the page's URL gave credentials,
+    /// which the player does not have and no URL handed to it may carry.
+    fn copies_media(&self, url: &str) -> bool {
+        match self.reach {
+            Reach::Public => true,
+            Reach::Any => Url::parse(url.trim()).is_ok_and(|at| self.sends_credentials(&at)),
+        }
+    }
+
+    /// Whether a lookup of `url` against `base`, by [`Resources::read`] or
+    /// [`Resources::stream`], was not served: it is then among
+    /// [`HttpResources::diagnostics`], with why.
+    fn reported(&self, url: &str, base: &str) -> bool {
+        let written = url.trim();
+        let name = match resolve(written, base) {
+            Some(Ok(target)) => target.to_string(),
+            _ => written.to_owned(),
+        };
+        self.failures.iter().any(|f| f.url == name)
+    }
+
+    /// Under [`Reach::Public`], the stream's URL is checked as a reference
+    /// is, and so is every redirect it gives (by a request that reads none
+    /// of the body), and the URL where they end is returned. That is a
+    /// check at conversion only: the player asks again at run time, and a
+    /// server may then redirect it, or a name resolve, elsewhere. The
+    /// converter therefore never streams under [`Reach::Public`]: it copies
+    /// every media file ([`Resources::copies_media`]). Under [`Reach::Any`],
+    /// the URL is the player's as it is, unrequested.
+    fn stream(&mut self, url: &str) -> Option<String> {
+        let written = url.trim();
+        let mut target = match Url::parse(written) {
+            Ok(target) => target,
+            Err(err) => {
+                self.fail(written.to_owned(), format!("not a URL: {err}"));
+                return None;
+            }
+        };
+        let fragment = target.fragment().map(str::to_owned);
+        target.set_fragment(None);
+        let key = target.to_string();
+        if !matches!(target.scheme(), "http" | "https") {
+            let reason = format!(
+                "refused: a fetched page streams only http and https URLs, not {}:",
+                target.scheme()
+            );
+            self.fail(key, reason);
+            return None;
+        }
+        if self.reach == Reach::Any {
+            return Some(written.to_owned());
+        }
+        let answer = match self.streams.get(&key) {
+            Some(answer) => answer.clone(),
+            None => {
+                let answer = self.probe(&target);
+                self.streams.insert(key.clone(), answer.clone());
+                answer
+            }
+        };
+        match answer {
+            Ok(mut at) => {
+                // The player reads a media fragment (`#t=10`); redirects
+                // carry none of their own.
+                at.set_fragment(fragment.as_deref());
+                Some(at.to_string())
+            }
+            Err(reason) => {
+                self.fail(key, reason);
+                None
+            }
+        }
     }
 }
 
@@ -853,6 +1078,30 @@ impl<L: Resources> Resources for MixedResources<L> {
 
     fn fetches_web(&self) -> bool {
         true
+    }
+
+    fn stream(&mut self, url: &str) -> Option<String> {
+        if is_web_url(url) {
+            self.remote.stream(url)
+        } else {
+            self.local.stream(url)
+        }
+    }
+
+    fn copies_media(&self, url: &str) -> bool {
+        if is_web_url(url) {
+            self.remote.copies_media(url)
+        } else {
+            self.local.copies_media(url)
+        }
+    }
+
+    fn reported(&self, url: &str, base: &str) -> bool {
+        if is_web_url(base) || is_web_url(url) {
+            self.remote.reported(url, base)
+        } else {
+            self.local.reported(url, base)
+        }
     }
 }
 

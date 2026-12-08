@@ -261,6 +261,18 @@ TestCase {
         verify(painted(t, "#c1c3c8") && !painted(t, "#23262f"), "a plain text is not its colour")
     }
 
+    // The page is taller than the window, and a click below the window's
+    // edge reaches the button only some of the time: scroll it into view
+    // first, as a reader would.
+    function reveal(page, item) {
+        const view = find(page, i => i instanceof Flickable)
+        verify(view !== null, "the page does not scroll")
+        const top = item.mapToItem(view.contentItem, 0, 0).y
+        view.contentY = Math.max(0, Math.min(top - 10, view.contentHeight - view.height))
+        const y = item.mapToItem(page, 0, 0).y
+        verify(y >= 0 && y + item.height <= page.height, "the button is still out of view at " + y)
+    }
+
     function test_scheme() {
         const component = Qt.createComponent("Main.qml")
         verify(component.status === Component.Ready, component.errorString())
@@ -276,6 +288,7 @@ TestCase {
         tall(page, "load")
         const button = find(page, i => i.eldurTag === "button" && i.text === "Toggle")
         verify(button !== null, "no #t")
+        reveal(page, button)
         mouseClick(button)
         wait(50)
         scheme(page, "#c1c3c8", "#130f0a", "#ff8800", "dark")
@@ -284,6 +297,7 @@ TestCase {
         own(page, "#ff8800", "dark")
         tall(page, "dark")
         compare(textOf(page, "px").text, "14px 400", "dark: what the script reads")
+        reveal(page, button)
         mouseClick(button)
         wait(50)
         scheme(page, "#23262f", "#ffffff", "#0044aa", "light")

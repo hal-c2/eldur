@@ -661,6 +661,8 @@ ApplicationWindow {
 
                             // <input id="ordered">
                             Item {
+                                readonly property bool eldurPlacesBox: true
+
                                 implicitWidth: ordered.implicitWidth + 7
                                 width: ordered.width + 7
                                 height: ordered.height + 6
@@ -738,6 +740,8 @@ ApplicationWindow {
 
                             // <div class="label">
                             Item {
+                                readonly property bool eldurPlacesBox: true
+
                                 implicitWidth: 131.2
                                 width: 131.2
                                 implicitHeight: labelText.implicitHeight
@@ -832,6 +836,8 @@ ApplicationWindow {
 
                             // <div class="label">
                             Item {
+                                readonly property bool eldurPlacesBox: true
+
                                 implicitWidth: 131.2
                                 width: 131.2
                                 implicitHeight: labelText2.implicitHeight

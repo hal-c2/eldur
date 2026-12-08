@@ -108,6 +108,8 @@ ApplicationWindow {
 
                     // <video id="gum-local">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: gumLocal.implicitWidth
                         width: gumLocal.width
                         height: gumLocal.height + 20
@@ -158,6 +160,8 @@ ApplicationWindow {
 
                     // <label>
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: 192
                         width: 192
                         implicitHeight: labelText.implicitHeight
@@ -260,6 +264,8 @@ ApplicationWindow {
 
                     // <label>
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: 192
                         width: 192
                         implicitHeight: labelText2.implicitHeight

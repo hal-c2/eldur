@@ -209,6 +209,15 @@
     "T removed false",
     "T done"
   ],
+  "implicit_global_early": [
+    "T read before threw ReferenceError",
+    "T update before threw ReferenceError",
+    "T before undefined false",
+    "T after set set true",
+    "T updated set!",
+    "T next script set!",
+    "T done"
+  ],
   "implicit_globals": [
     "T in a function 1 true",
     "T top level 3 3 true",
@@ -490,6 +499,31 @@
     "T calls a,b 2",
     "T types function true undefined undefined undefined",
     "T later 10 true",
+    "T done"
+  ],
+  "window_name_guards": [
+    "T or 7 7",
+    "T and 8 8",
+    "T nullish 9 9",
+    "T kept undefined 0 false",
+    "T missing ReferenceError 0",
+    "T strict ReferenceError 3 false",
+    "T alias AliasProbe",
+    "T strict element ReferenceError StrictEl",
+    "T strict compound ReferenceError",
+    "T compound string ]1",
+    "T call TypeError",
+    "T none ReferenceError",
+    "T quoted await",
+    "T yielded 6",
+    "T awaited 4 4",
+    "T done"
+  ],
+  "window_name_undefined": [
+    "T read ReferenceError",
+    "T call ReferenceError",
+    "T bump ReferenceError false",
+    "T named Named",
     "T done"
   ],
   "written_map": [

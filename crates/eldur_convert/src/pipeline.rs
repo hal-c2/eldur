@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use eldur_css::{Display, LoadedSheet, StylesheetLoader};
-use eldur_dom::Document;
+use eldur_dom::{Document, NodeId};
 use eldur_qml::{Import, Member, Value};
 
 use crate::diag::Diagnostics;
@@ -168,11 +168,6 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
     {
         scripts.analysis.dispatch_by_path = true;
     }
-    let wanted = if scripts.is_empty() {
-        &no_scripts
-    } else {
-        &scripts.wanted
-    };
     let mut images = crate::images::collect(&doc, &input.url, resources, &mut diags);
     crate::images::collect_backgrounds(
         &mut images,
@@ -183,6 +178,22 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
         resources,
         &mut diags,
     );
+    // `display: none` does not stop a media element (HTML §4.8.11.8): one
+    // with a source keeps its player, which shows nothing, script or not.
+    let hidden_media: HashSet<NodeId> = crate::boxes::hidden_elements(&doc, &styles)
+        .into_iter()
+        .filter(|n| images.media.contains_key(n))
+        .collect();
+    let with_media;
+    let wanted = match (scripts.is_empty(), hidden_media.is_empty()) {
+        (true, true) => &no_scripts,
+        (true, false) => &hidden_media,
+        (false, true) => &scripts.wanted,
+        (false, false) => {
+            with_media = scripts.wanted.union(&hidden_media).copied().collect();
+            &with_media
+        }
+    };
     // An inline element or option has no object for a script's static target,
     // so a script that wants one finds it at run time.
     let runtime_dom = !scripts.is_empty()
@@ -223,6 +234,7 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
         wanted,
         images: &images.by_node,
         background_images: &images.backgrounds,
+        unserved_backgrounds: &images.unserved,
         media: &images.media,
         svgs: &svgs,
         runtime_dom,
@@ -361,12 +373,16 @@ fn run(input: &Input, options: &Options, resources: &mut dyn Resources) -> Run {
                 crate::ua_rules::PossibleTags::new(&doc, &scripts.analysis).retain(&mut rules);
                 let mut with_rules = crate::images::Images {
                     backgrounds: images.backgrounds.clone(),
+                    unserved: images.unserved.clone(),
                     files: std::mem::take(&mut files),
                     ..Default::default()
                 };
                 crate::images::add_background_files(
                     &mut with_rules,
-                    crate::paint_values::background_urls(&rules, &options.viewport),
+                    crate::paint_values::background_urls(&rules, &options.viewport)
+                        .into_iter()
+                        .map(|url| (url, crate::images::FirstUse::default()))
+                        .collect(),
                     &sheets,
                     &input.url,
                     resources,

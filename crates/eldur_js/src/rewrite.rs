@@ -25,7 +25,7 @@ use crate::parse::{
     collect_unsupported_diagnostics, parse_script,
 };
 use crate::resolve::{
-    ScriptQueryBindings, build_cross_script_query_map, collect_window_property_writes,
+    ScriptQueryBindings, build_cross_script_query_map, collect_window_property_writes_and_maybe,
     extract_string_literal, is_global_document, is_global_ident, is_global_window,
     known_dom_event_from_on_prop, normalize_handler_event, resolve_module_specifier, unwrap_parens,
 };
@@ -90,6 +90,10 @@ struct PageBuffers {
     /// The run functions of modules run at load, emitted after every
     /// declaration they assign.
     module_fns: Vec<String>,
+    /// A classic script's top-level `var` left out of page.js, as it names
+    /// an element its reads name directly: its name -> that element's QML id.
+    /// The window's property of that name reads the element.
+    elided_window_elements: HashMap<String, String>,
 }
 
 struct PageBuilder<'a> {
@@ -121,6 +125,9 @@ struct PageBuilder<'a> {
     /// The classic scripts' top-level `var` and `function` names, which the
     /// window reaches by an accessor page.js registers.
     window_declarations: BTreeSet<String>,
+    /// The binding the window's `Eldur` is, renamed off the runtime's name
+    /// ([`Analysis::renamed_runtime_global`]).
+    renamed_runtime_global: Option<String>,
     /// Module index -> the top-level function returning its namespace, for
     /// `import()` of a module the page inlines.
     module_namespaces: HashMap<usize, String>,
@@ -299,6 +306,11 @@ pub(crate) fn rewrite(
                 .used_names
                 .insert(v.parsed.scoping.symbol_name(sym_id).to_string());
         }
+        // A sloppy assignment creates a global by such a name, and a read
+        // finds one another page's script or the window made.
+        for name in v.parsed.scoping.root_unresolved_references().keys() {
+            shared.used_names.insert(name.to_string());
+        }
         if matches!(v.input.kind, ScriptKind::Classic) {
             collect_program_declared_names(&v.parsed.program, &mut claimed_top_names);
             for name in v.parsed.scoping.root_unresolved_references().keys() {
@@ -314,15 +326,18 @@ pub(crate) fn rewrite(
     // the window too; `let`, `const` and `class` are not.
     let mut window_declarations: BTreeSet<String> = BTreeSet::new();
     for v in &valid_scripts {
-        collect_window_property_writes(
+        collect_window_property_writes_and_maybe(
             &v.parsed.program,
             &v.parsed.scoping,
             &mut shared.window_globals,
+            &mut shared.maybe_window_globals,
         );
         collect_setter_names(&v.parsed.program, &mut shared.setter_names);
         // A sloppy script's assignment to a name nothing declares makes it a
         // property of the window; QML's global object takes no new names. A
-        // module's is strict, and throws.
+        // module's is strict, and throws. Only once the assignment has run:
+        // a read before it throws ReferenceError, so the name may be on the
+        // window, and a plain write sets it there.
         let scoping = &v.parsed.scoping;
         let sloppy = !matches!(
             v.input.kind,
@@ -330,7 +345,7 @@ pub(crate) fn rewrite(
         );
         for (name, refs) in scoping.root_unresolved_references() {
             if sloppy && refs.iter().any(|&r| scoping.get_reference(r).is_write()) {
-                shared.window_globals.insert(name.to_string());
+                shared.maybe_window_globals.insert(name.to_string());
             }
         }
         if matches!(v.input.kind, ScriptKind::Classic) {
@@ -367,6 +382,13 @@ pub(crate) fn rewrite(
     shared
         .window_globals
         .retain(|name| !declared_globals.contains(name.as_str()));
+    let SharedRewriteState {
+        window_globals,
+        maybe_window_globals,
+        ..
+    } = &mut shared;
+    maybe_window_globals
+        .retain(|name| !declared_globals.contains(name.as_str()) && !window_globals.contains(name));
 
     // Pre-scan `.on<event> = ...` assignments across all valid scripts to find which
     // `(qml_id, event)` pairs cannot be hoisted as a single static top-level binding.
@@ -404,6 +426,7 @@ pub(crate) fn rewrite(
         module_runs: HashMap::new(),
         cycle_placeholders: HashMap::new(),
         window_declarations,
+        renamed_runtime_global: analysis.renamed_runtime_global.clone(),
         diagnostics,
     };
 
@@ -1398,8 +1421,21 @@ impl<'a> PageBuilder<'a> {
                 .window_declarations
                 .iter()
                 .map(|name| {
+                    let key = if self.renamed_runtime_global.as_ref() == Some(name) {
+                        "Eldur"
+                    } else {
+                        name
+                    };
+                    // No binding is left to read: the element its reads name
+                    // is the value, which nothing the static lowering
+                    // follows writes.
+                    if !self.out.var_func_slots.contains_key(name)
+                        && let Some(qml_id) = self.out.elided_window_elements.get(name)
+                    {
+                        return format!("    {key}: function () {{ return Eldur.wrap({qml_id}); }}");
+                    }
                     format!(
-                        "    {name}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
+                        "    {key}: function (__eldurValue) {{ if (arguments.length) {{ {name} = __eldurValue; }} return {name}; }}"
                     )
                 })
                 .collect();
@@ -1688,9 +1724,14 @@ impl PageBuffers {
                     && let Some(query) = bindings.symbol_queries.get(&sym_id)
                     && let Some(target) =
                         crate::lower::resolve_query_to_single_target(query, resolver)
-                    && let Some(me) = mod_exports.as_deref_mut()
                 {
-                    me.insert(bind_id.name.to_string(), target.qml_id, false, false);
+                    if is_classic {
+                        self.elided_window_elements
+                            .insert(bind_id.name.to_string(), target.qml_id.clone());
+                    }
+                    if let Some(me) = mod_exports.as_deref_mut() {
+                        me.insert(bind_id.name.to_string(), target.qml_id, false, false);
+                    }
                 }
                 continue;
             }
@@ -1886,7 +1927,7 @@ impl PageBuffers {
                             self.init_stmts
                                 .push(format!("{rest_name} = Eldur.objectRest({init_str}, []);"));
                         } else {
-                            let tmp = format!("__eldur_obj_{}", lowerer.shared.fresh_id());
+                            let tmp = lowerer.shared.fresh_temp("__eldur_obj_");
                             self.init_stmts.push(format!(
                                 "{{ const {tmp} = {init_str}; ({{ {} }} = {tmp}); {rest_name} = Eldur.objectRest({tmp}, [{}]); }}",
                                 regular_props.join(", "),
@@ -3092,6 +3133,7 @@ fn lazy_module_tdz_bindings(
                     TdzBinding {
                         kind,
                         declared_at: Some(end),
+                        local: None,
                     },
                 );
             }
@@ -3171,6 +3213,7 @@ fn lazy_module_tdz_bindings(
                 TdzBinding {
                     kind: TdzKind::Import,
                     declared_at: None,
+                    local: None,
                 },
             );
         }

@@ -1,12 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::{
-    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Class, Expression,
-    ForOfStatement, ForStatementLeft, Function, IdentifierReference, Program, Statement,
-    VariableDeclarator,
+    AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, ChainElement, Class,
+    ComputedMemberExpression, Expression, ForOfStatement, ForStatementLeft, Function,
+    IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
+    TaggedTemplateExpression, UnaryExpression, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
+use oxc_semantic::{IsGlobalReference, ScopeId, Scoping, SymbolId};
+use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::parse::ParsedScript;
@@ -90,85 +92,176 @@ pub(crate) fn is_global_window(expr: &Expression<'_>, scoping: &Scoping) -> bool
 /// called where it is written passes them in too: a parameter it never
 /// assigns is its argument, the window or a string, as the analytics snippet
 /// `(function(i, …, r) { i[r] = … })(window, …, 'ga')` has them.
-pub(crate) fn collect_window_property_writes(
+///
+/// Adds to `maybe` the names that may be set on the window or not: written
+/// through a parameter given the window or a name that its function may
+/// replace before the write (through its mapped `arguments` or a direct
+/// `eval`), or given after a spread, which leaves its place unknown.
+pub(crate) fn collect_window_property_writes_and_maybe(
     program: &Program<'_>,
     scoping: &Scoping,
     out: &mut HashSet<String>,
+    maybe: &mut HashSet<String>,
 ) {
+    #[derive(Clone, PartialEq)]
     enum Passed {
         Window,
         Name(String),
     }
+    /// What a parameter may have been given, and whether it surely still
+    /// holds it.
+    struct Param {
+        passed: Passed,
+        sure: bool,
+    }
     struct Writes<'s> {
         scoping: &'s Scoping,
         out: &'s mut HashSet<String>,
-        passed: HashMap<SymbolId, Passed>,
+        maybe: &'s mut HashSet<String>,
+        /// Each parameter's possible arguments: one, when it is known, or
+        /// several when a spread before them leaves its place unknown.
+        passed: HashMap<SymbolId, Vec<Param>>,
     }
     impl Writes<'_> {
-        fn passed(&self, expr: &Expression<'_>) -> Option<&Passed> {
+        /// What `expr` may be, each with whether it surely is that: the
+        /// window, a string, or a parameter's possible arguments. A
+        /// parameter that may hold more than one surely holds none.
+        fn values(&self, expr: &Expression<'_>) -> Vec<(Passed, bool)> {
+            if is_global_window(expr, self.scoping) {
+                return vec![(Passed::Window, true)];
+            }
+            if let Some(name) = extract_string_literal(expr) {
+                return vec![(Passed::Name(name), true)];
+            }
             let Expression::Identifier(id) = unwrap_parens(expr) else {
-                return None;
+                return Vec::new();
             };
-            let sym = self
-                .scoping
-                .get_reference(id.reference_id.get()?)
-                .symbol_id()?;
-            self.passed.get(&sym)
+            let Some(params) = id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+                .and_then(|sym| self.passed.get(&sym))
+            else {
+                return Vec::new();
+            };
+            let one = params.len() == 1;
+            params
+                .iter()
+                .map(|p| (p.passed.clone(), one && p.sure))
+                .collect()
         }
-        fn is_window(&self, expr: &Expression<'_>) -> bool {
-            is_global_window(expr, self.scoping)
-                || matches!(self.passed(expr), Some(Passed::Window))
+        /// Whether `expr` is the window: `Some(true)` surely, `Some(false)`
+        /// if it may be.
+        fn is_window(&self, expr: &Expression<'_>) -> Option<bool> {
+            self.values(expr)
+                .into_iter()
+                .find_map(|(p, sure)| matches!(p, Passed::Window).then_some(sure))
         }
-        fn name(&self, expr: &Expression<'_>) -> Option<String> {
-            extract_string_literal(expr).or_else(|| match self.passed(expr) {
-                Some(Passed::Name(n)) => Some(n.clone()),
-                _ => None,
-            })
+        /// The names `expr` may be, each with whether it surely is that one.
+        fn names(&self, expr: &Expression<'_>) -> Vec<(String, bool)> {
+            self.values(expr)
+                .into_iter()
+                .filter_map(|(p, sure)| match p {
+                    Passed::Name(n) => Some((n, sure)),
+                    Passed::Window => None,
+                })
+                .collect()
         }
     }
     impl<'a> Visit<'a> for Writes<'_> {
         fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-            let params = match unwrap_parens(&it.callee) {
-                Expression::FunctionExpression(f) => Some(&f.params.items),
-                Expression::ArrowFunctionExpression(f) => Some(&f.params.items),
-                _ => None,
+            let (params, sure) = match unwrap_parens(&it.callee) {
+                // `arguments[i] = v` in a sloppy function with simple
+                // parameters writes the parameter too, which
+                // `symbol_is_mutated` does not see.
+                Expression::FunctionExpression(f) => (
+                    &f.params.items[..],
+                    !arguments_maps_parameters(f, given(&it.arguments), self.scoping)
+                        && !f
+                            .body
+                            .as_ref()
+                            .is_some_and(|b| calls_eval_directly(|v| v.visit_function_body(b))),
+                ),
+                Expression::ArrowFunctionExpression(f) => (
+                    &f.params.items[..],
+                    !calls_eval_directly(|v| v.visit_arrow_function_body(&f.body)),
+                ),
+                _ => (&[][..], true),
             };
-            for (param, arg) in params.into_iter().flatten().zip(&it.arguments) {
-                let (BindingPattern::BindingIdentifier(bind), Some(arg)) =
-                    (&param.pattern, arg.as_expression())
-                else {
+            // A spread fills any number of parameters, none included, so an
+            // argument after one may fill its own place less one for each
+            // spread before it, or any later one.
+            let mut spreads = 0;
+            for (at, arg) in it.arguments.iter().enumerate() {
+                let Some(arg) = arg.as_expression() else {
+                    spreads += 1;
                     continue;
                 };
-                let Some(sym) = bind.symbol_id.get() else {
-                    continue;
-                };
-                if self.scoping.symbol_is_mutated(sym) {
+                let values = self.values(arg);
+                if values.is_empty() {
                     continue;
                 }
-                let passed = if self.is_window(arg) {
-                    Some(Passed::Window)
+                let first = at - spreads;
+                let last = if spreads == 0 {
+                    first + 1
                 } else {
-                    self.name(arg).map(Passed::Name)
+                    params.len()
                 };
-                if let Some(passed) = passed {
-                    self.passed.insert(sym, passed);
+                for param in params.get(first..last.max(first)).unwrap_or_default() {
+                    let BindingPattern::BindingIdentifier(bind) = &param.pattern else {
+                        continue;
+                    };
+                    let Some(sym) = bind.symbol_id.get() else {
+                        continue;
+                    };
+                    if self.scoping.symbol_is_mutated(sym) {
+                        continue;
+                    }
+                    let possible = self.passed.entry(sym).or_default();
+                    for (passed, given) in &values {
+                        let sure = sure && *given && spreads == 0;
+                        // An argument repeated after a spread fills the same
+                        // parameter again: kept once, calls nested through
+                        // such parameters would otherwise double the list
+                        // at each level. It is sure only if every way it
+                        // comes is.
+                        match possible.iter_mut().find(|p| p.passed == *passed) {
+                            Some(known) => known.sure &= sure,
+                            None => possible.push(Param {
+                                passed: passed.clone(),
+                                sure,
+                            }),
+                        }
+                    }
                 }
             }
             walk::walk_call_expression(self, it);
         }
 
         fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-            let name = match &it.left {
-                AssignmentTarget::StaticMemberExpression(m) if self.is_window(&m.object) => {
-                    Some(m.property.name.to_string())
-                }
-                AssignmentTarget::ComputedMemberExpression(m) if self.is_window(&m.object) => {
-                    self.name(&m.expression)
-                }
-                _ => None,
+            let names = match &it.left {
+                AssignmentTarget::StaticMemberExpression(m) => self
+                    .is_window(&m.object)
+                    .map(|sure| vec![(m.property.name.to_string(), sure)])
+                    .unwrap_or_default(),
+                AssignmentTarget::ComputedMemberExpression(m) => self
+                    .is_window(&m.object)
+                    .map(|window| {
+                        let names = self.names(&m.expression);
+                        names
+                            .into_iter()
+                            .map(|(name, sure)| (name, window && sure))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
             };
-            if let Some(name) = name {
-                self.out.insert(name);
+            for (name, sure) in names {
+                if sure {
+                    self.out.insert(name);
+                } else {
+                    self.maybe.insert(name);
+                }
             }
             walk::walk_assignment_expression(self, it);
         }
@@ -176,9 +269,222 @@ pub(crate) fn collect_window_property_writes(
     Writes {
         scoping,
         out,
+        maybe,
         passed: HashMap::new(),
     }
     .visit_program(program);
+}
+
+/// Whether the body `visit` walks, or a function in it, calls `eval`
+/// directly. The code that runs can assign the function's parameters, strict
+/// or not, or reach them through `arguments`, unseen by the scoping. A
+/// parenthesized `eval` is a direct call too (ECMA-262: a parenthesized
+/// expression keeps the reference); `eval?.()` is not. One that names a
+/// binding of its own other than the global `eval` is counted all the same.
+fn calls_eval_directly(visit: impl FnOnce(&mut DirectEval)) -> bool {
+    let mut eval = DirectEval { found: false };
+    visit(&mut eval);
+    eval.found
+}
+
+struct DirectEval {
+    found: bool,
+}
+
+impl<'a> Visit<'a> for DirectEval {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.found |= !it.optional
+            && matches!(unwrap_parens(&it.callee), Expression::Identifier(id) if id.name == "eval");
+        walk::walk_call_expression(self, it);
+    }
+}
+
+/// How many of a call's arguments are known to fill their own parameter: the
+/// ones before the first spread.
+fn given(args: &[oxc_ast::ast::Argument<'_>]) -> usize {
+    args.iter()
+        .take_while(|a| a.as_expression().is_some())
+        .count()
+}
+
+/// Whether `f` has a mapped `arguments` object through which its parameters
+/// may change: a sloppy function with simple parameters whose body (arrow
+/// functions included, as they share it) writes an element of `arguments`,
+/// calls through one (the callee's `this` is `arguments`), reads or deletes
+/// a member that may not be its own (a getter it inherits gets `arguments`
+/// as `this`), or lets `arguments` itself go anywhere but a member read.
+/// `passed` is how many arguments the call surely passes.
+fn arguments_maps_parameters(f: &Function<'_>, passed: usize, scoping: &Scoping) -> bool {
+    struct Mentions<'s> {
+        scoping: &'s Scoping,
+        scope: ScopeId,
+        name: Option<SymbolId>,
+        /// A `var arguments` whose initializer has run by the point
+        /// reached: from then on that binding holds what it was given.
+        replaced: Option<SymbolId>,
+        passed: usize,
+        found: bool,
+    }
+    impl Mentions<'_> {
+        /// Whether `key` is an own data property of a mapped `arguments`
+        /// object (ECMA-262 CreateMappedArgumentsObject): its `length`, its
+        /// `callee` and an element passed, which nothing here deletes or
+        /// redefines. Any other is looked up on its prototype chain.
+        fn own_key(&self, key: &str) -> bool {
+            key == "length"
+                || key == "callee"
+                || key
+                    .parse::<usize>()
+                    .is_ok_and(|i| i < self.passed && i.to_string() == key)
+        }
+        fn own_computed_key(&self, key: &Expression<'_>) -> bool {
+            match unwrap_parens(key) {
+                Expression::NumericLiteral(n) => {
+                    n.value >= 0.0 && n.value.fract() == 0.0 && n.value < self.passed as f64
+                }
+                key => extract_string_literal(key).is_some_and(|k| self.own_key(&k)),
+            }
+        }
+        /// Whether `id` is `f`'s own `arguments` object. oxc binds no symbol
+        /// to it, so a reference that resolves to a binding outside `f`, or
+        /// to `f`'s own name, still names it: inside `f` that binding is
+        /// hidden. A `var arguments` in `f` is that object too, as it adds no
+        /// binding of its own (ECMA-262 FunctionDeclarationInstantiation).
+        /// A function or lexical declaration of that name in `f` leaves `f`
+        /// none, and one in a block or an arrow's parameters hides it there.
+        /// Once a `var arguments = v` at the top of `f` has run, it is `v`.
+        fn is_arguments(&self, id: &IdentifierReference<'_>) -> bool {
+            if id.name != "arguments" {
+                return false;
+            }
+            let Some(symbol) = id
+                .reference_id
+                .get()
+                .and_then(|r| self.scoping.get_reference(r).symbol_id())
+            else {
+                return true;
+            };
+            if Some(symbol) == self.name {
+                return true;
+            }
+            if Some(symbol) == self.replaced {
+                return false;
+            }
+            let declared = self.scoping.symbol_scope_id(symbol);
+            if declared == self.scope {
+                let flags = self.scoping.symbol_flags(symbol);
+                return !(flags.is_function() || flags.is_block_scoped() || flags.is_class());
+            }
+            !self.scoping.scope_is_descendant_of(declared, self.scope)
+        }
+        fn on_arguments(&self, e: &Expression<'_>) -> bool {
+            matches!(unwrap_parens(e), Expression::Identifier(id) if self.is_arguments(id))
+        }
+        fn member_of_arguments(&self, e: &Expression<'_>) -> bool {
+            match unwrap_parens(e) {
+                Expression::StaticMemberExpression(m) => self.on_arguments(&m.object),
+                Expression::ComputedMemberExpression(m) => self.on_arguments(&m.object),
+                // `(arguments?.[1])()`: the parentheses keep the reference, so
+                // the call's `this` is `arguments` as without the `?.`.
+                Expression::ChainExpression(chain) => match &chain.expression {
+                    ChainElement::StaticMemberExpression(m) => self.on_arguments(&m.object),
+                    ChainElement::ComputedMemberExpression(m) => self.on_arguments(&m.object),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+    }
+    impl<'a> Visit<'a> for Mentions<'_> {
+        // Reached only where `arguments` is not the object of a member read.
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.found |= self.is_arguments(it);
+        }
+        fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+            if self.on_arguments(&it.object) {
+                self.found |= !self.own_key(&it.property.name);
+            } else {
+                walk::walk_static_member_expression(self, it);
+            }
+        }
+        fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+            if self.on_arguments(&it.object) {
+                self.found |= !self.own_computed_key(&it.expression);
+                self.visit_expression(&it.expression);
+            } else {
+                walk::walk_computed_member_expression(self, it);
+            }
+        }
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            if let Some(m) = it.as_member_expression() {
+                self.found |= self.on_arguments(m.object());
+            }
+            walk::walk_simple_assignment_target(self, it);
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            self.found |= self.member_of_arguments(&it.callee);
+            walk::walk_call_expression(self, it);
+        }
+        fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+            self.found |= self.member_of_arguments(&it.tag);
+            walk::walk_tagged_template_expression(self, it);
+        }
+        // An own member deleted is read from the prototype from then on.
+        fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+            self.found |=
+                it.operator == UnaryOperator::Delete && self.member_of_arguments(&it.argument);
+            walk::walk_unary_expression(self, it);
+        }
+        // A nested function has its own `arguments`.
+        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    }
+    let strict = f
+        .scope_id
+        .get()
+        .is_some_and(|scope| scoping.scope_flags(scope).is_strict_mode());
+    let simple = f.params.rest.is_none()
+        && f.params.items.iter().all(|p| {
+            p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))
+        });
+    // A parameter named `arguments` leaves the function no `arguments`
+    // object: that name is the parameter.
+    let named_param = f.params.items.iter().any(
+        |p| matches!(&p.pattern, BindingPattern::BindingIdentifier(b) if b.name == "arguments"),
+    );
+    let (Some(body), Some(scope)) = (&f.body, f.scope_id.get()) else {
+        return false;
+    };
+    if strict || !simple || named_param {
+        return false;
+    }
+    let mut mentions = Mentions {
+        scoping,
+        scope,
+        name: f.id.as_ref().and_then(|id| id.symbol_id.get()),
+        replaced: None,
+        passed,
+        found: false,
+    };
+    // In source order, so that only what follows a `var arguments = v` at
+    // the top of the body reads `v`: nothing after it runs before it, as a
+    // nested function has its own `arguments` and an arrow is not hoisted.
+    // A declarator in a block, a loop or a branch may not run.
+    for statement in &body.statements {
+        mentions.visit_statement(statement);
+        if let Statement::VariableDeclaration(decl) = statement
+            && decl.kind == VariableDeclarationKind::Var
+        {
+            for d in &decl.declarations {
+                if let BindingPattern::BindingIdentifier(b) = &d.id
+                    && b.name == "arguments"
+                    && d.init.is_some()
+                {
+                    mentions.replaced = b.symbol_id.get();
+                }
+            }
+        }
+    }
+    mentions.found
 }
 
 pub(crate) fn is_global_document(expr: &Expression<'_>, scoping: &Scoping) -> bool {

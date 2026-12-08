@@ -4,12 +4,12 @@ use oxc_ast::ast::{
     ArrowFunctionBody, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
     AssignmentTargetPropertyIdentifier, AwaitExpression, BinaryExpression, BindingIdentifier,
     BindingPattern, BindingProperty, BlockStatement, CallExpression, CatchClause, ChainElement,
-    Class, ClassElement, ClassType, ComputedMemberExpression, Expression, ForInStatement,
-    ForOfStatement, ForStatement, Function, FunctionBody, IdentifierReference, ImportExpression,
-    MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectProperty, ObjectPropertyKind,
-    PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget, Statement,
-    StaticBlock, StaticMemberExpression, UnaryExpression, UpdateExpression, VariableDeclaration,
-    VariableDeclarationKind, VariableDeclarator,
+    Class, ClassElement, ClassType, ComputedMemberExpression, Expression, ExpressionStatement,
+    ForInStatement, ForOfStatement, ForStatement, Function, FunctionBody, IdentifierReference,
+    ImportExpression, MethodDefinition, MethodDefinitionKind, ObjectExpression, ObjectProperty,
+    ObjectPropertyKind, PropertyDefinition, PropertyKey, ReturnStatement, SimpleAssignmentTarget,
+    Statement, StaticBlock, StaticMemberExpression, TaggedTemplateExpression, UnaryExpression,
+    UpdateExpression, VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{IsGlobalReference, Scoping, SymbolId};
@@ -55,13 +55,23 @@ pub(crate) struct SharedRewriteState {
     /// registered for `Eldur.listen` / `Eldur.dispatchEvent`.
     pub dynamic_listener_slots: HashSet<(String, String)>,
     pub redispatching_slots: Vec<String>,
-    /// Top-level identifiers already claimed so generated helper names never collide.
+    /// Every name the page's scripts declare, in any scope, or reference
+    /// without declaring, and every name generated so far, so a generated
+    /// name neither collides with nor hides one of them.
     pub used_names: HashSet<String>,
+    /// The generated names that are the same wherever they are used, such
+    /// as a param-less `catch`'s parameter, by their base.
+    pub fixed_names: HashMap<String, String>,
     /// Names a script sets on the window that no classic script declares and
     /// the window does not have itself: a bare reference to one is that
     /// property, as in a browser, where the window's properties are global
     /// bindings. QML's global object takes no new properties.
     pub window_globals: HashSet<String>,
+    /// Names, of those [`Self::window_globals`] leaves out, a script may
+    /// have set on the window, through a parameter its function may have
+    /// replaced first: a bare reference to one is that property only when
+    /// the window has it.
+    pub maybe_window_globals: HashSet<String>,
     /// Names the page's scripts declare a setter for, in a class or an
     /// object literal. Qt 6.12.0's V4 throws `TypeError` after running such a
     /// setter when a strict assignment names the property (`o.name = v` or
@@ -122,10 +132,15 @@ pub(crate) enum TdzKind {
 #[derive(Clone, Copy)]
 pub(crate) struct TdzBinding {
     pub kind: TdzKind,
-    /// Where its module's own top-level declaration of it ends: code at the
-    /// top level after it, outside any function or class, always finds it
-    /// initialized, and reads it unchecked.
+    /// Where its own declaration ends: code after it in the function (or
+    /// module top level) it is declared in, outside any nested function or
+    /// class, always finds it initialized, and reads it unchecked.
     pub declared_at: Option<u32>,
+    /// The function and class depth of a binding
+    /// [`AstLowerer::declare_late_bindings_early`] declared at the top of its
+    /// scope; `None` for a lazy module's, at its top level. Its page name is
+    /// local, so it is not one of [`SharedRewriteState::tdz_names`].
+    pub local: Option<(u32, u32)>,
 }
 
 impl SharedRewriteState {
@@ -197,6 +212,23 @@ impl SharedRewriteState {
             }
             suffix += 1;
         }
+    }
+
+    /// A name for `base`'s use that is the same each time it is asked for;
+    /// it may stand in several scopes, as none of the page's names has it.
+    pub(crate) fn fixed_name(&mut self, base: &str) -> String {
+        if let Some(found) = self.fixed_names.get(base) {
+            return found.clone();
+        }
+        let name = self.alloc_fn_name(base);
+        self.fixed_names.insert(base.to_string(), name.clone());
+        name
+    }
+
+    /// A temporary named `base` and a fresh number.
+    pub(crate) fn fresh_temp(&mut self, base: &str) -> String {
+        let id = self.fresh_id();
+        self.alloc_fn_name(&format!("{base}{id}"))
     }
 
     /// The helpers checking lazy modules' lexical bindings, declared once.
@@ -473,6 +505,24 @@ pub(crate) struct AstLowerer<'a, 'b> {
 }
 
 impl<'a, 'b> AstLowerer<'a, 'b> {
+    /// `e` as a bare name a script may have set on the window, which the
+    /// identifier lowering would read through [`maybe_window_callee`]'s
+    /// guard: one the runtime does not map and no script surely set there.
+    fn maybe_window_global<'e>(
+        &self,
+        e: &'e Expression<'a>,
+    ) -> Option<&'e IdentifierReference<'a>> {
+        let Expression::Identifier(id) = unwrap_parens(e) else {
+            return None;
+        };
+        let name = id.name.as_str();
+        (id.is_global_reference(self.scoping)
+            && runtime_global(name).is_none()
+            && !self.shared.window_globals.contains(name)
+            && self.shared.maybe_window_globals.contains(name))
+        .then_some(id)
+    }
+
     pub(crate) fn new(
         source: &'a str,
         scoping: &'a Scoping,
@@ -537,15 +587,31 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             .map_or_else(|| id.name.to_string(), Clone::clone)
     }
 
-    /// Whether `id` can find its binding uninitialized: anywhere but the top
-    /// level of its own module after its declaration.
+    /// Whether `id` can find its binding uninitialized: anywhere but the
+    /// function (or module top level) declaring it after its declaration.
     fn tdz_check(&self, id: &IdentifierReference<'_>) -> bool {
         let Some(binding) = self.tdz_binding(id) else {
             return false;
         };
-        !(self.fn_depth == 0
-            && self.class_depth == 0
+        let (fn_depth, class_depth) = binding.local.unwrap_or((0, 0));
+        !(self.fn_depth == fn_depth
+            && self.class_depth == class_depth
             && binding.declared_at.is_some_and(|end| id.span.start >= end))
+    }
+
+    /// `id`'s binding, named `emitted` in the page, read so that it throws
+    /// while uninitialized; `None` if it never is.
+    fn tdz_read(&self, id: &IdentifierReference<'_>, emitted: &str) -> Option<String> {
+        if self.tdz_binding(id)?.local.is_none() {
+            return self.shared.tdz_read(emitted, &id.name);
+        }
+        let helpers = self.shared.tdz.as_ref()?;
+        Some(format!(
+            "({emitted} === {} ? {}({:?}) : {emitted})",
+            helpers.sentinel,
+            helpers.error,
+            id.name.as_str()
+        ))
     }
 
     /// `id op rhs`, `rhs` already lowered, for a binding that may be
@@ -563,7 +629,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         let source = id.name.as_str();
         let check = self.tdz_check(id);
         let read = if check {
-            self.shared.tdz_read(&name, source)
+            self.tdz_read(id, &name)
         } else {
             None
         }
@@ -644,7 +710,7 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             format!("{name}{op}")
         };
         let read = if check {
-            self.shared.tdz_read(&name, source)
+            self.tdz_read(id, &name)
         } else {
             None
         };
@@ -912,11 +978,23 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
     /// and its declaration left an assignment. A binding used before its
     /// declaration outside a nested function keeps it: that use is an error.
     /// A `var` moves only from the function body itself, which is its scope.
+    ///
+    /// A moved `let` or `const` keeps its temporal dead zone: it is declared
+    /// holding [`TdzHelpers::sentinel`], and joins [`Self::tdz`], so every
+    /// reference that may run before its declaration (any in a nested
+    /// function or class) is checked as a lazy module's binding is, and
+    /// throws `ReferenceError` until the assignment its declaration became
+    /// has run. References after it in its own function are left plain.
     fn declare_late_bindings_early(&mut self, stmts: &[Statement<'a>], at: u32, is_body: bool) {
         if self.fn_depth == 0 {
             return;
         }
-        let mut candidates: Vec<(SymbolId, u32, &BindingIdentifier<'a>, bool)> = Vec::new();
+        let mut candidates: Vec<(
+            SymbolId,
+            Span,
+            &BindingIdentifier<'a>,
+            VariableDeclarationKind,
+        )> = Vec::new();
         for stmt in stmts {
             let Statement::VariableDeclaration(decl) = stmt else {
                 continue;
@@ -938,18 +1016,28 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             let Some(symbol) = id.symbol_id.get() else {
                 continue;
             };
+            // A `const` the page writes to stays `const`, so the write still
+            // throws `TypeError` (`symbol_is_mutated` is false for a `const`).
+            let written = decl.kind == VariableDeclarationKind::Const
+                && self
+                    .scoping
+                    .get_resolved_references(symbol)
+                    .any(|r| r.is_write());
             if declarator.init.is_none()
+                || written
                 || self.scoping.symbol_span(symbol) != id.span
                 || is_elidable_dom_declarator(declarator, self.bindings, self.resolver)
             {
                 continue;
             }
-            candidates.push((symbol, decl.span.start, id, is_var));
+            candidates.push((symbol, decl.span, id, decl.kind));
         }
         if candidates.is_empty() {
             return;
         }
-        let Some(first) = stmts.first() else {
+        // An elided DOM lookup is removed with its line, and an insertion
+        // before it with it; the statements it skips name nothing that stays.
+        let Some(first) = stmts.iter().find(|stmt| !self.is_elided_statement(stmt)) else {
             return;
         };
         // An insertion right after the brace would be lost when an async body
@@ -967,22 +1055,35 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
         }
         let mut lexical = Vec::new();
         let mut vars = Vec::new();
-        for (symbol, start, id, is_var) in candidates {
+        for (symbol, span, id, kind) in candidates {
             let mut early = uses
                 .uses
                 .iter()
-                .filter(|(s, at, _)| *s == symbol && *at < start)
+                .filter(|(s, at, _)| *s == symbol && *at < span.start)
                 .peekable();
             if early.peek().is_none() || !early.all(|(_, _, nested)| *nested) {
                 continue;
             }
-            self.late_declarations.insert(start);
+            self.late_declarations.insert(span.start);
             let name = self.bound_name(id).to_string();
-            if is_var {
+            if kind == VariableDeclarationKind::Var {
                 vars.push(name);
-            } else {
-                lexical.push(name);
+                continue;
             }
+            let sentinel = self.shared.tdz_helpers().sentinel;
+            lexical.push(format!("{name} = {sentinel}"));
+            self.tdz.insert(
+                symbol,
+                TdzBinding {
+                    kind: if kind == VariableDeclarationKind::Const {
+                        TdzKind::Const
+                    } else {
+                        TdzKind::Let
+                    },
+                    declared_at: Some(span.end),
+                    local: Some((self.fn_depth, self.class_depth)),
+                },
+            );
         }
         let mut declared = String::new();
         if !lexical.is_empty() {
@@ -995,6 +1096,20 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
             let at = first.span().start;
             self.editor.replace(Span::new(at, at), declared);
         }
+    }
+
+    /// `stmt` is a declaration [`Self::visit_variable_declaration`] removes
+    /// whole: every declarator an elided DOM lookup, in a function.
+    fn is_elided_statement(&self, stmt: &Statement<'a>) -> bool {
+        let Statement::VariableDeclaration(decl) = stmt else {
+            return false;
+        };
+        self.fn_depth > 0
+            && self.in_for_header == 0
+            && decl
+                .declarations
+                .iter()
+                .all(|d| is_elidable_dom_declarator(d, self.bindings, self.resolver))
     }
 
     /// `object.prop` written to is a property one of the page's setters may
@@ -1161,7 +1276,10 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                     }
                     // A `<progress>` keeps what was written in its attribute and
                     // clamps what it reads, and a file input's is its files':
-                    // only the runtime knows either.
+                    // only the runtime knows either. A `<progress>`'s and a
+                    // `<meter>`'s (a target of this kind too) read as a
+                    // double, so a compound assignment needs no conversion,
+                    // and one to an own `value` a script defined sees that.
                     TargetKind::Progress | TargetKind::File => {
                         format_assignment(&format!("Eldur.wrap({id}).value"), op, &rhs_str)
                     }
@@ -1194,8 +1312,11 @@ impl<'a, 'b> AstLowerer<'a, 'b> {
                 "hidden" => {
                     format_inverted_bool_assignment(&format!("{id}.visible"), op, right, &rhs_str)
                 }
-                // A media element's source is its player's, which the runtime loads.
-                "src" if target.kind == TargetKind::Media => {
+                // A media element's source is its player's, which the runtime
+                // loads. A box has no `source`: an `<img>` converted to one is
+                // drawn by an `Image` it holds, or will once the runtime gives
+                // it one.
+                "src" if matches!(target.kind, TargetKind::Media | TargetKind::Box) => {
                     format_assignment(&format!("Eldur.wrap({id}).src"), op, &rhs_str)
                 }
                 // An object URL is no URL QML's Image loads: the runtime
@@ -1390,7 +1511,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 // assignment or an update is checked as a whole.
                 self.tdz_target(it)
             } else if reference.is_read() && self.tdz_check(it) {
-                self.shared.tdz_read(&name, &it.name)
+                self.tdz_read(it, &name)
             } else {
                 None
             };
@@ -1414,117 +1535,61 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             return;
         }
 
-        let mapped = match it.name.as_str() {
-            "setTimeout" => Some("Eldur.setTimeout"),
-            "setInterval" => Some("Eldur.setInterval"),
-            "clearTimeout" => Some("Eldur.clearTimeout"),
-            "clearInterval" => Some("Eldur.clearInterval"),
-            "requestAnimationFrame" => Some("Eldur.requestAnimationFrame"),
-            "cancelAnimationFrame" => Some("Eldur.cancelAnimationFrame"),
-            "queueMicrotask" => Some("Eldur.queueMicrotask"),
-            "Promise" => Some("Eldur.Promise"),
-            "structuredClone" => Some("Eldur.structuredClone"),
-            "performance" => Some("Eldur.performance"),
-            "localStorage" => Some("Eldur.localStorage"),
-            "sessionStorage" => Some("Eldur.sessionStorage"),
-            "fetch" => Some("Eldur.fetch"),
-            "alert" => Some("Eldur.alert"),
-            "confirm" => Some("Eldur.confirm"),
-            "prompt" => Some("Eldur.prompt"),
-            "atob" => Some("Eldur.atob"),
-            "btoa" => Some("Eldur.btoa"),
-            "matchMedia" => Some("Eldur.matchMedia"),
-            "location" => Some("Eldur.location"),
-            "history" => Some("Eldur.history"),
-            "navigator" => Some("Eldur.navigator"),
-            "Event" => Some("Eldur.Event"),
-            "Option" => Some("Eldur.Option"),
-            "FormData" => Some("Eldur.FormData"),
-            "URLSearchParams" => Some("Eldur.URLSearchParams"),
-            "AbortController" => Some("Eldur.AbortController"),
-            "CustomEvent" => Some("Eldur.CustomEvent"),
-            "EventTarget" => Some("Eldur.EventTarget"),
-            "KeyboardEvent" => Some("Eldur.KeyboardEvent"),
-            "MouseEvent" => Some("Eldur.MouseEvent"),
-            "PointerEvent" => Some("Eldur.PointerEvent"),
-            "FocusEvent" => Some("Eldur.FocusEvent"),
-            "InputEvent" => Some("Eldur.InputEvent"),
-            "WheelEvent" => Some("Eldur.WheelEvent"),
-            "MutationObserver" => Some("Eldur.MutationObserver"),
-            "Node" => Some("Eldur.Node"),
-            "NodeFilter" => Some("Eldur.NodeFilter"),
-            "SVGLength" => Some("Eldur.SVGLength"),
-            "Range" => Some("Eldur.Range"),
-            "ResizeObserver" => Some("Eldur.ResizeObserver"),
-            "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
-            "HTMLElement" => Some("Eldur.HTMLElement"),
-            "HTMLMediaElement" => Some("Eldur.HTMLMediaElement"),
-            "HTMLVideoElement" => Some("Eldur.HTMLVideoElement"),
-            "HTMLAudioElement" => Some("Eldur.HTMLAudioElement"),
-            "MediaStream" => Some("Eldur.MediaStream"),
-            "MediaStreamTrack" => Some("Eldur.MediaStreamTrack"),
-            "MediaDeviceInfo" => Some("Eldur.MediaDeviceInfo"),
-            "MediaDevices" => Some("Eldur.MediaDevices"),
-            "DOMException" => Some("Eldur.DOMException"),
-            "RTCPeerConnection" => Some("Eldur.RTCPeerConnection"),
-            "RTCDataChannel" => Some("Eldur.RTCDataChannel"),
-            "RTCSessionDescription" => Some("Eldur.RTCSessionDescription"),
-            "RTCIceCandidate" => Some("Eldur.RTCIceCandidate"),
-            "RTCPeerConnectionIceEvent" => Some("Eldur.RTCPeerConnectionIceEvent"),
-            "RTCDataChannelEvent" => Some("Eldur.RTCDataChannelEvent"),
-            "RTCRtpSender" => Some("Eldur.RTCRtpSender"),
-            "RTCRtpReceiver" => Some("Eldur.RTCRtpReceiver"),
-            "RTCRtpTransceiver" => Some("Eldur.RTCRtpTransceiver"),
-            "RTCTrackEvent" => Some("Eldur.RTCTrackEvent"),
-            "RTCSctpTransport" => Some("Eldur.RTCSctpTransport"),
-            "RTCError" => Some("Eldur.RTCError"),
-            "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
-            "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
-            "Blob" => Some("Eldur.Blob"),
-            "File" => Some("Eldur.File"),
-            "FileReader" => Some("Eldur.FileReader"),
-            "ProgressEvent" => Some("Eldur.ProgressEvent"),
-            // The engine's URL with the object URL methods; the runtime
-            // cannot name its own `URL` without hiding the engine's.
-            "URL" => Some("Eldur.window.URL"),
-            "Element" => Some("Eldur.Element"),
-            "CharacterData" => Some("Eldur.CharacterData"),
-            "Text" => Some("Eldur.Text"),
-            "CDATASection" => Some("Eldur.CDATASection"),
-            "Comment" => Some("Eldur.Comment"),
-            "ProcessingInstruction" => Some("Eldur.ProcessingInstruction"),
-            "Document" => Some("Eldur.Document"),
-            "DocumentFragment" => Some("Eldur.DocumentFragment"),
-            "DocumentType" => Some("Eldur.DocumentType"),
-            "Attr" => Some("Eldur.Attr"),
-            "NodeList" => Some("Eldur.NodeList"),
-            "HTMLCollection" => Some("Eldur.HTMLCollection"),
-            "Window" => Some("Eldur.Window"),
-            "Animation" => Some("Eldur.Animation"),
-            "customElements" => Some("Eldur.customElements"),
-            "getComputedStyle" => Some("Eldur.getComputedStyle"),
-            "scrollTo" => Some("Eldur.scrollTo"),
-            "scrollBy" => Some("Eldur.scrollBy"),
-            "scroll" => Some("Eldur.scroll"),
-            "innerWidth" => Some("Eldur.window.innerWidth"),
-            "innerHeight" => Some("Eldur.window.innerHeight"),
-            "scrollX" => Some("Eldur.window.scrollX"),
-            "scrollY" => Some("Eldur.window.scrollY"),
-            "pageXOffset" => Some("Eldur.window.pageXOffset"),
-            "pageYOffset" => Some("Eldur.window.pageYOffset"),
-            "devicePixelRatio" => Some("Eldur.window.devicePixelRatio"),
-            "document" => Some("Eldur.document"),
-            // A page is the top-level browsing context: its parent, its top
-            // and its frames collection are its window.
-            "window" | "globalThis" | "self" | "parent" | "top" | "frames" => Some("Eldur.window"),
-            _ => None,
-        };
+        let mapped = runtime_global(it.name.as_str());
         if let Some(rep) = mapped {
             self.editor.replace(it.span, rep);
         } else if self.shared.window_globals.contains(it.name.as_str()) {
             self.editor
                 .replace(it.span, format!("Eldur.window.{}", it.name));
+        } else if self.shared.maybe_window_globals.contains(it.name.as_str()) {
+            let name = &it.name;
+            let reference = it.reference_id.get().map(|r| self.scoping.get_reference(r));
+            let writes = reference.is_some_and(|r| r.is_write());
+            let reads = reference.is_some_and(|r| r.is_read());
+            let strict =
+                reference.is_some_and(|r| self.scoping.scope_flags(r.scope_id()).is_strict_mode());
+            // A sloppy write that reads nothing sets the window property, as
+            // an assignment to a name nothing declares does. One that reads
+            // first (`++`, `+=`, `||=`), or any strict one, is a place that
+            // throws ReferenceError, as the bare name does, unless the
+            // window has it. A read is what the window has of that name,
+            // a property or an element, else the bare name, which throws
+            // ReferenceError as in a browser.
+            let text = if writes && !reads && !strict {
+                format!("Eldur.window.{name}")
+            } else if writes {
+                maybe_window_place(name, strict)
+            } else {
+                maybe_window_read(name)
+            };
+            self.editor.replace(it.span, text);
         }
+    }
+
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        walk::walk_expression_statement(self, it);
+        // A statement lowered to text that starts with `(`, `[`, `` ` ``, `+`,
+        // `-`, `/` or `{` would continue the expression of a line before it
+        // without a semicolon (or be a block), where the source started a
+        // statement. `0, ` keeps it one: nothing the statement goes on with
+        // binds looser than the comma. A statement the author wrote with such
+        // a start already continues that line, in the browser as here.
+        let start = it.span.start;
+        let hazard = |c: Option<char>| matches!(c, Some('(' | '[' | '`' | '+' | '-' | '/' | '{'));
+        if !hazard(self.editor.slice(it.span).chars().next())
+            && hazard(self.editor.first_char_from(start))
+        {
+            self.editor.prefix_at(start, "0, ");
+        }
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        if let Some(id) = self.maybe_window_global(&it.tag) {
+            self.editor.replace(id.span, maybe_window_callee(&id.name));
+            self.visit_template_literal(&it.quasi);
+            return;
+        }
+        walk::walk_tagged_template_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
@@ -1720,7 +1785,13 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
             let lhs_str = self.editor.extract_and_consume(it.left.span());
             self.visit_expression(&it.right);
             let rhs_str = self.editor.extract_and_consume(it.right.span());
-            let rep = format_assignment(&lhs_str, it.operator, &rhs_str);
+            let rep = match &it.left {
+                AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                    maybe_window_logical(&lhs_str, &id.name, it.operator, &rhs_str)
+                }
+                _ => None,
+            }
+            .unwrap_or_else(|| format_assignment(&lhs_str, it.operator, &rhs_str));
             self.editor.replace(it.span, rep);
             return;
         }
@@ -1835,6 +1906,15 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        // `typeof` and `delete` of a name nothing declares do not throw: the
+        // window property, unset or not, answers as the bare name would.
+        if matches!(it.operator, UnaryOperator::Typeof | UnaryOperator::Delete)
+            && let Some(id) = self.maybe_window_global(&it.argument)
+        {
+            self.editor
+                .replace(id.span, format!("Eldur.window.{}", id.name));
+            return;
+        }
         if it.operator == UnaryOperator::Delete {
             // `delete window?.onload` parses, unlike an optional-chain
             // assignment, and deletes the same property.
@@ -1872,6 +1952,14 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if let Some(id) = self.maybe_window_global(&it.callee) {
+            self.editor.replace(id.span, maybe_window_callee(&id.name));
+            for arg in &it.arguments {
+                self.visit_argument(arg);
+            }
+            return;
+        }
+
         // 1. Direct DOM query call on global `document`
         if let Some(query) = extract_dom_query_from_call(it, self.scoping) {
             match &query {
@@ -2428,7 +2516,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 if regular_props.is_empty() {
                     out_decls.push(format!("{rest_name} = Eldur.objectRest({init_str}, [])"));
                 } else {
-                    let tmp = format!("__eldur_obj_{}", self.shared.fresh_id());
+                    let tmp = self.shared.fresh_temp("__eldur_obj_");
                     if hoist_top_var {
                         self.hoisted_top_vars.push(tmp.clone());
                     }
@@ -2500,7 +2588,9 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
         walk::walk_catch_clause(self, it);
         if it.param.is_none() {
             let header_span = Span::new(it.span.start, it.body.span.start);
-            self.editor.replace(header_span, "catch (__eldur_err) ");
+            let param = self.shared.fixed_name("__eldur_err");
+            self.editor
+                .replace(header_span, format!("catch ({param}) "));
         }
     }
 
@@ -2721,9 +2811,8 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                     .replace(Span::new(insert_pos, insert_pos), format!(" {inits}"));
             } else {
                 let ctor_code = if it.heritage.is_some() {
-                    format!(
-                        "\n    constructor(...__eldur_args) {{ super(...__eldur_args); {inits} }}"
-                    )
+                    let args = self.shared.fixed_name("__eldur_args");
+                    format!("\n    constructor(...{args}) {{ super(...{args}); {inits} }}")
                 } else {
                     format!("\n    constructor() {{ {inits} }}")
                 };
@@ -2756,7 +2845,7 @@ impl<'a> Visit<'a> for AstLowerer<'a, '_> {
                 // so the class is held under that name.
                 let tmp = match &it.id {
                     Some(id) => self.bound_name(id).to_owned(),
-                    None => format!("__eldurCls_{}", self.shared.fresh_id()),
+                    None => self.shared.fresh_temp("__eldurCls_"),
                 };
                 let inits = static_inits
                     .iter()
@@ -2794,6 +2883,190 @@ impl StaticInit {
             Self::Block(body) => format!("(function() {{ {body} }}).call({class});"),
         }
     }
+}
+
+/// What the runtime gives a page for a global name QML lacks or has another
+/// meaning for.
+fn runtime_global(name: &str) -> Option<&'static str> {
+    match name {
+        "setTimeout" => Some("Eldur.setTimeout"),
+        "setInterval" => Some("Eldur.setInterval"),
+        "clearTimeout" => Some("Eldur.clearTimeout"),
+        "clearInterval" => Some("Eldur.clearInterval"),
+        "requestAnimationFrame" => Some("Eldur.requestAnimationFrame"),
+        "cancelAnimationFrame" => Some("Eldur.cancelAnimationFrame"),
+        "queueMicrotask" => Some("Eldur.queueMicrotask"),
+        "Promise" => Some("Eldur.Promise"),
+        "structuredClone" => Some("Eldur.structuredClone"),
+        "performance" => Some("Eldur.performance"),
+        "localStorage" => Some("Eldur.localStorage"),
+        "sessionStorage" => Some("Eldur.sessionStorage"),
+        "fetch" => Some("Eldur.fetch"),
+        "alert" => Some("Eldur.alert"),
+        "confirm" => Some("Eldur.confirm"),
+        "prompt" => Some("Eldur.prompt"),
+        "atob" => Some("Eldur.atob"),
+        "btoa" => Some("Eldur.btoa"),
+        "matchMedia" => Some("Eldur.matchMedia"),
+        "location" => Some("Eldur.location"),
+        "history" => Some("Eldur.history"),
+        "navigator" => Some("Eldur.navigator"),
+        "Event" => Some("Eldur.Event"),
+        "Option" => Some("Eldur.Option"),
+        "FormData" => Some("Eldur.FormData"),
+        "URLSearchParams" => Some("Eldur.URLSearchParams"),
+        "AbortController" => Some("Eldur.AbortController"),
+        "CustomEvent" => Some("Eldur.CustomEvent"),
+        "EventTarget" => Some("Eldur.EventTarget"),
+        "KeyboardEvent" => Some("Eldur.KeyboardEvent"),
+        "MouseEvent" => Some("Eldur.MouseEvent"),
+        "PointerEvent" => Some("Eldur.PointerEvent"),
+        "FocusEvent" => Some("Eldur.FocusEvent"),
+        "InputEvent" => Some("Eldur.InputEvent"),
+        "WheelEvent" => Some("Eldur.WheelEvent"),
+        "MutationObserver" => Some("Eldur.MutationObserver"),
+        "Node" => Some("Eldur.Node"),
+        "NodeFilter" => Some("Eldur.NodeFilter"),
+        "SVGLength" => Some("Eldur.SVGLength"),
+        "Range" => Some("Eldur.Range"),
+        "ResizeObserver" => Some("Eldur.ResizeObserver"),
+        "IntersectionObserver" => Some("Eldur.IntersectionObserver"),
+        "HTMLElement" => Some("Eldur.HTMLElement"),
+        "HTMLMediaElement" => Some("Eldur.HTMLMediaElement"),
+        "HTMLVideoElement" => Some("Eldur.HTMLVideoElement"),
+        "HTMLAudioElement" => Some("Eldur.HTMLAudioElement"),
+        "MediaStream" => Some("Eldur.MediaStream"),
+        "MediaStreamTrack" => Some("Eldur.MediaStreamTrack"),
+        "MediaDeviceInfo" => Some("Eldur.MediaDeviceInfo"),
+        "MediaDevices" => Some("Eldur.MediaDevices"),
+        "DOMException" => Some("Eldur.DOMException"),
+        "RTCPeerConnection" => Some("Eldur.RTCPeerConnection"),
+        "RTCDataChannel" => Some("Eldur.RTCDataChannel"),
+        "RTCSessionDescription" => Some("Eldur.RTCSessionDescription"),
+        "RTCIceCandidate" => Some("Eldur.RTCIceCandidate"),
+        "RTCPeerConnectionIceEvent" => Some("Eldur.RTCPeerConnectionIceEvent"),
+        "RTCDataChannelEvent" => Some("Eldur.RTCDataChannelEvent"),
+        "RTCRtpSender" => Some("Eldur.RTCRtpSender"),
+        "RTCRtpReceiver" => Some("Eldur.RTCRtpReceiver"),
+        "RTCRtpTransceiver" => Some("Eldur.RTCRtpTransceiver"),
+        "RTCTrackEvent" => Some("Eldur.RTCTrackEvent"),
+        "RTCSctpTransport" => Some("Eldur.RTCSctpTransport"),
+        "RTCError" => Some("Eldur.RTCError"),
+        "RTCErrorEvent" => Some("Eldur.RTCErrorEvent"),
+        "PromiseRejectionEvent" => Some("Eldur.PromiseRejectionEvent"),
+        "Blob" => Some("Eldur.Blob"),
+        "File" => Some("Eldur.File"),
+        "FileReader" => Some("Eldur.FileReader"),
+        "ProgressEvent" => Some("Eldur.ProgressEvent"),
+        // The engine's URL with the object URL methods; the runtime
+        // cannot name its own `URL` without hiding the engine's.
+        "URL" => Some("Eldur.window.URL"),
+        "Element" => Some("Eldur.Element"),
+        "CharacterData" => Some("Eldur.CharacterData"),
+        "Text" => Some("Eldur.Text"),
+        "CDATASection" => Some("Eldur.CDATASection"),
+        "Comment" => Some("Eldur.Comment"),
+        "ProcessingInstruction" => Some("Eldur.ProcessingInstruction"),
+        "Document" => Some("Eldur.Document"),
+        "DocumentFragment" => Some("Eldur.DocumentFragment"),
+        "DocumentType" => Some("Eldur.DocumentType"),
+        "Attr" => Some("Eldur.Attr"),
+        "NodeList" => Some("Eldur.NodeList"),
+        "HTMLCollection" => Some("Eldur.HTMLCollection"),
+        "Window" => Some("Eldur.Window"),
+        "Animation" => Some("Eldur.Animation"),
+        "customElements" => Some("Eldur.customElements"),
+        "getComputedStyle" => Some("Eldur.getComputedStyle"),
+        "scrollTo" => Some("Eldur.scrollTo"),
+        "scrollBy" => Some("Eldur.scrollBy"),
+        "scroll" => Some("Eldur.scroll"),
+        "innerWidth" => Some("Eldur.window.innerWidth"),
+        "innerHeight" => Some("Eldur.window.innerHeight"),
+        "scrollX" => Some("Eldur.window.scrollX"),
+        "scrollY" => Some("Eldur.window.scrollY"),
+        "pageXOffset" => Some("Eldur.window.pageXOffset"),
+        "pageYOffset" => Some("Eldur.window.pageYOffset"),
+        "devicePixelRatio" => Some("Eldur.window.devicePixelRatio"),
+        "document" => Some("Eldur.document"),
+        // A page is the top-level browsing context: its parent, its top
+        // and its frames collection are its window.
+        "window" | "globalThis" | "self" | "parent" | "top" | "frames" => Some("Eldur.window"),
+        _ => None,
+    }
+}
+
+/// Whether a read of `name`, a name a script may have set on the window,
+/// finds it there: a property of the window, or else an element of that id,
+/// one of the window's named properties (HTML §7.2.2.3). `in` sees no
+/// element, as the window's proxy traps `get` alone; a get of a name the
+/// window has no property of runs no getter, and finds the element if any.
+/// `void 0`, not `undefined`, which a page's parameter or local may name.
+fn maybe_window_has(name: &str) -> String {
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== void 0")
+}
+
+/// A read of `name`, a name a script may have set on the window: what the
+/// window has of that name, else the bare name, which throws ReferenceError
+/// as in a browser.
+fn maybe_window_read(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window.{name} : {name})")
+}
+
+/// A callee for a bare call of `name`, a name a script may have set on the
+/// window: the window's property, called on the window, as for a name a
+/// script surely set there. Without one, the object made from the bare name
+/// throws ReferenceError, as the call would in a browser.
+fn maybe_window_callee(name: &str) -> String {
+    let has = maybe_window_has(name);
+    format!("({has} ? Eldur.window : {{ {name}: {name} }}).{name}")
+}
+
+/// A place for a write of `name`, a name a script may have set on the window,
+/// that reads it first or is strict: the window's property when the window
+/// has one, else one whose accessors use the bare name, which throws
+/// ReferenceError as in a browser. The object is chosen before anything the
+/// write evaluates runs, as the bare name is resolved first (ECMA-262
+/// ResolveBinding); a read through the getter throws before the right-hand
+/// side runs, and a strict write through the setter after it (PutValue).
+/// The setter reads the name rather than writing it: Qt answers a write to
+/// an unknown global with a generic Error, not ReferenceError. A sloppy
+/// place is the window's where a read finds an element of that id, which the
+/// write then shadows; Chromium throws ReferenceError at a strict write of
+/// such a name, as at one of a name nothing has.
+fn maybe_window_place(name: &str, strict: bool) -> String {
+    let has = if strict {
+        format!("\"{name}\" in Eldur.window")
+    } else {
+        maybe_window_has(name)
+    };
+    format!(
+        "({has} ? Eldur.window : \
+         {{ get {name}() {{ return {name}; }}, set {name}({name}_) {{ {name}; }} }}).{name}"
+    )
+}
+
+/// A sloppy logical assignment to a [`maybe_window_place`]. The name is
+/// resolved once, before the read (ECMA-262 §13.15.2), so the write lands
+/// where the read found it, even once a getter there deleted it: on the
+/// window, as a read that found no such name has already thrown
+/// ReferenceError. Nothing is chosen a second time, and the right-hand side
+/// stays where it was, so an `await` or `yield` in it keeps its function. A
+/// strict one is left to choose its place twice: its write checks the
+/// binding again (PutValue), and throws ReferenceError when the getter
+/// deleted the name, as Chromium does.
+fn maybe_window_logical(
+    lhs: &str,
+    name: &str,
+    op: AssignmentOperator,
+    rhs: &str,
+) -> Option<String> {
+    let logic = logical_binary_op(op)?;
+    if lhs != maybe_window_place(name, false) {
+        return None;
+    }
+    let read = maybe_window_read(name);
+    Some(format!("({read} {logic} (Eldur.window.{name} = {rhs}))"))
 }
 
 fn compound_binary_op(op: AssignmentOperator) -> Option<&'static str> {

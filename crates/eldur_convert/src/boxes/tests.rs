@@ -419,3 +419,36 @@ fn lists_reset_list_item() {
         assert!(tree.contains(line), "{line} in\n{tree}");
     }
 }
+
+/// [`outline`], keeping the elements `html` names with `id` as a script that
+/// finds them would.
+fn outline_keeping(html: &str) -> String {
+    let doc = Document::parse(html);
+    let viewport = Viewport::default();
+    let (sheets, _) = collect_stylesheets(&doc, &mut NoSheets, &viewport);
+    let styles = compute_styles(&doc, &sheets, &viewport);
+    let keep: HashSet<NodeId> = doc
+        .descendants(doc.root())
+        .filter(|&n| doc.element(n).is_some_and(|e| e.id().is_some()))
+        .collect();
+    let mut diags = Diagnostics::new("test.html");
+    let tree = build_with(&doc, &styles, Some(&keep), None, None, &mut diags).expect("root box");
+    let mut out = String::new();
+    print_box(&doc, &tree, 0, &mut out);
+    out
+}
+
+/// A `<script>` a script finds by tag is kept as an element, but it never
+/// renders: the text around it stays one line, as in Chromium, where
+/// `before<script>…</script>after` reads `beforeafter`.
+#[test]
+fn a_kept_script_between_text_leaves_the_line_whole() {
+    assert_eq!(
+        outline_keeping(
+            "<body><p>before<script id=s>document.getElementsByTagName('p')</script>after</p>\
+             <div>x</div><script id=t></script><div>y</div></body>"
+        ),
+        "block <html>\n  block <body>\n    block <p> [\"before\"atomic:block<script> [\"document.getElementsByTagName('p')\"]\"after\"]\n    \
+         block <div> [\"x\"]\n    block <script>\n    block <div> [\"y\"]\n"
+    );
+}

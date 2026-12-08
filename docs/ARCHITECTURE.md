@@ -67,9 +67,20 @@ and `<img src>`.
   It follows redirects itself (at most 10, to http or https only). It is
   bounded by `Limits`: a timeout per request, a size cap per resource and
   in total (decoded `data:` URLs and bodies that break off included), and
-  a cap on the number of requests, each redirect hop one. A reference
-  that fails or is refused is a `warning[fetch]` naming its URL; only the
-  page failing is an error. Credentials in the page's URL go to its origin
+  a cap on the number of requests, each redirect hop one (by default
+  30 s, 16 MiB, 64 MiB and 256). `eldur convert` sets the first three with
+  `--fetch-timeout`, `--max-resource-size` and `--max-total-size`; a large
+  file is still one request, so the count has no option. The total counts
+  the page and every other file, so a total not given is the default plus
+  the file limit when that is raised past its default: raising the file
+  limit alone lets one file that large through beside up to 64 MiB of the
+  rest. A total given is the total. A reference
+  that fails or is refused is a `warning[fetch]` naming its URL, and one a
+  bound refused names the bound (`Limit`), which the CLI follows with the
+  option that raises it (`HttpResources::diagnostics_with`); only the
+  page failing is an error. The converter adds no warning of its own for
+  an `<img>`, poster or media file the resolver reported
+  (`Resources::reported`), so each is named once, with why. Credentials in the page's URL go to its origin
   only and are in no URL it reports. It reaches only the public
   internet (`Reach::Public`): the page, a reference or a redirect hop that
   leads to this machine, a private network or a link-local address is
@@ -79,16 +90,26 @@ and `<img src>`.
   Absolute `<img>` and `background-image` URLs are fetched and copied too;
   one a fetching resolver refused is not handed to Qt
   (`Resources::fetches_web`); with a local page, whose resolver fetches
-  nothing, Qt loads them. `MixedResources` puts it beside a local resolver
-  for a library user whose local page references the web; everything in a
-  fetched document or sheet goes to the web side, and a background whose
-  sheet is unknown is tried against the fetched bases only once one is
-  among them, so fetched content never reads local files. `convert_url`
-  is the whole round. The files of each `@font-face` the page's styles
-  name (every face, on a page with scripts) are read the same way, in the
-  order of `src` up to the first TrueType or OpenType one, written under
-  `assets/`, and loaded by a `FontLoader` on the root, which registers
-  itself with `eldur_fonts.js` (`crates/eldur_convert/src/web_fonts.rs`).
+  nothing, Qt loads them. Under `Reach::Public` every `<video>` and
+  `<audio>` file is fetched and copied as well, within the same `Limits`
+  (one past them is a `warning[fetch]` naming its URL and the limit, and
+  its element has no source): Qt's player follows redirects and looks
+  names up again at run time, where no check of the resolver's holds, so
+  it plays the copy and makes no request. Under `Reach::Any` media is
+  streamed (`Resources::stream`), but for a file of the page's origin when
+  the page's URL gave credentials: the player has none, and no URL handed
+  to it may carry them, so that file is fetched with them and copied
+  (`Resources::copies_media`). `MixedResources` puts it beside a local
+  resolver for a library user whose local page references the web;
+  everything in a fetched document or sheet goes to the web side, and a
+  background whose sheet is unknown is tried against the fetched bases
+  only once one is among them, so fetched content never reads local
+  files. `convert_url` is the whole round. The files of each `@font-face`
+  the page's styles name (every face, on a page with scripts) are read the
+  same way, in the order of `src` up to the first TrueType or OpenType one,
+  written under `assets/`, and loaded by a `FontLoader` on the root, which
+  registers itself with `eldur_fonts.js`
+  (`crates/eldur_convert/src/web_fonts.rs`).
 
 `eldur convert <url>` takes only an input spelled `http://` or `https://`
 (`https:report.html` is a file). It writes to `<host>-<last path

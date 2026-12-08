@@ -102,7 +102,12 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
   - The attributes are the state; the `ProgressBar`'s `to`, `value` and `indeterminate` follow every write or removal of either attribute.
   - `max` is the attribute parsed by HTML's rules for floating-point numbers (leading whitespace skipped, trailing text ignored) when that is above 0, otherwise 1. `value` is its attribute parsed the same way, 0 when absent or invalid, clamped to `[0, max]`; the attribute keeps what was written (`value = 2000` with `max` 1000 reads 1000, `getAttribute("value")` is `"2000"`). `position` is -1 without a `value` attribute, otherwise `value / max`.
   - Setting `max` to 0 or less does nothing; setting `value` below 0 writes `"0"`; a non-finite number for either throws Chromium's `TypeError`.
-  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said. `<meter>` keeps the generic number mapping.
+  - A bar converted without its attributes (`eldurAttrs`) takes `to`, `value` and `indeterminate` as what its attributes said; its `to` stands for `max` only until the page writes or removes a `max`. From then on a missing `max` is 1, as in a browser: `<progress max=20 value=10>` that loses its `max` reads `max` 1, `value` 1 and `position` 1, kept attributes or not, and `value` 10 again once its `max` is 20 again.
+- **`<meter>` `value` / `min` / `max` / `low` / `high` / `optimum`** (HTML §4.10.14):
+  - Each reads as a double: its attribute parsed as a float, else its default (`min` 0, `max` 1, `value` 0, `low` `min`, `high` `max`, `optimum` halfway), then clamped in the spec's order: `max` no less than `min`; `value`, `low` and `optimum` within `[min, max]`; `high` within `[low, max]`. `<meter min=10 max=5 value=20>` reads 10 for all six. So `m.value += 1` adds numbers.
+  - Setting one writes the number to its attribute unclamped (`value = 250` with `max` 100 reads 100, `getAttribute("value")` is `"250"`); a non-finite number throws Chromium's `TypeError`. The `ProgressBar`'s `from`, `to` and `value` follow every write or removal.
+  - A bar converted without its attributes takes `from`, `to` and `value` as its `min`, `max` and `value` until the page writes or removes that one.
+  - Not yet: the bar's colour keeps the `low`, `high` and `optimum` it was converted with.
 
 ### 3.3 Geometry & Layout Read Properties
 
@@ -138,6 +143,8 @@ Mapping depends on the `TargetKind` of the resolved `QmlTarget`:
 ## 4. Inline Style (`el.style.<prop>`), `style.cssText`, and `getComputedStyle`
 
 On a page with cascade rules a script's `el.style.<prop>` holds over the class bindings until it is cleared. `style.display` goes through `Eldur.setStyle`, not `visible`, and a write that a static property cannot show adopts the element to the runtime path (`touches_inline_style`, `adopts_for_inline`). `el.hidden` reads and writes the attribute: revealing an element with inline `display:none` leaves it hidden, as in Chromium.
+
+On a page without cascade rules a box the converter laid out among a block's lines (`EldurLines`, as a hidden `<video>` between text nodes is) takes a line of its own while a script's `style.display` is block-level (`block`, `flex`, `grid`, `table`, `list-item`, `flow-root`), and goes back on the lines when it is inline-level or cleared: `EldurLines.setBlockLevel(item, on, root)`, whose `root` says the display makes it a formatting context's root (`flow-root`, `flex`, `grid`, `table`), which no margin collapses through. A box whose margins put it in an item of its own (`eldurPlacesBox`) takes the line with that item, margins and all. Which of the two it is stays with the box: moved to other lines, it is placed there as its `display` says, and the lines it left forget it. Its vertical margins collapse with those of a block-level box beside it, not with the block's own (layout.md, *A block-level box on the lines*).
 
 ### 4.1 Static Property Lowering (when `el` is a resolved `QmlTarget`)
 
@@ -274,6 +281,7 @@ Reading geometry (`getBoundingClientRect`, `offset*`, `client*`, `scroll*`,
 - `new Event(type, opts?)` and `new CustomEvent(type, opts?)` (with `detail`, `bubbles`, `cancelable`, `preventDefault()`, `stopPropagation()`, `stopImmediatePropagation()`, `defaultPrevented`).
 - Typed event constructors: `new KeyboardEvent(type, opts?)`, `new MouseEvent(type, opts?)`, `new PointerEvent(type, opts?)`, `new FocusEvent(type, opts?)`, `new InputEvent(type, opts?)`, `new WheelEvent(type, opts?)`.
 - `new EventTarget()`: standalone event target supporting `addEventListener`, `removeEventListener`, and `dispatchEvent`.
+- A listener the runtime dispatches to (`Eldur.listen`, `Eldur.setOn`) that throws is reported, and the dispatch goes on (DOM §2.10, inner invoke): the next listeners run, the event's default follows unless it was cancelled (a file input's chooser opens), and `dispatchEvent` returns. The report is a cancelable `error` event at `window`, with `message` `Uncaught <String(error)>` and `error`, then, unless a listener cancelled it, `Uncaught <error>` and its stack on the console. A thrown value whose every property read throws (a revoked proxy) is reported the same way, as itself. One thrown while that `error` event is heard goes to the console only. One a listener throws in a page that has gone (destroyed while it was the document, with nothing ticking since) goes to the console only too: the page under it, the document once the gone one is let go, does not hear it. It is fired at `window` alone: `window` is its target, `this` and its one path entry, its capture and other listeners both run at the target, and the document does not hear it, so the window keeps its `error` listeners itself, not at the root where its other page events' are. `window.onerror` is called with `(message, filename, lineno, colno, error)`, and returning `true` cancels the event (HTML §8.1.8.1). The event has `ErrorEvent`'s fields, `filename`, `lineno` and `colno` being `""`, 0 and 0, but is a plain `Event`: a page cannot name `ErrorEvent`, which the lowering does not map (Known gap). A static fast-path handler (§7.3) is a QML handler, whose exception Qt prints as a warning.
 
 ### 7.3 Static vs. Dynamic Event Registration
 
@@ -311,9 +319,9 @@ outcome, whose own rejection is then the one told of: a chain reports once.
   `Uncaught (in promise) exception (value could not be formatted)`; Chromium
   shows a preview of the object there, and an object reason prints as
   `String()` gives it (`[object Object]`), not Chromium's preview. A
-  listener that throws is reported as `Uncaught <error>` and the rejection is
-  still reported; the listeners after it on the window do not run (as with
-  any event, §7.3), where Chromium's do.
+  listener that throws is reported as any listener's exception (§7.2) and
+  the rejection is still reported; the listeners after it on the window
+  run, as Chromium's do.
 - **`rejectionhandled`.** A promise told of that gets a handler later fires a
   `rejectionhandled` (not cancelable) at `window` in a task, also when its
   `unhandledrejection` was prevented. One a listener handled while it was
@@ -375,7 +383,7 @@ Qt 6.11's V4 engine supports ES2015–ES2020 core syntax (`let`, `const`, arrow 
 6. **`async function` / `await` (simple linear & try/catch forms)** → Lowered to `.then()` chains where possible; complex control flow (`await` inside loops) emits an `Unsupported` diagnostic.
 7. **ES Modules (`<script type="module">`, `import`, `export`)** → Local module scripts are topologically ordered and bundled into `page.js` with per-module hygienic symbol renaming (`__eldur_m<N>_<name>`); external URL `import`s emit an `Unsupported` diagnostic.
 8. **A write to a property the page declares a setter for (`o.name = v`, `o["name"] = v`)** → `o[("name")] = v`, for every name a class or an object literal of the page has `set name()` for, unless the receiver is an element, `document` or `window`. Qt 6.12.0's V4 runs the setter and then throws `TypeError: Type error` when the assignment is strict (a class body, a module) and the setter gave the receiver a property it did not have, as a constructor's `this.connected = false` does; a key it cannot see as a name takes the path that does not throw. Qt 6.11 has not been checked for it.
-9. **A binding a function names before the binding is declared (`const g = () => f(); const f = …;`)** → `let f; const g = () => f(); f = …;`, in a function's body or a block in one: the binding is declared before the scope's first statement and assigned where it was declared (a `var` only from the function body itself). Qt 6.12.0 warns `qt.qml.usedbeforedeclared` for any name used before its declaration in the text, though a function that runs later finds it declared. Only declarations of one name with a value move, and only when every earlier use is inside a nested function: a direct use first is the page's `ReferenceError`, and keeps its warning. A nested function called before the declaration runs reads `undefined` where a browser throws `ReferenceError`. The page's top level is left as it is.
+9. **A binding a function names before the binding is declared (`const g = () => f(); const f = …;`)** → `let f = __eldur_tdz; const g = () => (f === __eldur_tdz ? __eldur_tdz_error("f") : f)(); f = …;`, in a function's body or a block in one: the binding is declared before the scope's first statement and assigned where it was declared (a `var` only from the function body itself). Qt 6.12.0 warns `qt.qml.usedbeforedeclared` for any name used before its declaration in the text, though a function that runs later finds it declared. Only declarations of one name with a value move, and only when every earlier use is inside a nested function: a direct use first is the page's `ReferenceError`, and keeps its warning. A moved `let` or `const` keeps its temporal dead zone as a lazy module's bindings do: it holds the uninitialized sentinel until the assignment its declaration became runs, and every reference that may run before then (any in a nested function or class, and its own initializer) is checked, so reading, `typeof` or writing it throws `ReferenceError`, as in a browser. References after the declaration in its own function stay plain. The page's top level is left as it is.
 
 ---
 
@@ -384,7 +392,7 @@ Qt 6.11's V4 engine supports ES2015–ES2020 core syntax (`let`, `const`, arrow 
 The following browser APIs are not supported in QML and emit `Diagnostic` entries (`Severity::Unsupported` or `Severity::Warning`) during `analyze()` / `rewrite()`:
 
 - **Multi-window navigation & blocking modal dialogs (`window.open`, `window.close`, `window.print`, synchronous `confirm()`, `prompt()`)**: Qt Quick runs in a single off-screen or embedded QML scene without browser tab management or synchronous event-loop-blocking modal text prompts (`confirm` returns `false`, `prompt` returns `null`).
-- **Dynamic code evaluation (`eval`, `new Function`)**: Disallowed for static analysis predictability and QML `.pragma library` scope isolation.
+- **Dynamic code evaluation (`eval`, `new Function`)**: Disallowed for static analysis predictability and QML `.pragma library` scope isolation. Eval code is not lowered: it sees page.js's bindings under their emitted names, so a binding renamed to free the runtime's name (`Eldur`), or a module top-level binding renamed apart from another module's, is not found by its source name.
 - **Background threads & network sockets (`Worker`, `SharedWorker`, `ServiceWorker`, `WebSocket`, `EventSource`, `BroadcastChannel`)**: Qt Quick's V4 JS environment does not expose Web Workers, Service Workers, or browser `WebSocket` constructors without additional C++ plugin modules.
 - **Browser storage & binary databases (`IndexedDB`, `caches`, `cookie`)**: QML provides `QtQuick.LocalStorage` (used by `Eldur.localStorage`), not IndexedDB or HTTP cookie jars.
 - **Web Components & Shadow DOM (`customElements`, `attachShadow`, `ShadowRoot`, `HTMLTemplateElement.content`)**: QML uses its own component system (`Component` / `Qt.createQmlObject`) rather than HTML Shadow DOM encapsulation.
@@ -698,6 +706,26 @@ caused them: `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`,
 `timeupdate`, `volumechange`, `ratechange`, `seeking`, `seeked` and
 `emptied`.
 `on<event>` properties work as `addEventListener`.
+A `src` attribute written by `setAttribute("src")` or `src = url` loads that
+source (`emptied`, then the player's events), unless a `srcObject` is set,
+which wins until it is cleared; setting `srcObject` to null runs the load
+algorithm (§4.8.11.2), so the `src` it hid is loaded, and plays when
+`autoplay` is set. `currentSrc` changes at
+the write, where a browser changes it in the load's asynchronous part. A
+player that loaded before the page first asked of its element reads as
+ready (`readyState` from the player's status, `duration`), and the events
+of that load are not fired again. An element given a stream shows its
+camera and plays its microphone while it plays; paused, after the first
+frame that gives it its size, it is taken off the session (or a received
+track) and shows and plays nothing of the stream, whose tracks go on, and
+`play()` gives it back. What Qt's `VideoOutput` shows once its source is
+taken off is Qt's, where a browser keeps the last frame; an element paused
+before it ever played keeps its video until its first frame, and so does a
+paused element given a new `srcObject`: the last stream's `sourceRect`,
+which Qt's FFmpeg backend can leave on the output, is not that frame; a
+changed `sourceRect`, or the `VideoOutput` sink's next frame of a size, is
+(an empty frame, which the renderer sends for a frame it could not decode
+or as it hands the sink over, is not).
 
 **navigator.mediaDevices.** `enumerateDevices()` lists QtMultimedia's
 `MediaDevices` (`audioinput`, `videoinput`, `audiooutput`), as
@@ -721,13 +749,21 @@ Every device is chosen before any is opened, so one missing fails the call.
 **MediaStream, MediaStreamTrack.** `new MediaStream(tracks)`, `id`,
 `active`, `getTracks`/`getVideoTracks`/`getAudioTracks`/`getTrackById`,
 `addTrack`/`removeTrack`, `clone`; a track's `kind`, `id`, `label`,
-`enabled`, `muted`, `readyState`, `stop()` (closes its device),
+`enabled`, `muted`, `readyState`, `stop()`,
 `getSettings()`, `getCapabilities()`, `getConstraints()`,
 `applyConstraints()` and `clone()`; `ended` is fired when its device fails
-(not on `stop()`, Media Capture §4.3.1). Setting a stream as
+(not on `stop()`, Media Capture §4.3.1). A clone shares its original's
+camera or microphone, which runs while any live, enabled track of it does:
+stopping or disabling one leaves it on for the other, and it stops with the
+last. An element shows only its own track's pictures: while that track is
+disabled its `VideoOutput` is taken off the session and its frame cleared
+(`clearOutput()`; a browser shows black frames), and once it has ended the
+output is taken off, though a clone keeps the camera running. A device belongs to the page that asked for it: it runs on while that
+page is covered, and is closed when the page goes, stopped or not. Setting a stream as
 `srcObject` binds its camera to the element's `VideoOutput` through a
 `CaptureSession` (and its microphone to an `AudioOutput`), replacing the
-player; `videoWidth`/`videoHeight` are the camera's format. A stream an
+player; `videoWidth`/`videoHeight` are the size of the last frame the
+camera delivered (0 before the first, which fires `loadedmetadata`). A stream an
 `RTCPeerConnection` received shows its live video track in the element's
 `VideoOutput` (`Ljos.WebRtc`'s `MediaTrack.videoOutput`, §16); its audio is
 not played.
@@ -748,8 +784,11 @@ selector, as the analytics snippet many pages carry has it), with
 makes and inserts is not run (`eldur` bundles the page's scripts at
 conversion): it warns once, `eldur: a <script> a script makes is not run`,
 and one with a `src` fires `error`, as a file that failed to load does.
-Scripts made by `innerHTML` are not run in a browser either and say
-nothing.
+As HTML §4.12.1.1 has it, a script is started when it goes into the
+document with a `src` or text (its `text` is its child text content), or,
+already in it with neither, when it is given a `src`; a started one, or one
+the markup parser made, ignores a later `src`. Scripts made by `innerHTML`
+are not run in a browser either and say nothing.
 
 Known gaps: the controls are not drawn; only the first `<source>` is tried;
 `<track>` is not shown; `loadstart`, `progress`, `suspend`, `stalled`,
@@ -784,6 +823,11 @@ the operation that changed it, so `signalingstatechange` comes before the
 attribute reads the value its last event was fired for. An `on…` handler of a
 connection, a channel or a transport runs where it was first set among the
 listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
+A connection's tasks are the page's that made it, whichever page is on top
+when Ljós tells of it: a covered page's channel opens in its own document,
+and once that page has gone its connection's tasks are dropped. The
+connection itself, and the tracks it sends, are that page's too: they stay
+up while it is covered and go with it, closed or not.
 
 **RTCPeerConnection.**
 
@@ -791,7 +835,8 @@ listeners, and one set again after `null` runs after them (HTML §8.1.8.1).
 |---|---|
 | `new RTCPeerConnection(config)` | `PeerConnection { iceServers, iceTransportPolicy, bundlePolicy }`; `config` null or undefined is `{}`; `iceServers` are passed on as given |
 | `createOffer(options)`, `createAnswer(options)` | the method's request id; `resolved(id, {type, sdp})` resolves with an `RTCSessionDescription`, `rejected(id, name, message)` rejects with a `DOMException` |
-| `setLocalDescription(desc)`, `setRemoteDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument is the implicit description (null) |
+| `setLocalDescription(desc)` | `desc` as `{type, sdp}` (an `RTCSessionDescription` or an init); no argument, null, or a `desc` whose `type` is missing or null is the implicit description (null) |
+| `setRemoteDescription(desc)` | `desc` as `{type, sdp}`; no argument, null, or a `desc` whose `type` is missing or null rejects with a `TypeError` and nothing is asked of Ljós. Chromium rejects no argument with that `TypeError`, and null or `{}` with an `OperationError` |
 | `addIceCandidate(candidate)` | `{candidate, sdpMid, sdpMLineIndex, usernameFragment}`; null, no argument, or an empty `candidate` is the end of candidates |
 | `createDataChannel(label, init)` | `createDataChannel(label, init)`, wrapped as an `RTCDataChannel`; `InvalidStateError` on a closed connection, `TypeError` for a label or protocol over 65535 bytes |
 | `close()` | `close()`; the states read `closed` at once and no event of the connection is fired, nor operation settled, after it (§4.4.1.6). Its channels close as Chromium's do, where the standard closes them at once without an event: their `readyState` holds, `send` still counts what it is given, and a task fires `closing` and `close` on each open channel this side made, the last made first, and only `close` on the others |
@@ -930,12 +975,14 @@ once.
 
 **Object URLs.** `URL.createObjectURL(blob)` is
 `blob:<location.origin>/<uuid>` (`blob:null/…` for a page from a file), kept
-until `URL.revokeObjectURL`. Where it can be used:
+until `URL.revokeObjectURL` or until the page that made it goes. Another
+page reaches it while that page is alive, covered or not; once it has gone
+the URL names nothing and its bytes are let go, as the page's root is destroyed, whether or not the page left up runs anything after. Where it can be used:
 
 | Use | In Eldur |
 |---|---|
 | `fetch(url)` | the Blob's bytes, status 200, `content-type` its type and `content-length` its size, in a task; a revoked URL rejects with `TypeError: Failed to fetch` |
-| `<img src>`, `img.src` | QML's Image knows no `blob:` scheme, so it is shown from a `data:` URL of the Blob's bytes, while `src` and `getAttribute("src")` keep the object URL. A write of a literal URL that is no object URL is still the Image's `source`. A page's `<img>` is an Image inside the item that keeps its CSS size, and a script's `src` reaches that Image |
+| `<img src>`, `img.src` | QML's Image knows no `blob:` scheme, so it is shown from a `data:` URL of the Blob's bytes, while `src` and `getAttribute("src")` keep the object URL. A write of a literal URL that is no object URL is still the `source` of an `Image` target. A page's `<img>` is an Image inside the item that keeps its CSS size, and a script's `src`, whatever URL it is, reaches that Image through the runtime. A rounded, scaled-down or placed `<img>` is drawn by an `EldurBackgroundLayer` instead, which the converter marks `eldurDrawsImage` on a page with scripts: a script's `src` replaces that layer's `source`, not drawn over it. An `<img>` converted with no `src` (a file preview's) is a box with nothing to draw with: its first `src` gives it an Image filling it, drawn with the `<img>`'s `object-fit`, which the converter names as the Image's fill mode in `property string eldurImageFit` when it is not `fill` (`PreserveAspectFit`, `PreserveAspectCrop` or `Pad`), or as `ScaleDown`, which has no fill mode: the runtime binds the Image's `fillMode` to `PreserveAspectFit` while the source overflows the box and `Pad` otherwise, the smaller of `contain` and `none` (CSS Images 3 §5.5), so a 20×10 source is drawn 20×10 in a 100×100 box and 10×5 in a 10×9 one. A box nothing sized takes the image's natural size. A box sized on one axis takes the other from the image's ratio. A script sizes an auto axis with an inline `width` or `height`, or with the attribute (`img.width`, `setAttribute("width", …)`, parsed as HTML's dimension values: `" 12.5px"` is 12.5, `"junk"` no size, 0 a size), which is a presentational hint: an inline `auto`, `initial`, `unset` or `revert` overrides it, and `revert-layer` goes back to it, as in Chromium; a value is read without its `!important`. An inline `inherit` takes the length the parent's `style` declares (120×60 for a 20×10 image in a `<div style="width:120px">`, as in Chromium), and is `auto` when the parent declares none; without a run-time cascade a width a stylesheet gives the parent is not known, and is taken as none (Known gap). The axes are picked again whenever the inline size or the attribute changes: an inline size cleared gives its axis back to the attribute under it, or else to the image, as does a removed attribute (`style.width = "30px"` then `""`: 30×20, then 3×2). A percentage attribute is taken as no size, not as a share of the containing block (Known gap). Until then it is 0×0 on an axis CSS leaves auto, as in Chromium, not the line's width. On a page with scripts the converter names the auto axes in `property string eldurAutoAxes` (`"width"`, `"height"`, `"width height"` or `""`), which a relative CSS width (written 0 wide, its width bound to the container) needs; in a box without it, such as a created `<img>`, an implicit size of 0 marks an axis auto. Its padding and border stay around the image, which fills the content box inside them: the converter names them in `property var eldurImageInsets` (`[top, right, bottom, left]`, written only when one is not 0), and the auto axes take the image's size plus them (`padding:5px` and a 3×2 image: 13×12, as in Chromium). Text a script writes into an `<img>` (`textContent`, `innerText`) goes through the runtime, which keeps it for reads and draws none of it; its `childNodes` do not hold it as Chromium's do (Known gap) |
 | `<a href>` followed | nothing can open it: says once `cannot open a blob: URL`, rather than handing it to the desktop; `download` is kept as an attribute only. The runtime follows a link a script made on Enter, in a page whose scripts hear input; a press follows only what the converter emitted for the markup's own `href`, and a script's `click()` follows no link |
 | `<video src>`, `<audio src>` | QtMultimedia has no source for one: says so once, and the player reports its error |
 
@@ -944,19 +991,33 @@ until `URL.revokeObjectURL`. Where it can be used:
 (QtQuick.Dialogs): `multiple` makes it `OpenFiles`, and `accept`'s extensions
 are its name filters, with every file offered besides. A MIME type in `accept`
 (`image/*`) cannot be a filter, so the converter says so and the dialog offers
-every file for it. A press, or a script's `click()` that no listener prevents,
-opens the dialog. The files chosen are read whole, through Qt's
+every file for it. A press, or a script's `click()`, that no listener prevents
+opens the dialog: on a page with scripts the runtime dispatches the click
+first and opens the dialog only when no listener cancelled it, the input's or
+one further up; on a page without scripts nothing can cancel it, and the
+press opens the dialog itself. The files chosen are read whole, through Qt's
 `XMLHttpRequest`, into `File`s whose `type` comes from their extension and
 `lastModified` from a `FolderListModel`, to the millisecond. Then, as in
 Chromium, `files` is a `FileList` of them, `value` is `C:\fakepath\` and the
-first name, and `input` (composed) and `change` follow. A form reset forgets
-the files without an event; `value = ""` clears them, and any other value
-throws `InvalidStateError`. Qt reads a local file only when
+first name, and `input` (composed) and `change` follow. A form reset that
+its `reset` listeners do not prevent empties `files`, the `FileList` a
+script kept included, and the names shown, without an event. That is
+`form.reset()`, a reset button on a page that dispatches the reset to
+listeners, or a reset button's generated handler calling
+`Eldur.resetFiles(<input id>)`, which the converter writes on a page with
+scripts. A page without scripts has no `FileList` to keep, and its handler
+writes `eldurChosen = []`. `value = ""`
+clears them, and any other value throws `InvalidStateError`. A choice still
+being read when the input is cleared, by either, is dropped: it neither
+restores files nor fires `input` and `change`. A `required` input with
+files chosen is valid, and `new FormData(form)` holds the chosen `File`s
+under the input's name, or one empty `File` (no name, type
+`application/octet-stream`) when none is chosen, as Chromium has it. Qt reads a local file only when
 `QML_XHR_ALLOW_FILE_READ=1` is set: without it the page is told once how to
 allow it, and `mise run dev` sets it. The input's `eldurChoose(urls)`, which
 the dialog's `onAccepted` calls, is the hook a headless test chooses files
-with. Not yet: the `cancel` event, a press a listener prevents (the dialog
-opens anyway), types from shared-mime-info, and reading a file in parts.
+with. Not yet: the `cancel` event, types from shared-mime-info, and
+reading a file in parts.
 
 **FormData.** `append` and `set` keep a Blob as a `File`, named `"blob"`, the
 File's own name or the name given; other values are strings. A `FormData`

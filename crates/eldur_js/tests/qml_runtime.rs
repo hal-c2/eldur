@@ -108,6 +108,22 @@ impl TempQmlDir {
     }
 }
 
+/// `path` as a `file://` URL whose bytes outside the unreserved set and `/`
+/// are percent-encoded, so it can go in a QML or JS string literal and be a
+/// valid URL whatever the temporary directory is called (`TMPDIR` may hold a
+/// quote, a space, a `#` or a `%`).
+fn file_url(path: &std::path::Path) -> String {
+    let mut url = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            url.push(char::from(b));
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
+
 impl Drop for TempQmlDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
@@ -124,10 +140,21 @@ fn run_qml6_offscreen_importing(
     imports: &[PathBuf],
     timeout: Duration,
 ) -> String {
+    run_qml6_offscreen_env(main_qml, imports, timeout, &[])
+}
+
+/// As [`run_qml6_offscreen_importing`], with `envs` set for qml6.
+fn run_qml6_offscreen_env(
+    main_qml: &PathBuf,
+    imports: &[PathBuf],
+    timeout: Duration,
+    envs: &[(&str, &str)],
+) -> String {
     let mut cmd = Command::new("qml6");
     for dir in imports {
         cmd.arg("-I").arg(dir);
     }
+    cmd.envs(envs.iter().copied());
     let mut child = cmd
         .arg(main_qml)
         .env("QT_QPA_PLATFORM", "offscreen")
@@ -2154,6 +2181,17 @@ fn run_page_with_modules(
     main: &str,
     modules: &[(&str, &str)],
 ) -> (String, JsOutput) {
+    run_page_with_env(resolver, script, main, modules, &[])
+}
+
+/// As [`run_page_with_modules`], with `envs` set for qml6.
+fn run_page_with_env(
+    resolver: &FakeResolver,
+    script: &str,
+    main: &str,
+    modules: &[(&str, &str)],
+    envs: &[(&str, &str)],
+) -> (String, JsOutput) {
     let dir = TempQmlDir::new("controls");
     let imports = dir.path.join("imports");
     for (path, contents) in modules {
@@ -2199,7 +2237,7 @@ fn run_page_with_modules(
         vec![imports]
     };
     (
-        run_qml6_offscreen_importing(&main_qml, &import_path, QML6_DEADLINE),
+        run_qml6_offscreen_env(&main_qml, &import_path, QML6_DEADLINE, envs),
         out,
     )
 }
@@ -7196,6 +7234,9 @@ const FILE_API_PRELUDE: &str = r#"function log(s) { console.log("FAPI " + s); }
 function codes(s) { var o = []; for (var i = 0; i < s.length; i++) { o.push(s.charCodeAt(i).toString(16)); } return o.join(","); }
 function bytes(x) { return Array.prototype.slice.call(new Uint8Array(x)).join(","); }
 function err(e) { return e.name + ": " + e.message; }
+// The realm's init, which a converted page's `__eldur_init` calls: it is what
+// gives the page the runtime's test hooks (`Eldur._mediaState`).
+function begin(r) { Eldur.init(r); }
 "#;
 
 /// What a File API case logged with `log(…)`, in order, and each `Uncaught`
@@ -7218,8 +7259,53 @@ fn file_api_trace_importing(
     items: &str,
     modules: &[(&str, &str)],
 ) -> (Vec<String>, String, JsOutput) {
+    file_api_trace_with(
+        resolver,
+        &TraceRun {
+            imports,
+            ..TraceRun::default()
+        },
+        body,
+        items,
+        modules,
+    )
+}
+
+/// How a File API case's page is run.
+struct TraceRun<'a> {
+    /// Lines such as `import QtMultimedia` before the page's root item.
+    imports: &'a str,
+    /// How long the page has to settle before it quits.
+    settle_ms: u32,
+    /// The environment qml6 runs in, besides the test's own.
+    envs: &'a [(&'a str, &'a str)],
+}
+
+impl Default for TraceRun<'_> {
+    fn default() -> Self {
+        Self {
+            imports: "",
+            settle_ms: 400,
+            envs: &[],
+        }
+    }
+}
+
+/// [`file_api_trace`] run as `run` says.
+fn file_api_trace_with(
+    resolver: &FakeResolver,
+    run: &TraceRun<'_>,
+    body: &str,
+    items: &str,
+    modules: &[(&str, &str)],
+) -> (Vec<String>, String, JsOutput) {
+    let TraceRun {
+        imports,
+        settle_ms,
+        envs,
+    } = run;
     let script = format!("{FILE_API_PRELUDE}function start() {{\n{body}\n}}\n");
-    let (output, out) = run_page_with_modules(
+    let (output, out) = run_page_with_env(
         resolver,
         &script,
         &format!(
@@ -7229,17 +7315,18 @@ fn file_api_trace_importing(
     Component.onCompleted: {{
         // Started first, so a page that throws still quits.
         done.start();
-        (Page.__eldur_init || Eldur.init)(root);
+        (Page.__eldur_init || Page.begin)(root);
         Page.start();
     }}
     Timer {{
         id: done
-        interval: 400
+        interval: {settle_ms}
         onTriggered: Qt.quit()
     }}
 }}"#
         ),
         modules,
+        envs,
     );
     let said = output
         .lines()
@@ -7673,6 +7760,229 @@ log([a.href === url, a.getAttribute("href") === url, a.getAttribute("download")]
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A file input's chosen files, as a form sees them: a required input is
+/// missing a value until files are chosen, `FormData(form)` holds the chosen
+/// `File`s (an empty one, named "" and typed `application/octet-stream`, when
+/// none is), and `form.reset()` empties the input's files, the `FileList` a
+/// script kept, and the names it shows, unless the `reset` event is
+/// cancelled. A selection still being read when the page clears the input
+/// (`value = ""` or a reset) is dropped, with no `input` or `change`: the
+/// runtime holds each read's end until the input has been cleared, then lets
+/// it go and the page looks before anything else is chosen.
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`) ran the same
+/// script on `<form id=f><input type=file id=up name=up required multiple>
+/// </form>` with `a.txt` ("hello") and `b.txt` ("xy") set as the input's
+/// files, and logged the lines up to `reset`. Chromium has no way to clear an
+/// input while its selection is read, so the lines after it are the
+/// standard's: a selection the page has cleared is no longer the input's.
+#[test]
+fn qml6_a_file_inputs_files_follow_its_form() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let files = TempQmlDir::new("chosen");
+    let a = files.write_file("a.txt", "hello");
+    let b = files.write_file("b.txt", "xy");
+    let url = |p: &PathBuf| file_url(p);
+    let resolver = FakeResolver::default()
+        .with_id("f", 1, "formBox", TargetKind::Box)
+        .with_id("up", 2, "fileIn", TargetKind::File);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var f, up, list, cancel = true;
+function start() {
+  f = document.getElementById("f");
+  up = document.getElementById("up");
+  list = up.files;
+  log("empty " + up.validity.valueMissing + " " + f.checkValidity() + " " + up.files.length + " [" + up.value + "]");
+  var e0 = new FormData(f).get("up");
+  log("fd0 " + [Object.prototype.toString.call(e0), "[" + e0.name + "]", "[" + e0.type + "]", e0.size, e0 instanceof File].join(" "));
+  f.addEventListener("reset", function (e) { if (cancel) { e.preventDefault(); } });
+  up.addEventListener("input", function () { log("input " + up.files.length); });
+  up.addEventListener("change", function () { log("change " + up.files.length); });
+}
+function chosen() {
+  log("chosen " + up.files.length + " " + up.validity.valueMissing + " " + f.checkValidity() + " " + up.value);
+  var all = new FormData(f).getAll("up");
+  log("fd " + all.length + " " + all.map(function (x) { return x instanceof File ? x.name + ":" + x.size + ":" + x.type : "s " + x; }).join(" ") + " " + (all[0] === up.files[0]));
+  f.reset();
+  log("cancelled " + up.files.length + " " + list.length);
+  cancel = false;
+  f.reset();
+  log("reset " + up.files.length + " " + list.length + " " + (list === up.files) + " [" + up.value + "] " + up.validity.valueMissing);
+}
+function clearValue() { up.value = ""; log("cleared " + list.length); }
+function clearReset() { f.reset(); log("reset while read " + list.length); }
+function settled() { log("settled " + list.length + " [" + up.value + "]"); }
+"#;
+    let main = format!(
+        r#"Item {{
+    id: root
+    property int at: 0
+    property int waited: 0
+    // The cleared selection's read, once it has ended, is let go; until
+    // then the step is taken again, and false says so.
+    function release() {{
+        if (Eldur._fileReadsWaiting() === 0) {{
+            root.at--;
+            return false;
+        }}
+        console.log("FAPI released " + Eldur._releaseFileReads());
+        Page.settled();
+        return true;
+    }}
+    Item {{
+        id: formBox
+        objectName: "f"
+        property string eldurTag: "form"
+        Button {{
+            id: fileIn
+            objectName: "up"
+            property string eldurTag: "input"
+            property var eldurAttrs: ({{ "type": "file", "name": "up", "required": "", "multiple": "" }})
+            property var eldurChosen: []
+            function eldurChoose(urls) {{ Eldur.chooseFiles(fileIn, urls); }}
+        }}
+    }}
+    Component.onCompleted: {{
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        step.start();
+    }}
+    Timer {{
+        id: step
+        interval: 150
+        repeat: true
+        onTriggered: {{
+            switch (root.at++) {{
+            case 0: fileIn.eldurChoose(["{a}", "{b}"]); break;
+            // Both reads end at their own pace: the step waits for the
+            // selection, with a deadline of its own past which the trace
+            // shows what it missed.
+            case 1: if (fileIn.eldurChosen.length !== 2 && ++root.waited < 40) {{ root.at--; }} break;
+            case 2: Page.chosen(); console.log("FAPI label " + fileIn.eldurChosen.length); break;
+            case 3: Eldur._holdFileReads(true); fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
+            case 4: root.release(); break;
+            case 5: fileIn.eldurChoose(["{b}"]); Page.clearReset(); break;
+            case 6: if (root.release()) {{ console.log("FAPI label " + fileIn.eldurChosen.length); Qt.quit(); }} break;
+            }}
+        }}
+    }}
+}}"#,
+        a = url(&a),
+        b = url(&b),
+    );
+    let (output, out) = run_page_with_env(
+        &resolver,
+        script,
+        &main,
+        &[],
+        &[("QML_XHR_ALLOW_FILE_READ", "1")],
+    );
+    let said: Vec<String> = output
+        .lines()
+        .filter_map(|l| {
+            l.find("FAPI ")
+                .map(|at| l[at + 5..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "empty true false 0 []",
+            "fd0 [object File] [] [application/octet-stream] 0 true",
+            "input 2",
+            "change 2",
+            "chosen 2 false true C:\\fakepath\\a.txt",
+            "fd 2 a.txt:5:text/plain b.txt:2:text/plain true",
+            "cancelled 2 2",
+            "reset 0 0 true [] true",
+            "label 0",
+            "cleared 0",
+            "released 1",
+            "settled 0 []",
+            "reset while read 0",
+            "released 1",
+            "settled 0 []",
+            "label 0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// What `log(…)` and an uncaught error said, in order, in a qml6 run's
+/// output.
+fn fapi_lines(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .filter_map(|l| {
+            l.find("FAPI ")
+                .map(|at| l[at + 5..].trim_end().to_owned())
+                .or_else(|| l.find("Uncaught").map(|at| l[at..].trim_end().to_owned()))
+        })
+        .collect()
+}
+
+/// An object URL is its page's: another page of the engine fetches it while
+/// the page that made it is up, covered or not, and once that page has gone
+/// the URL names nothing and its Blob is not kept (FileAPI §8.3: a
+/// document's blob URL store entries are revoked when it unloads).
+#[test]
+fn qml6_an_object_url_goes_with_its_page() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var url;
+function make() { url = URL.createObjectURL(new Blob(["kept"])); }
+function get(when) {
+  fetch(url).then(function (r) { return r.text(); })
+    .then(function (t) { log(when + " " + t); }, function (e) { log(when + " " + e.name + ": " + e.message); });
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    property var b
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.make();
+        b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Eldur.init)(b);
+        Page.get("covered");
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.a.destroy(); break;
+            case 1: Page.get("gone"); break;
+            case 2:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "C" }));
+                console.log("FAPI kept " + Object.keys(Eldur._blobUrls).length);
+                Qt.quit();
+                break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["covered kept", "gone TypeError: Failed to fetch", "kept 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
 }
 
 /// QML's `Image` knows no `blob:` scheme, so an `<img>` given an object URL
@@ -8423,8 +8733,15 @@ fn qml6_a_data_channel_sends_again_when_its_buffer_runs_low() {
     if !has_binary("qml6") {
         return;
     }
-    let (said, output, out) = file_api_trace(
+    // The stand-in delivers a message a tick, and a QML Timer ticks at best
+    // every 16 ms (it follows the animation timer): 64 messages take over a
+    // second, so the page has several.
+    let (said, output, out) = file_api_trace_with(
         &FakeResolver::default(),
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
         r#"function bulk(ch) {
   var chunk = 16384, total = 64 * chunk, high = 8 * chunk, low = chunk;
   var data = "X".repeat(chunk);
@@ -8669,6 +8986,9 @@ QtObject {
         r#"import QtQuick
 Item {
     property rect sourceRect: Qt.rect(0, 0, 0, 0)
+    // Qt 6.9's: drops the frame shown. Counted, for a case to see it.
+    property int cleared: 0
+    function clearOutput() { cleared++; }
 }
 "#,
     ),
@@ -8680,10 +9000,254 @@ QtObject {
     property var videoOutput: null
     property var audioInput: null
     property var audioOutput: null
+    // An output taken off the session loses its frame's `sourceRect`, as
+    // on the backends that clear it, so a case sees what the runtime kept
+    // of the size before then, not what the output happens to still hold.
+    property var shown: null
+    onVideoOutputChanged: {
+        if (shown && shown !== videoOutput) {
+            shown.sourceRect = Qt.rect(0, 0, 0, 0);
+        }
+        shown = videoOutput;
+    }
 }
 "#,
     ),
 ];
+
+/// A camera and a microphone run while some live, enabled track of them does:
+/// a clone shares its original's device, which stopping or disabling one of
+/// them leaves on for the other (Media Capture §4.3.1: a source stops when
+/// every track of it has ended).
+#[test]
+fn qml6_a_cloned_track_keeps_its_device_running() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default(),
+        "",
+        r#"navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], c = t.clone(), cam = t._qml;
+  var a = s.getAudioTracks()[0], ac = a.clone(), mic = a._qml;
+  t.stop();
+  a.stop();
+  log("original stopped " + cam.active + " " + c.readyState + " " + mic.muted);
+  c.enabled = false;
+  ac.enabled = false;
+  log("clone disabled " + cam.active + " " + mic.muted);
+  c.enabled = true;
+  ac.enabled = true;
+  log("clone enabled " + cam.active + " " + mic.muted);
+  var d = c.clone();
+  c.stop();
+  log("clone stopped " + cam.active);
+  d.stop();
+  ac.stop();
+  log("all stopped " + cam.active + " " + mic.muted);
+  var e = t.clone();
+  e.enabled = true;
+  log("clone of ended " + e.readyState + " " + cam.active);
+});"#,
+        "",
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "original stopped true live false",
+            "clone disabled false true",
+            "clone enabled true false",
+            "clone stopped true",
+            "all stopped false true",
+            "clone of ended ended false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A disabled track shows no pictures in the element that plays it, though a
+/// clone keeps their camera running for another element: the element's
+/// output is taken off its capture session and its frame dropped (Chromium
+/// shows a disabled video track's frames black, Media Capture §4.3.1), and
+/// enabling it gives the output back. A stopped track's element is taken
+/// off too, while its live clone's goes on.
+#[test]
+fn qml6_a_disabled_tracks_element_shows_none_of_its_cameras_pictures() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var v = document.getElementById("v"), w = document.getElementById("w");
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], c = t.clone(), cam = t._qml;
+  var vOut = v._item.eldurVideoOutput, wOut = w._item.eldurVideoOutput;
+  var vs = Eldur._mediaState(v._item), ws = Eldur._mediaState(w._item);
+  function shown(tag) {
+    log(tag + " camera " + cam.active + " v " + (vs.session.videoOutput === vOut) + " " + vOut.cleared
+      + " w " + (ws.session.videoOutput === wOut) + " " + wOut.cleared);
+  }
+  v.srcObject = s;
+  w.srcObject = new MediaStream([c]);
+  vOut.sourceRect = Qt.rect(0, 0, 640, 480);
+  wOut.sourceRect = Qt.rect(0, 0, 640, 480);
+  return Promise.all([v.play(), w.play()]).then(function () {
+    shown("playing");
+    t.enabled = false;
+    shown("disabled");
+    log("size " + v.videoWidth + "x" + v.videoHeight);
+    t.enabled = true;
+    shown("enabled");
+    t.stop();
+    shown("stopped");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: vOut }
+        MediaPlayer { id: vPlayer; videoOutput: vOut }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property var eldurVideoOutput: wOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: wOut }
+        MediaPlayer { id: wPlayer; videoOutput: wOut }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "playing camera true v true 0 w true 0",
+            "disabled camera true v false 1 w true 0",
+            "size 640x480",
+            "enabled camera true v true 1 w true 0",
+            "stopped camera true v false 1 w true 0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A device's source holds its live tracks only: a stopped track, one its
+/// failing device ended, and a clone of an ended track are no members, so
+/// cloning and stopping again and again leaves the source as it was.
+#[test]
+fn qml6_an_ended_track_leaves_its_devices_source() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default(),
+        "",
+        r#"navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], src = t._source, cam = t._qml;
+  for (var i = 0; i < 5; i++) {
+    t.clone().stop();
+  }
+  log("clones stopped " + src.tracks.length + " " + cam.active);
+  var c = t.clone();
+  t.stop();
+  log("original stopped " + src.tracks.length + " " + (src.tracks[0].id === c.id) + " " + cam.active);
+  var e = t.clone();
+  log("clone of ended " + e.readyState + " " + src.tracks.length);
+  cam.errorOccurred(1, "unplugged");
+  log("device failed " + c.readyState + " " + src.tracks.length + " " + cam.active);
+});"#,
+        "",
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "clones stopped 1 true",
+            "original stopped 1 true true",
+            "clone of ended ended 1",
+            "device failed ended 0 false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A page's camera and microphone are its own: they run on while it is
+/// covered by another page of the engine, and go with it when it goes,
+/// though it never stopped their tracks.
+#[test]
+fn qml6_a_pages_capture_devices_go_with_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var cam, mic;
+function open() {
+  navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+    cam = s.getVideoTracks()[0];
+    mic = s.getAudioTracks()[0];
+    log("opened " + cam._qml.active);
+  });
+}
+function state(when) {
+  log(when + " " + [cam, mic].map(function (t) { return typeof t._qml.objectName === "string"; }).join(" ")
+    + " " + (typeof cam._qml.active === "boolean" ? cam._qml.active : "-"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.open();
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+                Page.state("covered");
+                root.a.destroy();
+                break;
+            case 1: Page.state("gone"); Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(
+        &FakeResolver::default(),
+        script,
+        &format!("import QtMultimedia\n{main}"),
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "opened true",
+            "covered true true true",
+            "gone false false -"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
 
 /// WebRTC's peerconnection/pc1 sample, as its `call()` does it: the camera
 /// and microphone added to one connection, offered to a second, answered.
@@ -9987,4 +10551,1962 @@ Item {
     ] {
         assert!(output.contains(line), "{line} missing:\n{output}");
     }
+}
+
+/// A connection's events and settled operations are its page's: they run in
+/// the page that made it, whichever page is on top when Ljós tells of them,
+/// and one made by a page that is still up settles though the page on top
+/// when Ljós told of it has gone since.
+#[test]
+fn qml6_a_peer_connections_callbacks_run_in_its_page() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function begin(r) { Eldur.init(r); }
+var pcs = [];
+function offer(tag, kill) {
+  var pc = new RTCPeerConnection();
+  pcs.push(pc);
+  var dc = pc.createDataChannel("x");
+  if (!kill) {
+    dc.onopen = function () { log(tag + " open " + Eldur._root.objectName); };
+  }
+  if (kill) {
+    // Told while `kill` is on top; it goes before the task runs, which the
+    // trace shows: `C gone` comes before the offer settles.
+    var seen = Qt.createQmlObject("import QtQml; QtObject { property var seen; Component.onDestruction: seen() }", kill, "seen");
+    seen.seen = function () { log("C gone"); };
+    pc._rtc.q.resolved.connect(function () { kill.destroy(); });
+  }
+  pc.createOffer().then(function (o) { log(tag + " offer " + o.type + " " + Eldur._root.objectName); },
+    function (e) { log(tag + " failed " + e.name); });
+}
+// From a task of A's, once B has gone; `up` puts `c` on top.
+function later(c, up) {
+  setTimeout(function () { offer("second", c); up(c); }, 450);
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var b
+    Component { id: pageMaker; Item {} }
+    function up(c) { (Page.__eldur_init || Page.begin)(c); }
+    Component.onCompleted: {
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
+        Page.offer("first", null);
+        // A's, told while C is on top.
+        Page.later(pageMaker.createObject(root, { objectName: "C" }), root.up);
+        root.b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Page.begin)(root.b);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 300
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                root.b.destroy();
+                break;
+            case 2: Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    let mut lines = fapi_lines(&output);
+    let at = |line: &str| lines.iter().position(|l| l == line).unwrap_or(usize::MAX);
+    assert!(
+        at("C gone") < at("second offer offer A") && at("second offer offer A") != usize::MAX,
+        "C must be gone before its offer settles: {lines:?}\n{output}"
+    );
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "C gone",
+            "first offer offer A",
+            "first open A",
+            "second offer offer A",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A task the host queued for a page that has gone before it came up runs
+/// none of the page's code, and the host lets go of it (and of the
+/// connection it holds) though another page is still up: held once queued,
+/// none held once the page is gone, and the offer never settles.
+#[test]
+fn qml6_a_gone_pages_host_task_is_let_go() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function begin(r) { Eldur.init(r); }
+var pcs = [];
+function offer(kill) {
+  var pc = new RTCPeerConnection();
+  pcs.push(pc);
+  // Told while `kill` is up, after the connection's own handler has queued
+  // the task Ljós's answer makes: `kill` goes before that task comes up.
+  pc._rtc.q.resolved.connect(function () {
+    log("queued " + (Eldur._portTasksHeld() >= 1));
+    kill.destroy();
+  });
+  pc.createOffer().then(function () { log("settled"); }, function () { log("failed"); });
+}
+function held(kill) { log("gone " + (!kill || typeof kill.objectName !== "string") + " held " + Eldur._portTasksHeld()); }
+"#;
+    let main = r#"Item {
+    id: root
+    property var c
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
+        root.c = pageMaker.createObject(root, { objectName: "C" });
+        (Page.__eldur_init || Page.begin)(root.c);
+        Page.offer(root.c);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 300
+        onTriggered: { Page.held(root.c); Qt.quit(); }
+    }
+}"#;
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    assert_eq!(
+        fapi_lines(&output),
+        ["queued true", "gone true held 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// What a listener throws while the page on top has gone, with nothing
+/// ticking since, is that gone page's: the page under it, the document once
+/// the gone one is let go, does not hear it at its window (and so cannot
+/// cancel it), and the console has it.
+#[test]
+fn qml6_a_gone_roots_listener_error_is_not_the_page_unders() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function hear() {
+  window.addEventListener("error", function (e) { log("A heard " + e.message); e.preventDefault(); });
+}
+function fire() {
+  var t = new EventTarget();
+  t.addEventListener("x", function () { throw new Error("boom"); });
+  t.addEventListener("x", function () { log("next listener"); });
+  log("dispatched " + t.dispatchEvent(new Event("x")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var c
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
+        Page.hear();
+        root.c = pageMaker.createObject(root, { objectName: "C" });
+        (Page.__eldur_init || Page.begin)(root.c);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 200
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.c.destroy(); break;
+            case 1: Page.fire(); break;
+            case 2: Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) =
+        run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
+    assert_eq!(
+        fapi_lines(&output),
+        ["Uncaught Error: boom", "next listener", "dispatched true"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A page's peer connections and the tracks they send are its own, as its
+/// camera and microphone are: they stay up while it is covered by another
+/// page of the engine, and go with it when it goes, though it never closed
+/// them.
+#[test]
+fn qml6_a_pages_peer_connections_go_with_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var q, send;
+function open() {
+  navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+    var pc = new RTCPeerConnection();
+    var track = s.getVideoTracks()[0];
+    pc.addTrack(track, s);
+    q = pc._rtc.q;
+    send = track._send;
+    log("opened " + q.connectionState + " " + send.kind);
+  });
+}
+function state(when) {
+  log(when + " " + [q, send].map(function (o) { return typeof o.objectName === "string"; }).join(" "));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.open();
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0:
+                (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+                Page.state("covered");
+                root.a.destroy();
+                break;
+            case 1: Page.state("gone"); Qt.quit(); break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(
+        &FakeResolver::default(),
+        script,
+        &format!("import QtMultimedia\n{main}"),
+        &[FAKE_LJOS_WEBRTC, FAKE_QT_MULTIMEDIA].concat(),
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        ["opened new video", "covered true true", "gone false false"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A paused element shows no new pictures of its stream and plays none of
+/// its sound: its output is taken off the capture session at `pause()` and
+/// put back at `play()`, while the tracks go on for whatever else has them
+/// (HTML §4.8.11.8: a paused element's playback position does not advance).
+/// Before it has played, it keeps the session's pictures until the first
+/// frame, which tells it the video's size, and shows that one.
+#[test]
+fn qml6_a_paused_element_shows_and_plays_none_of_its_stream() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(function (s) {
+  var raw = video._item, st = Eldur._mediaState(raw), out = raw.eldurVideoOutput;
+  function where(tag) {
+    log(tag + " " + video.paused + " video " + (st.session.videoOutput === out) + " audio "
+      + (st.session.audioOutput === st.sessionAudio) + " " + s.getTracks().map(function (t) { return t.readyState; }).join(","));
+  }
+  video.srcObject = s;
+  where("set");
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  where("first frame");
+  video.play().then(function () {
+    where("playing");
+    video.pause();
+    where("paused");
+    return video.play();
+  }).then(function () { where("again"); }).catch(function (e) { log("failed " + err(e)); });
+});"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "set true video true audio false live,live",
+            "first frame true video false audio false live,live",
+            "playing false video true audio true live,live",
+            "paused true video false audio false live,live",
+            "again false video true audio true live,live",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// `setAttribute("src")` on a media element loads what it names, as setting
+/// `src` does, and setting `src` writes the attribute; while `srcObject` is
+/// set the stream stays what plays, and the source waits for it to be
+/// cleared (HTML §4.8.11.2, §4.8.11.5).
+///
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`, fake devices)
+/// ran the same steps on two short videos: the attribute write fired
+/// `emptied` and loaded `b.mp4`, `src = "a.mp4"` set the attribute to
+/// `a.mp4`, and with a stream set a `src` attribute left `currentSrc` empty
+/// and the camera playing.
+#[test]
+fn qml6_a_media_elements_src_attribute_loads_its_source() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"function tail(s) { s = String(s); return s.slice(s.lastIndexOf("/") + 1); }
+var v = document.getElementById("v"), w = document.getElementById("w");
+var events = [];
+v.addEventListener("emptied", function () { events.push("emptied"); });
+v.setAttribute("src", "b.mp4");
+log("attr " + tail(v.src) + " " + v.getAttribute("src") + " " + tail(v._item.eldurPlayer.source));
+v.src = "a.mp4";
+log("prop " + v.getAttribute("src") + " " + tail(v.currentSrc));
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  w.srcObject = s;
+  w.setAttribute("src", "b.mp4");
+  var st = Eldur._mediaState(w._item);
+  log("stream [" + w.currentSrc + "] " + (w.srcObject === s) + " " + (st.session.videoOutput === w._item.eldurVideoOutput)
+    + " " + w._item.eldurPlayer.playbackState + " " + w.getAttribute("src"));
+  w.srcObject = null;
+  log("unset " + tail(w.currentSrc) + " " + w._item.eldurPlayer.playbackState);
+  setTimeout(function () { log("events " + events.join(",")); }, 50);
+});"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: vOut }
+        MediaPlayer { id: vPlayer; source: "a.mp4"; videoOutput: vOut }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property var eldurVideoOutput: wOut
+        readonly property bool eldurAutoplay: true
+        VideoOutput { id: wOut }
+        MediaPlayer { id: wPlayer; videoOutput: wOut }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "attr b.mp4 b.mp4 b.mp4",
+            "prop a.mp4 a.mp4",
+            "stream [] true true 0 b.mp4",
+            "unset b.mp4 1",
+            "events emptied,emptied",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// An `<img>` with no `src` is converted to an empty box, which has nothing
+/// to draw a source with: its first `src` gives it an `Image` filling it,
+/// as `object-fit`'s initial `fill` does. A box nothing sized, as the
+/// converter writes an unsized, sourceless `<img>` (0×0), takes the
+/// image's natural size, as Chromium gives an unsized `<img>` (a 3×2 PNG
+/// from an object URL lays out at 3×2); one CSS sized keeps its size.
+#[test]
+fn qml6_an_image_without_a_source_shows_the_one_it_is_given() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("preview", 1, "preview", TargetKind::Image)
+        .with_id("sized", 2, "sized", TargetKind::Image);
+    let (said, output, out) = file_api_trace_with(
+        &resolver,
+        // A deadline only: the page quits once both images are loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+document.getElementById("preview").src = url;
+document.getElementById("sized").setAttribute("src", url);
+log("src " + (document.getElementById("preview").src === url) + " " + (document.getElementById("sized").getAttribute("src") === url));"#,
+        r#"Item { id: preview; objectName: "preview"; property string eldurTag: "img"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sized; objectName: "sized"; property string eldurTag: "img"; implicitWidth: 100; implicitHeight: 80 }
+    function shown(box) {
+        var im = box.children[0];
+        return box.children.length + " " + (im ? im.status + " " + im.sourceSize.width + "x" + im.sourceSize.height + " " + im.width + "x" + im.height : "-")
+            + " " + box.width + "x" + box.height;
+    }
+    // An object URL loads asynchronously; a box is told once its image is
+    // Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if (settled(preview) && settled(sized)) {
+            stop();
+            console.log("FAPI shown " + shown(preview) + " | " + shown(sized));
+            Qt.quit();
+        }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "src true true",
+            "shown 1 1 3x2 3x2 3x2 | 1 1 3x2 100x80 100x80"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// Whether a rule could see a progress bar's numbers is asked of the page's
+/// own rules: a page whose rule names `[value` restyles for a write to one,
+/// though a page under it, whose rules do not, asked first; and a callback
+/// of the covered page still asks that page's.
+#[test]
+fn qml6_whether_a_rule_sees_a_bars_value_is_the_pages_own() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function seen(tag, bar) { console.log("FAPI " + tag + " " + !Eldur._gAttrUnseen(bar, "value")); }
+function begin(r) { Eldur.init(r); }
+"#;
+    let main = r#"Item {
+    id: root
+    Component {
+        id: pageMaker
+        Item {
+            property string eldurCascadeRules
+            Item { property string eldurTag: "progress" }
+        }
+    }
+    Component.onCompleted: {
+        var a = pageMaker.createObject(root, { objectName: "A",
+            eldurCascadeRules: '[{"sel":"span","spec":[0,0,1],"ua":false,"layer":0,"decls":[["color","blue"]]}]' });
+        (Page.__eldur_init || Page.begin)(a);
+        Page.seen("A", a.children[0]);
+        var b = pageMaker.createObject(root, { objectName: "B",
+            eldurCascadeRules: '[{"sel":"progress[value=3] + span","spec":[0,1,2],"ua":false,"layer":0,"decls":[["color","red"]]}]' });
+        (Page.__eldur_init || Page.begin)(b);
+        Page.seen("B", b.children[0]);
+        Eldur._asPage(a, function () { Page.seen("A covered", a.children[0]); });
+        Page.seen("B again", b.children[0]);
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["A false", "B true", "A covered false", "B again true"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// HTML §4.12.1.1: a connected script a script made, that had nothing to run,
+/// is prepared when it is given a `src` (its file fails to load here, as
+/// every file a script asks for does). One already started, by its `src` or
+/// its text, ignores a later `src`, and one not in the document waits for it.
+/// As Chromium has it.
+#[test]
+fn qml6_a_script_given_a_src_in_the_document_is_prepared() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let body = r#"var errors = [];
+function make(name, text) {
+  var s = document.createElement("script");
+  if (text) { s.text = text; }
+  s.onerror = function () { errors.push(name); };
+  return s;
+}
+var a = make("a");
+document.body.appendChild(a);
+a.src = "missing-a.js";
+var b = make("b");
+b.src = "missing-b.js";
+document.body.appendChild(b);
+b.src = "missing-b2.js";
+var c = make("c", "void 0;");
+document.body.appendChild(c);
+log("c text " + c.text);
+c.src = "missing-c.js";
+var d = make("d");
+d.src = "missing-d.js";
+var e = make("e");
+document.body.appendChild(e);
+e.setAttribute("src", "missing-e.js");
+var g = make("g");
+document.body.appendChild(g);
+g.setAttribute("src", "missing-g.js");
+g.setAttribute("src", "missing-g2.js");
+setTimeout(function () { log("errors " + errors.sort().join(",")); }, 100);"#;
+    let (said, output, out) = file_api_trace(&FakeResolver::default(), body, "", &[]);
+    assert_eq!(
+        said,
+        ["c text void 0;", "errors a,b,e,g"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A player that loaded before the page first asked of its element is ready:
+/// its `readyState` is what the player's status says, and the events of the
+/// load it had before anyone listened are not fired again. One still loading
+/// is not ready, and says so when it loads.
+#[test]
+fn qml6_a_media_element_loaded_before_it_is_read_is_ready() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var v = document.getElementById("v"), w = document.getElementById("w");
+var events = [];
+["loadedmetadata", "canplay"].forEach(function (t) {
+  v.addEventListener(t, function () { events.push("v " + t); });
+  w.addEventListener(t, function () { events.push("w " + t); });
+});
+log("first " + v.readyState + " " + w.readyState);
+w._item.eldurPlayer.mediaStatus = 2;
+log("loaded " + v.readyState + " " + w.readyState);
+setTimeout(function () { log("events " + events.join(",")); }, 50);"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property bool eldurAutoplay: false
+        MediaPlayer { id: vPlayer; source: "a.mp4"; mediaStatus: 2 }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property bool eldurAutoplay: false
+        MediaPlayer { id: wPlayer; source: "b.mp4"; mediaStatus: 1 }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "first 4 0",
+            "loaded 4 4",
+            "events w loadedmetadata,w canplay"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A `<progress max=20 value=10>` that loses its `max` has the default
+/// maximum again, 1, and its value clamped to it, as Chromium 158 has it
+/// (`max` 1, `value` 1, `position` 1). The bar's `to` stands for a `max`
+/// only until the page writes or removes one: a bar converted without its
+/// attributes (`d`) reads its `to` before that, and the default after. A
+/// `max` of 20 again gives back the value of 10 the attribute still says.
+#[test]
+fn qml6_a_progress_bar_without_its_max_has_the_default_again() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("b", 1, "progB", TargetKind::Progress)
+        .with_id("d", 2, "progD", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+function verify() {
+    var b = document.getElementById("b"), d = document.getElementById("d");
+    var lines = ["init " + b.max + " " + b.value + " " + d.max + " " + d.value];
+    b.removeAttribute("max");
+    d.removeAttribute("max");
+    lines.push("removed " + b.max + " " + b.value + " " + b.position + " " + d.max + " " + d.value + " " + d.position);
+    b.setAttribute("max", "20");
+    d.setAttribute("max", "20");
+    lines.push("restored " + b.max + " " + b.value + " " + d.max + " " + d.value);
+    return lines.join("\n");
+}
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: progB; objectName: "b"; property string eldurTag: "progress"; property var eldurAttrs: ({ "max": "20", "value": "10" }); from: 0; to: 20; value: 10 }
+    ProgressBar { id: progD; objectName: "d"; property string eldurTag: "progress"; from: 0; to: 20; value: 10 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_PROGRESS\n" + Page.verify());
+        console.log("ELDUR_PROGRESS_RAW", progB.to, progB.value, progD.to, progD.value);
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains(
+            "ELDUR_PROGRESS\ninit 20 10 20 10\nremoved 1 1 1 1 1 1\nrestored 20 10 20 10"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("ELDUR_PROGRESS_RAW 20 10 20 10"),
+        "{output}"
+    );
+}
+
+/// The read of a compound assignment to a progress bar's or a meter's value
+/// converts it to a number, which a script's own binding named `Number` may
+/// not change: Chromium 158 gives `1 1` for a bar and a meter at 2 lowered by
+/// one in a function whose parameter `Number` returns 100.
+#[test]
+fn qml6_a_progress_compound_assignment_ignores_a_local_number() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("p", 1, "progP", TargetKind::Progress)
+        .with_id("m", 2, "meterM", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+var p = document.getElementById("p"), m = document.getElementById("m");
+function bump(Number) { p.value -= 1; m.value -= 1; return [p.value, m.value].join(" "); }
+function verify() { return bump(function() { return 100; }); }
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: progP; objectName: "p"; property string eldurTag: "progress"; property var eldurAttrs: ({ "max": "100", "value": "2" }); from: 0; to: 100; value: 2 }
+    ProgressBar { id: meterM; objectName: "m"; property string eldurTag: "meter"; property var eldurAttrs: ({ "max": "100", "value": "2" }); from: 0; to: 100; value: 2 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_BUMP " + Page.verify());
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(output.contains("ELDUR_BUMP 1 1"), "{output}");
+}
+
+/// A binding declared at the top of its scope because a closure names it
+/// first stays uninitialized until its own declaration runs: a closure
+/// reading, `typeof`-ing or writing it before then throws `ReferenceError`,
+/// each loop iteration's binding starts uninitialized again, and after its
+/// declaration it holds what it was given, `undefined` too. Expected:
+/// Playwright's Chromium 158.0.8127.18, launched with `--disable-gpu`,
+/// calling `[run(), more()].join(" | ")` on the same script.
+#[test]
+fn qml6_a_binding_declared_early_is_uninitialized_until_its_declaration() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("button", 1, "buttonItem", TargetKind::Button);
+    let (output, out) = run_page(
+        &resolver,
+        r##"
+function run() {
+  const button = document.getElementById("button");
+  const read = () => x;
+  try { return read(); } catch (e) { return e.name; }
+  const x = 1;
+}
+function more() {
+  var out = [];
+  const read = () => x;
+  const kind = () => typeof x;
+  const write = v => { y = v; };
+  const bump = () => { y += 1; };
+  try { out.push(read()); } catch (e) { out.push("read " + e.name); }
+  try { out.push(kind()); } catch (e) { out.push("typeof " + e.name); }
+  try { write(5); } catch (e) { out.push("write " + e.name); }
+  try { bump(); } catch (e) { out.push("bump " + e.name); }
+  const x = undefined;
+  let y = 2;
+  out.push(read(), kind());
+  write(7); bump(); out.push(y);
+  for (let i = 0; i < 2; i++) {
+    const show = () => step;
+    try { out.push(show()); } catch (e) { out.push("loop " + e.name); }
+    const step = "s" + i;
+    out.push(show());
+  }
+  return out.join(",");
+}
+"##,
+        r#"Item {
+    id: root
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_TDZ " + [Page.run(), Page.more()].join(" | "));
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains(
+            "ELDUR_TDZ ReferenceError | read ReferenceError,typeof ReferenceError,\
+             write ReferenceError,bump ReferenceError,,undefined,8,loop ReferenceError,s0,\
+             loop ReferenceError,s1"
+        ),
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(!output.contains("is used before"), "{output}");
+}
+
+/// A meter's numbers come from its attributes, or the converter's values
+/// where it has none: never from the range the bar was last given to draw
+/// in, which a `min` above the `max` stretches and a clamped value fills.
+/// Chromium 158.0.8127.18 (`--disable-gpu`), the same script:
+/// `2 2 2 0 1 0 6 10 6 0 10 4`.
+#[test]
+fn qml6_a_meters_defaults_are_not_the_range_it_draws() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("k", 1, "meterK", TargetKind::Progress)
+        .with_id("w", 2, "meterW", TargetKind::Progress);
+    let (output, _) = run_page(
+        &resolver,
+        r##"
+function verify() {
+  var k = document.getElementById("k"), w = document.getElementById("w"), out = [];
+  k.min = 2; out.push(k.min, k.max, k.value);
+  k.min = 0; out.push(k.min, k.max, k.value);
+  w.min = 6; out.push(w.min, w.max, w.value);
+  w.min = 0; out.push(w.min, w.max, w.value);
+  return out.join(" ");
+}
+"##,
+        r#"Item {
+    id: root
+    ProgressBar { id: meterK; objectName: "k"; property string eldurTag: "meter"; property var eldurAttrs: ({}); from: 0; to: 1; value: 0 }
+    ProgressBar { id: meterW; objectName: "w"; property string eldurTag: "meter"; property var eldurAttrs: ({ "max": "10", "value": "4" }); from: 0; to: 10; value: 4 }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        console.log("ELDUR_METER " + Page.verify());
+        console.log("ELDUR_METER_RAW", meterK.from, meterK.to, meterK.value, meterW.from, meterW.to, meterW.value);
+        Qt.quit();
+    }
+}"#,
+    );
+    assert!(
+        output.contains("ELDUR_METER 2 2 2 0 1 0 6 10 6 0 10 4"),
+        "{output}"
+    );
+    assert!(output.contains("ELDUR_METER_RAW 0 1 0 0 10 4"), "{output}");
+}
+
+/// A sourceless `<img>` CSS sized on one axis is written with the other as
+/// 0 and its size following it: the first `src` derives that axis from the
+/// image's ratio, as Chromium lays out a 3×2 PNG given only `width: 100px`
+/// at 100×66.7 and given only `height: 50px` at 75×50. One sized on both
+/// (`width: 30px; height: 0`) keeps both: 30×0.
+#[test]
+fn qml6_an_image_sized_on_one_axis_takes_the_other_from_its_ratio() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("w", 1, "w", TargetKind::Image)
+        .with_id("h", 2, "h", TargetKind::Image)
+        .with_id("z", 3, "z", TargetKind::Image);
+    let (said, output, out) = file_api_trace_with(
+        &resolver,
+        // A deadline only: the page quits once every image is loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+["w", "h", "z"].forEach(function(id) { document.getElementById(id).src = url; });
+log("set");"#,
+        r#"Item { id: w; objectName: "w"; property string eldurTag: "img"; implicitWidth: 100; implicitHeight: 0; width: 100 }
+    Item { id: h; objectName: "h"; property string eldurTag: "img"; implicitWidth: 0; implicitHeight: 50; width: implicitWidth; height: 50 }
+    Item { id: z; objectName: "z"; property string eldurTag: "img"; implicitWidth: 30; implicitHeight: 0; width: 30; height: 0 }
+    function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
+    // An object URL loads asynchronously; the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if ([w, h, z].every(settled)) {
+            stop();
+            console.log("FAPI shown " + [w, h, z].map(shown).join(" | "));
+            Qt.quit();
+        }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        ["set", "shown w 100.0x66.7 | h 75.0x50.0 | z 30.0x0.0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A sourceless `<img>` with a relative CSS width is written 0 wide with a
+/// width of its own, which its implicit size cannot tell from an unsized
+/// one: `eldurAutoAxes` names the axis CSS left auto, and the first `src`
+/// derives it from the image's ratio. Chromium lays out a 3×2 PNG with
+/// `width: 50%` in a 200px box at 100×66.7; an unsized one named so at 3×2.
+/// An axis a script sized before the `src` is no longer auto: one given
+/// `style.width = "30px"` is 30×20, one given `style.height = "10px"` 15×10,
+/// one given `style.width = "0"` 0×0. A CSS-wide keyword that computes to
+/// `auto` sizes nothing: `style.width = "initial"` and
+/// `style.height = "unset"` leave the image at 3×2, as Chromium does. A
+/// `width` attribute the page wrote sizes that axis too: `img.width = 30` is
+/// 30×20. A 100×100 box converted with `object-fit: contain` draws it
+/// 100×66.7.
+#[test]
+fn qml6_an_image_names_the_axes_its_css_left_auto() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("w", 1, "w", TargetKind::Image)
+        .with_id("a", 2, "a", TargetKind::Image)
+        .with_id("sw", 3, "sw", TargetKind::Image)
+        .with_id("sh", 4, "sh", TargetKind::Image)
+        .with_id("si", 5, "si", TargetKind::Image)
+        .with_id("su", 6, "su", TargetKind::Image)
+        .with_id("s0", 7, "s0", TargetKind::Image)
+        .with_id("aw", 8, "aw", TargetKind::Image)
+        .with_id("fit", 9, "fit", TargetKind::Image);
+    let (said, output, out) = file_api_trace_with(
+        &resolver,
+        // A deadline only: the page quits once both images are loaded.
+        &TraceRun {
+            settle_ms: 5000,
+            ..TraceRun::default()
+        },
+        r#"var png = atob("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC");
+var arr = new Uint8Array(png.length);
+for (var i = 0; i < png.length; i++) { arr[i] = png.charCodeAt(i); }
+var url = URL.createObjectURL(new Blob([arr], { type: "image/png" }));
+document.getElementById("sw").style.width = "30px";
+document.getElementById("sh").style.height = "10px";
+document.getElementById("si").style.width = "initial";
+document.getElementById("su").style.height = "unset";
+document.getElementById("s0").style.width = "0";
+document.getElementById("aw").width = 30;
+["w", "a", "sw", "sh", "si", "su", "s0", "aw", "fit"].forEach(function(id) { document.getElementById(id).src = url; });
+log("set");"#,
+        r#"Item {
+        width: 200
+        Item { id: w; objectName: "w"; property string eldurTag: "img"; property string eldurAutoAxes: "height"; implicitWidth: 0; implicitHeight: 0; width: parent.width * 0.5 }
+    }
+    Item { id: a; objectName: "a"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sw; objectName: "sw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: sh; objectName: "sh"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: si; objectName: "si"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: su; objectName: "su"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: s0; objectName: "s0"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: aw; objectName: "aw"; property string eldurTag: "img"; property string eldurAutoAxes: "width height"; implicitWidth: 0; implicitHeight: 0 }
+    Item { id: fit; objectName: "fit"; property string eldurTag: "img"; property string eldurAutoAxes: ""; readonly property string eldurImageFit: "PreserveAspectFit"; implicitWidth: 100; implicitHeight: 100 }
+    function shown(box) { return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }
+    // An object URL loads asynchronously; the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }
+    Timer {
+        running: true; repeat: true; interval: 10
+        onTriggered: if ([w, a, sw, sh, si, su, s0, aw, fit].every(settled)) {
+            stop();
+            console.log("FAPI shown " + [w, a, sw, sh, si, su, s0, aw].map(shown).join(" | ")
+                + " | fit " + fit.children[0].paintedWidth.toFixed(1) + "x" + fit.children[0].paintedHeight.toFixed(1));
+            Qt.quit();
+        }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "shown w 100.0x66.7 | a 3.0x2.0 | sw 30.0x20.0 | sh 15.0x10.0 | si 3.0x2.0 | su 3.0x2.0 | s0 0.0x0.0 | aw 30.0x20.0 | fit 100.0x66.7"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A page of source-less `<img>` boxes, each written as an unsized `<img>`
+/// is (both axes auto, 0×0), named `ids`. What `script` logged, then the
+/// boxes' sizes once every image has loaded (`loaded …`), then again after
+/// each of the page's functions in `then` has run (`<name> …`).
+fn image_boxes_trace(ids: &[&str], script: &str, then: &[&str]) -> (Vec<String>, String, JsOutput) {
+    let boxes: String = ids
+        .iter()
+        .map(|id| format!("    {}\n", image_box(id)))
+        .collect();
+    image_boxes_trace_in(ids, &boxes, script, then)
+}
+
+/// A source-less `<img>` box as [`image_boxes_trace`] writes it.
+fn image_box(id: &str) -> String {
+    format!(
+        "Item {{ id: {id}; objectName: \"{id}\"; property string eldurTag: \"img\"; property string eldurAutoAxes: \"width height\"; implicitWidth: 0; implicitHeight: 0 }}"
+    )
+}
+
+/// [`image_boxes_trace`], the boxes placed as `boxes` (QML) places them.
+fn image_boxes_trace_in(
+    ids: &[&str],
+    boxes: &str,
+    script: &str,
+    then: &[&str],
+) -> (Vec<String>, String, JsOutput) {
+    let resolver = ids
+        .iter()
+        .zip(1..)
+        .fold(FakeResolver::default(), |r, (id, n)| {
+            r.with_id(id, n, id, TargetKind::Image)
+        });
+    let steps: String = then
+        .iter()
+        .map(|f| format!("            Page.{f}(); console.log(\"FAPI {f} \" + root.sizes());\n"))
+        .collect();
+    let main = format!(
+        r#"Item {{
+    id: root
+{boxes}    property var boxes: [{list}]
+    function sizes() {{
+        return boxes.map(function(box) {{ return box.objectName + " " + box.width.toFixed(1) + "x" + box.height.toFixed(1); }}).join(" | ");
+    }}
+    // An object URL loads asynchronously: the sizes are told once every
+    // box's image is Ready (1) or in Error (3), whenever that is.
+    function settled(box) {{
+        var im = box.children[0];
+        return im !== undefined && (im.status === 1 || im.status === 3);
+    }}
+    Component.onCompleted: {{
+        done.start();
+        (Page.__eldur_init || Page.begin)(root);
+        Page.start();
+    }}
+    // A deadline only.
+    Timer {{ id: done; interval: 5000; onTriggered: Qt.quit() }}
+    Timer {{
+        running: true; repeat: true; interval: 10
+        onTriggered: if (root.boxes.every(root.settled)) {{
+            stop();
+            console.log("FAPI loaded " + root.sizes());
+{steps}            Qt.quit();
+        }}
+    }}
+}}"#,
+        list = ids.join(", "),
+    );
+    let script = format!(
+        r#"{FILE_API_PRELUDE}function el(id) {{ return document.getElementById(id); }}
+function png(b64) {{
+  var s = atob(b64);
+  var arr = new Uint8Array(s.length);
+  for (var i = 0; i < s.length; i++) {{ arr[i] = s.charCodeAt(i); }}
+  return URL.createObjectURL(new Blob([arr], {{ type: "image/png" }}));
+}}
+// 20×10 and 3×2.
+var WIDE = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFklEQVR4nGP4z8BANiJf56hmhpESYAAxRMc5y8Uc2AAAAABJRU5ErkJggg==";
+var SMALL = "iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEklEQVR4nGP4z8AAQVDqPwMDAEHSBfsl0XwmAAAAAElFTkSuQmCC";
+{script}"#
+    );
+    let (output, out) = run_page_with_env(&resolver, &script, &main, &[], &[]);
+    (fapi_lines(&output), output, out)
+}
+
+/// A `width` or `height` attribute sizes a source-less image as CSS does:
+/// the image's ratio scales it into the other axis, an explicit 0 is a size,
+/// and a box given neither keeps the image's natural size. An attribute is a
+/// presentational hint, so an inline CSS-wide keyword that computes to `auto`
+/// overrides it, and `revert-layer` goes back to it. Chromium 159.0.8154.6,
+/// a 20×10 PNG: `img.width = 100` 100×50, `img.height = 5` 10×5,
+/// `img.width = 0` 0×0, `setAttribute("width", "40")` 40×20; a 3×2 PNG with
+/// `width="60"` and `style.width` `auto`, `initial`, `unset`, `revert` 3×2,
+/// `revert-layer` 60×40; `width="junk"` 3×2, `height=" 12.5px"` 18.8×12.5,
+/// none 3×2.
+#[test]
+fn qml6_an_images_width_attribute_sizes_it() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = image_boxes_trace(
+        &[
+            "a", "b", "c", "d", "ka", "ki", "ku", "kr", "kl", "j", "p", "n",
+        ],
+        r#"function start() {
+  var wide = png(WIDE), small = png(SMALL);
+  el("a").width = 100;
+  el("b").height = 5;
+  el("c").width = 0;
+  el("d").setAttribute("width", "40");
+  ["ka", "ki", "ku", "kr", "kl"].forEach(function(id) { el(id).setAttribute("width", "60"); });
+  el("ka").style.width = "auto";
+  el("ki").style.width = "initial";
+  el("ku").style.width = "unset";
+  el("kr").style.width = "revert";
+  el("kl").style.width = "revert-layer";
+  el("j").setAttribute("width", "junk");
+  el("p").setAttribute("height", " 12.5px");
+  ["a", "b", "c", "d"].forEach(function(id) { el(id).src = wide; });
+  ["ka", "ki", "ku", "kr", "kl", "j", "p", "n"].forEach(function(id) { el(id).src = small; });
+  log("set");
+}"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded a 100.0x50.0 | b 10.0x5.0 | c 0.0x0.0 | d 40.0x20.0 | ka 3.0x2.0 | ki 3.0x2.0 | ku 3.0x2.0 | kr 3.0x2.0 | kl 60.0x40.0 | j 3.0x2.0 | p 18.8x12.5 | n 3.0x2.0"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A box a margin puts in an item of its own (`eldurPlacesBox`) is its new
+/// parent's child once a script moves it off its line, though the item
+/// placing it goes with it: the parent's `children` and `childNodes` list
+/// the box, not that item, and sibling traversal finds it there, as its
+/// `parentNode` already says. Chromium: `dest.children` is `[k, j]` after
+/// `dest.appendChild(j)`.
+#[test]
+fn qml6_a_moved_placed_box_is_its_new_parents_child() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("line", 1, "line", TargetKind::Box)
+        .with_id("j", 2, "j", TargetKind::Box)
+        .with_id("after", 3, "after", TargetKind::Box)
+        .with_id("dest", 4, "dest", TargetKind::Box)
+        .with_id("k", 5, "k", TargetKind::Box);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"function el(id) { return document.getElementById(id); }
+function ids(list) { return Array.prototype.map.call(list, function (n) { return n.id || n.nodeName; }).join(","); }
+var j = el("j"), dest = el("dest"), k = el("k"), line = el("line");
+log("before " + ids(line.children) + " " + (j.parentNode === line));
+dest.appendChild(j);
+log("moved " + (j.parentNode === dest) + " " + ids(dest.children) + " " + ids(dest.childNodes) + " " + ids(line.children));
+log("siblings " + (k.nextElementSibling === j) + " " + (j.previousElementSibling === k) + " " + (dest.lastElementChild === j)
+  + " " + (dest.lastChild === j) + " " + dest.childElementCount + " " + dest.contains(j));"#,
+        r#"Item {
+        id: line
+        objectName: "line"
+        property string eldurTag: "p"
+        property real firstBaseline: 16
+        width: 300
+        height: 20
+        Item {
+            property bool eldurPlacesBox: true
+            width: 100
+            height: 20
+            Item { id: j; objectName: "j"; property string eldurTag: "input"; x: 10; width: 80; height: 20 }
+        }
+        Item { id: after; objectName: "after"; property string eldurTag: "span"; x: 100; width: 10; height: 20 }
+    }
+    Item {
+        id: dest
+        objectName: "dest"
+        property string eldurTag: "div"
+        y: 40
+        width: 300
+        height: 20
+        Item { id: k; objectName: "k"; property string eldurTag: "span"; width: 10; height: 20 }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "before j,after true",
+            "moved true k,j k,j after",
+            "siblings true true true true 2 true",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// Lines a box is on hear whether a script's `display` makes it a
+/// formatting context's root (`flow-root`, `flex`, `grid`, `table`), which
+/// no margin collapses through however empty it is (CSS 2.2 §8.3.1), as
+/// well as whether it is block-level: `block` and `list-item` are not one,
+/// and an inline-level display is neither. `none` tells them nothing.
+#[test]
+fn qml6_lines_hear_whether_a_block_level_box_is_a_context_root() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("b", 1, "b", TargetKind::Box);
+    let (said, output, out) = file_api_trace(
+        &resolver,
+        r#"var b = document.getElementById("b");
+["flow-root", "block", "flex", "grid", "table", "list-item", "inline-block", "none", "block flow-root", "inline"]
+  .forEach(function (d) { log("display " + d); b.style.display = d; });"#,
+        r#"Item {
+        id: lines
+        objectName: "lines"
+        property string eldurTag: "p"
+        width: 300
+        height: 20
+        function setBlockLevel(item, on, root) { console.log("FAPI lines " + item.objectName + " " + on + " " + root); }
+        Item { id: b; objectName: "b"; property string eldurTag: "span"; width: 10; height: 20 }
+    }"#,
+        &[],
+    );
+    assert_eq!(
+        said,
+        [
+            "display flow-root",
+            "lines b true true",
+            "display block",
+            "lines b true false",
+            "display flex",
+            "lines b true true",
+            "display grid",
+            "lines b true true",
+            "display table",
+            "lines b true true",
+            "display list-item",
+            "lines b true false",
+            "display inline-block",
+            "lines b false false",
+            "display none",
+            "display block flow-root",
+            "lines b true true",
+            "display inline",
+            "lines b false false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A declaration's priority is no part of its value: `width: auto
+/// !important` leaves the axis to the image, as `auto` does, whether it is
+/// written before the `src` or after the image loaded. `width: inherit`
+/// takes the parent's width, which sizes the axis when the parent declares
+/// a length, and is `auto` when it declares none. Chromium 159.0.8154.6
+/// (Playwright's), a 20×10 PNG: `cssText = "width: auto !important"` 20×10
+/// before the `src` and after the load; `style.width = "inherit"` in a
+/// `<div style="width:120px">` 120×60, in a `<div>` 20×10.
+#[test]
+fn qml6_an_images_width_keyword_is_read_without_its_priority() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let boxes = format!(
+        "    {}\n    {}\n    Item {{ objectName: \"sized\"; property string eldurTag: \"div\"; property string eldurStyle: \"width: 120px\"; width: 120; height: 100\n        {}\n    }}\n    Item {{ objectName: \"open\"; property string eldurTag: \"div\"; width: 300; height: 100\n        {}\n    }}\n",
+        image_box("ab"),
+        image_box("aa"),
+        image_box("ih"),
+        image_box("ia"),
+    );
+    let (said, output, out) = image_boxes_trace_in(
+        &["ab", "aa", "ih", "ia"],
+        &boxes,
+        r#"function start() {
+  var wide = png(WIDE);
+  el("ab").style.cssText = "width: auto !important";
+  el("ih").style.width = "inherit";
+  el("ia").style.width = "inherit";
+  ["ab", "aa", "ih", "ia"].forEach(function(id) { el(id).src = wide; });
+  log("set");
+}
+function after() {
+  el("aa").style.cssText = "width: auto !important";
+}"#,
+        &["after"],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded ab 20.0x10.0 | aa 20.0x10.0 | ih 120.0x60.0 | ia 20.0x10.0",
+            "after ab 20.0x10.0 | aa 20.0x10.0 | ih 120.0x60.0 | ia 20.0x10.0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A source-less image's axes follow what sizes them now, not what did at
+/// its first `src`: an inline size cleared gives an axis back to the image,
+/// or to the attribute under it, and a removed attribute to the image.
+/// Chromium 159.0.8154.6, a 3×2 PNG: `style.width = "30px"` 30×20, then
+/// cleared 3×2, then `"6px"` 6×4; `style.height = "10px"` 15×10, cleared
+/// 3×2; `img.width = 60` under `style.width = "30px"` 30×20, cleared 60×40;
+/// `height="4"` under `style.height = "10px"` 15×10, cleared 6×4;
+/// `width="60"` 60×40, removed 3×2, then `img.width = 9` 9×6.
+#[test]
+fn qml6_an_images_cleared_size_gives_its_axis_back() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = image_boxes_trace(
+        &["e", "f", "g", "h", "r"],
+        r#"function start() {
+  el("e").style.width = "30px";
+  el("f").style.height = "10px";
+  el("g").width = 60;
+  el("g").style.width = "30px";
+  el("h").setAttribute("height", "4");
+  el("h").style.height = "10px";
+  el("r").setAttribute("width", "60");
+  var small = png(SMALL);
+  ["e", "f", "g", "h", "r"].forEach(function(id) { el(id).src = small; });
+  log("set");
+}
+function cleared() {
+  el("e").style.width = "";
+  el("f").style.height = "";
+  el("g").style.width = "";
+  el("h").style.height = "";
+  el("r").removeAttribute("width");
+}
+function again() {
+  el("e").style.width = "6px";
+  el("r").width = 9;
+}"#,
+        &["cleared", "again"],
+    );
+    assert_eq!(
+        said,
+        [
+            "set",
+            "loaded e 30.0x20.0 | f 15.0x10.0 | g 30.0x20.0 | h 15.0x10.0 | r 60.0x40.0",
+            "cleared e 3.0x2.0 | f 3.0x2.0 | g 60.0x40.0 | h 6.0x4.0 | r 3.0x2.0",
+            "again e 6.0x4.0 | f 3.0x2.0 | g 60.0x40.0 | h 6.0x4.0 | r 9.0x6.0",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A paused stream keeps the size of the last frame it showed, though a
+/// pause takes the output off the capture session, which on some backends
+/// clears its `sourceRect` (the fake session does, so the size must have
+/// been kept before the pause); a new frame's size replaces it, and a new
+/// `srcObject` forgets it. Chromium 158.0.8127.18 (Playwright's,
+/// `--disable-gpu`, a fake 640×480 camera): `640x480` at
+/// `loadedmetadata`, `640x480` paused, `0x0` once `srcObject = null`.
+#[test]
+fn qml6_a_paused_stream_keeps_its_frames_size() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var out = video._item.eldurVideoOutput;
+  function size(tag) { log(tag + " " + video.videoWidth + "x" + video.videoHeight); }
+  video.srcObject = s;
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  size("meta");
+  return video.play().then(function () {
+    video.pause();
+    size("paused");
+    return video.play();
+  }).then(function () {
+    out.sourceRect = Qt.rect(0, 0, 320, 240);
+    video.pause();
+    size("resized");
+    video.srcObject = null;
+    size("cleared");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "meta 640x480",
+            "paused 640x480",
+            "resized 320x240",
+            "cleared 0x0"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// The fake media module, but with an output that keeps the last frame's
+/// `sourceRect` when its session lets it go or is destroyed, as Qt 6.11's
+/// FFmpeg backend can, and a `videoSink` whose `videoFrameChanged` a case
+/// fires for a frame the size of the one before. The output's `session` is
+/// the session that has it, for a case to see whether it is shown.
+fn fake_qt_multimedia_keeping_frames() -> Vec<(&'static str, &'static str)> {
+    let mut modules: Vec<(&str, &str)> = FAKE_QT_MULTIMEDIA
+        .iter()
+        .copied()
+        .filter(|(path, _)| {
+            *path != "QtMultimedia/VideoOutput.qml" && *path != "QtMultimedia/CaptureSession.qml"
+        })
+        .collect();
+    modules.push((
+        "QtMultimedia/VideoOutput.qml",
+        r#"import QtQuick
+Item {
+    property rect sourceRect: Qt.rect(0, 0, 0, 0)
+    property var session: null
+    readonly property QtObject videoSink: QtObject {
+        property size videoSize: Qt.size(0, 0)
+        signal videoFrameChanged(var frame)
+    }
+}
+"#,
+    ));
+    modules.push((
+        "QtMultimedia/CaptureSession.qml",
+        r#"import QtQuick
+QtObject {
+    id: session
+    property var camera: null
+    property var videoOutput: null
+    property var audioInput: null
+    property var audioOutput: null
+    property var shown: null
+    function letGo() {
+        if (shown && shown.session === session) {
+            shown.session = null;
+        }
+    }
+    onVideoOutputChanged: {
+        letGo();
+        shown = videoOutput;
+        if (shown) {
+            shown.session = session;
+        }
+    }
+    Component.onDestruction: letGo()
+}
+"#,
+    ));
+    modules
+}
+
+/// A new `srcObject` has no size until its own first frame, though the
+/// output still holds the last stream's: a paused element keeps the new
+/// stream's pictures coming until then, and its first frame is told by a
+/// new `sourceRect` or, the size the last one was, by the sink's next
+/// frame. Chromium 159.0.8154.6 (Playwright's, `--disable-gpu`, fake
+/// cameras of 640×480, 320×240 and 320×240): `loadedmetadata 640x480
+/// playing`, `a paused 640x480 paused`, `b set 0x0 paused`,
+/// `loadedmetadata 320x240 paused`, `b frame 320x240 paused`, `c set 0x0
+/// paused`, `loadedmetadata 320x240 paused`, `c frame 320x240 paused`.
+/// Whether the output is on a session is Eldur's own, the last word; so is
+/// `c empty`, a sink told of an empty frame, which is no first frame.
+#[test]
+fn qml6_a_new_stream_waits_for_its_own_first_frame() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let modules = fake_qt_multimedia_keeping_frames();
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default().with_id("v", 1, "v", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var video = document.getElementById("v");
+var out = video._item.eldurVideoOutput;
+function size(tag) {
+  log(tag + " " + video.videoWidth + "x" + video.videoHeight + (video.paused ? " paused" : " playing")
+    + (out.session ? " shown" : " hidden"));
+}
+var told = null;
+video.addEventListener("loadedmetadata", function () {
+  size("loadedmetadata");
+  if (told) { var t = told; told = null; t(); }
+});
+// The event is a task: each step goes on once its frame's has run.
+function metadata() { return new Promise(function (resolve) { told = resolve; }); }
+var md = navigator.mediaDevices;
+Promise.all([md.getUserMedia({ video: true }), md.getUserMedia({ video: true }), md.getUserMedia({ video: true })]).then(function (s) {
+  video.srcObject = s[0];
+  var played = video.play();
+  out.sourceRect = Qt.rect(0, 0, 640, 480);
+  return played.then(function () {
+    video.pause();
+    size("a paused");
+    video.srcObject = s[1];
+    size("b set");
+    var b = metadata();
+    out.sourceRect = Qt.rect(0, 0, 320, 240);
+    return b;
+  }).then(function () {
+    size("b frame");
+    video.srcObject = s[2];
+    size("c set");
+    var c = metadata();
+    // An empty frame (Qt's FFmpeg renderer sends one for a frame it could
+    // not decode, or as it hands the sink over): no frame of the new
+    // stream, though the output still holds the last one's size.
+    out.videoSink.videoSize = Qt.size(-1, -1);
+    out.videoSink.videoFrameChanged(null);
+    size("c empty");
+    out.videoSink.videoSize = Qt.size(320, 240);
+    out.videoSink.videoFrameChanged(null);
+    return c;
+  }).then(function () {
+    size("c frame");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        width: 320
+        height: 240
+        readonly property var eldurPlayer: player
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput {
+            id: vOut
+            anchors.fill: parent
+        }
+        MediaPlayer {
+            id: player
+            audioOutput: AudioOutput {}
+            videoOutput: vOut
+        }
+    }"#,
+        &modules,
+    );
+    assert_eq!(
+        said,
+        [
+            "loadedmetadata 640x480 playing shown",
+            "a paused 640x480 paused hidden",
+            "b set 0x0 paused shown",
+            "loadedmetadata 320x240 paused hidden",
+            "b frame 320x240 paused hidden",
+            "c set 0x0 paused shown",
+            "c empty 0x0 paused shown",
+            "loadedmetadata 320x240 paused hidden",
+            "c frame 320x240 paused hidden",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A page's object URLs are let go when the page is destroyed, though the
+/// page left up does nothing after (FileAPI §8.3: a document's blob URL
+/// store entries are revoked when it unloads); that page's own stay.
+#[test]
+fn qml6_a_destroyed_pages_object_urls_go_at_once() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let script = r#"function make(text) { return URL.createObjectURL(new Blob([text])); }
+"#;
+    let main = r#"Item {
+    id: root
+    property var a
+    property string urlB
+    Component { id: pageMaker; Item {} }
+    Component.onCompleted: {
+        a = pageMaker.createObject(root, { objectName: "A" });
+        // Told by the runtime as soon as A's going has let A's URLs go, in
+        // that deletion: what it sees is the table as that left it, before
+        // any later task could empty it. A handler of its own on A could
+        // not tell, as Qt runs sibling `onDestruction`s in no set order.
+        // Only A's going is heard: B goes as the window closes.
+        var pageA = a;
+        Eldur._whenPageUrlsGone(function (page) {
+            Eldur._whenPageUrlsGone(null);
+            console.log("FAPI gone " + (page === pageA ? "A " : "other ") + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+        });
+        (Page.__eldur_init || Eldur.init)(a);
+        Page.make("a");
+        var b = pageMaker.createObject(root, { objectName: "B" });
+        (Page.__eldur_init || Eldur.init)(b);
+        urlB = Page.make("b");
+        console.log("FAPI made " + Object.keys(Eldur._blobUrls).length);
+        step.start();
+    }
+    Timer {
+        id: step
+        interval: 150
+        repeat: true
+        property int at: 0
+        onTriggered: {
+            switch (at++) {
+            case 0: root.a.destroy(); break;
+            case 1:
+                console.log("FAPI kept " + Object.keys(Eldur._blobUrls).join(",").replace(root.urlB, "b"));
+                Qt.quit();
+                break;
+            }
+        }
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&FakeResolver::default(), script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["made 2", "gone A b", "kept b"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A click listener that throws on a file input is reported, and the rest
+/// of the click goes on: the next listener runs and the chooser opens; a
+/// cancelled `error` event keeps the report off the console (DOM §2.10:
+/// inner invoke reports a listener's exception; HTML §8.1.4.6). Chromium
+/// 158.0.8127.18 (Playwright's, `--disable-gpu`) on `<input type=file>`
+/// with the same listeners logged `first | error true Uncaught Error: boom
+/// boom | second` and opened the chooser, and reported `boom` to the
+/// console but never `cancelled`; a dispatched `ping` whose first listener
+/// throws logged `error true Uncaught Error: ping ping | pinged | returned
+/// true`.
+#[test]
+fn qml6_a_throwing_click_listener_still_opens_the_chooser() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default()
+        .with_id("up", 1, "fileIn", TargetKind::File)
+        .with_id("b", 2, "btn", TargetKind::Button);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function start() {
+  var up = document.getElementById("up"), b = document.getElementById("b");
+  window.addEventListener("error", function (e) {
+    log("error " + e.cancelable + " " + e.message + " " + (e.error && e.error.message));
+    if (e.message.indexOf("cancelled") !== -1) { e.preventDefault(); }
+  });
+  up.addEventListener("click", function () { log("first"); throw new Error("boom"); });
+  up.addEventListener("click", function () { log("second"); });
+  up.addEventListener("ping", function () { throw new Error("ping"); });
+  up.addEventListener("ping", function () { log("pinged"); });
+  b.addEventListener("click", function () { throw new Error("cancelled"); });
+}
+function dispatched() {
+  log("returned " + document.getElementById("up").dispatchEvent(new Event("ping")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Button {
+        id: fileIn
+        objectName: "up"
+        property string eldurTag: "input"
+        property var eldurAttrs: ({ "type": "file" })
+        property var eldurChosen: []
+        function eldurChoose(urls) { Eldur.chooseFiles(fileIn, urls); }
+        function eldurOpen() { console.log("FAPI opened"); }
+        Component.onCompleted: Eldur.opensOnClick(fileIn)
+    }
+    Button { id: btn; objectName: "b"; property string eldurTag: "button" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        fileIn.clicked();
+        Page.dispatched();
+        btn.clicked();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "first",
+            "error true Uncaught Error: boom boom",
+            "Uncaught Error: boom",
+            "second",
+            "opened",
+            "error true Uncaught Error: ping ping",
+            "Uncaught Error: ping",
+            "pinged",
+            "returned true",
+            "error true Uncaught Error: cancelled cancelled",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// The `error` event a listener's exception is reported with is fired at
+/// the window alone (HTML §8.1.4.6): its target, `this` and its one path
+/// entry are `window`, its capture and other listeners are both at the
+/// target, the document hears none of it, and `window.onerror` is called
+/// with the error's parts, where `true` cancels the event (HTML §8.1.8.1).
+/// Chromium 158.0.8127.18 (Playwright's, `--disable-gpu`), the same
+/// listeners on a `<div>`'s throwing `ping`: `window capture 2 true |
+/// window true true true 2 false 1 true string number number Uncaught
+/// Error: boom boom true | onerror 5 Uncaught Error: boom boom string
+/// number | after true`, and nothing on the console.
+#[test]
+fn qml6_a_listeners_exception_is_an_error_event_at_the_window_alone() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+function start() {
+  document.addEventListener("error", function (e) { log("document " + e.eventPhase); }, true);
+  document.addEventListener("error", function () { log("document bubble"); });
+  window.addEventListener("error", function (e) { log("window capture " + e.eventPhase + " " + (this === window)); }, true);
+  window.addEventListener("error", function (e) {
+    var path = e.composedPath();
+    log("window " + (this === window) + " " + (e.target === window) + " " + (e.currentTarget === window)
+      + " " + e.eventPhase + " " + e.bubbles + " " + path.length + " " + (path[0] === window)
+      + " " + typeof e.filename + " " + typeof e.lineno + " " + typeof e.colno
+      + " " + e.message + " " + e.error.message + " " + e.isTrusted);
+  });
+  window.onerror = function (m, f, l, c, err) {
+    log("onerror " + arguments.length + " " + m + " " + (err && err.message) + " " + typeof f + " " + typeof l);
+    return true;
+  };
+  window.addEventListener("error", function (e) { log("after " + e.defaultPrevented); });
+  document.getElementById("d").addEventListener("ping", function () { throw new Error("boom"); });
+}
+function fire() {
+  document.getElementById("d").dispatchEvent(new Event("ping"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "window capture 2 true",
+            "window true true true 2 false 1 true string number number Uncaught Error: boom boom true",
+            "onerror 5 Uncaught Error: boom boom string number",
+            "after true",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// The value a listener throws is the reported `error` event's `error` and
+/// `window.onerror`'s fifth argument, itself and not a copy, though it is an
+/// array or a plain object; its message is formatted from it. Chromium
+/// 159.0.8154.6 (Playwright's, `--disable-gpu`), the same listeners on a
+/// `<div>`: `listener true Uncaught 1,2 | onerror true Uncaught 1,2 |
+/// listener true Uncaught [object Object] | onerror true Uncaught [object
+/// Object] | done`.
+#[test]
+fn qml6_a_thrown_array_or_object_is_the_reported_error_itself() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var thrown;
+function start() {
+  window.addEventListener("error", function (e) { log("listener " + (e.error === thrown) + " " + e.message); e.preventDefault(); });
+  window.onerror = function (m, f, l, c, err) { log("onerror " + (err === thrown) + " " + m); };
+  var d = document.getElementById("d");
+  d.addEventListener("ping", function () { thrown = [1, 2]; throw thrown; });
+  d.addEventListener("pong", function () { thrown = { a: 1 }; throw thrown; });
+}
+function fire() {
+  var d = document.getElementById("d");
+  d.dispatchEvent(new Event("ping"));
+  d.dispatchEvent(new Event("pong"));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start();
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        [
+            "listener true Uncaught 1,2",
+            "onerror true Uncaught 1,2",
+            "listener true Uncaught [object Object]",
+            "onerror true Uncaught [object Object]",
+            "done"
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A listener that throws a revoked proxy, whose every property read throws,
+/// is reported as any other, and the dispatch goes on: the next listener
+/// runs and `dispatchEvent` returns. Chromium 159.0.8154.6 (Playwright's,
+/// `--disable-gpu`), the same listeners on a `<div>`: `listener true Uncaught
+/// null | next | dispatched true` (the message Eldur formats is its own).
+#[test]
+fn qml6_a_thrown_revoked_proxy_does_not_stop_the_dispatch() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var thrown;
+function fire() {
+  window.addEventListener("error", function (e) { log("listener " + (e.error === thrown)); e.preventDefault(); });
+  var d = document.getElementById("d");
+  d.addEventListener("ping", function () { var r = Proxy.revocable({}, {}); r.revoke(); thrown = r.proxy; throw thrown; });
+  d.addEventListener("ping", function () { log("next"); });
+  log("dispatched " + d.dispatchEvent(new Event("ping")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        try { Page.fire(); } catch (e) { console.log("FAPI escaped " + e); }
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["listener true", "next", "dispatched true", "done"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A listener's exception is reported to the window of the page it ran in,
+/// though the listener made another page the document before it threw (HTML
+/// §8.1.4.6: report an exception is the global's of the script that threw):
+/// A's `error` listener hears it and cancels it, and B's hears nothing.
+#[test]
+fn qml6_a_listener_that_makes_a_page_and_throws_is_reported_in_its_own() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var d;
+function start(makeB) {
+  d = document.getElementById("d");
+  window.addEventListener("error", function (e) { log("A heard " + e.error.message); e.preventDefault(); });
+  d.addEventListener("ping", function () {
+    makeB();
+    window.addEventListener("error", function (e) { log("B heard " + e.error.message); });
+    throw new Error("boom");
+  });
+}
+function fire() { d.dispatchEvent(new Event("ping")); log("on top " + Eldur._root.objectName); }
+"#;
+    let main = r#"Item {
+    id: root
+    objectName: "A"
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component { id: pageMaker; Item {} }
+    function makeB() {
+        (Page.__eldur_init || Eldur.init)(pageMaker.createObject(root, { objectName: "B" }));
+    }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        Page.start(root.makeB);
+        Page.fire();
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["A heard boom", "on top B", "done"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+    assert!(!output.contains("Uncaught Error: boom"), "{output}");
+}
+
+/// `Eldur.resetFiles`, what a reset button's generated handler calls on a
+/// page with scripts, empties a file input as `form.reset()` does: its
+/// files, the `FileList` a script kept, and the names it shows, with no
+/// `input` or `change` a script hears. Chromium 158.0.8127.18 (Playwright's,
+/// `--disable-gpu`) on `<form><input type=file id=up><button type=reset>`,
+/// `a.txt` set as the files and `up.files` kept before the button is
+/// clicked: `0 true []` after, and no event. That the converted button calls
+/// it is `eldur_convert`'s `file_input_e2e::a_reset_forgets_the_files`,
+/// which clicks one.
+#[test]
+fn qml6_reset_files_empties_a_kept_file_list_silently() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let files = TempQmlDir::new("reset_files");
+    let a = files.write_file("a.txt", "hello");
+    let resolver = FakeResolver::default().with_id("up", 1, "fileIn", TargetKind::File);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var up, list;
+function keep() {
+  up = document.getElementById("up");
+  list = up.files;
+  log("kept " + list.length);
+  up.addEventListener("input", function () { log("heard input"); });
+  up.addEventListener("change", function () { log("heard change"); });
+}
+function after() { log("after " + list.length + " " + (list === up.files) + " [" + up.value + "]"); }
+"#;
+    let main = format!(
+        r#"Item {{
+    id: root
+    property int at: 0
+    Button {{
+        id: fileIn
+        objectName: "up"
+        property string eldurTag: "input"
+        property var eldurAttrs: ({{ "type": "file", "name": "up" }})
+        property var eldurChosen: []
+        function eldurChoose(urls) {{ Eldur.chooseFiles(fileIn, urls); }}
+    }}
+    Component.onCompleted: {{
+        (Page.__eldur_init || Eldur.init)(root);
+        fileIn.eldurChoose(["{a}"]);
+        step.start();
+        deadline.start();
+    }}
+    // The file is read asynchronously: its list is kept once the input
+    // names it, however long the read takes, then reset a step later.
+    Timer {{
+        id: step
+        interval: 10
+        repeat: true
+        onTriggered: {{
+            if (root.at === 0 && fileIn.eldurChosen.length === 1) {{
+                root.at = 1;
+                Page.keep();
+            }} else if (root.at === 1) {{
+                stop();
+                deadline.stop();
+                Eldur.resetFiles(fileIn);
+                Page.after();
+                console.log("FAPI label " + fileIn.eldurChosen.length);
+                Qt.quit();
+            }}
+        }}
+    }}
+    Timer {{
+        id: deadline
+        interval: 5000
+        onTriggered: {{
+            console.log("FAPI no file chosen in 5 s");
+            Qt.quit();
+        }}
+    }}
+}}"#,
+        a = file_url(&a),
+    );
+    let (output, out) = run_page_with_env(
+        &resolver,
+        script,
+        &main,
+        &[],
+        &[("QML_XHR_ALLOW_FILE_READ", "1")],
+    );
+    assert_eq!(
+        fapi_lines(&output),
+        ["kept 1", "after 0 true []", "label 0"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
 }

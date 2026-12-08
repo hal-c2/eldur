@@ -362,6 +362,8 @@ ApplicationWindow {
 
                     // <input id="field">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: field.implicitWidth + 12
                         width: field.width + 12
                         height: field.height + 12
@@ -400,6 +402,8 @@ ApplicationWindow {
 
                     // <button id="go">
                     Item {
+                        readonly property bool eldurPlacesBox: true
+
                         implicitWidth: go.implicitWidth + 12
                         width: go.width + 12
                         height: go.height + 12
@@ -436,7 +440,7 @@ ApplicationWindow {
                             }
                             implicitWidth: contentItem.implicitWidth * 1.0256385 + leftPadding + rightPadding
                             objectName: "go"
-                            width: Math.min(implicitWidth, Math.max(blockFlow.width - 12, Math.ceil((goWords.font && (Math.max(...go.text.split(/\s+/).map(w => goWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
+                            width: Math.min(implicitWidth, Math.max(Math.max(0, blockFlow.width - 12), Math.ceil((goWords.font && (Math.max(...go.text.split(/\s+/).map(w => goWords.advanceWidth(w))))) * 1.0256385) + leftPadding + rightPadding))
                             x: 6
                             y: 6
 

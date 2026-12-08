@@ -105,6 +105,41 @@ pub trait Resources {
     fn fetches_web(&self) -> bool {
         false
     }
+
+    /// Where Qt's player may stream `url` from: an absolute URL (not
+    /// `data:`) a `<video>` or `<audio>` plays, which is not downloaded, as
+    /// a browser does not download a stream whole. `None` when this resolver
+    /// refuses it: the element then has no source. A resolver that fetches
+    /// the web checks it under its own policy (what it may reach, where
+    /// its redirects lead) and returns the URL to hand Qt, the one it
+    /// checked. By default, a resolver that does not fetch the web leaves
+    /// `url` to Qt as it is, and one that does ([`Resources::fetches_web`])
+    /// refuses it, since Qt would load it under none of its rules.
+    fn stream(&mut self, url: &str) -> Option<String> {
+        (!self.fetches_web()).then(|| url.to_owned())
+    }
+
+    /// Whether the `<video>` or `<audio>` file at `url` (absolute, as
+    /// [`Resources::stream`] is given it) is read with [`Resources::read`]
+    /// and copied beside the page instead of streamed. A resolver whose
+    /// rules Qt's player could not keep at run time says so: the player
+    /// follows a redirect, looks a name up again and sends no credentials of
+    /// the resolver's, so a file that must stay within what the resolver
+    /// reaches or is let in to is fetched by it, under its bounds, and
+    /// played from the copy. A file it does not serve leaves the element
+    /// without a source. By default `false`: streamed.
+    fn copies_media(&self, _url: &str) -> bool {
+        false
+    }
+
+    /// Whether this resolver has itself reported why it did not serve
+    /// `url`, asked for against `base` ([`Resources::read`], or
+    /// [`Resources::stream`] for an absolute `url`). The converter then
+    /// adds no warning of its own for that file, which would name it a
+    /// second time and without the reason. By default `false`.
+    fn reported(&self, _url: &str, _base: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

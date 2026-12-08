@@ -143,6 +143,41 @@ pub(crate) fn analyze(scripts: &[ScriptInput]) -> Analysis {
         }
     }
 
+    // `resolve_named_elements` leaves a name a script assigns as it is, as
+    // the window's property comes first. Without one (before the assignment,
+    // or after a `delete`), named access finds the element by that id, which
+    // a read reaches through the window: it has to be there to find.
+    let mut declared: HashSet<&str> = HashSet::new();
+    let mut assigned: BTreeSet<&str> = BTreeSet::new();
+    let mut read: HashSet<&str> = HashSet::new();
+    for (_, input, parsed) in &valid_scripts {
+        let scoping = &parsed.scoping;
+        if matches!(input.kind, ScriptKind::Classic) {
+            declared.extend(
+                scoping
+                    .iter_bindings_in(scoping.root_scope_id())
+                    .map(|sym| scoping.symbol_name(sym)),
+            );
+        }
+        for (name, refs) in scoping.root_unresolved_references() {
+            let refs = refs.iter().map(|&r| scoping.get_reference(r));
+            for reference in refs {
+                if reference.is_write() {
+                    assigned.insert(name.as_str());
+                }
+                if reference.is_read() {
+                    read.insert(name.as_str());
+                }
+            }
+        }
+    }
+    for name in assigned {
+        let query = DomQuery::ById(name.to_owned());
+        if read.contains(name) && !declared.contains(name) && seen_queries.insert(query.clone()) {
+            analysis.queries.push(query);
+        }
+    }
+
     analysis.created = dynamic.finish();
     analysis.open_elements |= analysis.created.iter().any(|c| c.open_classes)
         || analysis.class_writes.iter().any(|w| w.open);

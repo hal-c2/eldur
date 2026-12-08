@@ -407,11 +407,20 @@ function _handleOf(v) {
     if (v === null || (typeof v !== "object" && typeof v !== "function")) {
         return v;
     }
-    var h = v[_H];
+    var h;
+    var r;
+    try {
+        h = v[_H];
+        r = h === undefined ? v[_REF] : undefined;
+    } catch (err) {
+        // A proxy whose traps throw (a revoked one's all do) is page code
+        // throwing where a thrown value or a rejection's is handed on: it
+        // crosses as itself, by a token of its own.
+        return _ref(v);
+    }
     if (h !== undefined) {
         return h;
     }
-    var r = v[_REF];
     if (r !== undefined && r[_REF_OF] === v) {
         return r;
     }
@@ -2723,7 +2732,8 @@ var _TEST_HOOKS = ["_elementsMatched", "_elementsStyled", "_gMarginTool", "_gRep
     "_gSettleNext", "_gSettleSome", "_in", "_inFocusChanged", "_inInlineHolder", "_inLater",
     "_itemMeta", "_itemsClimbed", "_itemsMade", "_itemsSwept", "_itemsVisited", "_itemsWalked",
     "_kidsListed", "_linesDrawn", "_pageSettles", "_parentsWorkedOut", "_recordsLooked",
-    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked"];
+    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked",
+    "_root", "_mediaState", "_gAttrUnseen", "_portTasksHeld"];
 
 function _hook(f) {
     return function() {
@@ -3571,6 +3581,9 @@ function _timerRunOne() {
     // A gone page's timer has nothing to run for: an interval put back would
     // wake the engine on its beat for as long as another page is up.
     var gone = !Host.portLive(t.page);
+    if (gone && t.drop) {
+        t.drop();
+    }
     if (t.repeat && !gone) {
         // Late intervals keep their beat against other timers, without a burst to catch up.
         t.due = Math.max(t.due + t.ms, Date.now());
@@ -3600,16 +3613,23 @@ function _timerInsert(t) {
     _timers.splice(at, 0, t);
 }
 
-function _scheduleTimer(callback, delay, repeat, extraArgs) {
+// `drop`, when given, is called instead of the callback should its page have
+// gone by the time it is due.
+function _scheduleTimer(callback, delay, repeat, extraArgs, page, drop) {
     if (typeof callback !== "function") {
         return 0;
     }
     var id = _nextTimerId++;
     var ms = Math.max(0, Number(delay) || 0);
-    _timerInsert({
+    var t = {
         id: id, ms: ms, due: Date.now() + ms, seq: _timerSeq++,
-        repeat: Boolean(repeat), callback: callback, args: extraArgs, page: Host.portPage()
-    });
+        repeat: Boolean(repeat), callback: callback, args: extraArgs,
+        page: page === undefined ? Host.portPage() : page
+    };
+    if (drop) {
+        t.drop = drop;
+    }
+    _timerInsert(t);
     _wakeForTimers();
     return id;
 }
@@ -4220,6 +4240,16 @@ function _setOnSlot(home, type, handler) {
     m.onHandlers[type] = isFn ? handler : null;
     if (isFn && !m.onSlots[type]) {
         m.onSlots[type] = function(domEv) {
+            // HTML §8.1.8.1: the window's `onerror` takes a reported
+            // exception's parts, and `true` cancels it. Such an event is
+            // fired at the window alone, so no other target hears it.
+            if (type === "error" && _reportedError(domEv)) {
+                if (m.onHandlers[type].call(this, domEv.message, domEv.filename, domEv.lineno, domEv.colno,
+                    domEv.error) === true) {
+                    domEv.preventDefault();
+                }
+                return;
+            }
             if (m.onHandlers[type].call(this, domEv) === false) {
                 domEv.preventDefault();
             }
@@ -4229,6 +4259,12 @@ function _setOnSlot(home, type, handler) {
         _dropListener(home, type, m.onSlots[type]);
         m.onSlots[type] = null;
     }
+}
+
+// An `error` event the host fired to report an exception (`_reportException`).
+function _reportedError(domEv) {
+    var ev = domEv && domEv[_H] !== undefined ? domEv[_H] : domEv;
+    return Boolean(ev) && ev._reported === true;
 }
 
 // What an element's `on…` property reads.
@@ -4307,15 +4343,45 @@ function _runListeners(message, ev, domEv, at, key, phase) {
             _dropListener(home, key, fn);
         }
         ev._passive = passive;
-        fn.call(self, domEv);
+        // DOM §2.10 inner invoke: a listener's exception is reported and the
+        // dispatch goes on, to the next listener and to the event's default
+        // (a file input's chooser), and `dispatchEvent` still returns.
+        var threw = false;
+        var thrown;
+        // The page the listener runs in: one that makes another page with
+        // `init` and then throws has its exception heard by its own window,
+        // not by the page that is the document now.
+        var page = Host.portPage();
+        try {
+            fn.call(self, domEv);
+        } catch (err) {
+            threw = true;
+            thrown = err;
+        }
         // With no script under it, a listener's end is where promises run.
         if (message.native) {
             _microDrain();
+        }
+        if (threw) {
+            _reportListenerError(page, thrown);
         }
         ev._passive = false;
         if (ev._immediateStopped) {
             break;
         }
+    }
+}
+
+// A host that is only the port has no window to fire `error` at: the
+// console has the exception alone. The host is handed the thrown value's
+// handle, which the `error` event's `error` gives back as the value itself
+// (a raw array or object would come back a copy), and the value to format
+// the message from.
+function _reportListenerError(page, err) {
+    if (typeof Host.portReport === "function") {
+        _hostRuns(Host.portReport, Host, [page, _handleOf(err), err]);
+    } else {
+        console.error("Uncaught " + String(err));
     }
 }
 
@@ -5336,7 +5402,7 @@ function _receiveKind(message) {
         _frameRun(message.timestamp);
         break;
     case "task":
-        _hostTask(message.id, message.ms);
+        _hostTask(message.id, message.ms, message.page);
         break;
     case "job":
         _microEnqueue(function() { Host.portTask(message.id); });
@@ -5406,10 +5472,14 @@ function _receiveKind(message) {
 
 // A task of the host's (`task`): queued with the page's timers, so it runs
 // in their order, as a browser's task does.
-function _hostTask(id, ms) {
-    setTimeout(function() {
+// `page`, when the host names one, is the page whose task it is, which need
+// not be the page on top.
+function _hostTask(id, ms, page) {
+    // Its drop is set as it is queued: many queued in one turn are each
+    // appended, with no walk of the queue.
+    _scheduleTimer(function() {
         _hostRuns(Host.portTask, Host, [id]);
-    }, ms || 0);
+    }, ms || 0, false, [], page, function() { Host.portTaskDrop(id); });
 }
 
 Host.portConnect(_receive);

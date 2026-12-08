@@ -2,8 +2,9 @@
 <style>body { margin: 0; }</style></head><body>
 <video id="v" autoplay playsinline></video>
 <script>
-// Device lists are the machine's: what is logged is their shape, and a
-// camera's absence only where there is none.
+// Device lists are the machine's: what is logged is their shape, and what
+// a camera's presence decides is marked `MD ~`, after `MD ~cameras`, so that
+// it is compared only between machines that agree on it.
 function L(k){console.log("MD "+k)}
 var md = navigator.mediaDevices;
 L("api " + [typeof md, md instanceof MediaDevices, typeof md.getUserMedia, typeof md.enumerateDevices,
@@ -18,19 +19,20 @@ async function steps() {
   });
   L("enumerate " + Array.isArray(devices) + " " + shaped);
   var cams = devices.filter(function(d) { return d.kind === "videoinput"; }).length;
+  L("~cameras " + (cams === 0 ? "none" : "some"));
   await md.getUserMedia({}).then(function() { L("empty resolved"); }, fail("empty"));
   await md.getUserMedia({ audio: false, video: false }).then(function() { L("none resolved"); }, fail("none"));
   await md.getUserMedia().then(function() { L("nothing resolved"); }, fail("nothing"));
   if (cams === 0) {
-    await md.getUserMedia({ video: true }).then(function() { L("video resolved"); }, function(e) {
-      L("video " + e.name + " " + e.message);
+    await md.getUserMedia({ video: true }).then(function() { L("~video resolved"); }, function(e) {
+      L("~video " + e.name + " " + e.message);
     });
-    await md.getUserMedia({ video: { deviceId: { exact: "nope" } } }).then(function() { L("exact resolved"); }, function(e) {
-      L("exact " + e.name);
+    await md.getUserMedia({ video: { deviceId: { exact: "nope" } } }).then(function() { L("~exact resolved"); }, function(e) {
+      L("~exact " + e.name);
     });
   } else {
-    L("video camera");
-    L("exact camera");
+    L("~video camera");
+    L("~exact camera");
   }
   var s = new MediaStream();
   L("stream " + [s instanceof MediaStream, s.active, s.getTracks().length, typeof s.id, s.id.length > 0].join(" "));

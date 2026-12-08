@@ -525,6 +525,9 @@ impl Emitter<'_, '_> {
                 } => Fill::Conic(*from_deg, center_x, center_y, stops),
                 Image::Url(url) => {
                     let Some(source) = self.background_images.get(url).cloned() else {
+                        if self.unserved_backgrounds.contains(url) {
+                            continue;
+                        }
                         self.diags.warning(
                             "css",
                             line,

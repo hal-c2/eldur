@@ -129,10 +129,19 @@ fn run(name: &str, html: &str, want: &[&str]) -> Result<(), String> {
             problems.push(format!("Eldur did not say: {w}"));
         }
     }
-    let logged: Vec<String> = text
+    let mut logged: Vec<String> = text
         .lines()
         .filter_map(|l| l.find("MD ").map(|at| l[at..].to_owned()))
         .collect();
+    // Lines a page marks `MD ~` are what the machine's devices decide, which
+    // `MD ~cameras` says: they are compared only when Chromium's machine had
+    // what this one has, and left out of both logs when not.
+    let cameras = |l: &&str| l.starts_with("MD ~cameras ");
+    let mut want = want.to_vec();
+    if logged.iter().map(String::as_str).find(cameras) != want.iter().copied().find(cameras) {
+        logged.retain(|l| !l.starts_with("MD ~"));
+        want.retain(|l| !l.starts_with("MD ~"));
+    }
     for i in 0..logged.len().max(want.len()) {
         let (got, chromium) = (logged.get(i), want.get(i));
         if got.map(String::as_str) != chromium.copied() {
@@ -310,6 +319,181 @@ fn media_boxes_are_sized_as_in_chromium() {
     );
 }
 
+/// Chromium's painting of `media/poster.html` at 1280×800: the 40×20
+/// poster at its own size, centred, under `object-fit: scale-down`
+/// (130–169 × 65–84 of the 300×150 box), and filling the box under
+/// `contain`, its ratio the box's.
+const POSTER_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaPoster"
+    when: windowShown
+
+    function painted(page, name, inside, outside) {
+        const video = findChild(page, name)
+        verify(video, name)
+        const shot = grabImage(video)
+        for (const [x, y] of inside) {
+            verify(Qt.colorEqual(shot.pixel(x, y), "#cc6600"), `${name}: poster at ${x},${y}: ${shot.pixel(x, y)}`)
+        }
+        for (const [x, y] of outside) {
+            verify(Qt.colorEqual(shot.pixel(x, y), "#222222"), `${name}: background at ${x},${y}: ${shot.pixel(x, y)}`)
+        }
+    }
+
+    function test_posters() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        painted(page, "down", [[131, 66], [168, 83], [150, 75]],
+                [[128, 75], [171, 75], [150, 63], [150, 86], [10, 10]])
+        painted(page, "contained", [[2, 2], [297, 147], [150, 75]], [])
+    }
+}
+}
+"##;
+
+/// A poster is drawn as `object-fit` says: `scale-down` does not enlarge
+/// one that fits.
+#[test]
+fn a_poster_is_fitted_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("poster.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("poster.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-poster-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_poster.qml"), POSTER_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_poster.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}
+
+/// Chromium, `getBoundingClientRect()` of `media/natural.html` at 1280×800:
+/// 300×150 (or 100×150) until the 32×24 clip's metadata comes, then its
+/// size, the insets around it, or the side its ratio gives the other: a
+/// percentage or `max-width` width's height too, and the clip's ratio over
+/// the `width`/`height` attributes' (`aspect-ratio: auto w / h`).
+const NATURAL_TEST: &str = r##"
+import QtQuick
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaNatural"
+    when: windowShown
+
+    function test_natural() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        for (const [name, w, h] of [["bare", 32, 24], ["framed", 46, 38], ["wide", 100, 75],
+                                    ["half", 640, 480], ["framed-half", 334, 254], ["capped", 16, 12],
+                                    ["square-wide", 100, 75], ["square-tall", 64, 48]]) {
+            const video = findChild(page, name)
+            verify(video, name)
+            tryCompare(video, "width", w, 10000, name + " width")
+            tryCompare(video, "height", h, 10000, name + " height")
+        }
+    }
+}
+}
+"##;
+
+/// A video with no poster and no size of its own takes its clip's once its
+/// metadata comes.
+#[test]
+fn a_video_takes_its_clip_s_size_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("natural.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("natural.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-natural-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_natural.qml"), NATURAL_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_natural.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}
+
 /// The page's own `<script>` elements are elements a script finds, as the
 /// samples' analytics snippet does to put its own before the first; one a
 /// script makes is not run, and says so as a file that failed to load.
@@ -319,4 +503,235 @@ fn a_pages_scripts_are_elements_as_in_chromium() {
         return;
     }
     page("scripts").unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// What `media/hidden.html` does in Chromium: the `<audio>` without
+/// `controls` (`display: none` by the UA sheet) and the `display: none`
+/// video play as the page loads, as `display` does not stop media.
+const HIDDEN_TEST: &str = r##"
+import QtQuick
+import QtMultimedia
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaHidden"
+    when: windowShown
+
+    // EndOfMedia (6), or the position at a known duration: Qt's player
+    // without a video output (an `<audio>`) plays the video-only clip to
+    // its end but stays BufferingMedia there. InvalidMedia (7) has neither.
+    function playedToItsEnd(player) {
+        return player.mediaStatus === MediaPlayer.EndOfMedia
+            || (player.duration > 0 && player.position >= player.duration)
+    }
+
+    function test_hidden_media_plays() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        for (const name of ["bg", "off"]) {
+            const media = findChild(page, name)
+            verify(media, name + " is kept")
+            verify(!media.visible, name + " is not shown")
+            const player = media.eldurPlayer
+            verify(player, name + " has its player")
+            // The clip is half a second: it plays to its end, which a file
+            // Qt cannot play (InvalidMedia) never reaches; the error is read
+            // once playback has settled.
+            tryVerify(() => playedToItsEnd(player), 10000, name + " plays to its end")
+            compare(player.error, MediaPlayer.NoError, name + ": " + player.errorString)
+        }
+    }
+}
+}
+"##;
+
+/// A `display: none` media element with a source still plays: a page without
+/// scripts keeps a player for it, which shows nothing.
+#[test]
+fn hidden_media_plays_as_in_chromium() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("hidden.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: here().join("hidden.html").to_string_lossy().into_owned(),
+        },
+        &options,
+        &mut Files,
+    );
+    let dir = std::env::temp_dir().join(format!("eldur-media-hidden-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_hidden.qml"), HIDDEN_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_hidden.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
+}
+
+/// A fetched page's media, played from the copies its resolver made: a
+/// player that read the web itself would apply none of the resolver's rules.
+const FETCHED_TEST: &str = r##"
+import QtQuick
+import QtMultimedia
+import QtTest
+
+Item {
+    id: host
+    width: 1280
+    height: 800
+
+TestCase {
+    name: "MediaFetched"
+    when: windowShown
+
+    // EndOfMedia (6), or the position at a known duration: Qt's player
+    // without a video output (an `<audio>`) plays the video-only clip to
+    // its end but stays BufferingMedia there. InvalidMedia (7) has neither.
+    function playedToItsEnd(player) {
+        return player.mediaStatus === MediaPlayer.EndOfMedia
+            || (player.duration > 0 && player.position >= player.duration)
+    }
+
+    // The page has no script, so its elements are not named: each media
+    // element is the item that says where its player is.
+    function players(item, found) {
+        if (item.eldurPlayer)
+            found.push(item.eldurPlayer)
+        for (const kid of item.children)
+            players(kid, found)
+        return found
+    }
+
+    function test_copies_play() {
+        const component = Qt.createComponent("Main.qml")
+        verify(component.status === Component.Ready, component.errorString())
+        const page = createTemporaryObject(component, host, { width: 1280, height: 800 })
+        waitForRendering(page)
+        const found = players(page, [])
+        compare(found.length, 2, "the video and the audio")
+        for (const [i, player] of found.entries()) {
+            const name = ["movie", "sound"][i]
+            const source = player.source.toString()
+            verify(source === "assets/media/clip.webm",
+                   name + " plays the copy: " + source)
+            // The clip is half a second: it plays to its end, which a file
+            // Qt cannot play (InvalidMedia) never reaches; the error is read
+            // once playback has settled.
+            tryVerify(() => playedToItsEnd(player), 10000, name + " plays to its end")
+            compare(player.error, MediaPlayer.NoError, name + ": " + player.errorString)
+        }
+    }
+}
+}
+"##;
+
+/// A resolver that fetches the web and copies media, as `eldur_fetch` does
+/// for a public page: it serves `clip.webm` as the page's neighbour.
+struct Fetched;
+
+impl Resources for Fetched {
+    fn read(&mut self, url: &str, base: &str) -> Option<Resource> {
+        let at = url::Url::parse(base).ok()?.join(url).ok()?;
+        if at.as_str() != "https://example.org/media/clip.webm" {
+            return None;
+        }
+        Some(Resource {
+            resolved: at.to_string(),
+            bytes: std::fs::read(here().join("clip.webm")).ok()?,
+        })
+    }
+
+    fn fetches_web(&self) -> bool {
+        true
+    }
+
+    fn copies_media(&self, _url: &str) -> bool {
+        true
+    }
+
+    fn stream(&mut self, url: &str) -> Option<String> {
+        panic!("{url} is copied, not streamed");
+    }
+}
+
+#[test]
+fn a_fetched_page_s_media_plays_from_its_copy() {
+    if support::no_qt() {
+        return;
+    }
+    let options = Options {
+        root: RootKind::Item,
+        ..Options::default()
+    };
+    let html = std::fs::read_to_string(here().join("fetched.html")).expect("page");
+    let out = eldur_convert::convert(
+        &Input {
+            html,
+            url: "https://example.org/media/fetched.html".to_owned(),
+        },
+        &options,
+        &mut Fetched,
+    );
+    let main = out.main_qml().expect("Main.qml");
+    assert!(!main.contains("example.org"), "{main}");
+    let dir = std::env::temp_dir().join(format!("eldur-media-fetched-{}", std::process::id()));
+    for file in &out.files {
+        let path = dir.join(&file.path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("temp dir");
+        std::fs::write(path, &file.contents).expect("write output");
+    }
+    std::fs::write(dir.join("tst_media_fetched.qml"), FETCHED_TEST).expect("write test");
+    let output = support::qmltestrunner()
+        .args(["-platform", "offscreen", "-input"])
+        .arg(dir.join("tst_media_fetched.qml"))
+        .env("QT_FORCE_STDERR_LOGGING", "1")
+        .output()
+        .expect("run qmltestrunner");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+    let problems = support::problem_lines(&text, |l| {
+        l.contains("FAIL!") || l.contains("Warning:") || l.contains("QWARN") || l.contains("Error:")
+    });
+    assert!(
+        problems.is_empty() && output.status.success(),
+        "{}\n{text}",
+        problems.join("\n")
+    );
 }

@@ -220,11 +220,16 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The file each `<img>` shows.
     pub images: BTreeMap<NodeId, crate::images::ImageAsset>,
     pub background_images: BTreeMap<String, String>,
+    /// The background images already reported as not found, which an
+    /// element using one does not report again.
+    pub unserved_backgrounds: std::collections::BTreeSet<String>,
     /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
     pub media: BTreeMap<NodeId, String>,
     /// The files inline `<svg>` elements are written to, by path: one for
     /// each colour `currentColor` takes.
     pub svgs: BTreeMap<String, Vec<u8>>,
+    /// The page has scripts, whose listeners may cancel what a control does.
+    pub scripted: bool,
     /// Scripts reach elements at run time, so every element object says
     /// what it is (`eldurTag`, `eldurClasses`).
     pub runtime_dom: bool,
@@ -396,9 +401,11 @@ impl<'a, 'd> Emitter<'a, 'd> {
             imports: std::collections::BTreeSet::new(),
             images: BTreeMap::new(),
             background_images: BTreeMap::new(),
+            unserved_backgrounds: std::collections::BTreeSet::new(),
             media: BTreeMap::new(),
             svgs: BTreeMap::new(),
             runtime_dom: false,
+            scripted: false,
             open_elements: false,
             hides_items: false,
             writes_z_index: false,

@@ -44,6 +44,9 @@ pub(crate) struct Images {
     pub by_node: BTreeMap<NodeId, ImageAsset>,
     /// A background's `url()` as written → its `Image.source`.
     pub backgrounds: BTreeMap<String, String>,
+    /// The background images no file was found for, each reported once
+    /// (here or by the resolver): the elements that use one add nothing.
+    pub unserved: std::collections::BTreeSet<String>,
     /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
     pub media: BTreeMap<NodeId, String>,
     pub files: Vec<OutputFile>,
@@ -136,19 +139,29 @@ struct CopyCx<'a, 'r> {
 
 /// The file `src` names, copied under `assets/` when the resolver serves it.
 fn copy(
-    cx: CopyCx<'_, '_>,
+    mut cx: CopyCx<'_, '_>,
     src: &str,
     kind: File,
     images: &mut Images,
     copied: &mut BTreeMap<String, ImageAsset>,
 ) -> Option<ImageAsset> {
     let resolved = eldur_css::resolve_url(cx.base_href, src);
+    // On the web, a reference resolves against `<base href>` (else the
+    // page) by the URL standard: `https:pic.png` on an `https` document is
+    // relative to it, which a reference read on its own would take for a
+    // host. `src` as written is joined to that base, once: `resolved`
+    // already has a relative `<base href>` in it, which a join to the base
+    // would add a second time. A page on disk keeps its base and
+    // `resolved`: its resolver reads paths.
+    let web_base = web_base(cx.base, cx.base_href).map(String::from);
+    let (reference, base) = match web_base.as_deref() {
+        Some(web) => (src, web),
+        None => (resolved.as_str(), cx.base),
+    };
     // Qt loads these itself; the layout uses the element's width and
     // height attributes. A remote one is copied when the resolver serves it
     // (a fetched page's does); one a resolver that fetches refused is not
     // handed to Qt, which would load it under none of the resolver's rules.
-    // A remote media file is streamed as a browser streams it: it may be
-    // long, or live.
     // A `data:` image's size is read from the URL: Qt loads it itself, but
     // the layout wants the size first.
     let pass_through = || ImageAsset {
@@ -159,32 +172,77 @@ fn copy(
         },
     };
     let remote = resolved.contains("://");
-    if resolved.starts_with("data:") || (remote && kind == File::Media) {
+    if resolved.starts_with("data:") {
         return Some(pass_through());
     }
-    let Some(resource) = cx.resources.read(&resolved, cx.base) else {
-        if remote && !cx.resources.fetches_web() {
+    // A remote media file is streamed as a browser streams it (it may be
+    // long, or live), where the resolver lets Qt reach it, or copied where
+    // the resolver's rules must hold for every byte the player reads. A
+    // relative one is remote when the document is: what it is resolved
+    // against decides.
+    let copied_url = if kind == File::Media
+        && let Some(absolute) = absolute_url(reference, base)
+    {
+        if !cx.resources.copies_media(&absolute) {
+            if let Some(source) = cx.resources.stream(&absolute) {
+                return Some(ImageAsset {
+                    source,
+                    natural: None,
+                });
+            }
+            if !cx.resources.reported(&absolute, base) {
+                not_found(&mut cx, src, kind);
+            }
+            return None;
+        }
+        // A fragment is no part of a request; Qt reads none from a file.
+        let request = absolute.split_once('#').map_or(&*absolute, |(at, _)| at);
+        Some(request.to_owned())
+    } else {
+        None
+    };
+    // On the web, a reference with only a fragment (`#view`) names the
+    // base's document, which a resolver given `#view` alone reads as no
+    // request at all, so it is handed the URL. Any other is handed as
+    // written: the copy is named after the path it gives.
+    let web_url = (web_base.is_some() && reference.starts_with('#'))
+        .then(|| absolute_url(reference, base))
+        .flatten();
+    let at = copied_url
+        .as_deref()
+        .or(web_url.as_deref())
+        .unwrap_or(reference);
+    let Some(resource) = cx.resources.read(at, base) else {
+        // A copy that was not served is not handed to Qt in its place: the
+        // resolver copies a file the player must not reach itself.
+        if remote && copied_url.is_none() && !cx.resources.fetches_web() {
             return Some(pass_through());
         }
-        let what = match kind {
-            File::Image => "image",
-            File::Media => "media file",
-        };
+        if !cx.resources.reported(at, base) {
+            not_found(&mut cx, src, kind);
+        }
+        return None;
+    };
+    // A playlist names the files the player is to fetch: copied, it would
+    // have the player reach them (a key, a segment, at any address) under
+    // none of the resolver's rules, which the copy is for.
+    if copied_url.is_some() && is_playlist(&resource.bytes) {
         cx.diags.warning(
             "html",
             crate::boxes::node_line(cx.doc, cx.node),
             format!(
-                "{what} `{}` was not found; an empty placeholder keeps its space",
+                "media file `{}` is a playlist, whose parts the player would fetch \
+                 outside the resolver's rules; the element is left without a source",
                 eldur_css::quoted_reference(src)
             ),
         );
         return None;
-    };
+    }
     if let Some(asset) = copied.get(&resource.resolved) {
         return Some(asset.clone());
     }
     let path = unique_path(
-        asset_path(&copy_name(src, &resolved, &resource.resolved, cx.base)),
+        asset_path(&copy_name(src, at, &resource.resolved, cx.base)),
         &images.files,
     );
     // The size is read from the file as written, before the copy drops
@@ -203,6 +261,118 @@ fn copy(
     images.files.push(OutputFile { path, contents });
     copied.insert(resource.resolved, asset.clone());
     Some(asset)
+}
+
+/// Whether `bytes` are a list of other files a player opens in turn: an HLS
+/// or a DASH manifest, FFmpeg's concat list, an SDP description (whose
+/// streams the player connects to) or an IMF composition playlist.
+///
+/// FFmpeg's probes read their signatures as C strings, which end at the
+/// first NUL byte, and a DASH or IMF one anywhere before it: so the text is
+/// what comes before the first NUL, however long a prolog or comment it
+/// opens with, and a file that has a NUL before any signature is a
+/// container's bytes, not a list. The player also picks a demuxer by the
+/// file's extension, and the XML ones read UTF-16 as well, so a file in
+/// UTF-16 is read as that text too.
+fn is_playlist(bytes: &[u8]) -> bool {
+    let text = &bytes[..bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len())];
+    names_files(text) || utf16(bytes).is_some_and(|text| names_files(text.as_bytes()))
+}
+
+fn names_files(text: &[u8]) -> bool {
+    let text = text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text);
+    let start = text
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(text.len());
+    let head = &text[start..];
+    let has = |needle: &[u8]| {
+        text.windows(needle.len())
+            .any(|w| w.eq_ignore_ascii_case(needle))
+    };
+    head.starts_with(b"#EXTM3U")
+        || head.starts_with(b"ffconcat version")
+        || has(b"<mpd")
+        || has(b"<compositionplaylist")
+        || text.split(|&b| b == b'\n').any(|line| {
+            let line = line.trim_ascii_start();
+            line.starts_with(b"c=IN IP")
+        })
+}
+
+/// `bytes` as text when they are UTF-16, as an XML parser takes them: with
+/// a byte order mark, or opening with a `<` either way round.
+fn utf16(bytes: &[u8]) -> Option<String> {
+    let (little, body) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (true, rest),
+        [0xFE, 0xFF, rest @ ..] => (false, rest),
+        [b'<', 0, ..] => (true, bytes),
+        [0, b'<', ..] => (false, bytes),
+        _ => return None,
+    };
+    let units = body.as_chunks::<2>().0.iter().map(|&pair| {
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    Some(
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
+}
+
+fn not_found(cx: &mut CopyCx<'_, '_>, src: &str, kind: File) {
+    let what = match kind {
+        File::Image => "image",
+        File::Media => "media file",
+    };
+    cx.diags.warning(
+        "html",
+        crate::boxes::node_line(cx.doc, cx.node),
+        format!(
+            "{what} `{}` was not found; an empty placeholder keeps its space",
+            eldur_css::quoted_reference(src)
+        ),
+    );
+}
+
+/// The `http(s)` URL a document's references resolve against: `<base
+/// href>` resolved against the page's URL, else the page's URL, or an
+/// absolute `<base href>` of a page on disk. `None` when neither is on the
+/// web.
+fn web_base(page: &str, base_href: Option<&str>) -> Option<url::Url> {
+    let page = url::Url::parse(page.trim()).ok();
+    let href = base_href.map(str::trim);
+    let base = match (page, href) {
+        (Some(page), Some(href)) => page.join(href).unwrap_or(page),
+        (Some(page), None) => page,
+        (None, Some(href)) => url::Url::parse(href).ok()?,
+        (None, None) => return None,
+    };
+    matches!(base.scheme(), "http" | "https").then_some(base)
+}
+
+/// `reference` as an absolute URL other than `data:`, when it is one or the
+/// document's base makes it one; `None` for a file path. A fragment is
+/// kept: a media fragment (`#t=10`) is the player's.
+fn absolute_url(reference: &str, base: &str) -> Option<String> {
+    // Against a base on the web, as a browser resolves it, so that a
+    // reference with the base's scheme and no `//` stays relative; an
+    // absolute one comes out as it is.
+    let absolute = match url::Url::parse(base.trim())
+        .ok()
+        .filter(|b| matches!(b.scheme(), "http" | "https"))
+    {
+        Some(base) => base.join(reference).ok()?,
+        // A page read from disk names its files by path, which the
+        // resolver reads; only an absolute URL is remote.
+        None => url::Url::parse(reference).ok()?,
+    };
+    (absolute.scheme() != "data" && absolute.scheme() != "file" && absolute.has_host())
+        .then(|| absolute.to_string())
 }
 
 /// The resource a `<video>` or `<audio>` plays: its `src`, else its first
@@ -234,41 +404,60 @@ pub(crate) fn collect_backgrounds(
     resources: &mut dyn Resources,
     diags: &mut Diagnostics,
 ) {
-    let mut urls = std::collections::BTreeSet::new();
-    let mut add = |style: &eldur_css::ComputedStyle| {
+    let mut urls: BTreeMap<String, FirstUse> = BTreeMap::new();
+    let mut add = |node: NodeId, style: &eldur_css::ComputedStyle| {
+        let line = crate::boxes::node_line(doc, node);
         if let Some(url) = &style.list_style_image {
-            urls.insert(url.clone());
+            urls.entry(url.clone()).or_insert(FirstUse {
+                line,
+                marker_only: true,
+            });
         }
         for layer in &style.background_layers {
             if let Some(eldur_css::Image::Url(url)) = &layer.image {
-                urls.insert(url.clone());
+                urls.entry(url.clone())
+                    .or_insert(FirstUse {
+                        line,
+                        marker_only: false,
+                    })
+                    .marker_only = false;
             }
         }
     };
     for node in doc.descendants(doc.root()) {
         if let Some(style) = styles.style(node) {
-            add(style);
+            add(node, style);
         }
     }
     for variant in &styles.variants {
-        for (_, style) in &variant.changed {
-            add(style);
+        for (node, style) in &variant.changed {
+            add(*node, style);
         }
     }
     add_background_files(images, urls, sheets, base, resources, diags);
 }
 
-/// Copies the files of `urls`, each once, under `assets/`.
+/// Where a background image is first used, for the warning when its file
+/// is not found.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FirstUse {
+    pub line: Option<u32>,
+    /// Used only as a `list-style-image`, for which a disc is drawn.
+    pub marker_only: bool,
+}
+
+/// Copies the files of `urls`, each once, under `assets/`. One not found is
+/// reported once, where it is first used, unless the resolver said why.
 pub(crate) fn add_background_files(
     images: &mut Images,
-    urls: std::collections::BTreeSet<String>,
+    urls: BTreeMap<String, FirstUse>,
     sheets: &[eldur_css::Stylesheet],
     base: &str,
     resources: &mut dyn Resources,
     diags: &mut Diagnostics,
 ) {
-    for url in urls {
-        if images.backgrounds.contains_key(&url) {
+    for (url, first) in urls {
+        if images.backgrounds.contains_key(&url) || images.unserved.contains(&url) {
             continue;
         }
         if url.starts_with("data:") {
@@ -290,14 +479,19 @@ pub(crate) fn add_background_files(
                 images.backgrounds.insert(url.clone(), url);
                 continue;
             }
-            diags.warning(
-                "css",
-                None,
-                format!(
-                    "background image `{}` was not found; it paints nothing",
-                    eldur_css::quoted_reference(&url)
-                ),
-            );
+            if !bases.iter().any(|b| resources.reported(&url, b)) {
+                let quoted = eldur_css::quoted_reference(&url);
+                diags.warning(
+                    "css",
+                    first.line,
+                    if first.marker_only {
+                        format!("`list-style-image` `{quoted}` was not found; a disc is drawn")
+                    } else {
+                        format!("background image `{quoted}` was not found; it paints nothing")
+                    },
+                );
+            }
+            images.unserved.insert(url);
             continue;
         };
         let resolved = std::mem::take(&mut resource.resolved);

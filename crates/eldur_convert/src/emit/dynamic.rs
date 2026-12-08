@@ -83,6 +83,7 @@ pub(crate) struct Inputs<'a> {
     pub wanted: &'a HashSet<NodeId>,
     pub images: &'a BTreeMap<NodeId, ImageAsset>,
     pub background_images: &'a BTreeMap<String, String>,
+    pub unserved_backgrounds: &'a std::collections::BTreeSet<String>,
     /// The `MediaPlayer.source` of each `<video>` and `<audio>` with one.
     pub media: &'a BTreeMap<NodeId, String>,
     /// Where every emission writes the files of its inline `<svg>`s.
@@ -267,8 +268,12 @@ fn plain(cx: &Inputs<'_>, diags: &mut Diagnostics) -> Emission {
     let mut emitter = Emitter::new(cx.doc, cx.styles, cx.options, diags, cx.wanted);
     emitter.images = cx.images.clone();
     emitter.background_images = cx.background_images.clone();
+    emitter.unserved_backgrounds = cx.unserved_backgrounds.clone();
     emitter.media = cx.media.clone();
     emitter.runtime_dom = cx.runtime_dom;
+    // A `<details>` alone brings the scripts' runtime but no script that
+    // could listen or write.
+    emitter.scripted = cx.scripts.is_some_and(|s| !s.inputs.is_empty());
     if let Some(scripts) = cx.scripts {
         emitter.open_elements = scripts.analysis.open_elements;
         emitter.hides_items = scripts.analysis.touches_inline_style;
@@ -1760,8 +1765,11 @@ impl Dynamic<'_, '_> {
         let mut emitter = Emitter::new(cx.doc, styles, cx.options, diags, cx.wanted);
         emitter.images = cx.images.clone();
         emitter.background_images = cx.background_images.clone();
+        emitter.unserved_backgrounds = cx.unserved_backgrounds.clone();
         emitter.media = cx.media.clone();
         emitter.runtime_dom = cx.runtime_dom;
+        // As in `plain`: a `<details>` alone is no script.
+        emitter.scripted = cx.scripts.is_some_and(|s| !s.inputs.is_empty());
         if let Some(scripts) = cx.scripts {
             emitter.open_elements = scripts.analysis.open_elements;
             emitter.hides_items = scripts.analysis.touches_inline_style;

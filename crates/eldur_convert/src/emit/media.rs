@@ -162,7 +162,22 @@ impl Emitter<'_, '_> {
             let id = self.ids.claim(&format!("{base} poster"));
             let mut image = Object::new("Image").with_id(id.clone());
             image.set("source", Value::string(asset.source.clone()));
-            image.set("anchors.fill", Value::expr(output.clone()));
+            if style.object_fit == ObjectFit::ScaleDown {
+                // Fitted into a box no larger than its own size: contained
+                // when it is larger than the output, at its size when not
+                // (CSS Images 3 §5.5), which `fillMode` alone would enlarge.
+                image.set("anchors.centerIn", Value::expr(output.clone()));
+                image.set(
+                    "width",
+                    Value::expr(format!("Math.min({output}.width, implicitWidth)")),
+                );
+                image.set(
+                    "height",
+                    Value::expr(format!("Math.min({output}.height, implicitHeight)")),
+                );
+            } else {
+                image.set("anchors.fill", Value::expr(output.clone()));
+            }
             if let Some(mode) = poster_fill_mode(style) {
                 image.set("fillMode", Value::expr(mode));
             }
@@ -183,20 +198,111 @@ impl Emitter<'_, '_> {
         let mut obj = self.wrap_with(style, &deco, true, None, parts, false, line);
         obj.set("implicitWidth", number(cw + insets.horizontal()));
         obj.set("implicitHeight", number(ch + insets.vertical()));
-        // A percentage or `max-width` makes the width the layout's: the
-        // height follows it through the ratio, as an image's does.
+        // Without a poster, the size its metadata gives once it has come:
+        // the sides CSS leaves, or the one its ratio derives. The clip's
+        // ratio then wins over the attributes' (`aspect-ratio: auto w / h`).
         let percent_width = matches!(&style.width, Size::Length(l) if l.as_px().is_none());
-        let follows = height.is_none() && (percent_width || !matches!(style.max_width, Size::None));
-        if follows && let Some(r) = ratio {
-            let inner = if insets.horizontal() == 0.0 {
-                "width".to_owned()
+        // A percentage, `max-width` or `min-width` makes the width the
+        // layout's: the height follows it through the ratio, as an image's
+        // does (a 32×24 clip widened to `min-width: 100px` is 100×75 in
+        // Chromium, not 100×24). A zero minimum widens nothing.
+        let widens = matches!(&style.min_width, Size::Length(l) if l.as_px() != Some(0.0));
+        let follows =
+            height.is_none() && (percent_width || widens || !matches!(style.max_width, Size::None));
+        let (iw, ih) = (insets.horizontal(), insets.vertical());
+        let inner_width = if iw == 0.0 {
+            "width".to_owned()
+        } else {
+            format!("(width - {})", fmt_number(round(iw)))
+        };
+        let plus = |v: f32| {
+            if v == 0.0 {
+                String::new()
             } else {
-                format!("(width - {})", fmt_number(round(insets.horizontal())))
-            };
-            let mut expr = format!("{inner} * {}", fmt_number(f64::from(r)));
-            if insets.vertical() != 0.0 {
-                expr = format!("{expr} + {}", fmt_number(round(insets.vertical())));
+                format!(" + {}", fmt_number(round(v)))
             }
+        };
+        let mut follows_ratio = ratio
+            .filter(|_| follows)
+            .map(|r| format!("{inner_width} * {}{}", fmt_number(f64::from(r)), plus(ih)));
+        let from_metadata = video && natural.is_none() && self.media.contains_key(&node);
+        if from_metadata {
+            let natural = "eldurNaturalSize";
+            let loaded_or = |then: String, otherwise: String| {
+                Value::expr(format!(
+                    "{natural}.width > 0 && {natural}.height > 0 ? {then} : {otherwise}"
+                ))
+            };
+            let loaded =
+                |then: String, otherwise: f32| loaded_or(then, fmt_number(round(otherwise)));
+            let mut set = match (width, height) {
+                (None, None) if !percent_width => vec![
+                    (
+                        "implicitWidth",
+                        loaded(format!("{natural}.width{}", plus(iw)), cw + iw),
+                    ),
+                    (
+                        "implicitHeight",
+                        loaded(format!("{natural}.height{}", plus(ih)), ch + ih),
+                    ),
+                ],
+                (Some(w), None) => vec![(
+                    "implicitHeight",
+                    loaded(
+                        format!(
+                            "{} * {natural}.height / {natural}.width{}",
+                            fmt_number(round(w)),
+                            plus(ih)
+                        ),
+                        ch + ih,
+                    ),
+                )],
+                (None, Some(h)) if !percent_width => vec![(
+                    "implicitWidth",
+                    loaded(
+                        format!(
+                            "{} * {natural}.width / {natural}.height{}",
+                            fmt_number(round(h)),
+                            plus(iw)
+                        ),
+                        cw + iw,
+                    ),
+                )],
+                _ => Vec::new(),
+            };
+            if follows {
+                set.push((
+                    "Layout.preferredHeight",
+                    loaded_or(
+                        format!(
+                            "{inner_width} * {natural}.height / {natural}.width{}",
+                            plus(ih)
+                        ),
+                        follows_ratio
+                            .take()
+                            .unwrap_or_else(|| fmt_number(round(ch + ih))),
+                    ),
+                ));
+            }
+            if !set.is_empty() {
+                obj.members.insert(
+                    0,
+                    Member::PropertyDecl {
+                        ty: "size".to_owned(),
+                        name: natural.to_owned(),
+                        value: Some(Value::expr(format!(
+                            "{player_id}.metaData.value(MediaMetaData.Resolution) ?? Qt.size(0, 0)"
+                        ))),
+                        readonly: true,
+                        required: false,
+                    },
+                );
+                for (name, value) in set {
+                    obj.set(name, value);
+                }
+            }
+        }
+        if let Some(expr) = follows_ratio {
             obj.set("Layout.preferredHeight", Value::expr(expr));
         }
         let mut decls = vec![readonly_var("eldurPlayer", &player_id)];

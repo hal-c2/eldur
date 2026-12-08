@@ -353,6 +353,9 @@ pub(crate) fn collect(
 
     read_imported_modules(&mut inputs, &mut files, url, resources);
 
+    // Before anything is read off the scripts: each pass after writes the
+    // runtime's name into them.
+    let freed = eldur_js::free_runtime_name(&mut inputs);
     let mut analysis = eldur_js::analyze(&inputs);
     let ids: std::collections::BTreeSet<String> = doc
         .descendants(doc.root())
@@ -361,6 +364,7 @@ pub(crate) fn collect(
     if eldur_js::resolve_named_elements(&mut inputs, &ids, &analysis) {
         analysis = eldur_js::analyze(&inputs);
     }
+    analysis.renamed_runtime_global = freed.global;
     note_inline_listeners(doc, &mut analysis);
     // Its controls are held by the attribute, which only the runtime turns back.
     if doc.descendants(doc.root()).any(|node| {
@@ -380,8 +384,11 @@ pub(crate) fn collect(
     warn_of_what_has_no_counterpart(doc, &analysis, diags);
     let mut matches = HashMap::new();
     let mut wanted: HashSet<NodeId> = keys.values().copied().collect();
+    // A query by id for every name a script assigns, most matching nothing:
+    // one walk answers them all.
+    let by_id = doc.elements_by_id();
     for query in &analysis.queries {
-        let found = resolve(doc, query, diags);
+        let found = resolve(doc, &by_id, query, diags);
         wanted.extend(found.iter().copied());
         matches.insert(query.clone(), found);
     }
@@ -396,6 +403,19 @@ pub(crate) fn collect(
     });
     if empties_elements {
         analysis.mark_all_queries_live();
+    }
+    // An image's box holds no `Text` a static write could name; the runtime
+    // keeps the text an `<img>` is given, as a node it never draws.
+    let writes_into_images = analysis.text_writes.iter().any(|write| match write {
+        ElementRef::Query(query) => matches.get(query).is_some_and(|found: &Vec<NodeId>| {
+            found
+                .iter()
+                .any(|&n| doc.element(n).is_some_and(|e| e.local_name() == "img"))
+        }),
+        _ => false,
+    });
+    if writes_into_images {
+        analysis.runtime_dom = true;
     }
     // Page code reaches the document only through the realm
     // (`docs/spec/script-worker.md`): every query is the runtime's to answer,
@@ -826,9 +846,14 @@ fn runs_as_classic_script(attrs: &str) -> bool {
     })
 }
 
-fn resolve(doc: &Document, query: &DomQuery, diags: &mut Diagnostics) -> Vec<NodeId> {
+fn resolve(
+    doc: &Document,
+    by_id: &HashMap<&str, NodeId>,
+    query: &DomQuery,
+    diags: &mut Diagnostics,
+) -> Vec<NodeId> {
     let (text, first_only) = match query {
-        DomQuery::ById(id) => return doc.element_by_id(id).into_iter().collect(),
+        DomQuery::ById(id) => return by_id.get(id.as_str()).copied().into_iter().collect(),
         DomQuery::Selector(s) => (s, true),
         DomQuery::SelectorAll(s) => (s, false),
     };
@@ -1114,16 +1139,26 @@ pub(crate) fn wire(
                 };
                 add_handler(obj, "onActiveFocusChanged", &[], vec![body]);
             }
-            // A file input's come from the runtime, once it has read the files.
-            ("input" | "change", _) if binding.target.kind == TargetKind::File => add_handler(
-                obj,
-                "Component.onCompleted",
-                &[],
-                vec![format!(
-                    "Eldur.listen({id}, {event:?}, Page.{});",
-                    binding.function
-                )],
-            ),
+            // A file input's come from the runtime: its `input` and
+            // `change` once it has read the files, its `click` before it
+            // opens the dialog, which a listener may cancel. A slot that
+            // hands the event on is no listener: the script added the
+            // listeners with `Eldur.listen` itself, and the slot would hand
+            // the event to itself again.
+            ("input" | "change" | "click", _)
+                if binding.target.kind == TargetKind::File
+                    && js.redispatching_slots.contains(&binding.function) => {}
+            ("input" | "change" | "click", _) if binding.target.kind == TargetKind::File => {
+                add_handler(
+                    obj,
+                    "Component.onCompleted",
+                    &[],
+                    vec![format!(
+                        "Eldur.listen({id}, {event:?}, Page.{});",
+                        binding.function
+                    )],
+                )
+            }
             // These wait for the next frame, which only the runtime keeps.
             (
                 "scroll" | "transitionrun" | "transitionstart" | "transitionend"
@@ -1428,6 +1463,7 @@ mod tests {
         let mut diags = Diagnostics::new("t");
         resolve(
             &doc,
+            &doc.elements_by_id(),
             &DomQuery::SelectorAll(selector.to_owned()),
             &mut diags,
         )
@@ -1459,11 +1495,43 @@ mod tests {
         assert_eq!(select(html, "li:not(:first-child)").len(), 2);
     }
 
+    /// Every query by id is answered from one index of the document's ids,
+    /// which keeps the first element of an id given twice, as
+    /// `getElementById` does.
+    #[test]
+    fn a_query_by_id_finds_the_first_element_of_that_id() {
+        let doc =
+            Document::parse(r#"<p id="x" class="one"></p><div><p id="x" class="two"></p></div>"#);
+        let mut diags = Diagnostics::new("t");
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::ById("x".to_owned()),
+            &mut diags,
+        );
+        assert_eq!(
+            found.iter().map(|&n| describe(&doc, n)).collect::<Vec<_>>(),
+            [r#"<p id="x" class="one">"#]
+        );
+        let none = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::ById("y".to_owned()),
+            &mut diags,
+        );
+        assert!(none.is_empty());
+    }
+
     #[test]
     fn first_only_query_takes_the_first_match() {
         let doc = Document::parse("<p>1</p><p>2</p>");
         let mut diags = Diagnostics::new("t");
-        let found = resolve(&doc, &DomQuery::Selector("p".to_owned()), &mut diags);
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::Selector("p".to_owned()),
+            &mut diags,
+        );
         assert_eq!(found.len(), 1);
     }
 
@@ -1471,7 +1539,12 @@ mod tests {
     fn invalid_selectors_are_reported_and_match_nothing() {
         let doc = Document::parse("<p>1</p>");
         let mut diags = Diagnostics::new("t");
-        let found = resolve(&doc, &DomQuery::SelectorAll("p[".to_owned()), &mut diags);
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::SelectorAll("p[".to_owned()),
+            &mut diags,
+        );
         assert!(found.is_empty());
         assert_eq!(diags.into_vec().len(), 1);
     }
