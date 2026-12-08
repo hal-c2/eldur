@@ -7821,6 +7821,7 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
         r#"Item {{
     id: root
     property int at: 0
+    property int waited: 0
     // The cleared selection's read, once it has ended, is let go; until
     // then the step is taken again, and false says so.
     function release() {{
@@ -7857,6 +7858,10 @@ function settled() { log("settled " + list.length + " [" + up.value + "]"); }
         onTriggered: {{
             switch (root.at++) {{
             case 0: fileIn.eldurChoose(["{a}", "{b}"]); break;
+            // Both reads end at their own pace: the step waits for the
+            // selection, with a deadline of its own past which the trace
+            // shows what it missed.
+            case 1: if (fileIn.eldurChosen.length !== 2 && ++root.waited < 40) {{ root.at--; }} break;
             case 2: Page.chosen(); console.log("FAPI label " + fileIn.eldurChosen.length); break;
             case 3: Eldur._holdFileReads(true); fileIn.eldurChoose(["{a}"]); Page.clearValue(); break;
             case 4: root.release(); break;
