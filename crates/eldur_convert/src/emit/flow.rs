@@ -1933,7 +1933,8 @@ impl Emitter<'_, '_> {
             row.set("layoutDirection", Value::expr("Qt.RightToLeft"));
         }
         let base = format!("{id}.width");
-        let mut any_hideable = false;
+        // Whether the floats' extent is of some of the cells only.
+        let mut some_cells = false;
         for b in floats {
             self.in_float_run = true;
             let mut obj = self.block(b, decoration).obj;
@@ -2032,6 +2033,20 @@ impl Emitter<'_, '_> {
                 width = format!("Math.max(0.01, {width})");
             }
             let mut height = format!("{child_id}.height + {mt} + {mb}").replace(" + 0", "");
+            // The same for its height, but a margin box of no height takes
+            // no room beside the lines (Chromium's exclusion has none): the
+            // floats' extent leaves out a cell whose `eldurRoom` is none.
+            if mt.contains('-') || mb.contains('-') {
+                cell.members.push(Member::PropertyDecl {
+                    ty: "real".to_owned(),
+                    name: "eldurRoom".to_owned(),
+                    value: Some(Value::expr(height)),
+                    readonly: true,
+                    required: false,
+                });
+                height = "Math.max(0.01, eldurRoom)".to_owned();
+                some_cells = true;
+            }
             // A float hidden, or one a script may hide, takes no room in the
             // row: Qt's positioners skip a cell of no size, and the row's
             // extent is of the cells showing ([`floats_rect`]). The cell
@@ -2052,7 +2067,7 @@ impl Emitter<'_, '_> {
                 });
                 width = format!("eldurShowing ? {width} : 0");
                 height = format!("eldurShowing ? {height} : 0");
-                any_hideable = true;
+                some_cells = true;
             }
             cell.set("width", Value::expr(width));
             cell.set("height", Value::expr(height));
@@ -2064,7 +2079,7 @@ impl Emitter<'_, '_> {
             cell.push_child(obj);
             row.push_child(cell);
         }
-        if any_hideable {
+        if some_cells {
             // Read in the binding, each cell's place, size and visibility
             // are what it follows.
             row.members.push(Member::PropertyDecl {
@@ -2081,7 +2096,7 @@ impl Emitter<'_, '_> {
                     "let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;",
                     "for (let i = 0; i < cells.length; ++i) {",
                     "    const c = cells[i];",
-                    "    if (!c.visible || c.eldurShowing === false) continue;",
+                    "    if (!c.visible || c.eldurShowing === false || c.eldurRoom <= 0) continue;",
                     "    left = Math.min(left, c.x);",
                     "    top = Math.min(top, c.y);",
                     "    right = Math.max(right, c.x + c.width);",
