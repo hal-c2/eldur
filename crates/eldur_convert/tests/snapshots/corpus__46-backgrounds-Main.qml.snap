@@ -349,6 +349,8 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             color: "transparent"
                             border.width: 10
@@ -371,6 +373,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             anchors.topMargin: 10
                             anchors.rightMargin: 10
@@ -403,6 +407,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             anchors.topMargin: 16
                             anchors.rightMargin: 16
@@ -427,6 +433,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -505,6 +513,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient2
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -549,6 +559,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient3
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -598,6 +610,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient4
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -642,6 +656,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient5
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -900,6 +916,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient10
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -945,6 +963,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient11
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -991,6 +1011,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient12
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -1036,6 +1058,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient13
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -1093,6 +1117,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient14
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -1151,6 +1177,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient15
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {

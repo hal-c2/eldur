@@ -286,6 +286,8 @@ ApplicationWindow {
                     Layout.preferredHeight: implicitHeight
 
                     Rectangle {
+                        readonly property bool eldurChrome: true
+
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom

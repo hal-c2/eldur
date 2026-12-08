@@ -8,6 +8,9 @@ import QtQuick.Shapes
 Item {
     id: background
 
+    // Paint of the box it is on, no child of it: the runtime leaves it out of
+    // the box's children.
+    readonly property bool eldurChrome: true
     property url source
     // A gradient, drawn into one tile.
     default property alias gradient: gradientBox.data

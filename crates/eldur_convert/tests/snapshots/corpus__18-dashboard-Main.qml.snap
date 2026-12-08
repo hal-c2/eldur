@@ -364,6 +364,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: logoGradient
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -469,6 +471,8 @@ ApplicationWindow {
 
                                         Shape {
                                             id: navItemInset
+                                            readonly property bool eldurChrome: true
+
                                             anchors.fill: parent
 
                                             ShapePath {
@@ -1029,6 +1033,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
@@ -1151,6 +1157,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: avatarGradient
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -1707,6 +1715,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: barTrackCorners
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -1817,6 +1827,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: barTrackCorners2
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -1927,6 +1939,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: barTrackCorners3
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -2037,6 +2051,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: barTrackCorners4
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -2148,6 +2164,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: barTrackCorners5
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -2439,6 +2457,8 @@ ApplicationWindow {
 
                                                         Shape {
                                                             id: progressCorners
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.fill: parent
 
                                                             ShapePath {
@@ -2755,6 +2775,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[1]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -2798,6 +2820,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[1]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -2841,6 +2865,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[1]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -2884,6 +2910,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[1]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -2928,6 +2956,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[1]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -2995,6 +3025,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[2]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3038,6 +3070,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[2]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3081,6 +3115,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[2]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3124,6 +3160,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[2]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3168,6 +3206,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[2]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3235,6 +3275,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[3]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3278,6 +3320,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[3]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3321,6 +3365,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[3]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3364,6 +3410,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[3]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3408,6 +3456,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[3]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3475,6 +3525,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[4]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3518,6 +3570,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[4]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3561,6 +3615,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[4]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3604,6 +3660,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[4]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3648,6 +3706,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[4]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3715,6 +3775,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[5]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3723,6 +3785,8 @@ ApplicationWindow {
                                                         }
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.bottom: parent.bottom
@@ -3766,6 +3830,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[5]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3774,6 +3840,8 @@ ApplicationWindow {
                                                         }
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.bottom: parent.bottom
@@ -3817,6 +3885,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[5]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3825,6 +3895,8 @@ ApplicationWindow {
                                                         }
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.bottom: parent.bottom
@@ -3868,6 +3940,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[5]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3876,6 +3950,8 @@ ApplicationWindow {
                                                         }
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.bottom: parent.bottom
@@ -3920,6 +3996,8 @@ ApplicationWindow {
                                                         Layout.preferredHeight: tableGrid.rowHeights[5]
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.top: parent.top
@@ -3928,6 +4006,8 @@ ApplicationWindow {
                                                         }
 
                                                         Rectangle {
+                                                            readonly property bool eldurChrome: true
+
                                                             anchors.left: parent.left
                                                             anchors.right: parent.right
                                                             anchors.bottom: parent.bottom

@@ -507,6 +507,8 @@ ApplicationWindow {
                                         objectName: "by-name"
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -551,6 +553,8 @@ ApplicationWindow {
                                         objectName: "by-team"
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -595,6 +599,8 @@ ApplicationWindow {
                                         objectName: "by-years"
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -675,6 +681,8 @@ ApplicationWindow {
                                         implicitHeight: tdText.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -716,6 +724,8 @@ ApplicationWindow {
                                         implicitHeight: td2Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -758,6 +768,8 @@ ApplicationWindow {
                                         implicitHeight: numText.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -824,6 +836,8 @@ ApplicationWindow {
                                         implicitHeight: td3Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -865,6 +879,8 @@ ApplicationWindow {
                                         implicitHeight: td4Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -907,6 +923,8 @@ ApplicationWindow {
                                         implicitHeight: num2Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -973,6 +991,8 @@ ApplicationWindow {
                                         implicitHeight: td5Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1014,6 +1034,8 @@ ApplicationWindow {
                                         implicitHeight: td6Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1056,6 +1078,8 @@ ApplicationWindow {
                                         implicitHeight: num3Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1122,6 +1146,8 @@ ApplicationWindow {
                                         implicitHeight: td7Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1163,6 +1189,8 @@ ApplicationWindow {
                                         implicitHeight: td8Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1205,6 +1233,8 @@ ApplicationWindow {
                                         implicitHeight: num4Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1271,6 +1301,8 @@ ApplicationWindow {
                                         implicitHeight: td9Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1312,6 +1344,8 @@ ApplicationWindow {
                                         implicitHeight: td10Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1354,6 +1388,8 @@ ApplicationWindow {
                                         implicitHeight: num5Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1420,6 +1456,8 @@ ApplicationWindow {
                                         implicitHeight: td11Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1461,6 +1499,8 @@ ApplicationWindow {
                                         implicitHeight: td12Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1503,6 +1543,8 @@ ApplicationWindow {
                                         implicitHeight: num6Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1580,6 +1622,8 @@ ApplicationWindow {
                                         implicitHeight: td13Text.implicitHeight + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1621,6 +1665,8 @@ ApplicationWindow {
                                         implicitHeight: (td14Text.text === "" ? 0 : td14Text.implicitHeight) + 13
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom
@@ -1664,6 +1710,8 @@ ApplicationWindow {
                                         objectName: "total"
 
                                         Rectangle {
+                                            readonly property bool eldurChrome: true
+
                                             anchors.left: parent.left
                                             anchors.right: parent.right
                                             anchors.bottom: parent.bottom

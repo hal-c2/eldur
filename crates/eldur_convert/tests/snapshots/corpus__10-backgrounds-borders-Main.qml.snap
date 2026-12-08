@@ -128,6 +128,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: boxGradient
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -375,6 +377,8 @@ ApplicationWindow {
                                 antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 8)
@@ -384,6 +388,8 @@ ApplicationWindow {
                                 }
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -394,6 +400,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: boxInset
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -620,6 +628,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: boxGradient2
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -699,6 +709,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: boxGradient3
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {
@@ -735,6 +747,8 @@ ApplicationWindow {
                                 }
 
                                 Rectangle {
+                                    readonly property bool eldurChrome: true
+
                                     color: "transparent"
                                     border.width: 3
                                     border.color: "#6c5ce7"
@@ -792,6 +806,8 @@ ApplicationWindow {
 
                                 Shape {
                                     id: stripesGradient
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
 
                                     ShapePath {

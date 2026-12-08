@@ -98,6 +98,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
@@ -106,6 +108,8 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.right: parent.right
@@ -114,6 +118,8 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
@@ -122,6 +128,8 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
@@ -477,6 +485,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             color: "transparent"
                             border.width: 3
                             border.color: "#dc2626"
@@ -501,6 +511,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             color: "transparent"
                             border.width: 2
                             border.color: "#2563eb"
@@ -552,6 +564,8 @@ ApplicationWindow {
                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             color: "transparent"
                             border.width: 3
                             border.color: "#7c3aed"
@@ -578,6 +592,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             color: "transparent"
                             border.width: 4
                             border.color: "#eab308"

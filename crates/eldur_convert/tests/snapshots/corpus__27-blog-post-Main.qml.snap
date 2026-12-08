@@ -375,6 +375,8 @@ ApplicationWindow {
 
                                         Shape {
                                             id: photoCorners
+                                            readonly property bool eldurChrome: true
+
                                             anchors.fill: parent
 
                                             ShapePath {
@@ -603,6 +605,8 @@ ApplicationWindow {
                             Layout.preferredHeight: implicitHeight
 
                             Rectangle {
+                                readonly property bool eldurChrome: true
+
                                 anchors.top: parent.top
                                 anchors.bottom: parent.bottom
                                 anchors.left: parent.left

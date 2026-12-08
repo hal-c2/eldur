@@ -1005,17 +1005,19 @@ function _detailsShow(raw, open) {
     // An object folds all it holds, the lines its inline content is drawn on
     // and the text a script put on none yet too: with no summary to keep,
     // nothing of it is set apart. What the fold hid is marked, so opening it
-    // shows only that.
+    // shows only that. Its own paint, which `_rawKids` leaves out too, stays.
     if (object) {
         var kids = _detailsKids(raw);
         var container = _childContainer(raw);
         var items = container && container.children ? container.children : [];
         for (var i = 0; i < items.length; ++i) {
             var item = items[i];
-            if (kids.indexOf(item) >= 0) {
+            if (kids.indexOf(item) >= 0 || item.eldurSlot !== undefined || item.eldurChrome
+                    || _meta(item).gPaint || _layerPart(item)) {
                 continue;
             }
-            if (!open && item.visible) {
+            var hiddenAbove = item.parent && item.parent.visible === false;
+            if (!open && (item.visible || (hiddenAbove && !_meta(item).detailsFolded))) {
                 _meta(item).detailsFolded = true;
                 item.visible = false;
             } else if (open && _meta(item).detailsFolded) {

@@ -790,6 +790,8 @@ ApplicationWindow {
                                 Layout.fillHeight: true
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 24)

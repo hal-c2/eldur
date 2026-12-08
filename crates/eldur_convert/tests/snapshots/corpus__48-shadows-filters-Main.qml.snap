@@ -79,6 +79,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(0, 4)
@@ -102,6 +104,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(0, 0)
@@ -126,6 +130,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(4, 4)
@@ -150,6 +156,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(8, 0)
@@ -158,6 +166,8 @@ ApplicationWindow {
                         }
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(-8, 0)
@@ -183,6 +193,8 @@ ApplicationWindow {
                         antialiasing: Math.round(x * 64) % 64 === 0 && Math.round(y * 64) % 64 === 0 && Math.round(width * 64) % 64 === 0 && Math.round(height * 64) % 64 === 0
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(0, 6)
@@ -207,6 +219,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(10, 10)
@@ -231,6 +245,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divInset
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -359,6 +375,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divInset2
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -399,6 +417,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divInset3
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -598,6 +618,8 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignTop
 
                         RectangularShadow {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             z: -1
                             offset: Qt.vector2d(0, 0)
@@ -943,6 +965,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -1009,6 +1033,8 @@ ApplicationWindow {
 
                         Shape {
                             id: divGradient2
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {

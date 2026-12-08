@@ -8,6 +8,9 @@ import QtQuick
 Item {
     id: box
 
+    // Paint of the box it is on, no child of it: the runtime leaves it out of
+    // the box's children.
+    readonly property bool eldurChrome: true
     property var sideWidths: [0, 0, 0, 0]
     property var sideColors: ["", "", "", ""]
     property var sideStyles: ["none", "none", "none", "none"]

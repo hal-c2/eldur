@@ -72,6 +72,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -134,6 +136,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient2
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -196,6 +200,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient3
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -264,6 +270,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient4
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -330,6 +338,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient5
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -402,6 +412,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient6
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -464,6 +476,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient7
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -532,6 +546,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient8
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -596,6 +612,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient9
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -670,6 +688,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient10
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -705,6 +725,8 @@ ApplicationWindow {
 
                         Shape {
                             id: tileGradient11
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
 
                             ShapePath {
@@ -810,6 +832,8 @@ ApplicationWindow {
                         }
 
                         Rectangle {
+                            readonly property bool eldurChrome: true
+
                             anchors.fill: parent
                             color: "transparent"
                             radius: 20
@@ -856,6 +880,8 @@ ApplicationWindow {
 
                     Shape {
                         id: heroGradient
+                        readonly property bool eldurChrome: true
+
                         anchors.fill: parent
 
                         ShapePath {

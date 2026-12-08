@@ -407,6 +407,8 @@ ApplicationWindow {
 
             Shape {
                 id: holdsCorners
+                readonly property bool eldurChrome: true
+
                 anchors.fill: parent
 
                 ShapePath {
@@ -522,6 +524,8 @@ ApplicationWindow {
 
             Shape {
                 id: holdsCorners2
+                readonly property bool eldurChrome: true
+
                 anchors.fill: parent
 
                 ShapePath {

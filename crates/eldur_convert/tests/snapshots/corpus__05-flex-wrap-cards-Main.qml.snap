@@ -60,6 +60,8 @@ ApplicationWindow {
                     Layout.preferredHeight: 72
 
                     Rectangle {
+                        readonly property bool eldurChrome: true
+
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
@@ -273,6 +275,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -308,6 +312,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -455,6 +461,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -484,6 +492,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -519,6 +529,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient2
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -666,6 +678,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners2
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -695,6 +709,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -730,6 +746,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient3
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -877,6 +895,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners3
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -906,6 +926,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -941,6 +963,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient4
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -1088,6 +1112,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners4
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -1117,6 +1143,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -1152,6 +1180,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient5
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -1299,6 +1329,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners5
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {
@@ -1328,6 +1360,8 @@ ApplicationWindow {
                                 width: Math.min(280, parent.width)
 
                                 RectangularShadow {
+                                    readonly property bool eldurChrome: true
+
                                     anchors.fill: parent
                                     z: -1
                                     offset: Qt.vector2d(0, 2)
@@ -1363,6 +1397,8 @@ ApplicationWindow {
 
                                             Shape {
                                                 id: cardMediaGradient6
+                                                readonly property bool eldurChrome: true
+
                                                 anchors.fill: parent
 
                                                 ShapePath {
@@ -1510,6 +1546,8 @@ ApplicationWindow {
 
                                     Shape {
                                         id: cardCorners6
+                                        readonly property bool eldurChrome: true
+
                                         anchors.fill: parent
 
                                         ShapePath {

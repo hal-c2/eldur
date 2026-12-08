@@ -454,6 +454,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[0]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -462,6 +464,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -506,6 +510,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[0]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -514,6 +520,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -559,6 +567,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[0]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -567,6 +577,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -612,6 +624,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[0]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -620,6 +634,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -628,6 +644,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -680,6 +698,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[1]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -688,6 +708,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -738,6 +760,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[1]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -746,6 +770,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -790,6 +816,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[1]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -798,6 +826,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -842,6 +872,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[1]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -850,6 +882,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -858,6 +892,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -902,6 +938,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[2]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -910,6 +948,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -954,6 +994,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[2]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -962,6 +1004,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1006,6 +1050,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[2]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1014,6 +1060,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1058,6 +1106,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[2]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1066,6 +1116,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -1074,6 +1126,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1118,6 +1172,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[3]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1126,6 +1182,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1170,6 +1228,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[3]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1178,6 +1238,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1222,6 +1284,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[3]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1230,6 +1294,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1274,6 +1340,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[3]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1282,6 +1350,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -1290,6 +1360,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1334,6 +1406,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[4]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1342,6 +1416,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1386,6 +1462,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[4]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1394,6 +1472,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1438,6 +1518,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[4]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1446,6 +1528,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1490,6 +1574,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[4]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1498,6 +1584,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -1506,6 +1594,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1550,6 +1640,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[5]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1558,6 +1650,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1602,6 +1696,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[5]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1610,6 +1706,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1654,6 +1752,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[5]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1662,6 +1762,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1706,6 +1808,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[5]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1714,6 +1818,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -1722,6 +1828,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1766,6 +1874,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[6]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1774,6 +1884,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1818,6 +1930,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[6]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1826,6 +1940,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1870,6 +1986,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[6]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1878,6 +1996,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1922,6 +2042,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[6]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1930,6 +2052,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -1938,6 +2062,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -1982,6 +2108,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[7]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -1990,6 +2118,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2034,6 +2164,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[7]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2042,6 +2174,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2086,6 +2220,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[7]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2094,6 +2230,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2138,6 +2276,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[7]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2146,6 +2286,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -2154,6 +2296,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2198,6 +2342,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[8]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2206,6 +2352,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2250,6 +2398,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[8]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2258,6 +2408,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2302,6 +2454,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[8]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2310,6 +2464,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2354,6 +2510,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[8]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2362,6 +2520,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.right: parent.right
@@ -2370,6 +2530,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2422,6 +2584,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[9]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2430,6 +2594,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.bottom: parent.bottom
@@ -2438,6 +2604,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
@@ -2482,6 +2650,8 @@ ApplicationWindow {
                                                 Layout.preferredHeight: dataTableGrid.rowHeights[9]
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.top: parent.top
@@ -2490,6 +2660,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.left: parent.left
                                                     anchors.right: parent.right
                                                     anchors.bottom: parent.bottom
@@ -2498,6 +2670,8 @@ ApplicationWindow {
                                                 }
 
                                                 Rectangle {
+                                                    readonly property bool eldurChrome: true
+
                                                     anchors.top: parent.top
                                                     anchors.bottom: parent.bottom
                                                     anchors.left: parent.left
