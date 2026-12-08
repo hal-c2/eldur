@@ -15,6 +15,12 @@
     "T onload function",
     "T done"
   ],
+  "computed_overflow_pair": [
+    "T x hidden/auto c clip/visible",
+    "T made auto/scroll later auto/hidden",
+    "T n hidden/auto",
+    "T done"
+  ],
   "created_fixed_height_text": [
     "T zero 0 0 five 5 5 auto 20 20",
     "T done"

@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><title>An overflow pair</title>
+<style>body { margin: 0; } #x { overflow-x: hidden; } #c { overflow-x: clip; } #n { display: none; overflow-x: hidden; }</style>
+</head>
+<body>
+<div id="x"></div><div id="c"></div><div id="later"></div><div id="n"></div>
+<script>
+// A `visible` axis beside one that scrolls, `hidden` too, computes to `auto`
+// (CSS Overflow 3 §3); beside `clip` it stays. In the markup, built by a
+// script, restyled by one, and on a box that is not drawn.
+function pair(e) {
+  var s = getComputedStyle(e);
+  return e.id + ' ' + s.overflowX + '/' + s.overflowY;
+}
+var made = document.createElement('div');
+made.id = 'made';
+made.style.overflowY = 'scroll';
+document.body.appendChild(made);
+var later = document.getElementById('later');
+later.style.overflowY = 'hidden';
+setTimeout(function () {
+  console.log('T ' + pair(document.getElementById('x')) + ' ' + pair(document.getElementById('c')));
+  console.log('T ' + pair(made) + ' ' + pair(later));
+  console.log('T ' + pair(document.getElementById('n')));
+  console.log('T done');
+}, 0);
+</script>
+</body>
+</html>

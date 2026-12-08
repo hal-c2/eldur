@@ -284,6 +284,11 @@ fn created_fixed_height_text() {
 }
 
 #[test]
+fn computed_overflow_pair() {
+    check("computed_overflow_pair");
+}
+
+#[test]
 fn object_fixed_fallback() {
     check("object_fixed_fallback");
 }

@@ -32726,6 +32726,13 @@ function _gStyleIn(raw, c, paint) {
     if (s.float !== "none" && _gInlineLevel(s)) {
         s.display = s.display === "inline" || s.display === "inline-block" ? "block" : s.display.slice(7);
     }
+    // A `visible` axis beside one that scrolls, `hidden` included, computes to
+    // `auto` (CSS Overflow 3 §3.1), as eldur_css's cascade has it; `clip` stays.
+    if (s["overflow-x"] === "visible" && _gScrollable(s["overflow-y"])) {
+        s["overflow-x"] = "auto";
+    } else if (s["overflow-y"] === "visible" && _gScrollable(s["overflow-x"])) {
+        s["overflow-y"] = "auto";
+    }
     if (m.pseudoHidden) {
         s.display = "none";
     }

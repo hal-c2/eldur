@@ -17,8 +17,8 @@ use crate::selectors::{
     StateReach, compute_ancestor_blooms, matches_selector, note_state_reach,
 };
 use crate::{
-    ComputedStyle, Diagnostic, Display, ElementStyle, Float, FontFace, Keyframe, Origin, Position,
-    PseudoState, StateVariant, StyleMap, Stylesheet, Viewport, ua,
+    ComputedStyle, Diagnostic, Display, ElementStyle, Float, FontFace, Keyframe, Origin, Overflow,
+    Position, PseudoState, StateVariant, StyleMap, Stylesheet, Viewport, ua,
 };
 
 const MAX_VAR_EXPANSION_BYTES: usize = 65_536;
@@ -2721,6 +2721,14 @@ fn apply_box_fixups(
     is_root: bool,
     enclosing_box_display: Option<Display>,
 ) {
+    // A `visible` axis beside one that scrolls, `hidden` included, computes to
+    // `auto` (CSS Overflow 3 §3.1), with `display: none` too; `clip` stays.
+    let scrolls = |o| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
+    if style.overflow_x == Overflow::Visible && scrolls(style.overflow_y) {
+        style.overflow_x = Overflow::Auto;
+    } else if style.overflow_y == Overflow::Visible && scrolls(style.overflow_x) {
+        style.overflow_y = Overflow::Auto;
+    }
     if style.display == Display::None {
         return;
     }
@@ -2925,6 +2933,46 @@ mod tests {
         };
         apply_box_fixups(&mut root_contents, true, None);
         assert_eq!(root_contents.display, Display::Block);
+    }
+
+    #[test]
+    fn a_visible_axis_beside_a_scrolling_one_computes_to_auto() {
+        // Chromium 158's getComputedStyle for each: a `visible` axis beside a
+        // `hidden`, `scroll` or `auto` one is `auto` (CSS Overflow 3 §3);
+        // `clip` stays, and so does `visible` beside it.
+        use Overflow::{Auto, Clip, Hidden, Scroll, Visible};
+        let cases: &[(&str, Overflow, Overflow)] = &[
+            ("overflow-x:hidden", Hidden, Auto),
+            ("overflow-y:hidden", Auto, Hidden),
+            ("overflow-x:visible;overflow-y:scroll", Auto, Scroll),
+            ("overflow-x:clip", Clip, Visible),
+            ("overflow-x:clip;overflow-y:auto", Clip, Auto),
+            ("overflow-x:scroll;overflow-y:clip", Scroll, Clip),
+            ("overflow:hidden", Hidden, Hidden),
+        ];
+        let body: String = cases
+            .iter()
+            .enumerate()
+            .map(|(i, (style, _, _))| format!("<div id=\"d{i}\" style=\"{style}\"></div>"))
+            .collect();
+        let doc = Document::parse(&format!("<!doctype html><body>{body}</body>"));
+        let map = compute_styles(&doc, &[], &Viewport::default());
+        for (i, (style, x, y)) in cases.iter().enumerate() {
+            let id = format!("d{i}");
+            let s = map
+                .style(doc.element_by_id(&id).expect("div"))
+                .expect("style");
+            assert_eq!((s.overflow_x, s.overflow_y), (*x, *y), "{style}");
+        }
+        // A box that is not drawn has no style in the map; its pair is still
+        // computed, as `getComputedStyle` gives it.
+        let mut none = ComputedStyle {
+            display: Display::None,
+            overflow_x: Hidden,
+            ..ComputedStyle::default()
+        };
+        apply_box_fixups(&mut none, false, None);
+        assert_eq!((none.overflow_x, none.overflow_y), (Hidden, Auto));
     }
 
     #[test]
