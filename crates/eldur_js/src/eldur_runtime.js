@@ -33204,19 +33204,42 @@ function _gLinesMatch(raw, groups) {
                 return false;
             }
             for (var k = 0; k < group.run.length; ++k) {
-                if (child.children[k] !== group.run[k]) {
+                if (child.children[k] !== _gPlacing(group.run[k])) {
                     return false;
                 }
             }
             group.lines = child;
             ++at;
-        } else if (group && group.kid === child) {
+        } else if (group && group.kid && _gPlacing(group.kid) === child) {
             ++at;
-        } else if (groups.some(function(g) { return g.kid === child || g.run && g.run.indexOf(child) !== -1; })) {
+        } else if (groups.some(function(g) {
+            return g.kid && _gPlacing(g.kid) === child
+                || g.run && g.run.some(function(kid) { return _gPlacing(kid) === child; });
+        })) {
             return false;
         }
     }
     return at === groups.length;
+}
+
+// The item standing for `kid` among its parent's children: the item placing
+// it by its margin or vertical-align, which `_rawKids` unwraps to it, goes
+// where the box goes. Moving the box alone would leave that item on the line,
+// empty but as wide as the box's margins were.
+function _gPlacing(kid) {
+    var at = kid;
+    for (;;) {
+        var up = at.parent;
+        if (!up) {
+            return at;
+        }
+        var marked = up.eldurPlacesBox === true && !up.objectName && typeof up.eldurTag !== "string"
+            && !_meta(up).createdTag && _placedBox(up) === at;
+        if (!marked && _lineWrapperBox(up) !== at) {
+            return at;
+        }
+        at = up;
+    }
 }
 
 // A flex or grid container's children are its items, not a line's.
@@ -33248,7 +33271,8 @@ function _gArrangeLines(raw, groups) {
     var order = [];
     var groupOf = function(item) {
         for (var g = 0; g < groups.length; ++g) {
-            if (groups[g].kid === item || groups[g].run && groups[g].run.indexOf(item) !== -1) {
+            if (groups[g].kid && _gPlacing(groups[g].kid) === item
+                || groups[g].run && groups[g].run.some(function(kid) { return _gPlacing(kid) === item; })) {
                 return groups[g];
             }
         }
@@ -33289,15 +33313,16 @@ function _gArrangeLines(raw, groups) {
             return;
         }
         if (group.kid) {
-            group.kid.parent = null;
-            group.kid.parent = raw;
+            var placing = _gPlacing(group.kid);
+            placing.parent = null;
+            placing.parent = raw;
             return;
         }
         var lines = _newLines(raw);
         // Its runs' models are already built: none is to be read from markup.
         _meta(lines).vRunsBuilt = true;
         lines.parent = raw;
-        group.run.forEach(function(kid) {
+        group.run.map(_gPlacing).forEach(function(kid) {
             kid.parent = null;
             kid.parent = lines;
         });
@@ -33359,15 +33384,28 @@ function _gLayOutRun(group, s, innerW, x, y, cut) {
             continue;
         }
         var ks = _gStyle(kid);
+        // The line holds the item placing a box, when one does: its room is
+        // the box's margin box.
+        var holder = _gPlacing(kid);
         if (ks.display === "none" || _gFoldedAway(kid)) {
             _gHide(kid);
+            if (holder !== kid) {
+                _gHide(holder);
+            }
             continue;
         }
         kid.visible = true;
+        holder.visible = true;
         var ke = _gEdges(kid, ks, innerW);
         _gPlace(kid, innerW, { shrink: true }, null);
-        _gLineMargins(kid, ke);
         var va = _gVAlign(ks);
+        if (holder !== kid) {
+            _gLineMargins(kid, {});
+            _gMarginBox(holder, kid, ke);
+            _gBoxLevel(holder, va);
+            continue;
+        }
+        _gLineMargins(kid, ke);
         if (_isPlainTextItem(kid)) {
             // The line places it, on its natural height.
             _gSet(kid, "lineHeightMode", 0);
@@ -33395,6 +33433,25 @@ function _gLayOutRun(group, s, innerW, x, y, cut) {
     lines.width = innerW;
     lines.layout();
     return lines.implicitHeight;
+}
+
+// `holder`, the item placing `box` on its line, is the box's margin box, as
+// the converter makes it: the box sits in it past its left and top margins.
+// The line reads its room and its `vertical-align` from it, not the box.
+function _gMarginBox(holder, box, e) {
+    var l = e.ml || 0, r = e.mr || 0, t = e.mt || 0, b = e.mb || 0;
+    var m = _meta(holder);
+    var key = [l, r, t, b].join(" ");
+    if (m.gMarginBox === key && m.gMarginBoxOf === box && box.x === l && box.y === t) {
+        return;
+    }
+    m.gMarginBox = key;
+    m.gMarginBoxOf = box;
+    box.x = l;
+    box.y = t;
+    holder.implicitWidth = Qt.binding(function() { return box.implicitWidth + l + r; });
+    holder.width = Qt.binding(function() { return box.width + l + r; });
+    holder.height = Qt.binding(function() { return box.height + t + b; });
 }
 
 // Where an atomic box sits on its line, for `EldurLines`.
