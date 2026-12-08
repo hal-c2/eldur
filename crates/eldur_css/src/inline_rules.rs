@@ -344,7 +344,8 @@ fn wide(keyword: &CssWide) -> &'static str {
 
 /// `a, :is(b, c) > d` → its top-level selectors. An escaped character and a
 /// string's are part of a name or value, never a comma or bracket of the list,
-/// and an escaped space at the end is kept: `#\ ` is the id " ".
+/// and an escaped space at the end is kept: `#\ ` is the id " ". Nor is
+/// anything in a comment: `#x/*"*/, p` is two.
 pub(crate) fn split_list(text: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0_i32, 0);
     // Where the last escaped character of the current part ends.
@@ -374,6 +375,10 @@ pub(crate) fn split_list(text: &str) -> Vec<&str> {
                     }
                 }
             }
+            '/' if text[at + 1..].starts_with('*') => {
+                chars.next();
+                skip_comment(&mut chars);
+            }
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
             ',' if depth == 0 => {
@@ -385,6 +390,56 @@ pub(crate) fn split_list(text: &str) -> Vec<&str> {
     }
     parts.push(part(start, text.len(), kept));
     parts
+}
+
+/// Past the `*/` that ends a comment whose `/*` has been read, or to the end.
+fn skip_comment(chars: &mut std::str::CharIndices<'_>) {
+    let mut last = ' ';
+    for (_, c) in chars.by_ref() {
+        if last == '*' && c == '/' {
+            return;
+        }
+        last = c;
+    }
+}
+
+/// A selector as written, without its comments, which CSS Syntax §4 reads as
+/// nothing: the runtime's selector reader knows no comments.
+pub(crate) fn without_comments(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("/*") {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                if let Some((_, escaped)) = chars.next() {
+                    out.push(escaped);
+                }
+            }
+            '"' | '\'' => {
+                out.push(c);
+                while let Some((_, s)) = chars.next() {
+                    out.push(s);
+                    if s == '\\' {
+                        if let Some((_, escaped)) = chars.next() {
+                            out.push(escaped);
+                        }
+                    } else if s == c {
+                        break;
+                    }
+                }
+            }
+            '/' if text[at + 1..].starts_with('*') => {
+                chars.next();
+                skip_comment(&mut chars);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.into()
 }
 
 /// `:is()` counts its most specific argument, and compiles to one selector per
@@ -680,4 +735,25 @@ fn pseudo_content(value: &str) -> Option<Vec<PseudoPart>> {
         });
     }
     Some(parts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_list, without_comments};
+
+    #[test]
+    fn a_comment_holds_no_quote_or_comma_of_the_list() {
+        assert_eq!(split_list(r#"#x/*"*/, p"#), [r#"#x/*"*/"#, "p"]);
+        assert_eq!(split_list("#y/*,*/ , q"), ["#y/*,*/", "q"]);
+        assert_eq!(split_list("a/*/, b*/, c"), ["a/*/, b*/", "c"]);
+    }
+
+    #[test]
+    fn comments_are_dropped_but_not_from_strings() {
+        assert_eq!(without_comments("#x/*\"*/, p"), "#x, p");
+        assert_eq!(without_comments("#a/**/.b > c"), "#a.b > c");
+        assert_eq!(without_comments(r#"[title="/*x*/"]"#), r#"[title="/*x*/"]"#);
+        assert_eq!(without_comments(r"#a\/*b*/"), r"#a\/*b*/");
+        assert_eq!(without_comments("p /* open"), "p ");
+    }
 }

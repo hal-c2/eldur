@@ -514,7 +514,8 @@ fn process_qualified_rule(
     let written = ctx
         .cm
         .span_to_snippet(Span::new(qr.span.lo, qr.block.span.lo))
-        .ok();
+        .ok()
+        .map(|w| crate::inline_rules::without_comments(&w).into_owned());
     ctx.selector_text = match (parent_selectors, &outer_text) {
         (None, _) => written,
         (Some(_), Some(outer)) => written.map(|own| nested_selector_text(outer, &own)),
