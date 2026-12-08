@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import io
 import json
 import os
@@ -106,9 +107,11 @@ def fetch(url: str, dest: Path) -> None:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=60) as res:
-            dest.write_bytes(res.read())
-    except OSError as e:
+            data = res.read()
+    # A response cut short is no OSError (http.client.IncompleteRead).
+    except (OSError, http.client.HTTPException) as e:
         raise HarnessError(f"could not fetch {url}: {e}") from e
+    dest.write_bytes(data)
 
 
 def to_rgb(data: bytes) -> np.ndarray:
@@ -354,10 +357,11 @@ def write_diff(reference: np.ndarray, ljos: np.ndarray, diff: np.ndarray, exempt
     Image.fromarray(np.hstack([reference, gap, ljos, gap, marks])).save(path)
 
 
-def page_shot(ljos: str, qml: Path, log: Path, settle_ms: int) -> np.ndarray:
+def page_shot(ljos: str, qml: Path, log: Path, settle_ms: int) -> tuple[np.ndarray, list[str]]:
+    """The page's picture, and the warnings and errors its application gave."""
     with App(ljos, qml, log) as app:
         time.sleep(settle_ms / 1000)
-        return app.screenshot()
+        return app.screenshot(), app.warnings()
 
 
 SUBTEST = re.compile(r"Test (\d+) failed")
@@ -449,7 +453,13 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str) -> dict:
         if "page" in ref:
             ref_qml = d / "reference-qml"
             convert(eldur, ref["page"], ref_qml, d / "reference-convert.log")
-            reference = page_shot(ljos, ref_qml, d / "reference-ljos.log", int(ref.get("settle_ms", 2000)))
+            reference, ref_said = page_shot(ljos, ref_qml, d / "reference-ljos.log",
+                                            int(ref.get("settle_ms", 2000)))
+            # A reference that went wrong is no reference, however alike the pictures.
+            result["reference_said"] = ref_said
+            if ref_said:
+                problems.append(f"the reference reported {len(ref_said)} warning(s) or error(s); "
+                                "see reference-ljos.log")
             region = (0, 0, WIDTH, HEIGHT)
         else:
             source = d / ("reference-source" + Path(ref["image"]).suffix)

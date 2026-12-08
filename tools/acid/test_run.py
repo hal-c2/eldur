@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -34,8 +35,9 @@ Path(sys.argv[sys.argv.index("-o") + 1]).mkdir(parents=True, exist_ok=True)
 
 # `ljos run ...` serves an inspector (its token file) until its stdin closes;
 # `ljos attach <token>` answers one tool call. What the application logs once
-# its report is clicked is ACID_STUB_REPORTED's lines; ACID_STUB_SLOW makes
-# every call take that many seconds.
+# its report is clicked is ACID_STUB_REPORTED's lines, and what the reference
+# application logs is ACID_STUB_REFERENCE_SAID's; ACID_STUB_SLOW makes every
+# call take that many seconds.
 LJOS = """
 import base64, io, json, os, sys, time
 from pathlib import Path
@@ -57,7 +59,10 @@ if name == "app_screenshot":
     Image.new("RGB", (8, 8), "white").save(png, "PNG")
     result = {"content": [{"type": "image", "data": base64.b64encode(png.getvalue()).decode()}]}
 elif name == "app_logs":
-    lines = os.environ["ACID_STUB_REPORTED"].split("|") if (state / "clicked").exists() else []
+    if "reference-qml" in str(state):
+        lines = [l for l in os.environ.get("ACID_STUB_REFERENCE_SAID", "").split("|") if l]
+    else:
+        lines = os.environ["ACID_STUB_REPORTED"].split("|") if (state / "clicked").exists() else []
     result = {"content": [{"type": "text", "text": "\\n".join(lines)}]}
 elif name == "app_click":
     (state / "clicked").write_text("")
@@ -120,6 +125,16 @@ class RunCase(unittest.TestCase):
         self.assertEqual(len(result["problems"]), 1)
         self.assertIn("attach gave no answer to app_eval in 0.5 s", result["problems"][0])
 
+    def test_a_reference_that_warns_fails_the_case(self) -> None:
+        error = "1 warning file:///qml/Main.qml:4 ReferenceError: x is not defined"
+        result = self.run_case(ACID_STUB_REPORTED=ALERT, ACID_STUB_REFERENCE_SAID=error)
+        # The pictures match; what the reference said is still a problem.
+        self.assertEqual(result["differing_pixels"], 0)
+        self.assertEqual(result["reference_said"], [error])
+        self.assertEqual(result["problems"],
+                         ["the reference reported 1 warning(s) or error(s); see reference-ljos.log"])
+        self.assertFalse(result["passed"])
+
     def main(self, **env: str) -> int:
         cases = self.dir / "cases"
         cases.mkdir()
@@ -148,6 +163,19 @@ class RunCase(unittest.TestCase):
         self.assertEqual(result["problems"], ["eldur convert of http://acid3.example/reference.html "
                                               "gave no answer in 0.5 s; see reference-convert.log"])
         self.assertTrue((self.out / "report.md").exists())
+
+
+class Fetch(unittest.TestCase):
+    def test_a_download_cut_short_is_a_harness_error(self) -> None:
+        class Cut(io.BytesIO):
+            def read(self, *_args):
+                raise http.client.IncompleteRead(b"GIF8", 1000)
+
+        dest = Path(self.enterContext(tempfile.TemporaryDirectory())) / "ref.gif"
+        with mock.patch.object(run.urllib.request, "urlopen", return_value=Cut()):
+            with self.assertRaisesRegex(run.HarnessError, "could not fetch http://x.example/r.gif"):
+                run.fetch("http://x.example/r.gif", dest)
+        self.assertFalse(dest.exists())
 
 
 if __name__ == "__main__":
