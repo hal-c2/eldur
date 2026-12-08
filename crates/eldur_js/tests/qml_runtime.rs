@@ -10635,7 +10635,8 @@ function later(c, up) {
 
 /// A task the host queued for a page that has gone before it came up runs
 /// none of the page's code, and the host lets go of it (and of the
-/// connection it holds) though another page is still up.
+/// connection it holds) though another page is still up: held once queued,
+/// none held once the page is gone, and the offer never settles.
 #[test]
 fn qml6_a_gone_pages_host_task_is_let_go() {
     if !has_binary("qml6") {
@@ -10647,33 +10648,38 @@ var pcs = [];
 function offer(kill) {
   var pc = new RTCPeerConnection();
   pcs.push(pc);
-  // Told while `kill` is up: it goes before the task Ljós's answer queued
-  // for it comes up.
-  pc._rtc.q.resolved.connect(function () { kill.destroy(); });
+  // Told while `kill` is up, after the connection's own handler has queued
+  // the task Ljós's answer makes: `kill` goes before that task comes up.
+  pc._rtc.q.resolved.connect(function () {
+    log("queued " + (Eldur._portTasksHeld() >= 1));
+    kill.destroy();
+  });
   pc.createOffer().then(function () { log("settled"); }, function () { log("failed"); });
 }
-function held() { log("held " + Eldur._portTasksHeld()); }
+function held(kill) { log("gone " + (!kill || typeof kill.objectName !== "string") + " held " + Eldur._portTasksHeld()); }
 "#;
     let main = r#"Item {
     id: root
+    property var c
     Component { id: pageMaker; Item {} }
     Component.onCompleted: {
         (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "A" }));
-        (Page.__eldur_init || Page.begin)(pageMaker.createObject(root, { objectName: "C" }));
-        Page.offer(root.children[1]);
+        root.c = pageMaker.createObject(root, { objectName: "C" });
+        (Page.__eldur_init || Page.begin)(root.c);
+        Page.offer(root.c);
         step.start();
     }
     Timer {
         id: step
         interval: 300
-        onTriggered: { Page.held(); Qt.quit(); }
+        onTriggered: { Page.held(root.c); Qt.quit(); }
     }
 }"#;
     let (output, out) =
         run_page_with_modules(&FakeResolver::default(), script, main, FAKE_LJOS_WEBRTC);
     assert_eq!(
         fapi_lines(&output),
-        ["held 0"],
+        ["queued true", "gone true held 0"],
         "{output}\npage.js:\n{}",
         out.page_js
     );
