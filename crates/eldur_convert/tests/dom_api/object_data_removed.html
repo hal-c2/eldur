@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><title>An object whose data is taken away</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } object { display: block; }</style>
+</head>
+<body>
+<script>
+// An object with no `data` has nothing to show but what it holds, its
+// fallback (HTML §4.8.7): one whose document had loaded draws its fallback
+// again once a script removes the attribute, and one whose load was still
+// to come loads nothing and fires no load.
+function rects(id) {
+  var e = document.getElementById(id);
+  return id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+function object(id, fallback) {
+  var o = document.createElement('object');
+  o.id = id;
+  var span = document.createElement('span');
+  span.id = fallback;
+  span.textContent = fallback;
+  o.appendChild(span);
+  return o;
+}
+var loadsB = 0;
+var a = object('a', 'fa');
+var b = object('b', 'fb');
+b.onload = function () { loadsB++; };
+a.data = '_frame_loads.html';
+document.body.appendChild(a);
+b.data = '_frame_loads.html';
+document.body.appendChild(b);
+b.removeAttribute('data');
+var reported = false;
+a.onload = function () {
+  if (reported) return;
+  reported = true;
+  var before = rects('fa');
+  a.removeAttribute('data');
+  setTimeout(function () {
+    console.log('T loaded ' + before);
+    console.log('T removed ' + rects('fa') + ' ' + a.data + '|' + a.getAttribute('data'));
+    console.log('T pending ' + rects('fb') + ' loads ' + loadsB);
+    console.log('T done');
+  }, 200);
+};
+</script>
+</body>
+</html>
