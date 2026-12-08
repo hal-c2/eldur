@@ -471,8 +471,11 @@ fn end_line(text: &mut Object, a: &Anchored) {
     // part of it: recorded only when it changes, as what reads it lays
     // this text out again.
     let record = [
-        // Not in Qt's pass for the text's natural width, wider than it.
-        "if (line.isLast && line.width <= width - leftPadding - rightPadding + 0.5) {",
+        // Not in Qt's pass for the text's natural width, wider than it. Text
+        // that does not wrap has only lines of Qt's largest width, which
+        // are its lines all the same.
+        "if (line.isLast && (wrapMode === Text.NoWrap",
+        "        || line.width <= width - leftPadding - rightPadding + 0.5)) {",
         "    const end = {",
         "        top: line.y,",
         "        height: lineHeightMode === Text.FixedHeight ? lineHeight : line.height,",
