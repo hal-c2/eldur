@@ -766,6 +766,13 @@ impl Emitter<'_, '_> {
                 origin.top + origin.bottom,
             )),
         );
+        // An image the size of an empty area is no image, as Chromium has
+        // it: the gradient's line would otherwise be undefined and Qt
+        // spreads its stops across the whole canvas.
+        shape.set(
+            "visible",
+            Value::expr(format!("{id}.width > 0 && {id}.height > 0")),
+        );
         let mut g = self.linear(id, angle, stops, false);
         g.set("spread", Value::expr("ShapeGradient.RepeatSpread"));
         let mut path = Object::new("ShapePath");

@@ -17,7 +17,7 @@ const { loadPlaywright } = await import(path.join(root, "tools/visual/playwright
 const { writeRecording } = await import(path.join(root, "tools/visual/record.mjs"));
 
 const { chromium } = await loadPlaywright();
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--disable-gpu"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 const decoder = await browser.newPage();
 const out = {};
