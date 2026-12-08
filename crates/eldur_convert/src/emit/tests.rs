@@ -3112,3 +3112,33 @@ fn the_root_element_takes_its_own_width() {
     let (width, html, _) = root("html{margin:0 8px}");
     assert_eq!(width, "flickable.width - 16", "{html}");
 }
+
+#[test]
+fn preserved_spaces_after_an_unlinked_float_stay() {
+    // Beside an outer float the inner one's text after it is not linked to
+    // the line before, so it starts a line of its own. Chromium 158
+    // (Playwright, `--disable-gpu`, 20px monospace) puts `B` four
+    // characters after `A`'s start: all three preserved spaces are the
+    // line's, and none is the collapsible space a line start drops.
+    let outer = "<div style='float:left;width:100px;height:100px'></div>";
+    let float = "<span style='float:right;width:20px;height:20px'></span>";
+    let (qml, _) = convert(&page(
+        "p{margin:0;font:20px/20px monospace}",
+        &format!("{outer}<p style='white-space:pre'>A{float}   B</p>"),
+    ));
+    let texts: Vec<&str> = qml
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("text: "))
+        .collect();
+    assert!(texts.contains(&r#""   B""#), "{texts:?}");
+    // A collapsible space there still goes.
+    let (qml, _) = convert(&page(
+        "p{margin:0;font:20px/20px monospace}",
+        &format!("{outer}<p>A{float}   B</p>"),
+    ));
+    let texts: Vec<&str> = qml
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("text: "))
+        .collect();
+    assert!(texts.contains(&r#""B""#), "{texts:?}");
+}
