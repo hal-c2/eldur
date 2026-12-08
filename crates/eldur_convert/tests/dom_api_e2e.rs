@@ -289,6 +289,16 @@ fn computed_overflow_pair() {
 }
 
 #[test]
+fn clip_shadow_children() {
+    check("clip_shadow_children");
+}
+
+#[test]
+fn created_nowrap_scroll() {
+    check("created_nowrap_scroll");
+}
+
+#[test]
 fn object_fixed_fallback() {
     check("object_fixed_fallback");
 }

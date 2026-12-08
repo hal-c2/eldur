@@ -658,6 +658,16 @@ impl Emitter<'_, '_> {
             );
             if let Some(scroller) = scroller.cloned() {
                 outer.members.push(scroller);
+            } else {
+                // What the element holds is in the item that clips; the
+                // runtime finds it there.
+                outer.members.push(Member::PropertyDecl {
+                    ty: "Item".to_owned(),
+                    name: "eldurClipBox".to_owned(),
+                    value: Some(Value::expr(id.clone())),
+                    readonly: true,
+                    required: false,
+                });
             }
             outer.push_child(wrapper);
             return outer;

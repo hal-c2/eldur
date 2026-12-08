@@ -270,6 +270,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip
+
                                 implicitWidth: cardClip.implicitWidth
                                 implicitHeight: cardClip.implicitHeight
                                 width: Math.min(280, parent.width)
@@ -487,6 +489,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip2
+
                                 implicitWidth: cardClip2.implicitWidth
                                 implicitHeight: cardClip2.implicitHeight
                                 width: Math.min(280, parent.width)
@@ -704,6 +708,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip3
+
                                 implicitWidth: cardClip3.implicitWidth
                                 implicitHeight: cardClip3.implicitHeight
                                 width: Math.min(280, parent.width)
@@ -921,6 +927,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip4
+
                                 implicitWidth: cardClip4.implicitWidth
                                 implicitHeight: cardClip4.implicitHeight
                                 width: Math.min(280, parent.width)
@@ -1138,6 +1146,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip5
+
                                 implicitWidth: cardClip5.implicitWidth
                                 implicitHeight: cardClip5.implicitHeight
                                 width: Math.min(280, parent.width)
@@ -1355,6 +1365,8 @@ ApplicationWindow {
 
                             // <article class="card">
                             Item {
+                                readonly property Item eldurClipBox: cardClip6
+
                                 implicitWidth: cardClip6.implicitWidth
                                 implicitHeight: cardClip6.implicitHeight
                                 width: Math.min(280, parent.width)

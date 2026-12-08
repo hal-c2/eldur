@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><title>Unwrapped text in a script's scroll box</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; }</style>
+</head>
+<body>
+<script>
+// Beside `overflow-y: hidden` the x axis is `auto`: a script's box scrolls
+// sideways to the text that does not wrap in it.
+var box = document.createElement('div');
+box.setAttribute('style', 'width: 100px; overflow-y: hidden; white-space: nowrap');
+box.textContent = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+document.body.appendChild(box);
+setTimeout(function () {
+  console.log('T ' + (box.scrollWidth > box.clientWidth) + ' ' + box.clientWidth);
+  box.scrollLeft = 30;
+  console.log('T ' + box.scrollLeft);
+  console.log('T done');
+}, 0);
+</script>
+</body>
+</html>

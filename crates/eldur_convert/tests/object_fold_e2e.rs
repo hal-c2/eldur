@@ -8,7 +8,8 @@
 //! the runtime paints; in the markup, its `rgb(200,0,0)` gradient background
 //! stays shown too. There the border and the background are items of their
 //! own: strips for a border of two colours, and an outline over the gradient
-//! for one of one. The gradient is a layer the offscreen grab does not draw,
+//! for one of one; and for one that clips and casts a shadow, the item that
+//! clips is inside one for the shadow. The gradient is a layer the offscreen grab does not draw,
 //! so it is its item that is checked.
 //!
 //! Not yet followed: a box in the markup under a `visibility: hidden` one a
@@ -119,9 +120,22 @@ fn a_loaded_object_draws_its_border_and_not_what_it_holds() {
         ("shown", "", ""),
         ("none", "display:none", "h.style.display = 'block'"),
     ] {
-        for (built, mixed) in [(false, true), (false, false), (true, true), (true, false)] {
+        for (built, mixed, clipped) in [
+            (false, true, false),
+            (false, false, false),
+            (false, true, true),
+            (true, true, false),
+            (true, false, false),
+        ] {
             let top = if mixed {
                 "border-top-color:rgb(0,200,0);"
+            } else {
+                ""
+            };
+            // A box that clips and casts a shadow is an item for the shadow
+            // around the one that clips, which holds the border.
+            let clip = if clipped {
+                "overflow:hidden;box-shadow:0 0 4px black;"
             } else {
                 ""
             };
@@ -131,7 +145,7 @@ fn a_loaded_object_draws_its_border_and_not_what_it_holds() {
                 "background-image:linear-gradient(rgb(200,0,0),rgb(200,0,0))"
             };
             let object = format!(
-                "display:block;width:200px;height:100px;border:10px solid rgb(0,0,200);{top}{layer}"
+                "display:block;width:200px;height:100px;border:10px solid rgb(0,0,200);{top}{clip}{layer}"
             );
             let made = if built {
                 format!(
@@ -167,9 +181,10 @@ fn a_loaded_object_draws_its_border_and_not_what_it_holds() {
                 &mut Beside(&here),
             );
             let name = format!(
-                "{kind}-{}-{}",
+                "{kind}-{}-{}{}",
                 if built { "built" } else { "markup" },
-                if mixed { "mixed" } else { "uniform" }
+                if mixed { "mixed" } else { "uniform" },
+                if clipped { "-clipped" } else { "" }
             );
             let case = dir.join(&name);
             std::fs::create_dir_all(&case).expect("temp dir");

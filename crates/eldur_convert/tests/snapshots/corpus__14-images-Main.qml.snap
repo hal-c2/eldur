@@ -305,6 +305,8 @@ ApplicationWindow {
 
                             // <img class="avatar">
                             Item {
+                                readonly property Item eldurClipBox: avatarClip
+
                                 implicitWidth: 64
                                 implicitHeight: 64
                                 Layout.preferredWidth: 64
