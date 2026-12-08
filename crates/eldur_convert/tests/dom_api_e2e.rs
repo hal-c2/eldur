@@ -316,6 +316,11 @@ fn keyframe_names() {
 }
 
 #[test]
+fn idle_start() {
+    check("idle_start");
+}
+
+#[test]
 fn created_nested_sizes() {
     check("created_nested_sizes");
 }

@@ -35618,6 +35618,9 @@ function EldurAnimation(raw, kind, frames, timing) {
     this._timing = timing;
     this._order = _aNextId++;
     this._rate = 1;
+    // A still timeline is at the last frame, however long ago: what starts
+    // now starts at a frame of its own.
+    _aWake();
     this._start = _aNow();
     this._hold = null;
     this._paused = false;
