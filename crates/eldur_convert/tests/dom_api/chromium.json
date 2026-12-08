@@ -551,6 +551,21 @@
     "T made iterator after removal X false next=Z",
     "T done"
   ],
+  "visited_hidden": [
+    "T before self 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T before framed 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T before inside rgb(0, 0, 255) rgba(0, 0, 0, 0) rgb(0, 0, 255) 0px",
+    "T before inline rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T before madeSelf 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T before madeFramed 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T after self 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T after framed 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T after inside rgb(0, 0, 255) rgba(0, 0, 0, 0) rgb(0, 0, 255) 0px",
+    "T after inline rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T after madeSelf 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T after madeFramed 100 rgb(0, 0, 255) rgb(1, 2, 3) rgb(0, 0, 255) 0px",
+    "T done"
+  ],
   "visited_mentions": [
     "T negated 300",
     "T quoted 250",

@@ -279,6 +279,38 @@ fn visited_mentions() {
 }
 
 #[test]
+fn visited_hidden() {
+    check("visited_hidden");
+}
+
+/// What a page draws, which no Chromium recording has: a visited link is
+/// drawn in its colours, and a script cannot read them. The page (`_`, so
+/// `gen.mjs` passes it by) reads the runtime's own items; its lines are the
+/// ones given.
+fn check_drawn(name: &str, want: &[&str]) {
+    if support::no_qt() || support::missing(&["qml6", "timeout"]) {
+        return;
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/dom_api");
+    let (got, said) = run(&here, name);
+    assert_eq!(got, want, "qml6 also said:\n{}", said.join("\n"));
+}
+
+#[test]
+fn visited_drawn() {
+    // An inline link is drawn in the visited colours once a frame has loaded
+    // its URL, not in the ones it had before.
+    check_drawn(
+        "_visited_drawn",
+        &[
+            "T before rgb(0, 0, 255) rgba(0, 0, 0, 0)",
+            "T after rgb(255, 0, 0) rgb(0, 128, 0)",
+            "T done",
+        ],
+    );
+}
+
+#[test]
 fn created_nested_sizes() {
     check("created_nested_sizes");
 }

@@ -6621,6 +6621,53 @@ Item {
     );
 }
 
+/// What a page visited (a frame's load) is no history of the next page's: a
+/// link to the same URL there is not `:visited`, and a script's read of a
+/// style is again what is drawn.
+#[test]
+fn qml6_a_page_reset_forgets_the_visited_urls() {
+    if !has_binary("qml6") {
+        eprintln!("skipping qml6 visited reset test: qml6 not on PATH");
+        return;
+    }
+
+    let dir = TempQmlDir::new("visited_reset");
+    dir.write_file("eldur_fonts.js", FONTS_JS);
+    dir.write_file("eldur_runtime.js", RUNTIME_JS);
+    let main_qml = dir.write_file(
+        "Main.qml",
+        r#"import QtQuick
+import "eldur_runtime.js" as R
+
+Item {
+    id: root
+    Item {
+        id: link
+        property string eldurTag: "a"
+    }
+
+    Component.onCompleted: {
+        R.init(root, "https://example.org/page.html");
+        R.setAttribute(link, "href", "other.html");
+        var seen = [R._isVisited(link)];
+        R._visit("https://example.org/other.html");
+        seen.push(R._isVisited(link), R._visitedMatched);
+        R._resetPageState();
+        seen.push(R._isVisited(link), R._visitedMatched);
+        console.log("ELDUR_OK_VISITED", seen.join("|"));
+        Qt.quit();
+    }
+}
+"#,
+    );
+
+    let output = run_qml6_offscreen(&main_qml, QML6_DEADLINE);
+    assert!(
+        output.contains("ELDUR_OK_VISITED false|true|true|false|false"),
+        "unexpected qml6 visited reset output:\n{output}"
+    );
+}
+
 /// A box inside a faded inline element is converted with the element's fade
 /// folded into its `opacity` and declared as `eldurInlineFade`. An opacity a
 /// script writes keeps that fade, and what it reads back is the box's own.

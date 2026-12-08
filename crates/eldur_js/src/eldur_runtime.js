@@ -672,6 +672,9 @@ function _resetPageState() {
     _windowListeners = _freshListeners();
     _keyHeard = {};
     _controlEvents = {};
+    // What the last page visited is no history of this one's.
+    _visitedUrls = Object.create(null);
+    _visitedMatched = false;
     _activeElement = null;
     _focusHeld = null;
     _focusQueue = [];
@@ -13055,9 +13058,13 @@ function getComputedStyle(item) {
         if (_gHasCascade() && raw && typeof raw === "object") {
             _layoutForRead();
             raw = held.raw || _gCurrent(raw);
-            var settled = _gComputed(raw, p);
-            if (settled !== null) {
-                return _gInFlight(raw, p, settled);
+            // A script reads the world where no link is visited.
+            var read = _gAsScript(function() {
+                var settled = _gComputed(raw, p);
+                return settled === null ? null : _gInFlight(raw, p, settled);
+            });
+            if (read !== null) {
+                return read;
             }
         }
         var explicit = getStyle(raw, p);
@@ -22381,34 +22388,22 @@ function _vLoadRules() {
     return _vRules;
 }
 
-// `sel` with each `:visited` it has made one nothing matches, or `sel` itself
-// when it has none: an escape, a string or an attribute's value that reads
-// ":visited" is no pseudo-class.
+// `sel` as it matches when no link is visited: each `:visited` made one
+// nothing matches and each `:link` one every link does; `sel` itself when it
+// has neither. They are found by reading the selector, so an escape
+// (`:v\69 sited`) is one, and a string or an attribute's value that reads
+// ":visited" is not. A selector the reader turns away matches nothing either way.
 function _vUnvisited(sel) {
-    var out = "";
-    var depth = 0;
-    for (var i = 0; i < sel.length; ++i) {
-        var c = sel.charAt(i);
-        if (c === "\\") {
-            out += sel.substr(i, 2);
-            ++i;
-        } else if (c === "\"" || c === "'") {
-            var end = i + 1;
-            while (end < sel.length && sel.charAt(end) !== c) {
-                end += sel.charAt(end) === "\\" ? 2 : 1;
-            }
-            out += sel.substring(i, end + 1);
-            i = end;
-        } else if (c === "[" || c === "]") {
-            depth += c === "[" ? 1 : -1;
-            out += c;
-        } else if (c === ":" && depth === 0 && sel.substr(i, 8).toLowerCase() === ":visited"
-                && !/[-_a-zA-Z0-9\u0080-\uffff\\]/.test(sel.charAt(i + 8))) {
-            out += ":not(*)";
-            i += 7;
-        } else {
-            out += c;
-        }
+    var reader = new _SelectorReader(sel);
+    try {
+        reader.list(false, "");
+    } catch (e) {
+        return sel;
+    }
+    var out = sel;
+    for (var i = reader.links.length - 1; i >= 0; --i) {
+        var at = reader.links[i];
+        out = out.slice(0, at[0]) + (at[2] === "visited" ? ":not(*)" : ":any-link") + out.slice(at[1]);
     }
     return out;
 }
@@ -22417,30 +22412,35 @@ function _vReadRules(text) {
     var out = [];
     var table = JSON.parse(text);
     for (var i = 0; i < table.length; ++i) {
-        // Links are styled as a browser does (Selectors 4 §8.2): once as if
-        // none were visited, with all a rule sets, and once as they are, with
-        // only the colours of a rule that needs `:visited` to match. So
-        // `:not(:visited)`, or `:is(.x, :visited)` matched through `.x`, sets
-        // what it sets.
+        // Links are styled as a browser does (Selectors 4 §8.2): in a world
+        // where none is visited, with all a rule sets, and in the world as it
+        // is, with only the colours a link's state may change. So `:not(:visited)`,
+        // or `:is(.x, :visited)` matched through `.x`, sets what it sets, and
+        // no size says whether a link was visited. What is drawn takes its
+        // colours from the second world (`_gCounts`); what a script reads is
+        // all of the first.
         var unvisited = _vUnvisited(table[i].sel);
-        var passes = unvisited === table[i].sel
-            ? [{ sel: unvisited, decls: table[i].decls }]
-            : [{ sel: unvisited, decls: table[i].decls },
-               { sel: table[i].sel, decls: table[i].decls.filter(function(d) { return _visitedProps.indexOf(d[0]) !== -1; }) }];
-        for (var p = 0; p < passes.length; ++p) {
-            _vPushRule(out, table[i], passes[p].sel, passes[p].decls);
+        if (unvisited === table[i].sel) {
+            _vPushRule(out, table[i], unvisited, table[i].decls, null);
+        } else {
+            _vPushRule(out, table[i], unvisited, table[i].decls, "unvisited");
+            _vPushRule(out, table[i], table[i].sel, table[i].decls.filter(function(d) {
+                return _visitedProps.indexOf(d[0]) !== -1;
+            }), "visited");
+            out.worlds = true;
         }
     }
     return out;
 }
 
-function _vPushRule(out, rule, sel, decls) {
+function _vPushRule(out, rule, sel, decls, world) {
     if (decls.length === 0) {
         return;
     }
     var last = _vLastName(sel);
     out.push({
         sel: sel,
+        world: world,
         rank: rule.spec[0] * 1000000 + rule.spec[1] * 1000 + rule.spec[2],
         ua: rule.ua,
         layer: rule.layer,
@@ -23210,6 +23210,9 @@ function _vCascade(v, pc) {
         var rule = rules[matched[i]];
         for (var d = 0; d < rule.decls.length; ++d) {
             var decl = rule.decls[d];
+            if (!_gCounts(rule, decl[0], _gScriptView)) {
+                continue;
+            }
             var written = decl[1];
             if (written.indexOf("var(") !== -1) {
                 v.styleVars = true;
@@ -23379,6 +23382,9 @@ function _vRemBase() {
 }
 
 function _vStyle(v) {
+    if (_gScriptView) {
+        return _vScriptStyle(v);
+    }
     if (v.styleGen === _vGen && v.style) {
         return v.style;
     }
@@ -23421,6 +23427,63 @@ function _vStyle(v) {
     return v.style;
 }
 
+// `v`'s style as drawn, whoever asks.
+function _vPaintStyle(v) {
+    var was = _gScriptView;
+    _gScriptView = false;
+    try {
+        return _vStyle(v);
+    } finally {
+        _gScriptView = was;
+    }
+}
+
+// `v`'s style as a script reads it (`_gCounts`): what is drawn unless it
+// matches a rule of one world or inherits what is not drawn, from an inline
+// parent or from the block its text is in.
+function _vScriptStyle(v) {
+    var paint = _vPaintStyle(v);
+    var rules = _vLoadRules();
+    var matched = _vMatched(v);
+    var worlds = matched.some(function(i) { return !!rules[i].world; });
+    var parent = v.vparent;
+    var pc;
+    var changed = false;
+    if (parent) {
+        pc = _vScriptStyle(parent);
+        changed = pc !== _vPaintStyle(parent);
+    } else {
+        pc = _vBase(v.model);
+        var box = v.model && v.model.text ? _logicalParent(v.model.text) : null;
+        if (box && !box.__eldurInline && _gHasCascade()) {
+            var color = _gStyle(box).color;
+            if (color !== _gPaintStyle(box).color) {
+                pc = Object.assign({}, pc, { color: color });
+                changed = true;
+            }
+        }
+    }
+    if (!_gScriptWorld() || (!worlds && !changed)) {
+        return paint;
+    }
+    var from = parent ? pc : pc.color;
+    if (v.scriptStyle && v.scriptPaint === paint && v.scriptFrom === from && v.scriptMatched === matched) {
+        return v.scriptStyle;
+    }
+    var style = _vCascade(v, pc);
+    if (typeof style.opacity === "number" && _meta(v).fadeless) {
+        delete style.opacity;
+    }
+    if (v.c) {
+        style.rel = v.c.rel;
+    }
+    v.scriptStyle = style;
+    v.scriptPaint = paint;
+    v.scriptFrom = from;
+    v.scriptMatched = matched;
+    return style;
+}
+
 function _vComputedStyle(v) {
     function read(prop) {
         // What a script wrote before it asks is in what it reads, as an
@@ -23428,6 +23491,12 @@ function _vComputedStyle(v) {
         if (_gHasCascade()) {
             _layoutForRead();
         }
+        // A script reads the world where no link is visited.
+        return _gAsScript(function() {
+            return readStyle(prop);
+        });
+    }
+    function readStyle(prop) {
         var c = _vStyle(v);
         switch (_kebabToCamel(String(prop))) {
         case "color": return c.color;
@@ -23472,14 +23541,15 @@ function _vComputedOther(v, prop) {
             for (var d = 0; d < rules[i].decls.length; ++d) {
                 var decl = rules[i].decls[d];
                 var w = _gWeight(rules[i], decl[2]);
-                if (decl[0] === prop && w >= weight) {
+                if (decl[0] === prop && w >= weight && _gCounts(rules[i], prop, _gScriptView)) {
                     best = decl[1];
                     weight = w;
                 }
             }
         }
     }
-    if (prop.indexOf("border-") === 0 && /-color$/.test(prop) && best === null) {
+    if (/-color$/.test(prop) && (best === null && prop.indexOf("border-") === 0
+            || best !== null && String(best).trim().toLowerCase() === "currentcolor")) {
         return _vStyle(v).color;
     }
     if (best === null) {
@@ -30261,10 +30331,18 @@ function _visit(url) {
     _visitedUrls[absolute] = true;
     // Only the links to it match anew: a page that loads frames as it runs
     // is not styled again whole for each.
+    // An inline link's line is drawn again, as for a write of its `href`,
+    // and so is the text in a block one, which has a cascade of its own.
     var seen = false;
     _elementsIn(_root, true).forEach(function(node) {
-        if (_isLink(node) && _resolveUrl(getAttribute(node, "href")) === absolute) {
-            seen = _sChanged(node, ["a:href"]) || seen;
+        if (!_isLink(node) || _resolveUrl(getAttribute(node, "href")) !== absolute) {
+            return;
+        }
+        seen = true;
+        if (node.__eldurInline) {
+            _vAttrChanged(node, ["a:href"]);
+        } else {
+            _gNameChanged(node, ["a:href"]);
         }
     });
     if (seen) {
@@ -30274,7 +30352,45 @@ function _visit(url) {
 
 function _isVisited(node) {
     var absolute = _resolveUrl(getAttribute(node, "href"));
-    return _visitedUrls[absolute] === true || absolute === _getDocumentUrl();
+    var visited = _visitedUrls[absolute] === true || absolute === _getDocumentUrl();
+    _visitedMatched = _visitedMatched || visited;
+    return visited;
+}
+
+// Set while a script reads a computed style: it is of the world where no link
+// is visited, and kept apart from what is drawn (`_gStyle`, `_vStyle`).
+var _gScriptView = false;
+// Whether a selector has met a visited link in this page. Until one has, the
+// two worlds style everything alike, and a script's read is what is drawn.
+var _visitedMatched = false;
+
+function _gScriptWorld() {
+    return _gScriptView && _visitedMatched;
+}
+
+// Whether `rule`'s declaration of `prop` is in a style of the world asked
+// for (`_vReadRules`): what is drawn takes a link's colours from the world as
+// it is and the rest from the one where no link is visited; a script reads
+// only the latter.
+function _gCounts(rule, prop, forScript) {
+    if (!rule.world) {
+        return true;
+    }
+    if (forScript) {
+        return rule.world === "unvisited";
+    }
+    return (rule.world === "visited") === (_visitedProps.indexOf(prop) !== -1);
+}
+
+// `read` as a script sees it.
+function _gAsScript(read) {
+    var was = _gScriptView;
+    _gScriptView = true;
+    try {
+        return read();
+    } finally {
+        _gScriptView = was;
+    }
 }
 
 // What a `:visited` rule may set: its colours, and no more, so no size or
@@ -30512,6 +30628,9 @@ function _nodeId(node) {
 function _SelectorReader(text) {
     this.text = text;
     this.at = 0;
+    // Where each `:visited` and `:link` is, as [start, end, name], however
+    // it is spelled (`:v\69 sited`): `_vUnvisited` writes them over.
+    this.links = [];
 }
 
 _SelectorReader.prototype.peek = function() {
@@ -30643,6 +30762,7 @@ _SelectorReader.prototype.nth = function(allowOf) {
 };
 
 _SelectorReader.prototype.pseudo = function() {
+    var start = this.at;
     this.at += 1;
     if (this.peek() === ":") {
         // A pseudo-element is no element: valid, and never found.
@@ -30657,6 +30777,9 @@ _SelectorReader.prototype.pseudo = function() {
         }
         if (!Object.prototype.hasOwnProperty.call(_plainPseudos, name)) {
             throw this.fail();
+        }
+        if (name === "visited" || name === "link") {
+            this.links.push([start, this.at, name]);
         }
         return { kind: "plain", test: _plainPseudos[name], name: name };
     }
@@ -32352,9 +32475,47 @@ function _gParent(raw) {
 
 // What a script's element computes to, by DOM place.
 function _gStyle(raw) {
+    return _gScriptView ? _gScriptStyle(raw) : _gStyleIn(raw, _meta(raw), null);
+}
+
+// `raw`'s style as it is drawn, whoever asks.
+function _gPaintStyle(raw) {
+    var was = _gScriptView;
+    _gScriptView = false;
+    try {
+        return _gStyle(raw);
+    } finally {
+        _gScriptView = was;
+    }
+}
+
+// `raw`'s style as a script reads it (`_gCounts`): what is drawn, unless it
+// matches a rule of one world or inherits from a parent that does. It is kept
+// apart (`gScript`), so what is drawn is never of the wrong world.
+function _gScriptStyle(raw) {
+    var paint = _gPaintStyle(raw);
+    if (!_gScriptWorld()) {
+        return paint;
+    }
+    var parent = _gParent(raw);
+    var inherited = parent ? _gScriptStyle(parent) : null;
+    var rules = _gRules();
+    var worlds = _gMatched(raw).some(function(i) { return !!rules[i].world; });
+    if (!worlds && (!parent || inherited === _gPaintStyle(parent))) {
+        return paint;
+    }
     var m = _meta(raw);
-    if (m.gStyle && m.gStyleGen === _gGen && m.gStyleAt === _sEpoch && m.gStyleWhole === _sWhole) {
-        return m.gStyle;
+    return _gStyleIn(raw, m.gScript || (m.gScript = {}), paint);
+}
+
+// The style computed into `c`'s cache: `raw`'s meta for what is drawn, or its
+// `gScript` for a script's read of it, which holds while `paint` does.
+function _gStyleIn(raw, c, paint) {
+    var m = _meta(raw);
+    var forScript = paint !== null;
+    if (c.gStyle && c.gStyleGen === _gGen && c.gStyleAt === _sEpoch && c.gStyleWhole === _sWhole
+            && (!forScript || c.gPaint === paint)) {
+        return c.gStyle;
     }
     _sViewport();
     var parent = _gParent(raw);
@@ -32367,11 +32528,12 @@ function _gStyle(raw) {
     var ownSig = _gOwnSig(raw, m);
     var up = parent ? null : _logicalParent(raw);
     var kept = parent || !(up && typeof up === "object" && up.__eldurInline);
-    if (m.gStyle && kept && !going && m.gStyleWhole === _sWhole && m.gStyleParent === parent
-        && m.gStyleInherited === inherited && m.gStyleOwn === ownSig && _gMatched(raw) === m.gStyleMatched) {
-        m.gStyleGen = _gGen;
-        m.gStyleAt = _sEpoch;
-        return m.gStyle;
+    if (c.gStyle && kept && !going && c.gStyleWhole === _sWhole && c.gStyleParent === parent
+        && c.gStyleInherited === inherited && c.gStyleOwn === ownSig && _gMatched(raw) === c.gStyleMatched
+        && (!forScript || c.gPaint === paint)) {
+        c.gStyleGen = _gGen;
+        c.gStyleAt = _sEpoch;
+        return c.gStyle;
     }
     ++_elementsStyled;
     var vars = _gVars(raw, parent);
@@ -32382,7 +32544,7 @@ function _gStyle(raw) {
         var rule = rules[matched[i]];
         for (var d = 0; d < rule.decls.length; ++d) {
             var decl = rule.decls[d];
-            if (decl[0].indexOf("--") !== 0) {
+            if (decl[0].indexOf("--") !== 0 && _gCounts(rule, decl[0], forScript)) {
                 _gOfferDecl(won, decl[0], decl[1], _gWeight(rule, decl[2]), vars);
             }
         }
@@ -32515,14 +32677,15 @@ function _gStyle(raw) {
     if (m.pseudoHidden) {
         s.display = "none";
     }
-    m.gStyle = s;
-    m.gStyleGen = _gGen;
-    m.gStyleAt = _sEpoch;
-    m.gStyleWhole = _sWhole;
-    m.gStyleParent = parent;
-    m.gStyleInherited = inherited;
-    m.gStyleOwn = ownSig;
-    m.gStyleMatched = matched;
+    c.gStyle = s;
+    c.gStyleGen = _gGen;
+    c.gStyleAt = _sEpoch;
+    c.gStyleWhole = _sWhole;
+    c.gStyleParent = parent;
+    c.gStyleInherited = inherited;
+    c.gStyleOwn = ownSig;
+    c.gStyleMatched = matched;
+    c.gPaint = paint;
     return s;
 }
 
@@ -38636,7 +38799,9 @@ function _pseudoWon(owner, side) {
     _pseudoMatched(owner, side).forEach(function(i) {
         for (var d = 0; d < rules[i].decls.length; ++d) {
             var decl = rules[i].decls[d];
-            _gOffer(won, decl[0], decl[1], _gWeight(rules[i], decl[2]));
+            if (_gCounts(rules[i], decl[0], _gScriptView)) {
+                _gOffer(won, decl[0], decl[1], _gWeight(rules[i], decl[2]));
+            }
         }
     });
     return won;
