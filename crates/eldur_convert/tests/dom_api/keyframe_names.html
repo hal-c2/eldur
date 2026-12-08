@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><title>Keyframes' property names</title>
+<style>
+#moved { width: 20px; height: 20px; background-color: rgb(255, 255, 255); transition: background-color 100s linear }
+#moved.on { background-color: rgb(0, 0, 0) }
+</style></head>
+<body>
+<div id="box" style="width: 20px; height: 20px"></div>
+<div id="moved"></div>
+<script>
+// An effect's keyframes name their properties as a script writes them, by
+// their IDL attribute names (Web Animations §6.6.3): camel case, with
+// `float` as `cssFloat`. A transition's are of its property as well.
+function names(k) {
+  return Object.keys(k).filter(function (n) {
+    return n !== 'offset' && n !== 'easing' && n !== 'composite' && n !== 'computedOffset';
+  }).sort().join(',');
+}
+var el = document.getElementById('box');
+var a = el.animate([{ marginLeft: '0px', cssFloat: 'left', opacity: 0 }, { marginLeft: '10px', cssFloat: 'right', opacity: 1 }], { duration: 100000 });
+console.log('T script ' + a.effect.getKeyframes().map(names).join(' | '));
+var moved = document.getElementById('moved');
+getComputedStyle(moved).backgroundColor;
+moved.className = 'on';
+var t = moved.getAnimations()[0];
+console.log('T transition ' + t.effect.getKeyframes().map(function (k) { return names(k) + '=' + k.backgroundColor; }).join(' | '));
+console.log('T done');
+</script></body></html>
