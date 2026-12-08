@@ -389,8 +389,10 @@ fn run_with_lines(name: &str, test: &str) {
         ),
         &Options::default(),
     );
-    let dir =
-        std::env::temp_dir().join(format!("eldur-lines-blocks-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "eldur-lines-blocks-qml-{name}-{}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).expect("temp dir");
     for file in &out.files {
         std::fs::write(dir.join(&file.path), &file.contents).expect("write output");
