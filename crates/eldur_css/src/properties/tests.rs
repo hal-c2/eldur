@@ -152,6 +152,34 @@ fn color_parsing_all_syntaxes() {
     compute(&mut s, Longhand::Color, "hsl(120deg 100% 50% / 1)", &ctx).expect("hsl");
     assert_eq!(s.color, Rgba::new(0, 255, 0, 255));
 
+    // CSS Color 4 §7.1: the legacy comma syntax takes saturation and
+    // lightness as percentages only, and no `none` (values from Chromium).
+    // Acid3 hides a "FAIL" behind `color: hsla(0, 0, 0, 1)` being dropped.
+    for valid in [
+        ("hsl(0, 0%, 0%)", Rgba::new(0, 0, 0, 255)),
+        ("hsla(120, 100%, 25%, 0.5)", Rgba::new(0, 128, 0, 128)),
+        ("hsl(0deg, 50%, 50%)", Rgba::new(191, 64, 64, 255)),
+        ("hsl(1turn, 50%, 50%)", Rgba::new(191, 64, 64, 255)),
+        ("hsl(0, 50%, 50%, 50%)", Rgba::new(191, 64, 64, 128)),
+        ("hsl(0 0 0)", Rgba::new(0, 0, 0, 255)),
+    ] {
+        compute(&mut s, Longhand::Color, valid.0, &ctx).expect(valid.0);
+        assert_eq!(s.color, valid.1, "{}", valid.0);
+    }
+    for invalid in [
+        "hsla(0, 0, 0, 1)",
+        "hsl(0, 0, 0)",
+        "hsl(0, 50, 50%)",
+        "hsla(0, 0%, 0, 1)",
+        "hsl(none, 50%, 50%)",
+        "rgb(none, 0, 0)",
+    ] {
+        assert!(
+            compute(&mut s, Longhand::Color, invalid, &ctx).is_err(),
+            "{invalid}"
+        );
+    }
+
     compute(&mut s, Longhand::Color, "hwb(0 0% 0%)", &ctx).expect("hwb");
     assert_eq!(s.color, Rgba::new(255, 0, 0, 255));
 

@@ -662,6 +662,15 @@ pub fn resolve_url(base: Option<&str>, href: &str) -> String {
     collect::resolve_href(base, href)
 }
 
+/// The name `text` starts with as CSS reads it, escapes decoded, and how many
+/// bytes of `text` it takes: `a\.b` is "a.b", `\31 x` is "1x", `\ ` is " ".
+/// What reads a selector's ids and classes by hand needs this to see the
+/// names its rules match.
+#[must_use]
+pub fn leading_name(text: &str) -> (String, usize) {
+    cascade::leading_name(text)
+}
+
 /// Elements matching `selector` in document order, as `querySelectorAll`
 /// would return them for a page in its initial state (no hover/focus/active).
 /// `None` when the selector does not parse.

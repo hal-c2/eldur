@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:16px/20px sans-serif}
+#\ {height:11px}#a\.b{height:22px}#\31 x{height:33px}#\66 o\o{height:44px}
+</style></head><body>
+<div id="p"></div>
+<script>
+function rc(id){var b=document.getElementById(id).getBoundingClientRect();return JSON.stringify(id)+":"+Math.round(b.left)+","+Math.round(b.top)+","+Math.round(b.width)+","+Math.round(b.height)}
+function geo(){console.log("CS "+Array.prototype.map.call(arguments,rc).join(" "))}
+[" ","a.b","1x","foo"].forEach(function(n){var d=document.createElement("div");d.id=n;document.getElementById("p").append(d)});
+geo("p"," ","a.b","1x","foo");
+</script></body></html>

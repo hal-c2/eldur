@@ -1183,6 +1183,26 @@ fn unquoted_url(first: char, rest: &std::iter::Peekable<std::str::Chars<'_>>) ->
     }
 }
 
+pub(crate) fn leading_name(text: &str) -> (String, usize) {
+    let mut name = String::new();
+    let mut rest = text.chars();
+    loop {
+        let before = rest.clone();
+        let more = before.clone().next().is_some_and(|c| {
+            c == '\\' || c == '-' || c == '_' || c.is_alphanumeric() || !c.is_ascii()
+        });
+        let mut taken = 0;
+        match more.then(|| ident_char(&mut rest, &mut taken)).flatten() {
+            Some(c) => name.push(c),
+            None => {
+                rest = before;
+                break;
+            }
+        }
+    }
+    (name, text.len() - rest.as_str().len())
+}
+
 /// The next character of a name as CSS reads it, with `\` escapes decoded:
 /// up to six hex digits and one whitespace after them, or the character
 /// itself. `taken` counts the characters it reads; `None` when none is left

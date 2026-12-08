@@ -209,6 +209,27 @@ fn validate_color_fn_separators(fname: &str, args: &[ComponentValue]) -> Result<
                 "expected 3 or 4 comma-separated arguments in {fname}()"
             ));
         }
+        // CSS Color 4 §5.1, §7.1: `none` belongs to the modern syntax only.
+        if tokens.iter().any(|c| {
+            matches!(c, ComponentValue::PreservedToken(ts)
+                if matches!(&ts.token, Token::Ident { value, .. } if value.eq_ignore_ascii_case("none")))
+        }) {
+            return Err(format!("'none' is not allowed in legacy comma {fname}()"));
+        }
+        if fname.eq_ignore_ascii_case("hsl") || fname.eq_ignore_ascii_case("hsla") {
+            // CSS Color 4 §7.1: legacy hsl() takes saturation and lightness
+            // as percentages, not numbers.
+            for part in &parts[1..3] {
+                let token = part.iter().find(|c| !is_ws(c));
+                if matches!(token, Some(ComponentValue::PreservedToken(ts))
+                    if !matches!(ts.token, Token::Percentage { .. }))
+                {
+                    return Err(format!(
+                        "legacy comma {fname}() takes saturation and lightness as percentages"
+                    ));
+                }
+            }
+        }
         if fname.eq_ignore_ascii_case("rgb") || fname.eq_ignore_ascii_case("rgba") {
             // CSS Color 4 §5.1: legacy comma-separated rgb()/rgba() requires all three
             // RGB channels to be numbers or all three to be percentages (no mixing).
