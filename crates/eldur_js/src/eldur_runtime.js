@@ -35647,7 +35647,11 @@ function EldurAnimation(raw, kind, frames, timing) {
             return t;
         },
         getKeyframes: function() {
-            return self._frames.map(function(f) { return Object.assign({ offset: f.offset }, f.values); });
+            return self._frames.map(function(f) {
+                var frame = { offset: f.offset };
+                Object.keys(f.values).forEach(function(prop) { frame[_aIdlName(prop)] = f.values[prop]; });
+                return frame;
+            });
         },
         updateTiming: function(change) {
             Object.assign(self._timing, _aTimingOf(change, self._timing));
@@ -36043,6 +36047,22 @@ function _aSampleProp(raw, s, prop, frames, progress) {
     var local = toAt === fromAt ? 0 : (progress - fromAt) / (toAt - fromAt);
     var eased = from && from.ease ? from.ease(local) : local;
     return _aMix(prop, fromValue, toValue, eased, false);
+}
+
+// A keyframe's member and the property it names (Web Animations §6.6.3):
+// camel case, with `float` and `offset` behind a `css` of their own.
+function _aIdlName(prop) {
+    if (prop === "float" || prop === "offset") {
+        return "css" + prop.charAt(0).toUpperCase() + prop.slice(1);
+    }
+    return prop.indexOf("--") === 0 ? prop : _kebabToCamel(prop);
+}
+
+function _aCssName(key) {
+    if (key === "cssFloat" || key === "cssOffset") {
+        return key.slice(3).toLowerCase();
+    }
+    return key.indexOf("-") >= 0 ? key : _camelToKebab(key);
 }
 
 function _aPropsOf(frames) {
@@ -36518,7 +36538,7 @@ function _aAnimate(raw, keyframes, options) {
         var values = {};
         Object.keys(k).forEach(function(key) {
             if (key !== "offset" && key !== "easing" && key !== "composite") {
-                var name = key.indexOf("-") >= 0 ? key : _camelToKebab(key);
+                var name = _aCssName(key);
                 _gExpand(name, String(k[key])).forEach(function(l) { values[l[0]] = l[1]; });
             }
         });

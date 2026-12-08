@@ -291,6 +291,11 @@
     "T radio click false true",
     "T done"
   ],
+  "keyframe_names": [
+    "T script cssFloat,marginLeft,opacity | cssFloat,marginLeft,opacity",
+    "T transition backgroundColor=rgb(255, 255, 255) | backgroundColor=rgb(0, 0, 0)",
+    "T done"
+  ],
   "membrane": [
     "T same true true true true true true",
     "T expando 1 true keys=note own=true in=true true",

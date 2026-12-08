@@ -311,6 +311,11 @@ fn visited_drawn() {
 }
 
 #[test]
+fn keyframe_names() {
+    check("keyframe_names");
+}
+
+#[test]
 fn created_nested_sizes() {
     check("created_nested_sizes");
 }
