@@ -239,6 +239,11 @@
     "T removed false",
     "T done"
   ],
+  "idle_start": [
+    "T transition rgb(255, 255, 255) 0",
+    "T animation 0 0",
+    "T done"
+  ],
   "iframe_children": [
     "T box0 0 0x0",
     "T box1 0 0x0",
