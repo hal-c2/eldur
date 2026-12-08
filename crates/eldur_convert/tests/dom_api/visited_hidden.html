@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><title>What a script reads of a visited link</title>
+<style>
+body { margin: 0; font: 16px/20px sans-serif; }
+a { display: block; width: 100px; height: 20px; color: rgb(0, 0, 255); background-color: rgb(1, 2, 3); }
+a:v\69 sited { width: 10px; color: rgb(255, 0, 0); }
+a:visited { background-color: rgb(0, 128, 0); border-left: 2px solid; }
+a:visited span { color: rgb(0, 255, 0); }
+</style>
+</head>
+<body>
+<a id="self" href="">self</a>
+<a id="framed" href="_visited_page.html">framed <span id="inside">inside</span></a>
+<p>text <a id="inline" style="display: inline" href="">inline</a> text</p>
+<script>
+// A link to this page, or to one a frame loaded, is visited, but what a
+// script can read of it is as if it were not (Selectors 4 §8.2): its size,
+// however `:visited` is spelled, and its colours, its own, its border's that
+// follow them and its children's that inherit them.
+function made(id, href) {
+  var a = document.createElement('a');
+  a.id = id;
+  a.href = href;
+  a.textContent = id;
+  document.body.appendChild(a);
+}
+made('madeSelf', '');
+made('madeFramed', '_visited_page.html');
+function report(when) {
+  ['self', 'framed', 'inside', 'inline', 'madeSelf', 'madeFramed'].forEach(function (id) {
+    var e = document.getElementById(id);
+    var s = getComputedStyle(e);
+    // A box's width; the inline ones' are their text's.
+    var width = e.parentNode === document.body ? e.offsetWidth + ' ' : '';
+    console.log('T ' + when + ' ' + id + ' ' + width + s.color + ' ' + s.backgroundColor
+      + ' ' + s.borderLeftColor + ' ' + s.getPropertyValue('border-left-width'));
+  });
+}
+report('before');
+var frame = document.createElement('iframe');
+frame.onload = function () {
+  setTimeout(function () {
+    report('after');
+    console.log('T done');
+  }, 50);
+};
+frame.src = '_visited_page.html';
+document.body.appendChild(frame);
+</script>
+</body>
+</html>

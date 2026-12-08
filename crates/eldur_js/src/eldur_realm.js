@@ -2732,7 +2732,7 @@ var _TEST_HOOKS = ["_elementsMatched", "_elementsStyled", "_gMarginTool", "_gRep
     "_gSettleNext", "_gSettleSome", "_in", "_inFocusChanged", "_inInlineHolder", "_inLater",
     "_itemMeta", "_itemsClimbed", "_itemsMade", "_itemsSwept", "_itemsVisited", "_itemsWalked",
     "_kidsListed", "_linesDrawn", "_pageSettles", "_parentsWorkedOut", "_recordsLooked",
-    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_wrapsLooked",
+    "_settleSlices", "_settleSliceSet", "_unwrap", "_vGen", "_vStyle", "_wrapsLooked",
     "_root", "_mediaState", "_gAttrUnseen", "_portTasksHeld"];
 
 function _hook(f) {
