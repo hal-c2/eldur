@@ -1208,6 +1208,9 @@ Item {
     onChildrenChanged: schedule()
     // Not at once: a table reads implicit sizes while working out this width.
     onWidthChanged: schedule()
+    // Lines on lines are kept to one, and wrap again once block-level, often
+    // at a width that has not changed.
+    onNoWrapChanged: schedule()
     onFontChanged: schedule()
     onExclusionChanged: schedule()
     Component.onCompleted: {

@@ -818,7 +818,9 @@ function sizes() {
 /// the span is at 0.0, 20.0, 300.0 wide and 45.0 tall, in a div 65.0
 /// tall, and once " two three … thirteen" is added to it, its text breaks
 /// as a block's does: 65.0 tall, in a div 85.0 tall. Made inline again,
-/// the lines are sized as they were inline before.
+/// the lines are sized as they were inline before; with that text, still
+/// 300px wide but kept to one line, they are 45.0 tall again, and
+/// block-level once more, they wrap again.
 #[test]
 fn lines_inside_lines_made_block_level_are_sized_as_a_block() {
     if support::no_qt() {
@@ -882,6 +884,15 @@ TestCase {
         tail.font = s.font
         tail.text = " two three four five six seven eight nine ten eleven twelve thirteen"
         tryCompare(root, "geometry", "0.0 20.0 300.0 65.0 85.0")
+        // Inline again, its lines are kept to one, at the 300px they had
+        // as a block: only their wrapping says they are to be laid out.
+        lines.setBlockLevel(s, false)
+        tryCompare(root, "geometry", "0.0 20.0 300.0 45.0 65.0")
+        compare(s.noWrap, true)
+        // And block-level again, at the same width, they wrap.
+        lines.setBlockLevel(s, true)
+        tryCompare(root, "geometry", "0.0 20.0 300.0 65.0 85.0")
+        compare(s.noWrap, false)
     }
 }
 }
