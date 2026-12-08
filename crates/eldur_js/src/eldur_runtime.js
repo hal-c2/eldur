@@ -32501,10 +32501,10 @@ function _gScriptStyle(raw) {
     var inherited = parent ? _gScriptStyle(parent) : null;
     var rules = _gRules();
     var worlds = _gMatched(raw).some(function(i) { return !!rules[i].world; });
-    if (!worlds && (!parent || inherited === _gPaintStyle(parent))) {
+    var m = _meta(raw);
+    if (!worlds && !m.gOverlayPaint && (!parent || inherited === _gPaintStyle(parent))) {
         return paint;
     }
-    var m = _meta(raw);
     return _gStyleIn(raw, m.gScript || (m.gScript = {}), paint);
 }
 
@@ -32558,15 +32558,16 @@ function _gStyleIn(raw, c, paint) {
     if (won["transition-duration"] || won["animation-name"]) {
         _aInlineMoves = true;
     }
-    if (m.gOverlay) {
-        Object.keys(m.gOverlay).forEach(function(prop) {
+    var overlay = !forScript && m.gOverlayPaint ? m.gOverlayPaint : m.gOverlay;
+    if (overlay) {
+        Object.keys(overlay).forEach(function(prop) {
             if (prop === "white-space" || prop === "text-wrap") {
-                _gExpand(prop, m.gOverlay[prop]).forEach(function(longhand) {
+                _gExpand(prop, overlay[prop]).forEach(function(longhand) {
                     won[longhand[0]] = { value: longhand[1], weight: Infinity };
                 });
                 return;
             }
-            won[prop] = { value: m.gOverlay[prop], weight: Infinity };
+            won[prop] = { value: overlay[prop], weight: Infinity };
         });
     }
     var tag = _nodeTag(raw);
@@ -32703,6 +32704,12 @@ function _gOwnSig(raw, m) {
         sig += "|";
         for (var o in m.gOverlay) {
             sig += o + ":" + m.gOverlay[o] + ";";
+        }
+    }
+    if (m.gOverlayPaint) {
+        sig += "|drawn ";
+        for (var d in m.gOverlayPaint) {
+            sig += d + ":" + m.gOverlayPaint[d] + ";";
         }
     }
     return sig + "|" + m.staticStyle;
@@ -35880,8 +35887,9 @@ function _aRemove(a) {
         _aAll.splice(at, 1);
     }
     var m = _meta(a._raw);
-    if (a._kind === "transition" && m.gTrans && m.gTrans[a._prop] === a) {
-        delete m.gTrans[a._prop];
+    var running = a._drawnOnly ? m.gTransPaint : m.gTrans;
+    if (a._kind === "transition" && running && running[a._prop] === a) {
+        delete running[a._prop];
     }
 }
 
@@ -36076,24 +36084,36 @@ function _aPropsOf(frames) {
     return Object.keys(seen);
 }
 
-// An item's style without what is moving it: where its animations start from.
-function _aBase(raw) {
+// An item's style without what is moving it: where its animations start
+// from, as it is drawn (`paint`) and as a script reads it (`script`). The two
+// are one object until a visited link's colours set them apart; then what a
+// script sees moves from the one and what is drawn from the other, so no
+// transition a script can see is of a visited colour (Selectors 4 §8.2).
+function _aBases(raw) {
     var m = _meta(raw);
     if (m.gAfterGen === _gGen && m.gAfter) {
         return m.gAfter;
     }
     var overlay = m.gOverlay;
+    var overlayPaint = m.gOverlayPaint;
     var cached = m.gStyle;
     var cachedGen = m.gStyleGen;
+    var cachedScript = m.gScript;
     m.gOverlay = null;
+    m.gOverlayPaint = null;
     m.gStyle = null;
-    var s = _gStyle(raw);
+    m.gScript = null;
+    var paint = _gPaintStyle(raw);
+    var script = _gAsScript(function() { return _gStyle(raw); });
+    var moving = overlay || overlayPaint;
     m.gOverlay = overlay;
-    m.gStyle = overlay ? null : cached;
+    m.gOverlayPaint = overlayPaint;
+    m.gStyle = moving ? null : cached;
     m.gStyleGen = cachedGen;
-    m.gAfter = s;
+    m.gScript = moving ? null : cachedScript;
+    m.gAfter = { paint: paint, script: script };
     m.gAfterGen = _gGen;
-    return s;
+    return m.gAfter;
 }
 
 function _aSample() {
@@ -36119,7 +36139,10 @@ function _aSample() {
             continue;
         }
         var state = _aState(a);
-        _aTellPhase(a, state);
+        // What only paints a visited colour is no script's to hear of.
+        if (!a._drawnOnly) {
+            _aTellPhase(a, state);
+        }
         if (a.playState === "finished") {
             if (!a._told) {
                 a._told = true;
@@ -36138,17 +36161,30 @@ function _aSample() {
         if (state.progress === null) {
             continue;
         }
-        var s = _aBase(raw);
+        var bases = _aBases(raw);
         var values = byItem.get(raw);
         if (!values) {
-            values = {};
+            values = { seen: {}, drawn: bases.paint !== bases.script ? {} : null };
             byItem.set(raw, values);
+        }
+        if (a._drawnOnly && !values.drawn) {
+            continue;
         }
         var props = _aPropsOf(a._frames);
         for (var p = 0; p < props.length; ++p) {
-            var mixed = _aSampleProp(raw, s, props[p], a._frames, state.progress);
-            if (mixed !== undefined) {
-                values[props[p]] = mixed;
+            var mixed;
+            if (!a._drawnOnly) {
+                mixed = _aSampleProp(raw, bases.script, props[p], a._frames, state.progress);
+                if (mixed !== undefined) {
+                    values.seen[props[p]] = mixed;
+                }
+            }
+            // A visited colour is drawn by the transitions of what is drawn.
+            if (values.drawn && (a._drawnOnly || a._kind !== "transition" || _visitedProps.indexOf(props[p]) < 0)) {
+                mixed = _aSampleProp(raw, bases.paint, props[p], a._frames, state.progress);
+                if (mixed !== undefined) {
+                    values.drawn[props[p]] = mixed;
+                }
             }
         }
     }
@@ -36156,23 +36192,26 @@ function _aSample() {
     var changed = false;
     _aMoved.forEach(function(raw) {
         if (!byItem.has(raw)) {
-            byItem.set(raw, {});
+            byItem.set(raw, { seen: {}, drawn: null });
         }
     });
     _aMoved = [];
     var adopted = [];
     byItem.forEach(function(values, raw) {
         var m = _meta(raw);
-        var text = JSON.stringify(values);
+        var seen = Object.keys(values.seen).length > 0 ? values.seen : null;
+        var drawn = values.drawn && (seen || Object.keys(values.drawn).length > 0) ? values.drawn : null;
+        var text = JSON.stringify(values.seen) + (drawn ? "|" + JSON.stringify(drawn) : "");
         if ((m.gOverlayText || "{}") !== text) {
-            m.gOverlay = Object.keys(values).length > 0 ? values : null;
+            m.gOverlay = seen;
+            m.gOverlayPaint = drawn;
             m.gOverlayText = text;
             changed = true;
-            if (m.gOverlay && _gStaticBase !== null && !_gIsBox(raw) && !m.createdTag) {
+            if ((seen || drawn) && _gStaticBase !== null && !_gIsBox(raw) && !m.createdTag) {
                 adopted.push(raw);
             }
         }
-        if (m.gOverlay) {
+        if (m.gOverlay || m.gOverlayPaint) {
             _aMoved.push(raw);
         }
     });
@@ -36202,6 +36241,7 @@ var _aMoved = [];
 function _aAdopt(raw) {
     var m = _meta(raw);
     var overlay = m.gOverlay;
+    var overlayPaint = m.gOverlayPaint;
     var next = _gAdopt(raw);
     if (!next) {
         _gWarn(raw, "animation", "this element keeps its look while it animates: it has no box to move");
@@ -36209,6 +36249,7 @@ function _aAdopt(raw) {
     }
     _gStaticBase = _gStaticBase.filter(function(entry) { return entry.raw !== raw; });
     _meta(next).gOverlay = overlay;
+    _meta(next).gOverlayPaint = overlayPaint;
 }
 
 // --- From the cascade ---
@@ -36363,31 +36404,34 @@ function _aMatching(s) {
     return out;
 }
 
-// css-transitions-1 §3: what a change of computed value starts.
-function _aSyncTransitions(raw, m, s, rendered) {
-    var active = m.gTrans || {};
-    var before = m.gBefore;
+// css-transitions-1 §3: what a change of computed value starts. `drawn` is
+// what is drawn of a visited link's colours apart from what a script sees
+// (`_aBases`): its transitions are of those colours, and no script's.
+function _aSyncTransitions(raw, m, s, rendered, drawn) {
+    var active = (drawn ? m.gTransPaint : m.gTrans) || {};
+    // What was drawn was what a script saw until the two came apart.
+    var before = drawn ? m.gBeforePaint || m.gBefore : m.gBefore;
     var after = {};
     var matching = _aMatching(s);
     var watched = Object.keys(matching);
     var anyRunning = Object.keys(active).length > 0;
     if (!anyRunning && watched.every(function(p) { return matching[p].duration + matching[p].delay <= 0; })) {
-        m.gBefore = null;
+        m[drawn ? "gBeforePaint" : "gBefore"] = null;
         return;
     }
     for (var w = 0; w < _A_PROPS.length; ++w) {
         var prop = _A_PROPS[w];
-        if (matching[prop] || active[prop]) {
+        if ((matching[prop] || active[prop]) && (!drawn || _visitedProps.indexOf(prop) >= 0)) {
             after[prop] = _aCurrent(raw, s, prop);
         }
     }
-    m.gBefore = after;
+    m[drawn ? "gBeforePaint" : "gBefore"] = after;
     Object.keys(active).forEach(function(prop) {
         if (!rendered || !matching[prop]) {
             active[prop].cancel();
         }
     });
-    m.gTrans = active;
+    m[drawn ? "gTransPaint" : "gTrans"] = active;
     if (!before || !rendered) {
         return;
     }
@@ -36437,6 +36481,7 @@ function _aSyncTransitions(raw, m, s, rendered) {
             iterations: 1, direction: "normal", fill: "backwards", easing: timing.curve,
             ease: function(x) { return x; } });
         made._prop = prop;
+        made._drawnOnly = drawn;
         made._to = want;
         made._reversingFrom = reversingFrom;
         made._factor = factor;
@@ -36463,10 +36508,18 @@ function _aScanTree(raw, rendered) {
         return;
     }
     var m = _meta(raw);
-    var s = _aBase(raw);
+    var bases = _aBases(raw);
+    var s = bases.script;
     var here = rendered && s.display !== "none";
     _aSyncCss(raw, m, s, here);
-    _aSyncTransitions(raw, m, s, here);
+    // Before a script's, whose start is where what is drawn starts from.
+    if (bases.paint !== s) {
+        _aSyncTransitions(raw, m, bases.paint, here, true);
+    } else if (m.gTransPaint || m.gBeforePaint) {
+        _aSyncTransitions(raw, m, bases.paint, false, true);
+        m.gBeforePaint = null;
+    }
+    _aSyncTransitions(raw, m, s, here, false);
     var kids = _rawElementChildren(raw);
     for (var i = 0; i < kids.length; ++i) {
         _aScanTree(kids[i], here);
@@ -36572,7 +36625,7 @@ function _aAnimationsOf(raw) {
     var rank = { transition: 0, css: 1, script: 2 };
     var own = _meta(raw);
     return _aAll.filter(function(a) {
-        if (_meta(a._raw) !== own) {
+        if (_meta(a._raw) !== own || a._drawnOnly) {
             return false;
         }
         // Current or in effect (Web Animations §4.7).
