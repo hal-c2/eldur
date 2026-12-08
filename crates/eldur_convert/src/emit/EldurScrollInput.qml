@@ -133,8 +133,17 @@ Item {
 
     // The input of the nearest scroller around this one that the user moves.
     function outer() {
-        for (let item = scroller.parent; item; item = item.parent) {
-            const around = item as Flickable;
+        return outerFrom(scroller.parent);
+    }
+
+    // A box the runtime made scroll holds its port beside its content, not
+    // around it, as `eldurScrollPort`, which only such boxes declare: the walk
+    // goes through an untyped parameter, as typed as Item qmllint 6.11 reports
+    // the property missing.
+    function outerFrom(item) {
+        for (; item; item = item.parent) {
+            const port = item.eldurScrollPort;
+            const around = (port && port !== scroller ? port : item) as Flickable;
             if (!around || !around.interactive) continue;
             for (const kid of around.contentItem.children) {
                 const other = kid as EldurScrollInput;
