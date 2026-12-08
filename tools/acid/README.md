@@ -55,4 +55,5 @@ case `qml/` (the conversion), `convert.log`, `ljos.png`, `ljos.log`,
 `reference.png` (with `reference-qml/` and its logs, or the fetched picture),
 `diff.png` (reference | ljos | what differs, in red), `exempt.json`, and for
 Acid3 `score.txt` (the score as it changed, in seconds after start) and
-`subtests.txt`. A warning or script error ljos reported fails the case.
+`subtests.txt`. A warning or script error ljos reported, for the test or for
+its reference page, fails the case.
