@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><title>An object's data taken away by another's load</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } object { display: block; }</style>
+</head>
+<body>
+<script>
+// Objects whose loads come together: the first one's load listener takes
+// the second one's `data` away. The second then shows its fallback and fires
+// no load from then on (HTML §4.8.7), and the third still loads.
+function rects(id) {
+  var e = document.getElementById(id);
+  return id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+function object(id, fallback) {
+  var o = document.createElement('object');
+  o.id = id;
+  var span = document.createElement('span');
+  span.id = fallback;
+  span.textContent = fallback;
+  o.appendChild(span);
+  return o;
+}
+var loads = { a: 0, b: 0, c: 0 };
+var a = object('a', 'fa');
+var b = object('b', 'fb');
+var c = object('c', 'fc');
+[a, b, c].forEach(function (o) {
+  o.onload = function () { loads[o.id]++; };
+  o.data = '_frame_loads.html';
+  document.body.appendChild(o);
+});
+var bAtRemoval = -1;
+a.onload = function () {
+  loads.a++;
+  if (bAtRemoval >= 0) return;
+  bAtRemoval = loads.b;
+  b.removeAttribute('data');
+  setTimeout(function () {
+    console.log('T removed ' + rects('fb') + ' ' + b.data + '|' + b.getAttribute('data'));
+    console.log('T loads after removal ' + (loads.b - bAtRemoval));
+    console.log('T others ' + loads.a + ' ' + loads.c);
+    console.log('T done');
+  }, 400);
+};
+</script>
+</body>
+</html>
