@@ -507,3 +507,14 @@ fn a_kept_script_between_text_leaves_the_line_whole() {
          block <div> [\"x\"]\n    block <script>\n    block <div> [\"y\"]\n"
     );
 }
+
+#[test]
+fn preserved_spaces_before_a_float_stay_before_it() {
+    // Under `white-space: pre` the spaces are the line's own, and there is no
+    // text after the float for one of them to start.
+    assert_eq!(
+        outline("<p style='white-space:pre'>A   <span style='float:right'></span></p>"),
+        "block <html>\n  block <body>\n    block <p>\n      \
+         block anon [\"A   \"FLOAT]\n      block <span>\n"
+    );
+}
