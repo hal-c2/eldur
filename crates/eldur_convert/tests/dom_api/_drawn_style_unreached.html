@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><title>A page's script cannot read the style a link is drawn with</title>
+<style>
+a:visited { color: rgb(255, 0, 0); }
+</style>
+</head>
+<body><p id="p"></p>
+<script>
+// The style the runtime draws an inline link with is of the world where
+// links are visited (Selectors 4 §8.2), so no script of the page reaches it
+// through the runtime's names.
+var a = document.createElement('a');
+a.href = '';
+a.textContent = 'inline';
+document.getElementById('p').appendChild(a);
+var runtime = typeof Eldur === 'undefined' ? {} : Eldur;
+console.log('T ' + typeof runtime._vStyle);
+console.log('T done');
+</script>
+</body>
+</html>
