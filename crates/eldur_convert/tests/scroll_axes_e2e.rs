@@ -29,6 +29,17 @@ const CASES: &[(&str, &str, [bool; 5])] = &[
         [true, false, true, true, false],
     ),
     ("auto", "overflow:auto", [true, true, false, true, true]),
+    // Beside a hidden axis a visible one computes to `auto` (CSS Overflow 3).
+    (
+        "xonly",
+        "overflow-x:hidden",
+        [false, true, false, false, true],
+    ),
+    (
+        "yonly",
+        "overflow-y:hidden",
+        [true, false, true, true, false],
+    ),
 ];
 
 const TEST: &str = r###"
