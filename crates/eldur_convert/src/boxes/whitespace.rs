@@ -7,7 +7,7 @@
 use eldur_css::{ComputedStyle, WhiteSpace};
 use eldur_dom::NodeId;
 
-use super::{Inline, LayoutBox, Span};
+use super::{AnchorSpaces, Inline, LayoutBox, Span};
 
 /// Inline content as it comes from the DOM.
 #[derive(Debug, Clone)]
@@ -176,7 +176,9 @@ fn remove_line_edge_spaces(tokens: Vec<Token<'_>>) -> Vec<Token<'_>> {
                 if text.is_empty() {
                     continue;
                 }
-                after_space = text.ends_with(' ');
+                // Only a collapsible space collapses the next: Chromium keeps
+                // a `normal` space after preserved ones.
+                after_space = collapsible && text.ends_with(' ');
                 out.push(Token::Text { text, collapsible });
             }
             Token::Break => {
@@ -233,10 +235,36 @@ fn changes_line(parent: &ComputedStyle, span: &ComputedStyle) -> bool {
         || span.vertical_align != parent.vertical_align
 }
 
+/// Whether the text on each side of the anchor at `at` has a collapsible space
+/// next to it. Text further on is not next to it, nor across a break or a box.
+fn anchor_spaces(tokens: &[Token<'_>], at: usize) -> AnchorSpaces {
+    let next_to = |token: &Token<'_>, end: fn(&str) -> bool| match token {
+        Token::Text { text, collapsible } => Some(*collapsible && end(text)),
+        Token::Break | Token::Atomic(_) | Token::FloatAnchor => Some(false),
+        Token::Open(..) | Token::Close | Token::Kept => None,
+    };
+    AnchorSpaces {
+        before: tokens[..at]
+            .iter()
+            .rev()
+            .find_map(|t| next_to(t, |s| s.ends_with(' ')))
+            .unwrap_or(false),
+        after: tokens[at + 1..]
+            .iter()
+            .find_map(|t| next_to(t, |s| s.starts_with(' ')))
+            .unwrap_or(false),
+    }
+}
+
 fn rebuild<'a>(tokens: Vec<Token<'a>>, keep_empty: bool, block: &ComputedStyle) -> Vec<Inline<'a>> {
     let mut stack: Vec<Span<'_>> = Vec::new();
     let mut kept: Vec<bool> = Vec::new();
     let mut root: Vec<Inline<'_>> = Vec::new();
+    let anchors: Vec<AnchorSpaces> = (0..tokens.len())
+        .filter(|&i| matches!(tokens[i], Token::FloatAnchor))
+        .map(|i| anchor_spaces(&tokens, i))
+        .collect();
+    let mut anchors = anchors.into_iter();
     for token in tokens {
         let item = match token {
             Token::Open(node, style) => {
@@ -273,7 +301,7 @@ fn rebuild<'a>(tokens: Vec<Token<'a>>, keep_empty: bool, block: &ComputedStyle) 
             Token::Text { text, .. } => Inline::Text(text),
             Token::Break => Inline::LineBreak,
             Token::Atomic(b) => Inline::Atomic(b),
-            Token::FloatAnchor => Inline::FloatAnchor,
+            Token::FloatAnchor => Inline::FloatAnchor(anchors.next().unwrap_or_default()),
         };
         let parent = stack.last_mut().map_or(&mut root, |s| &mut s.children);
         // Adjacent text (from split text nodes) is merged.

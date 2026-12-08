@@ -129,7 +129,7 @@ fn generated(span: &Span<'_>) -> Json {
                 Inline::Text(t) => out.push_str(t),
                 Inline::LineBreak => out.push('\n'),
                 Inline::Span(s) => flat(&s.children, out),
-                Inline::Atomic(_) | Inline::FloatAnchor => {}
+                Inline::Atomic(_) | Inline::FloatAnchor(_) => {}
             }
         }
     }
@@ -278,7 +278,7 @@ impl Emitter<'_, '_> {
                     None => out.push(json!({ "gen": generated(s) })),
                 },
                 // The floats are boxes of their own, as an atomic inline is.
-                Inline::Atomic(_) | Inline::FloatAnchor => {}
+                Inline::Atomic(_) | Inline::FloatAnchor(_) => {}
             }
         }
         out
@@ -371,9 +371,12 @@ impl Emitter<'_, '_> {
         // between the text of its parts: each part's text is nodes of its own.
         let has_element = match whole_element {
             Some(n) => self.doc.element_children(n).next().is_some(),
-            None => items
-                .iter()
-                .any(|i| matches!(i, Inline::Span(_) | Inline::LineBreak | Inline::FloatAnchor)),
+            None => items.iter().any(|i| {
+                matches!(
+                    i,
+                    Inline::Span(_) | Inline::LineBreak | Inline::FloatAnchor(_)
+                )
+            }),
         };
         if !has_element {
             declare_pre(text, style);

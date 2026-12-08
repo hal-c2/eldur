@@ -2598,7 +2598,7 @@ impl Emitter<'_, '_> {
                     || (!is_context(s.style) && s.children.iter().any(|c| self.restacked_inline(c)))
             }
             Inline::Atomic(b) => self.restacked_held(b),
-            Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+            Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
         }
     }
 

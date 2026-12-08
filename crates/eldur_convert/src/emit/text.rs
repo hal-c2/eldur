@@ -413,7 +413,7 @@ impl Emitter<'_, '_> {
                 // Where floats were: the line goes on in the next Text. A
                 // break just before them starts that line, which Qt makes
                 // only for something on it.
-                Inline::FloatAnchor => {
+                Inline::FloatAnchor(_) => {
                     if m.plain.ends_with('\n') {
                         m.plain.push('\u{2060}');
                         m.styled.push('\u{2060}');

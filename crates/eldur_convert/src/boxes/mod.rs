@@ -111,7 +111,19 @@ pub(crate) enum Inline<'a> {
     /// Where the floats just before this block in its parent were among
     /// the text: their top is the top of the line this point falls on (CSS
     /// 2.2 §9.5.1 rule 6). Nothing on the line itself.
-    FloatAnchor,
+    FloatAnchor(AnchorSpaces),
+}
+
+/// Whether the spaces on either side of an [`Inline::FloatAnchor`] are
+/// collapsible ones (`white-space`), as the white space pass left them: a
+/// line started after the floats drops a collapsible space at its start, a
+/// preserved one is the line's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct AnchorSpaces {
+    /// The text before ends in a collapsible space.
+    pub before: bool,
+    /// The text after starts with a collapsible space.
+    pub after: bool,
 }
 
 /// An inline box (`<a>`, `<strong>`, `::before`, …).
@@ -1140,11 +1152,6 @@ fn anchored_split<'a>(
             Child::Block(_) => None,
         })
         .collect();
-    let raw_before = raw
-        .iter()
-        .take_while(|r| !matches!(r, whitespace::Raw::FloatAnchor))
-        .cloned()
-        .collect::<Vec<_>>();
     let Content::Inline(mut merged) = inline_content(raw, parent) else {
         return None;
     };
@@ -1153,11 +1160,14 @@ fn anchored_split<'a>(
     }
     let at = merged
         .iter()
-        .position(|i| matches!(i, Inline::FloatAnchor))?;
+        .position(|i| matches!(i, Inline::FloatAnchor(_)))?;
     if at == 0 {
         // No text before the floats: they start the paragraph.
         return None;
     }
+    let Inline::FloatAnchor(mut spaces) = merged[at] else {
+        return None;
+    };
     let mut after = merged.split_off(at + 1);
     let mut before = merged;
     // The space between is the line's either way: the text after keeps it,
@@ -1165,8 +1175,8 @@ fn anchored_split<'a>(
     // Only a collapsible space: preserved ones are the line's own.
     let ends_in_space = matches!(
         before.as_slice(),
-        [.., Inline::Text(t), Inline::FloatAnchor] if t.ends_with(' ')
-    ) && last_text_collapses(&raw_before);
+        [.., Inline::Text(t), Inline::FloatAnchor(_)] if t.ends_with(' ')
+    ) && spaces.before;
     if ends_in_space {
         let text = before.len() - 2;
         if let Inline::Text(t) = &mut before[text] {
@@ -1179,35 +1189,19 @@ fn anchored_split<'a>(
             Some(Inline::Text(next)) => next.insert(0, ' '),
             _ => after.insert(0, Inline::Text(" ".to_owned())),
         }
+        spaces = AnchorSpaces {
+            before: false,
+            after: true,
+        };
+    }
+    if let Some(Inline::FloatAnchor(left)) = before.last_mut() {
+        *left = spaces;
     }
     let after = (!after.is_empty()).then(|| {
-        after.insert(0, Inline::FloatAnchor);
+        after.insert(0, Inline::FloatAnchor(spaces));
         after
     });
     Some((before, after))
-}
-
-/// Whether the last text in `raw` has its spaces collapsed.
-fn last_text_collapses(raw: &[whitespace::Raw<'_>]) -> bool {
-    raw.iter()
-        .rev()
-        .find_map(last_white_space)
-        .is_some_and(|ws| {
-            matches!(
-                ws,
-                eldur_css::WhiteSpace::Normal
-                    | eldur_css::WhiteSpace::NoWrap
-                    | eldur_css::WhiteSpace::PreLine
-            )
-        })
-}
-
-fn last_white_space(raw: &whitespace::Raw<'_>) -> Option<eldur_css::WhiteSpace> {
-    match raw {
-        whitespace::Raw::Text { white_space, .. } => Some(*white_space),
-        whitespace::Raw::Span { children, .. } => children.iter().rev().find_map(last_white_space),
-        _ => None,
-    }
 }
 
 fn inline_content<'a>(raw: Vec<whitespace::Raw<'a>>, parent: &ComputedStyle) -> Content<'a> {

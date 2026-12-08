@@ -63,7 +63,7 @@ fn print_inline(doc: &Document, items: &[Inline<'_>], out: &mut String) {
         match item {
             Inline::Text(t) => out.push_str(&format!("{t:?}")),
             Inline::LineBreak => out.push_str("BR"),
-            Inline::FloatAnchor => out.push_str("FLOAT"),
+            Inline::FloatAnchor(_) => out.push_str("FLOAT"),
             Inline::Span(span) => {
                 let name = span
                     .node
@@ -514,6 +514,34 @@ fn preserved_spaces_before_a_float_stay_before_it() {
     // text after the float for one of them to start.
     assert_eq!(
         outline("<p style='white-space:pre'>A   <span style='float:right'></span></p>"),
+        "block <html>\n  block <body>\n    block <p>\n      \
+         block anon [\"A   \"FLOAT]\n      block <span>\n"
+    );
+}
+
+#[test]
+fn a_collapsible_space_after_preserved_ones_is_kept() {
+    // Chromium 158 (Playwright, `--disable-gpu`; 20px monospace, so 12px a
+    // character): in `<p style=white-space:pre>A   <span
+    // style=white-space:normal> </span>B</p>` the span is 12px wide and `B`
+    // starts 5 characters in. Only a collapsible space collapses another.
+    assert_eq!(
+        outline("<p style='white-space:pre'>A   <span style='white-space:normal'> </span>B</p>"),
+        "block <html>\n  block <body>\n    block <p> [\"A   \"span[\" \"]\"B\"]\n"
+    );
+}
+
+#[test]
+fn the_spaces_kept_before_a_float_decide_what_moves_after_it() {
+    // Chromium 158, as above: the span's space at the end of the line goes
+    // (it is 0px wide) and the paragraph is one 20px line, so the preserved
+    // spaces before it stay where they are and nothing starts after the
+    // float.
+    assert_eq!(
+        outline(
+            "<p style='white-space:pre'>A   <span style='white-space:normal'> </span>\
+             <span style='float:right'></span></p>"
+        ),
         "block <html>\n  block <body>\n    block <p>\n      \
          block anon [\"A   \"FLOAT]\n      block <span>\n"
     );

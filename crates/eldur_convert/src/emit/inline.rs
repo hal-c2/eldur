@@ -74,7 +74,7 @@ pub(crate) fn has_atomic(items: &[Inline<'_>]) -> bool {
     items.iter().any(|item| match item {
         Inline::Atomic(_) => true,
         Inline::Span(span) => has_atomic(&span.children),
-        Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+        Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
     })
 }
 
@@ -114,7 +114,7 @@ fn holds_own_box(parent: &ComputedStyle, items: &[Inline<'_>]) -> bool {
         Inline::Span(span) => {
             own_box(parent, span.style) || holds_own_box(span.style, &span.children)
         }
-        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
     })
 }
 
@@ -179,7 +179,7 @@ fn holds_box(items: &[Inline<'_>]) -> bool {
                 || has_side_margin(span.style)
                 || holds_box(&span.children)
         }
-        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
     })
 }
 
@@ -191,7 +191,7 @@ pub(crate) fn needs_lines_for_boxes(items: &[Inline<'_>]) -> bool {
 fn holds_painted(items: &[Inline<'_>]) -> bool {
     items.iter().any(|item| match item {
         Inline::Span(span) => paints_on_line(span.style) || holds_painted(&span.children),
-        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+        Inline::Text(_) | Inline::Atomic(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
     })
 }
 
@@ -210,7 +210,7 @@ fn has_words(items: &[Inline<'_>]) -> bool {
     items.iter().any(|item| match item {
         Inline::Text(_) | Inline::LineBreak => true,
         Inline::Span(span) => has_words(&span.children),
-        Inline::Atomic(_) | Inline::FloatAnchor => false,
+        Inline::Atomic(_) | Inline::FloatAnchor(_) => false,
     })
 }
 
