@@ -12264,6 +12264,46 @@ function fire() {
     );
 }
 
+/// A listener that throws a revoked proxy, whose every property read throws,
+/// is reported as any other, and the dispatch goes on: the next listener
+/// runs and `dispatchEvent` returns. Chromium 159.0.8154.6 (Playwright's,
+/// `--disable-gpu`), the same listeners on a `<div>`: `listener true Uncaught
+/// null | next | dispatched true` (the message Eldur formats is its own).
+#[test]
+fn qml6_a_thrown_revoked_proxy_does_not_stop_the_dispatch() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let resolver = FakeResolver::default().with_id("d", 1, "box", TargetKind::Box);
+    let script = r#"function log(s) { console.log("FAPI " + s); }
+var thrown;
+function fire() {
+  window.addEventListener("error", function (e) { log("listener " + (e.error === thrown)); e.preventDefault(); });
+  var d = document.getElementById("d");
+  d.addEventListener("ping", function () { var r = Proxy.revocable({}, {}); r.revoke(); thrown = r.proxy; throw thrown; });
+  d.addEventListener("ping", function () { log("next"); });
+  log("dispatched " + d.dispatchEvent(new Event("ping")));
+}
+"#;
+    let main = r#"Item {
+    id: root
+    Rectangle { id: box; objectName: "d"; property string eldurTag: "div" }
+    Component.onCompleted: {
+        (Page.__eldur_init || Eldur.init)(root);
+        try { Page.fire(); } catch (e) { console.log("FAPI escaped " + e); }
+        console.log("FAPI done");
+        Qt.quit();
+    }
+}"#;
+    let (output, out) = run_page_with_modules(&resolver, script, main, &[]);
+    assert_eq!(
+        fapi_lines(&output),
+        ["listener true", "next", "dispatched true", "done"],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A listener's exception is reported to the window of the page it ran in,
 /// though the listener made another page the document before it threw (HTML
 /// §8.1.4.6: report an exception is the global's of the script that threw):

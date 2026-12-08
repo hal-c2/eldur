@@ -407,11 +407,20 @@ function _handleOf(v) {
     if (v === null || (typeof v !== "object" && typeof v !== "function")) {
         return v;
     }
-    var h = v[_H];
+    var h;
+    var r;
+    try {
+        h = v[_H];
+        r = h === undefined ? v[_REF] : undefined;
+    } catch (err) {
+        // A proxy whose traps throw (a revoked one's all do) is page code
+        // throwing where a thrown value or a rejection's is handed on: it
+        // crosses as itself, by a token of its own.
+        return _ref(v);
+    }
     if (h !== undefined) {
         return h;
     }
-    var r = v[_REF];
     if (r !== undefined && r[_REF_OF] === v) {
         return r;
     }
