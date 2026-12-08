@@ -1,27 +1,40 @@
 {
-  "_comment": "The Acid tests, fetched from where they are published on every run: they carry no licence that lets the repository hold copies. Each page is compared with Chromium's rendering of the same URL. `max_mismatch` is the largest fraction of differing pixels that still passes; `exempt` names what the test itself exempts from matching (Acid1: \"except font rasterization and form widgets\"): Chromium's text lines and form widgets are left out of that case's comparison, which it passes on. A case with `score` passes on the text the page shows, read from the item that shows it in the running application (ljos's inspector), and its picture is only reported. `expect: chromium` means the score Chromium shows for the same page: Acid3 predates changes to DOM and Selectors that four of its subtests contradict (22, 23, 25, 35), and Chromium, the oracle, shows 96/100.",
+  "_comment": "The Acid tests and their official reference renderings, fetched from where they are published on every run: they carry no licence that lets the repository hold copies. See README.md for what each field means.",
   "cases": [
     {
       "name": "acid1",
       "url": "https://www.w3.org/Style/CSS/Test/CSS1/current/test5526c.htm",
       "settle_ms": 2000,
-      "max_mismatch": 0.005,
+      "_reference": "A browser window: the page's top left corner is at (6, 72) in it. The test asks for \"the document elements above this paragraph\" to match, which end where the paragraph starts, 335 px down.",
+      "reference": {
+        "image": "https://www.w3.org/Style/CSS/Test/CSS1/current/sec5526c.gif",
+        "page_at": [6, 72],
+        "region": [0, 0, 525, 335]
+      },
       "exempt": ["text", "widgets"]
     },
     {
       "name": "acid2",
       "url": "http://acid2.acidtests.org/#top",
       "settle_ms": 2000,
-      "max_mismatch": 0.002
+      "reference": {
+        "page": "http://acid2.acidtests.org/reference.html"
+      }
     },
     {
       "name": "acid3",
       "url": "http://acid3.acidtests.org/",
       "settle_ms": 8000,
-      "chromium_wait_ms": 8000,
+      "_score": "Four subtests expect what DOM and Selectors have since changed (22, 23: createElement and createElementNS no longer throw on '<'; 25: createDocumentType no longer checks the name for namespaces; 35: a root element with no parent is a :first-child), so an engine that follows the current specs ends on 96/100, not the reference's 100/100. Those four decide the score and the colour of buckets 2 and 3, which are left out of the comparison.",
       "score": {
         "item": "#result",
-        "expect": "chromium"
+        "expect": "96/100",
+        "report": "#h1",
+        "superseded": [22, 23, 25, 35]
+      },
+      "exempt_elements": ["result", "bucket2", "bucket3"],
+      "reference": {
+        "page": "http://acid3.acidtests.org/reference.html"
       }
     }
   ]
