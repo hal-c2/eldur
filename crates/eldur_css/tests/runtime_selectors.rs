@@ -1,0 +1,64 @@
+//! The selectors the runtime is given are the selectors as written, one per
+//! top-level part of a list. An escape is part of a name: `#\ ` is the id " "
+//! (Acid3 hides a created `<div id=" ">` with it), so neither the space it
+//! escapes nor an escaped comma is the end of a selector.
+
+use eldur_css::{StylesheetLoader, Viewport, collect_stylesheets, runtime_rules};
+use eldur_dom::Document;
+
+struct NoSheets;
+
+impl StylesheetLoader for NoSheets {
+    fn load(&mut self, _href: &str) -> Option<eldur_css::LoadedSheet> {
+        None
+    }
+}
+
+fn selectors_of(css: &str) -> Vec<String> {
+    let doc = Document::parse(&format!("<!DOCTYPE html><style>{css}</style><p>a</p>"));
+    let viewport = Viewport::default();
+    let (sheets, _) = collect_stylesheets(&doc, &mut NoSheets, &viewport);
+    runtime_rules(&sheets, &viewport)
+        .into_iter()
+        .filter(|r| !r.user_agent)
+        .map(|r| r.selector)
+        .collect()
+}
+
+#[test]
+fn an_escaped_space_ends_no_selector() {
+    assert_eq!(selectors_of(r"#\  { height: 1px }"), [r"#\ "]);
+    assert_eq!(selectors_of("#\\ \n{ height: 1px }"), [r"#\ "]);
+    assert_eq!(
+        selectors_of(r"#\31 x, p #\  { height: 1px }"),
+        [r"#\31 x", r"p #\ "]
+    );
+}
+
+#[test]
+fn an_escaped_comma_or_one_in_a_string_splits_no_list() {
+    assert_eq!(selectors_of(r"#a\,b, .c { height: 1px }"), [r"#a\,b", ".c"]);
+    assert_eq!(
+        selectors_of(r#"[title=","], #a\(b { height: 1px }"#),
+        [r#"[title=","]"#, r"#a\(b"]
+    );
+}
+
+#[test]
+fn plain_lists_still_split() {
+    assert_eq!(
+        selectors_of("a ,  :is(b, c) > d,e{height:1px}"),
+        ["a", ":is(b, c) > d", "e"]
+    );
+}
+
+#[test]
+fn a_leading_name_decodes_its_escapes() {
+    use eldur_css::leading_name;
+    assert_eq!(leading_name(r"a\.b c"), ("a.b".to_owned(), 4));
+    assert_eq!(leading_name(r"\31 x.y"), ("1x".to_owned(), 5));
+    assert_eq!(leading_name(r"\ "), (" ".to_owned(), 2));
+    assert_eq!(leading_name(r"\66 o\o"), ("foo".to_owned(), 7));
+    assert_eq!(leading_name("c-a:hover"), ("c-a".to_owned(), 3));
+    assert_eq!(leading_name(":x"), (String::new(), 0));
+}

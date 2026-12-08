@@ -342,22 +342,46 @@ fn wide(keyword: &CssWide) -> &'static str {
     }
 }
 
-/// `a, :is(b, c) > d` → its top-level selectors.
+/// `a, :is(b, c) > d` → its top-level selectors. An escaped character and a
+/// string's are part of a name or value, never a comma or bracket of the list,
+/// and an escaped space at the end is kept: `#\ ` is the id " ".
 pub(crate) fn split_list(text: &str) -> Vec<&str> {
     let (mut depth, mut start) = (0_i32, 0);
+    // Where the last escaped character of the current part ends.
+    let mut kept = 0;
     let mut parts = Vec::new();
-    for (at, c) in text.char_indices() {
+    let part = |from: usize, to: usize, kept: usize| {
+        let piece = &text[from..to];
+        let lead = piece.len() - piece.trim_start().len();
+        let end = piece.trim_end().len().max(kept.saturating_sub(from));
+        &text[from + lead.min(end)..from + end]
+    };
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
         match c {
+            '\\' => {
+                if let Some((e, escaped)) = chars.next() {
+                    kept = e + escaped.len_utf8();
+                }
+            }
+            '"' | '\'' => {
+                for (e, s) in chars.by_ref() {
+                    if s == c {
+                        kept = e + 1;
+                        break;
+                    }
+                }
+            }
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
             ',' if depth == 0 => {
-                parts.push(text[start..at].trim());
+                parts.push(part(start, at, kept));
                 start = at + 1;
             }
             _ => {}
         }
     }
-    parts.push(text[start..].trim());
+    parts.push(part(start, text.len(), kept));
     parts
 }
 

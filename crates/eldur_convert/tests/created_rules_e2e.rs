@@ -465,6 +465,11 @@ fn closed_id_dynamic() {
 }
 
 #[test]
+fn closed_id_escaped() {
+    page("closed_id_escaped");
+}
+
+#[test]
 fn closed_id_set_attribute() {
     page("closed_id_set_attribute");
 }
@@ -592,6 +597,11 @@ fn open_id_descendant() {
 #[test]
 fn open_id_dynamic() {
     page("open_id_dynamic");
+}
+
+#[test]
+fn open_id_escaped() {
+    page("open_id_escaped");
 }
 
 #[test]
