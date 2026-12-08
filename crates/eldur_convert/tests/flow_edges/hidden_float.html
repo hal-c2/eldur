@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><style>
+body{margin:0;font:16px/20px sans-serif}
+.c{width:400px}
+.l{float:left;width:100px;height:20px;background:#ccc}
+.r{float:right;width:100px;height:20px;background:#ccc}
+.v{width:50px}
+.h{display:none}
+</style></head><body>
+<div id="p" class="c" data-lines>aa <div id="f" class="l h"></div> bb</div>
+<div id="q" class="c" data-lines>cc <div id="fh" class="l h"></div><div id="fv" class="l v"></div> dd</div>
+<div id="s" class="c" data-lines>ee <div id="rv" class="r v"></div><div id="rh" class="r h"></div> ff</div>
+<script>var named = ['p', 'f', 'q', 'fh', 'fv', 's', 'rv', 'rh'].map(function (id) { return document.getElementById(id); });</script>
+</body></html>

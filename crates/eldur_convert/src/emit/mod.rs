@@ -663,10 +663,24 @@ impl<'a, 'd> Emitter<'a, 'd> {
             if let Some(min) = own(&html.style.min_width) {
                 width = format!("Math.max({width}, {min})");
             }
+            // The content box is never narrower than nothing, so the border
+            // box never than its padding and borders (§10.3.3). A
+            // `content-box` width of its own has them added already.
+            let may_undercut = extra == 0.0 || own_width.is_none();
+            if insets.horizontal() > 0.0 && may_undercut {
+                let floor = units::round(insets.horizontal());
+                width = match width.parse::<f64>() {
+                    Ok(px) => units::fmt_number(px.max(floor)),
+                    Err(_) => format!("Math.max({width}, {})", units::fmt_number(floor)),
+                };
+            }
             page.set("width", Value::expr(width));
             let auto_left = html.style.margin.left == LengthAuto::Auto;
             let auto_right = html.style.margin.right == LengthAuto::Auto;
-            if own_width.is_some() && auto_left {
+            // `auto` margins take what the used width leaves, which a
+            // `max-width` narrows as much as a `width` does (§10.4).
+            let constrained = own_width.is_some() || own(&html.style.max_width).is_some();
+            if constrained && auto_left {
                 // Auto margins share what the width leaves of the window, and
                 // are zero when it leaves nothing (§10.3.3).
                 page.set(

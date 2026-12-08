@@ -362,7 +362,34 @@ fn set_gap(obj: &mut Object, prop: &str, gap: Gap) {
 /// Floats beside the blocks being emitted (`Emitter::float_group`).
 pub(crate) struct Wrap {
     row: String,
+    /// Where the row's floats are, in its terms ([`floats_rect`]).
+    rect: String,
     left: bool,
+}
+
+/// The extent of float row `row`'s floats: its `childrenRect`, or, when a
+/// float may be hidden, the extent of those showing, as `childrenRect`
+/// counts hidden items where they were last put.
+fn floats_rect(row: &Object) -> String {
+    let id = row.id.as_deref().expect("a float row has an id");
+    let shown = row
+        .members
+        .iter()
+        .any(|m| matches!(m, Member::PropertyDecl { name, .. } if name == "eldurShown"));
+    if shown {
+        format!("{id}.eldurShown")
+    } else {
+        format!("{id}.childrenRect")
+    }
+}
+
+/// The handler of a change to [`floats_rect`]'s `rect`.
+fn rect_changed(rect: &str) -> String {
+    if rect.ends_with(".eldurShown") {
+        "onEldurShownChanged".to_owned()
+    } else {
+        "onChildrenRectChanged".to_owned()
+    }
 }
 
 /// Floats that stand on the last line of the text before them, where they
@@ -375,6 +402,8 @@ pub(crate) struct Anchored {
     group: String,
     /// The floats' row.
     row: String,
+    /// Where its floats are ([`floats_rect`]).
+    rect: String,
     left: bool,
     /// The `Text` after the floats, whose first line goes on from the
     /// last line of `before`.
@@ -385,7 +414,7 @@ pub(crate) struct Anchored {
 /// ends, leave room on it for the first line of the text after the floats,
 /// and say where on it the floats stand.
 fn end_line(text: &mut Object, a: &Anchored) {
-    Emitter::wrap_lines_by(text, &a.row, a.left);
+    Emitter::wrap_lines_by(text, &a.row, &a.rect, a.left);
     // Its lines are where it is laid out, not where its glyphs are moved to:
     // the line just above the floats is not beside them.
     let at = format!("const at = mapToItem({}, 0, 0);", a.row);
@@ -395,7 +424,7 @@ fn end_line(text: &mut Object, a: &Anchored) {
         .find(|m| matches!(m, Member::Function { name, .. } if name == "eldurCut"))
     {
         // Nor is it beside them for what rounding leaves of where they are.
-        let meets = format!("bottom > {}.childrenRect.y) {{", a.row);
+        let meets = format!("bottom > {}.y) {{", a.rect);
         for line in body.iter_mut() {
             if *line == at {
                 *line = format!(
@@ -409,10 +438,7 @@ fn end_line(text: &mut Object, a: &Anchored) {
                 *line = "    if (cut > 0 && !(line.implicitWidth + cut > line.width + 0.01)) {"
                     .to_owned();
             } else if line.ends_with(&meets) {
-                *line = line.replace(
-                    &meets,
-                    &format!("bottom > {}.childrenRect.y + 0.01) {{", a.row),
-                );
+                *line = line.replace(&meets, &format!("bottom > {}.y + 0.01) {{", a.rect));
             }
         }
     }
@@ -1333,6 +1359,7 @@ impl Emitter<'_, '_> {
         let left = floats[0].style.float == Float::Left;
         let mut row = self.float_row(floats, decoration);
         let row_id = row.id.clone().expect("a float row has an id");
+        let rect = floats_rect(&row);
         row.members
             .retain(|m| !matches!(m, Member::Property { name, .. } if name == "Layout.fillWidth"));
         for edge in ["left", "right", "top"] {
@@ -1343,12 +1370,17 @@ impl Emitter<'_, '_> {
         }
         let outer = self.wrap.replace(Wrap {
             row: row_id.clone(),
+            rect: rect.clone(),
             left,
         });
-        self.continue_from = anchor.map(str::to_owned);
+        // A group in the column has its own text going on, or none: what
+        // this one's text after the floats is stays this group's.
+        let outer_from = std::mem::replace(&mut self.continue_from, anchor.map(str::to_owned));
+        let outer_continued = self.continued.take();
         let column = self.column(around, decoration, true, true);
-        self.continue_from = None;
-        let continued = self.continued.take().filter(|_| anchor.is_some());
+        self.continue_from = outer_from;
+        let continued =
+            std::mem::replace(&mut self.continued, outer_continued).filter(|_| anchor.is_some());
         self.wrap = outer;
         let mut group = Object::new("Item");
         group.set("Layout.fillWidth", true);
@@ -1357,18 +1389,20 @@ impl Emitter<'_, '_> {
         let anchored = anchor.map(|before| {
             let group_id = self.ids.claim("float group");
             group.id = Some(group_id.clone());
-            row.members
-                .retain(|m| !matches!(m, Member::Property { name, .. } if name == "anchors.topMargin"));
+            row.members.retain(
+                |m| !matches!(m, Member::Property { name, .. } if name == "anchors.topMargin"),
+            );
             row.set(
                 "anchors.topMargin",
                 Value::expr(format!(
-                    "{before}.y - {group_id}.y + {before}.eldurFloatTop({row_id}.childrenRect.width)"
+                    "{before}.y - {group_id}.y + {before}.eldurFloatTop({rect}.width)"
                 )),
             );
             Anchored {
                 before: before.to_owned(),
                 group: group_id,
                 row: row_id.clone(),
+                rect: rect.clone(),
                 left,
                 after: continued.clone(),
             }
@@ -1384,7 +1418,7 @@ impl Emitter<'_, '_> {
                     )],
                 });
                 row.members.push(Member::Handler {
-                    name: "onChildrenRectChanged".to_owned(),
+                    name: rect_changed(&rect),
                     params: Vec::new(),
                     body: vec![format!(
                         "Qt.callLater({}.forceLayout);",
@@ -1502,7 +1536,7 @@ impl Emitter<'_, '_> {
         }
         if !texts.is_empty() {
             row.members.push(Member::Handler {
-                name: "onChildrenRectChanged".to_owned(),
+                name: rect_changed(&rect),
                 params: Vec::new(),
                 body: texts
                     .iter()
@@ -1598,7 +1632,7 @@ impl Emitter<'_, '_> {
         // `mapToItem` alone would not follow.
         flow.set(
             "exclusion",
-            Value::expr(format!("eldurExclusion({row_id}.childrenRect, y)")),
+            Value::expr(format!("eldurExclusion({}, y)", wrap.rect)),
         );
         flow.members.push(Member::Function {
             name: "eldurExclusion".to_owned(),
@@ -1708,14 +1742,13 @@ impl Emitter<'_, '_> {
         let Some(wrap) = &self.wrap else {
             return;
         };
-        let (row_id, left) = (wrap.row.clone(), wrap.left);
-        Self::wrap_lines_by(text, &row_id, left);
+        let (row_id, rect, left) = (wrap.row.clone(), wrap.rect.clone(), wrap.left);
+        Self::wrap_lines_by(text, &row_id, &rect, left);
     }
 
     /// Cuts `text`'s lines where `row_id`'s floats, to its `left` or right,
     /// stand beside them.
-    fn wrap_lines_by(text: &mut Object, row_id: &str, left: bool) {
-        let rect = format!("{row_id}.childrenRect");
+    fn wrap_lines_by(text: &mut Object, row_id: &str, rect: &str, left: bool) {
         let cut = if left {
             format!("{rect}.x + {rect}.width - at.x")
         } else {
@@ -1854,6 +1887,7 @@ impl Emitter<'_, '_> {
             row.set("layoutDirection", Value::expr("Qt.RightToLeft"));
         }
         let base = format!("{id}.width");
+        let mut any_hideable = false;
         for b in floats {
             self.in_float_run = true;
             let mut obj = self.block(b, decoration).obj;
@@ -1951,11 +1985,31 @@ impl Emitter<'_, '_> {
             if ml.contains('-') || mr.contains('-') {
                 width = format!("Math.max(0.01, {width})");
             }
+            let mut height = format!("{child_id}.height + {mt} + {mb}").replace(" + 0", "");
+            // A float hidden, or one a script may hide, takes no room in the
+            // row: Qt's positioners skip a cell of no size, and the row's
+            // extent is of the cells showing ([`floats_rect`]). The cell
+            // itself stays visible: the float's `visible` is false under a
+            // hidden parent, so a cell that followed it would never show
+            // again.
+            let hideable = style.visibility == Visibility::Collapse
+                || b.node
+                    .is_some_and(|n| self.collapsed.contains(&n) || self.wanted.contains(&n))
+                || (self.markers && b.node.is_some());
+            if hideable {
+                cell.members.push(Member::PropertyDecl {
+                    ty: "bool".to_owned(),
+                    name: "eldurShowing".to_owned(),
+                    value: Some(Value::expr(format!("{child_id}.visible"))),
+                    readonly: true,
+                    required: false,
+                });
+                width = format!("eldurShowing ? {width} : 0");
+                height = format!("eldurShowing ? {height} : 0");
+                any_hideable = true;
+            }
             cell.set("width", Value::expr(width));
-            cell.set(
-                "height",
-                Value::expr(format!("{child_id}.height + {mt} + {mb}").replace(" + 0", "")),
-            );
+            cell.set("height", Value::expr(height));
             if self.options.source_comments
                 && let Some(node) = b.node
             {
@@ -1963,6 +2017,35 @@ impl Emitter<'_, '_> {
             }
             cell.push_child(obj);
             row.push_child(cell);
+        }
+        if any_hideable {
+            // Read in the binding, each cell's place, size and visibility
+            // are what it follows.
+            row.members.push(Member::PropertyDecl {
+                ty: "rect".to_owned(),
+                name: "eldurShown".to_owned(),
+                value: Some(Value::expr("eldurShownRect(children)")),
+                readonly: true,
+                required: false,
+            });
+            row.members.push(Member::Function {
+                name: "eldurShownRect".to_owned(),
+                params: vec!["cells".to_owned()],
+                body: [
+                    "let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;",
+                    "for (let i = 0; i < cells.length; ++i) {",
+                    "    const c = cells[i];",
+                    "    if (!c.visible || c.eldurShowing === false) continue;",
+                    "    left = Math.min(left, c.x);",
+                    "    top = Math.min(top, c.y);",
+                    "    right = Math.max(right, c.x + c.width);",
+                    "    bottom = Math.max(bottom, c.y + c.height);",
+                    "}",
+                    "return left === Infinity ? Qt.rect(0, 0, 0, 0) : Qt.rect(left, top, right - left, bottom - top);",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+            });
         }
         row
     }
