@@ -50,6 +50,7 @@ ApplicationWindow {
                 y: page.y
                 width: page.width
                 height: page.height
+                visible: canvasGradient.width > 0 && canvasGradient.height > 0
 
                 ShapePath {
                     strokeWidth: -1
