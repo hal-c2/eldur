@@ -5,7 +5,8 @@
 //! before it goes one line down. Lines are `<br>`-separated words, so where
 //! they break does not depend on the fonts; the expected floats and line
 //! edges are Chromium's for the same page (Range and element client rects),
-//! relative to each paragraph.
+//! relative to each paragraph (Chromium 158, Playwright with `--disable-gpu`,
+//! for the paragraph that does not wrap).
 
 mod support;
 
@@ -27,8 +28,9 @@ p{margin:0}
 <div class="c"><p id="last">aa<br>bb<span id="flast" class="l"></span></p></div>
 <div class="c"><p id="full" class="end">xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<span id="ffull" class="r"></span> yy<br>zz<br>ww</p></div>
 <div class="c"><p id="neg" class="pad">aa<span id="fneg" class="n"></span> bb</p></div>
+<div class="c"><p id="nowrap" style="white-space:nowrap">aa<br>bb<span id="fnowrap" class="r"></span> cc<br>dd</p></div>
 <script>
-var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg']
+var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg', 'nowrap', 'fnowrap']
   .map(function (id) { return document.getElementById(id); });
 </script></body></html>"#;
 
@@ -156,6 +158,16 @@ TestCase {
             return near(f.x, 200) && near(f.y, 0) && findChild(page, "fneg").parent.visible
                 && edges(lines("neg"), "left", [0])
         }, 2000, JSON.stringify([float("fneg", "neg"), lines("neg")]))
+    }
+
+    // Text that does not wrap still has lines a float stands on, which Qt
+    // lays out at its largest width, far wider than the box.
+    function test_a_float_in_text_that_does_not_wrap_stands_on_its_line() {
+        tryVerify(() => {
+            const f = float("fnowrap", "nowrap")
+            return near(f.x, 300) && near(f.y, 20)
+                && edges(lines("nowrap"), "left", [0, 0, 0])
+        }, 2000, JSON.stringify([float("fnowrap", "nowrap"), lines("nowrap")]))
     }
 }
 }
