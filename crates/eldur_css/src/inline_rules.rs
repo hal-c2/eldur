@@ -393,7 +393,7 @@ pub(crate) fn split_list(text: &str) -> Vec<&str> {
 }
 
 /// Past the `*/` that ends a comment whose `/*` has been read, or to the end.
-fn skip_comment(chars: &mut std::str::CharIndices<'_>) {
+fn skip_comment(chars: &mut impl Iterator<Item = (usize, char)>) {
     let mut last = ' ';
     for (_, c) in chars.by_ref() {
         if last == '*' && c == '/' {
@@ -404,19 +404,43 @@ fn skip_comment(chars: &mut std::str::CharIndices<'_>) {
 }
 
 /// A selector as written, without its comments, which CSS Syntax §4 reads as
-/// nothing: the runtime's selector reader knows no comments.
+/// nothing: the runtime's selector reader knows no comments. A comment that
+/// ends a hex escape becomes the one space that ends it there, since without
+/// it the escape would take the space or hex digit that follows: `#\61/**/ b`
+/// is `#\61  b`, the `b` in `#a`, not `#\61 b`, the id "ab".
 pub(crate) fn without_comments(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains("/*") {
         return text.into();
     }
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.char_indices();
+    let mut chars = text.char_indices().peekable();
+    // Whether `out` ends with a hex escape nothing has ended yet.
+    let mut open_hex = false;
     while let Some((at, c)) = chars.next() {
+        let was_open = std::mem::take(&mut open_hex);
         match c {
             '\\' => {
                 out.push(c);
-                if let Some((_, escaped)) = chars.next() {
-                    out.push(escaped);
+                match chars.next() {
+                    Some((_, digit)) if digit.is_ascii_hexdigit() => {
+                        out.push(digit);
+                        for _ in 1..6 {
+                            match chars.next_if(|&(_, d)| d.is_ascii_hexdigit()) {
+                                Some((_, d)) => out.push(d),
+                                None => break,
+                            }
+                        }
+                        // CSS Syntax §4.3.7: one whitespace after the digits is
+                        // part of the escape.
+                        match chars
+                            .next_if(|&(_, w)| matches!(w, ' ' | '\t' | '\n' | '\r' | '\x0C'))
+                        {
+                            Some((_, w)) => out.push(w),
+                            None => open_hex = true,
+                        }
+                    }
+                    Some((_, escaped)) => out.push(escaped),
+                    None => {}
                 }
             }
             '"' | '\'' => {
@@ -435,6 +459,9 @@ pub(crate) fn without_comments(text: &str) -> std::borrow::Cow<'_, str> {
             '/' if text[at + 1..].starts_with('*') => {
                 chars.next();
                 skip_comment(&mut chars);
+                if was_open {
+                    out.push(' ');
+                }
             }
             _ => out.push(c),
         }

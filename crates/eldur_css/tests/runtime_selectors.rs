@@ -74,3 +74,35 @@ fn a_comment_splits_no_list() {
     assert_eq!(selectors_of(r#"#x/*"*/, p { height: 1px }"#), ["#x", "p"]);
     assert_eq!(selectors_of("#y/*,*/ , q { height: 1px }"), ["#y", "q"]);
 }
+
+/// A comment ends a hex escape as any other non-hex character does, so the
+/// space after it is still a combinator. Chromium 158 reads `#\61/**/ b` as
+/// `#a b` and `#\61/**/.c` as `#a.c` (`selectorText` of the parsed rule, and
+/// the computed colour of `<div id=a><b>` and of `<div id=ab><b>`; measured
+/// with Playwright, `--disable-gpu`).
+#[test]
+fn a_comment_after_a_hex_escape_keeps_the_combinator() {
+    let doc = Document::parse(
+        r#"<!DOCTYPE html><div id="a" class="c"><b id="in-a"></b></div><div id="ab"><b id="in-ab"></b></div>"#,
+    );
+    let ids = |selector: &str| -> Vec<String> {
+        eldur_css::query_selector_all(&doc, selector)
+            .unwrap_or_else(|| panic!("{selector:?} does not parse"))
+            .into_iter()
+            .filter_map(|n| doc.element(n)?.attr("id").map(str::to_owned))
+            .collect()
+    };
+    let [descendant] = &selectors_of(r"#\61/**/ b { height: 1px }")[..] else {
+        panic!("one selector")
+    };
+    assert_eq!(ids(descendant), ["in-a"], "{descendant:?}");
+    let [compound] = &selectors_of(r"#\61/**/.c { height: 1px }")[..] else {
+        panic!("one selector")
+    };
+    assert_eq!(ids(compound), ["a"], "{compound:?}");
+    // A comment between two plain names still joins them into one compound.
+    let [plain] = &selectors_of("#a/**/.c { height: 1px }")[..] else {
+        panic!("one selector")
+    };
+    assert_eq!(ids(plain), ["a"], "{plain:?}");
+}
