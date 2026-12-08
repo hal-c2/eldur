@@ -6,7 +6,8 @@
 //! they break does not depend on the fonts; the expected floats and line
 //! edges are Chromium's for the same page (Range and element client rects),
 //! relative to each paragraph (Chromium 158, Playwright with `--disable-gpu`,
-//! for the paragraph that does not wrap and the boxes beside a float).
+//! for the paragraph that does not wrap, the boxes beside a
+//! float and the floats whose margin box has no height).
 
 mod support;
 
@@ -23,6 +24,7 @@ p{margin:0}
 .n{float:right;width:20px;height:20px;margin-right:-20px;background:#ccc}
 .t{float:left;width:100px;height:60px;margin-right:10px;background:#ccc}
 .ib{display:inline-block;width:10px;height:10px;background:#c00}
+.z{float:right;width:20px;height:20px;margin-bottom:-20px;background:#ccc}
 </style></head><body>
 <div class="c"><p id="mid">aa<br>bb<span id="fmid" class="l"></span> cc<br>dd<br>ee</p></div>
 <div class="c"><p id="first" class="end">ff<span id="ffirst" class="r"></span> gg<br>hh<br>ii</p></div>
@@ -32,8 +34,10 @@ p{margin:0}
 <div class="c"><p id="neg" class="pad">aa<span id="fneg" class="n"></span> bb</p></div>
 <div class="c"><p id="nowrap" style="white-space:nowrap">aa<br>bb<span id="fnowrap" class="r"></span> cc<br>dd</p></div>
 <div class="c">aa<br>bb<span id="fboxes" class="t"></span> cc<div id="boxes"><span id="ib1" class="ib"></span>xx<br>yy<br><span id="ib3" class="ib"></span>zz<br>ww</div></div>
+<div class="c"><p id="flat" class="end">aa<span id="fflat" class="z"></span> bb<br>cc</p></div>
+<div class="c"><span id="fblock" class="z"></span><p id="below" class="end">dd<br>ee</p></div>
 <script>
-var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg', 'nowrap', 'fnowrap', 'boxes', 'fboxes', 'ib1', 'ib3']
+var named = ['mid', 'fmid', 'first', 'ffirst', 'after', 'fafter', 'last', 'flast', 'full', 'ffull', 'neg', 'fneg', 'nowrap', 'fnowrap', 'boxes', 'fboxes', 'ib1', 'ib3', 'flat', 'fflat', 'fblock', 'below']
   .map(function (id) { return document.getElementById(id); });
 </script></body></html>"#;
 
@@ -181,6 +185,36 @@ TestCase {
         tryVerify(() => near(at("ib1").x, 110) && near(at("ib3").x, 0)
             && near(at("ib3").y - at("ib1").y, 40),
             2000, JSON.stringify([at("ib1"), at("ib3"), float("fboxes", "boxes")]))
+    }
+
+    // A margin box of no height takes no room beside the lines, but the
+    // float in it still shows where it stands: Qt's positioners do not
+    // place an item of no height.
+    function test_a_float_whose_margin_box_has_no_height_still_shows() {
+        const shows = name => {
+            for (let item = findChild(page, name); item; item = item.parent)
+                if (!item.visible)
+                    return false
+            return true
+        }
+        // The float before the paragraph is no child of its Text, so it is
+        // measured from the Text's box: the Text draws its glyphs shifted
+        // by a transform that is no part of that box.
+        const beside = (name, paragraph) => {
+            const p = findChild(page, paragraph)
+            const f = findChild(page, name)
+            const at = f.mapToItem(p.parent, 0, 0)
+            return { x: at.x - p.x, y: at.y - p.y, width: f.width, height: f.height }
+        }
+        tryVerify(() => {
+            const f = float("fflat", "flat")
+            const g = beside("fblock", "below")
+            return near(f.x, 380) && near(f.y, 0) && shows("fflat")
+                && near(g.x, 380) && near(g.y, 0) && shows("fblock")
+                && edges(lines("flat"), "right", [400, 400])
+                && edges(lines("below"), "right", [400, 400])
+        }, 2000, JSON.stringify([float("fflat", "flat"), beside("fblock", "below"),
+                                 shows("fflat"), shows("fblock"), lines("flat"), lines("below")]))
     }
 }
 }
