@@ -1,0 +1,27 @@
+<!doctype html>
+<html><head><title>A created box placed from its right edge</title>
+<style>
+body { margin: 0; font: 16px/20px sans-serif; }
+#box { position: relative; width: 300px; height: 100px; }
+#box span { position: absolute; right: 10px; top: 0; }
+</style>
+</head>
+<body><div id="box"></div>
+<script>
+// A box placed by `right` alone is as wide as its text (CSS 2 §10.3.7's
+// shrink-to-fit), its left edge as far from its right one: the room it has
+// is the containing block's width less the right offset, not less its own x.
+// Its right edge and its one line are read exactly; its width only as that
+// of its text, which Qt and Chromium shape a pixel apart (Liberation Sans:
+// 62.3px in a qml6 Text, 61.4px in Chromium), against the 10px it was
+// squeezed to when its room waited on its own x.
+var s = document.createElement('span');
+s.textContent = 'right text';
+document.getElementById('box').appendChild(s);
+setTimeout(function () {
+  console.log('T ' + (s.offsetLeft + s.offsetWidth) + ' ' + (s.offsetWidth > 40 && s.offsetWidth < 80) + ' ' + s.offsetHeight);
+  console.log('T done');
+}, 100);
+</script>
+</body>
+</html>
