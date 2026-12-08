@@ -64,22 +64,32 @@ EXEMPT_MARGIN = 1
 # this; the smallest box of Acid1 is far bigger.
 GLYPH_PIECE = 16
 USER_AGENT = "eldur-acid/1"
+# How long one inspector call (`ljos attach`) may take.
+ATTACH_TIMEOUT_S = 120
+# How long converting a test or its reference page may take.
+CONVERT_TIMEOUT_S = 900
 
 
 class HarnessError(Exception):
     pass
 
 
-def run(cmd: list[str], log: Path, *, cwd: Path | None = None, timeout: float) -> int:
+def convert(eldur: str, url: str, qml: Path, log: Path) -> None:
+    """`eldur convert url -o qml`, its output in `log`. A conversion that fails
+    or does not end in CONVERT_TIMEOUT_S is a HarnessError, which fails the
+    case it is for and no other."""
     with log.open("w") as f:
-        f.write("$ " + " ".join(cmd) + "\n")
+        f.write(f"$ {eldur} convert {url} -o {qml}\n")
         f.flush()
         try:
-            return subprocess.run(cmd, cwd=cwd, stdout=f, stderr=subprocess.STDOUT,
-                                  timeout=timeout).returncode
-        except subprocess.TimeoutExpired:
-            f.write(f"\n(timed out after {timeout} s)\n")
-            return -1
+            code = subprocess.run([eldur, "convert", url, "-o", str(qml)], stdout=f,
+                                  stderr=subprocess.STDOUT, timeout=CONVERT_TIMEOUT_S).returncode
+        except subprocess.TimeoutExpired as e:
+            f.write(f"\n(no answer in {CONVERT_TIMEOUT_S} s)\n")
+            raise HarnessError(f"eldur convert of {url} gave no answer in {CONVERT_TIMEOUT_S} s; "
+                               f"see {log.name}") from e
+    if code != 0:
+        raise HarnessError(f"eldur convert of {url} exited {code}; see {log.name}")
 
 
 def find_ljos(given: str | None) -> str:
@@ -219,9 +229,14 @@ class App:
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
              "params": {"name": name, "arguments": arguments}},
         ]
-        res = subprocess.run([self.ljos, "attach", str(self.token)],
-                             input="".join(json.dumps(m) + "\n" for m in msgs),
-                             capture_output=True, text=True, timeout=120)
+        try:
+            res = subprocess.run([self.ljos, "attach", str(self.token)],
+                                 input="".join(json.dumps(m) + "\n" for m in msgs),
+                                 capture_output=True, text=True, timeout=ATTACH_TIMEOUT_S)
+        except subprocess.TimeoutExpired as e:
+            # A case that hangs fails; the others still run and are reported.
+            raise HarnessError(f"{self.ljos} attach gave no answer to {name} in {ATTACH_TIMEOUT_S} s; "
+                               f"see {self.log}") from e
         for line in res.stdout.splitlines():
             try:
                 msg = json.loads(line)
@@ -349,6 +364,14 @@ SUBTEST = re.compile(r"Test (\d+) failed")
 SLOW = re.compile(r"Test (\d+) passed, but took (\d+)ms")
 
 
+def split_report(before: list[str], after: list[str]) -> tuple[list[str], list[str]]:
+    """What the application said after the report was asked for (`after`, all
+    its warnings then; `before`, those before): the report, which Acid3 gives
+    as an alert, and anything else, which is a warning like any other."""
+    new = [l for l in after if l not in before]
+    return [l for l in new if "[alert]" in l], [l for l in new if "[alert]" not in l]
+
+
 def subtests(report_text: str) -> tuple[list[int], dict[int, int]]:
     """The subtests a report of Acid3's says failed, and those it says passed
     too slowly with how long they took."""
@@ -368,12 +391,14 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str) -> dict:
     problems = result["problems"]
 
     t = time.monotonic()
-    code = run([eldur, "convert", case["url"], "-o", str(qml)], d / "convert.log", timeout=900)
-    result["convert_s"] = round(time.monotonic() - t, 1)
-    if code != 0:
-        problems.append(f"eldur convert exited {code}; see convert.log")
+    try:
+        convert(eldur, case["url"], qml, d / "convert.log")
+    except HarnessError as e:
+        problems.append(str(e))
         result["passed"] = False
         return result
+    finally:
+        result["convert_s"] = round(time.monotonic() - t, 1)
     warnings = [l for l in (d / "convert.log").read_text().splitlines() if l.startswith("warning[")]
     result["convert_warnings"] = len(warnings)
 
@@ -404,7 +429,8 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str) -> dict:
             if "score" in case and "report" in case["score"]:
                 app.call("app_click", {"target": case["score"]["report"]})
                 time.sleep(1)
-                reported = [l for l in app.warnings() if l not in said]
+                reported, other = split_report(said, app.warnings())
+                said = said + other
                 (d / "subtests.txt").write_text("\n".join(reported) + "\n")
                 result["failed_subtests"], result["slow_subtests"] = subtests("\n".join(reported))
                 if not reported:
@@ -422,10 +448,7 @@ def run_case(case: dict, out: Path, eldur: str, ljos: str) -> dict:
     try:
         if "page" in ref:
             ref_qml = d / "reference-qml"
-            code = run([eldur, "convert", ref["page"], "-o", str(ref_qml)], d / "reference-convert.log",
-                       timeout=300)
-            if code != 0:
-                raise HarnessError(f"eldur convert of the reference exited {code}; see reference-convert.log")
+            convert(eldur, ref["page"], ref_qml, d / "reference-convert.log")
             reference = page_shot(ljos, ref_qml, d / "reference-ljos.log", int(ref.get("settle_ms", 2000)))
             region = (0, 0, WIDTH, HEIGHT)
         else:
