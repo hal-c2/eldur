@@ -4298,6 +4298,11 @@ function _trackFeeds(track) {
     var on = track._source.tracks.some(function(t) { return t.readyState === "live" && t._enabled; });
     if (track.kind === "video") {
         q.active = on;
+        // The camera runs for any track of it, but each element shows only
+        // its own track's pictures.
+        (track._source.previews || []).forEach(function(p) {
+            _mediaStreamFlow(p.raw, p.st);
+        });
     } else if (typeof q.muted === "boolean") {
         q.muted = !on;
     }
@@ -4547,6 +4552,7 @@ function _mediaState(raw) {
         session: null,
         sessionAudio: null,
         remoteVideo: null,
+        cameraTrack: null,
         pending: [],
         error: null,
         sinkId: "",
@@ -4750,6 +4756,17 @@ function _streamReady(raw, st) {
 }
 
 function _mediaDropSession(raw, st) {
+    var track = st.cameraTrack;
+    if (track) {
+        var previews = track._source.previews;
+        for (var i = 0; i < previews.length; i++) {
+            if (previews[i].st === st) {
+                previews.splice(i, 1);
+                break;
+            }
+        }
+        st.cameraTrack = null;
+    }
     if (st.session) {
         st.session.destroy();
         st.session = null;
@@ -4805,6 +4822,11 @@ function _mediaSetStream(raw, stream) {
         player.videoOutput = null;
         session.camera = video._qml;
         session.videoOutput = raw.eldurVideoOutput;
+        // Its camera can run for another track of it: the element shows
+        // what this one gives, which `_trackFeeds` tells it of.
+        st.cameraTrack = video;
+        var source = video._source;
+        (source.previews || (source.previews = [])).push({ raw: raw, st: st });
     }
     // A track a connection receives (WebRTC): Ljós shows its pictures in a
     // `VideoOutput` itself. Its sound is not played yet.
@@ -4845,14 +4867,22 @@ function _mediaSetStream(raw, stream) {
 // sound (HTML §4.8.11.8: its playback position does not advance), but the
 // tracks go on, for a connection or another element that has them. Until
 // its first frame it keeps the pictures, which tell it the video's size, and
-// shows that frame.
+// shows that frame. Nor does it show its camera track's pictures while that
+// track is disabled (a browser shows black frames, Media Capture §4.3.1) or
+// ended, though a clone of it keeps the camera running.
 function _mediaStreamFlow(raw, st) {
     if (!st.stream) {
         return;
     }
-    var out = !st.paused || !st.metadata ? raw.eldurVideoOutput || null : null;
+    var track = st.cameraTrack;
+    var dark = Boolean(track) && !(track.readyState === "live" && track._enabled);
+    var out = !dark && (!st.paused || !st.metadata) ? raw.eldurVideoOutput || null : null;
     if (st.session && st.session.camera) {
         st.session.videoOutput = out;
+    }
+    var shown = raw.eldurVideoOutput;
+    if (dark && track.readyState === "live" && shown && typeof shown.clearOutput === "function") {
+        shown.clearOutput();
     }
     if (st.remoteVideo) {
         st.remoteVideo.videoOutput = out;

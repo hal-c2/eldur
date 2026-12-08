@@ -8981,6 +8981,9 @@ QtObject {
         r#"import QtQuick
 Item {
     property rect sourceRect: Qt.rect(0, 0, 0, 0)
+    // Qt 6.9's: drops the frame shown. Counted, for a case to see it.
+    property int cleared: 0
+    function clearOutput() { cleared++; }
 }
 "#,
     ),
@@ -9053,6 +9056,80 @@ fn qml6_a_cloned_track_keeps_its_device_running() {
             "clone stopped true",
             "all stopped false true",
             "clone of ended ended false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
+/// A disabled track shows no pictures in the element that plays it, though a
+/// clone keeps their camera running for another element: the element's
+/// output is taken off its capture session and its frame dropped (Chromium
+/// shows a disabled video track's frames black, Media Capture §4.3.1), and
+/// enabling it gives the output back. A stopped track's element is taken
+/// off too, while its live clone's goes on.
+#[test]
+fn qml6_a_disabled_tracks_element_shows_none_of_its_cameras_pictures() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default()
+            .with_id("v", 1, "v", TargetKind::Media)
+            .with_id("w", 2, "w", TargetKind::Media),
+        "import QtMultimedia\n",
+        r#"var v = document.getElementById("v"), w = document.getElementById("w");
+navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], c = t.clone(), cam = t._qml;
+  var vOut = v._item.eldurVideoOutput, wOut = w._item.eldurVideoOutput;
+  var vs = Eldur._mediaState(v._item), ws = Eldur._mediaState(w._item);
+  function shown(tag) {
+    log(tag + " camera " + cam.active + " v " + (vs.session.videoOutput === vOut) + " " + vOut.cleared
+      + " w " + (ws.session.videoOutput === wOut) + " " + wOut.cleared);
+  }
+  v.srcObject = s;
+  w.srcObject = new MediaStream([c]);
+  vOut.sourceRect = Qt.rect(0, 0, 640, 480);
+  wOut.sourceRect = Qt.rect(0, 0, 640, 480);
+  return Promise.all([v.play(), w.play()]).then(function () {
+    shown("playing");
+    t.enabled = false;
+    shown("disabled");
+    log("size " + v.videoWidth + "x" + v.videoHeight);
+    t.enabled = true;
+    shown("enabled");
+    t.stop();
+    shown("stopped");
+  });
+}).catch(function (e) { log("failed " + err(e)); });"#,
+        r#"Item {
+        id: v
+        objectName: "v"
+        readonly property var eldurPlayer: vPlayer
+        readonly property var eldurVideoOutput: vOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: vOut }
+        MediaPlayer { id: vPlayer; videoOutput: vOut }
+    }
+    Item {
+        id: w
+        objectName: "w"
+        readonly property var eldurPlayer: wPlayer
+        readonly property var eldurVideoOutput: wOut
+        readonly property bool eldurAutoplay: false
+        VideoOutput { id: wOut }
+        MediaPlayer { id: wPlayer; videoOutput: wOut }
+    }"#,
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "playing camera true v true 0 w true 0",
+            "disabled camera true v false 1 w true 0",
+            "size 640x480",
+            "enabled camera true v true 1 w true 0",
+            "stopped camera true v false 1 w true 0",
         ],
         "{output}\npage.js:\n{}",
         out.page_js

@@ -755,7 +755,10 @@ Every device is chosen before any is opened, so one missing fails the call.
 (not on `stop()`, Media Capture §4.3.1). A clone shares its original's
 camera or microphone, which runs while any live, enabled track of it does:
 stopping or disabling one leaves it on for the other, and it stops with the
-last. A device belongs to the page that asked for it: it runs on while that
+last. An element shows only its own track's pictures: while that track is
+disabled its `VideoOutput` is taken off the session and its frame cleared
+(`clearOutput()`; a browser shows black frames), and once it has ended the
+output is taken off, though a clone keeps the camera running. A device belongs to the page that asked for it: it runs on while that
 page is covered, and is closed when the page goes, stopped or not. Setting a stream as
 `srcObject` binds its camera to the element's `VideoOutput` through a
 `CaptureSession` (and its microphone to an `AudioOutput`), replacing the
