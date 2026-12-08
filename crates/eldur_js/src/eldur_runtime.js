@@ -4190,7 +4190,7 @@ MediaStreamTrack.prototype.stop = function() {
         return;
     }
     // `stop` ends it without an `ended` event (Media Capture §4.3.1).
-    this.readyState = "ended";
+    _trackEnd(this);
     _trackFeeds(this);
 };
 MediaStreamTrack.prototype.getSettings = function() {
@@ -4220,38 +4220,61 @@ MediaStreamTrack.prototype.applyConstraints = function(constraints) {
     return _portSettled(true, undefined);
 };
 MediaStreamTrack.prototype.clone = function() {
-    var copy = _track(this.kind, this._device, this._qml, this._constraints, this._source);
+    var copy = _track(this.kind, this._device, this._qml, this._constraints, this._source, this.readyState === "ended");
     copy._enabled = this._enabled;
-    copy.readyState = this.readyState;
     return copy;
 };
 
-// `source` is the device's tracks, a clone's with its original's.
-function _track(kind, device, qml, constraints, source) {
+// `source` is the device's live tracks, a clone's with its original's; a
+// track born `ended` (a clone of an ended one) is none of them.
+function _track(kind, device, qml, constraints, source, ended) {
     var t = Object.create(MediaStreamTrack.prototype);
     Object.defineProperty(t, "_qml", { value: qml, writable: true });
     Object.defineProperty(t, "_source", { value: source || { tracks: [] } });
-    t._source.tracks.push(t);
     Object.defineProperty(t, "_device", { value: device });
     Object.defineProperty(t, "_enabled", { value: true, writable: true });
     Object.defineProperty(t, "_constraints", { value: constraints, writable: true });
     Object.defineProperty(t, "_deviceId", { value: _mediaText(device.id) });
+    Object.defineProperty(t, "_failed", { value: null, writable: true });
     t.kind = kind;
     t.id = _mediaId();
     t.label = String(device.description || "");
-    t.readyState = "live";
+    t.readyState = ended ? "ended" : "live";
     t.contentHint = "";
+    if (ended) {
+        return t;
+    }
+    t._source.tracks.push(t);
     if (qml && typeof qml.errorOccurred === "function") {
         // A device that fails (unplugged, taken) ends the track.
-        qml.errorOccurred.connect(function() {
+        t._failed = function() {
             if (t.readyState === "live") {
-                t.readyState = "ended";
+                _trackEnd(t);
                 _trackFeeds(t);
                 _mtDispatch(t, Event("ended"));
             }
-        });
+        };
+        qml.errorOccurred.connect(t._failed);
     }
     return t;
+}
+
+// An ended track leaves its device's source, and stops hearing of the
+// device's failure: a page that clones and stops again and again keeps
+// none of them.
+function _trackEnd(t) {
+    t.readyState = "ended";
+    // A received track has no device, nor source.
+    var members = t._source ? t._source.tracks : [];
+    var at = members.indexOf(t);
+    if (at >= 0) {
+        members.splice(at, 1);
+    }
+    // A device its page took with it has no signals left to leave.
+    if (t._failed && typeof t._qml.errorOccurred === "function") {
+        t._qml.errorOccurred.disconnect(t._failed);
+    }
+    t._failed = null;
 }
 
 // What a track's device does now: a camera runs while some live track of it

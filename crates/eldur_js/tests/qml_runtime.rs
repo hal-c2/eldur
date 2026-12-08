@@ -9059,6 +9059,47 @@ fn qml6_a_cloned_track_keeps_its_device_running() {
     );
 }
 
+/// A device's source holds its live tracks only: a stopped track, one its
+/// failing device ended, and a clone of an ended track are no members, so
+/// cloning and stopping again and again leaves the source as it was.
+#[test]
+fn qml6_an_ended_track_leaves_its_devices_source() {
+    if !has_binary("qml6") {
+        return;
+    }
+    let (said, output, out) = file_api_trace_importing(
+        &FakeResolver::default(),
+        "",
+        r#"navigator.mediaDevices.getUserMedia({ video: true }).then(function (s) {
+  var t = s.getVideoTracks()[0], src = t._source, cam = t._qml;
+  for (var i = 0; i < 5; i++) {
+    t.clone().stop();
+  }
+  log("clones stopped " + src.tracks.length + " " + cam.active);
+  var c = t.clone();
+  t.stop();
+  log("original stopped " + src.tracks.length + " " + (src.tracks[0].id === c.id) + " " + cam.active);
+  var e = t.clone();
+  log("clone of ended " + e.readyState + " " + src.tracks.length);
+  cam.errorOccurred(1, "unplugged");
+  log("device failed " + c.readyState + " " + src.tracks.length + " " + cam.active);
+});"#,
+        "",
+        FAKE_QT_MULTIMEDIA,
+    );
+    assert_eq!(
+        said,
+        [
+            "clones stopped 1 true",
+            "original stopped 1 true true",
+            "clone of ended ended 1",
+            "device failed ended 0 false",
+        ],
+        "{output}\npage.js:\n{}",
+        out.page_js
+    );
+}
+
 /// A page's camera and microphone are its own: they run on while it is
 /// covered by another page of the engine, and go with it when it goes,
 /// though it never stopped their tracks.
