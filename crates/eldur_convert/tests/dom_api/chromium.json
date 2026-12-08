@@ -15,6 +15,12 @@
     "T onload function",
     "T done"
   ],
+  "created_nested_sizes": [
+    "T empty 1 1280x0",
+    "T holdsblock 1 1280x20",
+    "T inner 1 1280x20",
+    "T done"
+  ],
   "data_clone": [
     "T push DataCloneError true 25 true",
     "T cycle true true true 1",
@@ -108,6 +114,30 @@
     "T first null STYLE 2 text/css",
     "T rule em { font-style: normal; } | p",
     "T second print true true",
+    "T done"
+  ],
+  "fixed_created_sizes": [
+    "T empty 1 0x0",
+    "T holdsplaced 1 0x0",
+    "T inner 1 8x20",
+    "T done"
+  ],
+  "float_dom_order": [
+    "T instructions siblings: #text[To pass the test,] | SPAN | #text[ a browser must use ] | A | #text[.]",
+    "T instructions back: #text[.] | A | #text[ a browser must use ] | SPAN | #text[To pass the test,]",
+    "T instructions childNodes: #text[To pass the test,] | SPAN | #text[ a browser must use ] | A | #text[.]",
+    "T instructions iterator: P | #text[To pass the test,] | SPAN | #text[ a browser must use ] | A | #text[this] | #text[.]",
+    "T instructions text: To pass the test, a browser must use this.",
+    "T mid siblings: #text[aa] | BR | #text[bb] | B | #text[ cc] | BR | #text[dd]",
+    "T mid back: #text[dd] | BR | #text[ cc] | B | #text[bb] | BR | #text[aa]",
+    "T mid childNodes: #text[aa] | BR | #text[bb] | B | #text[ cc] | BR | #text[dd]",
+    "T mid iterator: P | #text[aa] | BR | #text[bb] | B | #text[ cc] | BR | #text[dd]",
+    "T mid text: aabb ccdd",
+    "T last siblings: #text[aa] | I",
+    "T last back: I | #text[aa]",
+    "T last childNodes: #text[aa] | I",
+    "T last iterator: P | #text[aa] | I",
+    "T last text: aa",
     "T done"
   ],
   "form_controls": [
@@ -209,6 +239,14 @@
     "T removed false",
     "T done"
   ],
+  "iframe_children": [
+    "T box0 0 0x0",
+    "T box1 0 0x0",
+    "T box2 0 0x0",
+    "T text 0 0x0",
+    "T after moved 0",
+    "T done"
+  ],
   "implicit_global_early": [
     "T read before threw ReferenceError",
     "T update before threw ReferenceError",
@@ -230,6 +268,12 @@
     "T parent DIV row true",
     "T siblings true true 2",
     "T walk DIV P#a P#b SCRIPT",
+    "T done"
+  ],
+  "inline_holds_blocks": [
+    "T b 30",
+    "T table 24 6",
+    "T map 6",
     "T done"
   ],
   "input_changes": [
@@ -307,6 +351,18 @@
     "T next D [D] D false",
     "T previous, d removed and rejected C [D C] C true",
     "T previous B [B] B true",
+    "T done"
+  ],
+  "object_fallback": [
+    "T shown 1 54x17",
+    "T hidden 0 0x0",
+    "T late 0 0x0",
+    "T c 0 0x0",
+    "T done"
+  ],
+  "object_fixed_fallback": [
+    "T a 1 0x0",
+    "T c 0 0x0",
     "T done"
   ],
   "on_computed": [

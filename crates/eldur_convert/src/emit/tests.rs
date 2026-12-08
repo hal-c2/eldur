@@ -1836,6 +1836,24 @@ fn rounded_clip_over_a_gradient_masks_what_it_holds() {
     assert!(!diags.iter().any(|d| d.contains("square")), "{diags:?}");
 }
 
+/// The root's or the body's gradient paints the canvas, so what is behind
+/// a box at the top level is no one colour either.
+#[test]
+fn rounded_clip_over_a_canvas_gradient_masks_what_it_holds() {
+    for rule in [
+        "html{background:linear-gradient(red,blue)}",
+        "body{background:linear-gradient(red,blue)}",
+    ] {
+        let (qml, _) = convert(&page(
+            &format!("{rule} .m{{width:100px;height:50px;border-radius:8px;overflow:hidden}}"),
+            "<div class=m><p>x</p></div>",
+        ));
+        let m = object_after(&qml, "<div class=\"m\">");
+        assert!(!m.contains("OddEvenFill"), "{rule}: {m}");
+        assert!(m.contains("EldurRoundClip"), "{rule}: {m}");
+    }
+}
+
 #[test]
 fn a_rounded_clip_with_nothing_to_clip_takes_no_layer() {
     let (qml, _) = convert(&page(
@@ -3057,4 +3075,40 @@ fn the_canvas_is_painted_by_the_windows_background_item() {
         qml.contains("    background: Rectangle {\n        color: root.eldurCanvas\n    }\n"),
         "{qml}"
     );
+}
+
+// The root element's box is sized as any block's, against the initial
+// containing block, the window (CSS 2 §10.1, §10.3.3): Acid3's root is 32em
+// wide with a 2cm border, and its auto margins centre a narrower one.
+#[test]
+fn the_root_element_takes_its_own_width() {
+    let root = |css: &str| {
+        let (qml, diags) = convert(&format!(
+            "<!doctype html><html><head><style>{css}</style></head><body>x</body></html>"
+        ));
+        let html = object_after(&qml, "<html>").to_owned();
+        (own_value(&html, "width").to_owned(), html, diags)
+    };
+    let (width, html, diags) = root("html{width:32em;margin:1em;border:10px solid gray}");
+    assert_eq!(width, "532", "{html}");
+    assert_eq!(own_value(&html, "x"), "16", "{html}");
+    assert!(
+        !diags.iter().any(|d| d.contains("root element")),
+        "{diags:?}"
+    );
+    let (width, html, _) = root("html{width:50%;max-width:300px;min-width:100px;padding:5px}");
+    assert_eq!(
+        width, "Math.max(Math.min(flickable.width * 0.5 + 10, 310), 110)",
+        "{html}"
+    );
+    let (width, html, _) =
+        root("html{width:400px;box-sizing:border-box;padding:5px;margin:0 auto}");
+    assert_eq!(width, "400", "{html}");
+    assert_eq!(
+        own_value(&html, "x"),
+        "Math.max(0, (flickable.width - width) / 2)",
+        "{html}"
+    );
+    let (width, html, _) = root("html{margin:0 8px}");
+    assert_eq!(width, "flickable.width - 16", "{html}");
 }

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><style>
+#instructions span { float: right; width: 20px; height: 20px; background: blue }
+.l { float: left; width: 30px; height: 30px }
+</style></head><body>
+<p id="instructions">To pass the test,<span></span> a browser must use <a href="x.html">this</a>.</p>
+<p id="mid">aa<br>bb<b class="l"></b> cc<br>dd</p>
+<p id="last">aa<i class="l"></i></p>
+<script>
+// Floats among a paragraph's text keep their place among its nodes,
+// wherever they are drawn.
+function name(n) {
+  return n.nodeName + (n.nodeType === 3 ? '[' + n.data + ']' : '');
+}
+['instructions', 'mid', 'last'].forEach(function (id) {
+  var p = document.getElementById(id);
+  var kids = [];
+  for (var n = p.firstChild; n; n = n.nextSibling) kids.push(name(n));
+  console.log('T ' + id + ' siblings: ' + kids.join(' | '));
+  var back = [];
+  for (var n = p.lastChild; n; n = n.previousSibling) back.push(name(n));
+  console.log('T ' + id + ' back: ' + back.join(' | '));
+  var list = [];
+  for (var i = 0; i < p.childNodes.length; i++) list.push(name(p.childNodes[i]));
+  console.log('T ' + id + ' childNodes: ' + list.join(' | '));
+  var walked = [];
+  var it = document.createNodeIterator(p, NodeFilter.SHOW_ALL, null);
+  for (var n = it.nextNode(); n; n = it.nextNode()) walked.push(name(n));
+  console.log('T ' + id + ' iterator: ' + walked.join(' | '));
+  console.log('T ' + id + ' text: ' + p.textContent);
+});
+console.log('T done');
+</script></body></html>

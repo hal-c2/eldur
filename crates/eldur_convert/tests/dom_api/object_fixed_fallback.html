@@ -1,0 +1,42 @@
+<!doctype html>
+<html><head><title>What a placed object shows</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } object { position: fixed; left: 130px; top: 84px; }</style>
+</head>
+<body>
+<map><p>map</p></map>
+<script>
+// Acid3's test 16 as it runs it, after the page loaded: the objects are put
+// together before any is in the document, each is placed out of the flow,
+// and the outermost goes into a map holding a block, as Acid3's does. The one whose document loads draws that, never what it holds, even
+// though what it holds is placed apart from it (HTML §4.8.7).
+function rects(e) {
+  return e.id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+setTimeout(function () {
+  var oC = document.createElement('object');
+  oC.id = 'c';
+  oC.appendChild(document.createTextNode('FAIL'));
+  var oB = document.createElement('object');
+  oB.id = 'b';
+  var oA = document.createElement('object');
+  oA.id = 'a';
+  oA.data = '_missing.png';
+  oB.data = '_frame_loads.html';
+  oB.appendChild(oC);
+  oC.data = '_missing_too.png';
+  oA.appendChild(oB);
+  document.getElementsByTagName('map')[0].appendChild(oA);
+  var reported = false;
+  oB.onload = function () {
+    if (reported) return;
+    reported = true;
+    setTimeout(function () {
+      console.log('T ' + rects(oA));
+      console.log('T ' + rects(oC));
+      console.log('T done');
+    }, 200);
+  };
+}, 50);
+</script>
+</body>
+</html>

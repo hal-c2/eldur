@@ -867,7 +867,36 @@ function _detailsHold(nodes) {
 }
 
 function _detailsSetUp(raw) {
-    return _nodeTag(raw) === "details" && _itemMeta.has(raw) && _meta(raw).detailsOpen !== undefined;
+    var tag = _nodeTag(raw);
+    return (tag === "details" || _foldsAllItHolds(raw)) && _itemMeta.has(raw) && _meta(raw).detailsOpen !== undefined;
+}
+
+// An `<object>` and a frame show something else in place of their children,
+// so their fold has no summary to keep.
+function _foldsAllItHolds(raw) {
+    var tag = _nodeTag(raw);
+    return tag === "object" || tag === "iframe" || tag === "frame";
+}
+
+// An `<iframe>` or `<frame>` draws the document it shows, never the elements
+// in it (HTML §4.8.5): it is folded as a loaded `<object>` is from the first
+// child a script puts in it (Acid3's test 55 moves checkboxes between two).
+function _frameFolds(raw) {
+    var tag = _nodeTag(raw);
+    if ((tag === "iframe" || tag === "frame") && _meta(raw).detailsOpen === undefined) {
+        _meta(raw).detailsOpen = false;
+    }
+}
+
+// An `<object>` draws what its data is, and what it holds, its fallback,
+// only when the data does not load (HTML §4.8.7). A loaded one is folded as
+// a closed `<details>` with no summary is, so what goes into it later is
+// kept out of sight too; one whose data fails opens again.
+function _objectShowsData(raw, loaded) {
+    if (!loaded && _meta(raw).detailsOpen === undefined) {
+        return;
+    }
+    _detailsShow(raw, !loaded);
 }
 
 // What a `<details>` held before a script took it away or put it elsewhere
@@ -895,6 +924,7 @@ function _detailsLeft(from, nodes, to) {
 // After `held` went into `parent`: each `<details>` among them is set up, and
 // what went into a set-up one is folded with the rest while it is closed.
 function _detailsInserted(parent, held) {
+    _frameFolds(parent);
     _detailsLeft(held.left || [], held, parent);
     // The whole of it again: a summary put first makes the one before it
     // content, folded while closed and no longer the toggle.
@@ -935,8 +965,11 @@ function _afterThisDispatch(ev, run) {
 
 function _detailsShow(raw, open) {
     _meta(raw).detailsOpen = open;
+    var object = _foldsAllItHolds(raw);
     // Its presence is the state: a value a script gave it stays.
-    if (open) {
+    if (object) {
+        // An object's fold is its data's, no attribute's.
+    } else if (open) {
         if (getAttribute(raw, "open") === null) {
             setAttribute(raw, "open", "");
         }
@@ -953,7 +986,7 @@ function _detailsShow(raw, open) {
     // there the fold is written anyway.
     var seenSummary = false;
     _detailsKids(raw).forEach(function(kid) {
-        var summary = _nodeTag(kid) === "summary" && !seenSummary;
+        var summary = !object && _nodeTag(kid) === "summary" && !seenSummary;
         var own = _detailsOwnShown(kid);
         var shown = (open || summary) && own;
         _meta(kid).detailsFolded = own && !shown;
@@ -966,6 +999,28 @@ function _detailsShow(raw, open) {
             _detailsWire(kid);
         }
     });
+    // An object folds all it holds, the lines its inline content is drawn on
+    // and the text a script put on none yet too: with no summary to keep,
+    // nothing of it is set apart. What the fold hid is marked, so opening it
+    // shows only that.
+    if (object) {
+        var kids = _detailsKids(raw);
+        var container = _childContainer(raw);
+        var items = container && container.children ? container.children : [];
+        for (var i = 0; i < items.length; ++i) {
+            var item = items[i];
+            if (kids.indexOf(item) >= 0) {
+                continue;
+            }
+            if (!open && item.visible) {
+                _meta(item).detailsFolded = true;
+                item.visible = false;
+            } else if (open && _meta(item).detailsFolded) {
+                _meta(item).detailsFolded = false;
+                item.visible = true;
+            }
+        }
+    }
     _layoutChanged(raw);
 }
 
@@ -7823,6 +7878,7 @@ function _flowInText(text) {
         return flow.implicitHeight - (Math.ceil(exact) - exact);
     };
     sizer.hold(text, function() { return lines() + inner(); });
+    m.flowInner = inner;
     // Rendering a model's runs is not a script replacing the text.
     text.textChanged.connect(function() {
         if (!_vRendering) {
@@ -7831,7 +7887,37 @@ function _flowInText(text) {
     });
     _meta(flow).hostBox = text;
     m.flow = flow;
+    _outOfFlowFit(text);
     return flow;
+}
+
+// A box placed apart from the flow is in no layout, so nothing gives it the
+// height its column would (`_flowInText`'s preferred height): it is as tall
+// as its lines and what its flow holds, and an empty one has no line (CSS 2
+// §10.6.7). At `width: auto` it is as wide as the wider of them, no wider than
+// its containing block leaves it (§10.3.7's shrink-to-fit); the template's
+// width saw only its own text. A pass of the rules places it itself.
+function _outOfFlowFit(text) {
+    if (_gActive() || !_isPlainTextItem(text) || _blockOf(text) === undefined) {
+        return;
+    }
+    var m = _meta(text);
+    var flow = m.flow || null;
+    if (m.outOfFlowFit === (flow ? "flow" : "text")) {
+        return;
+    }
+    m.outOfFlowFit = flow ? "flow" : "text";
+    var inner = m.flowInner;
+    var lines = function() { return text.text === "" ? 0 : text.contentHeight; };
+    text.height = Qt.binding(function() { return lines() + (flow ? inner() : 0); });
+    var s = _gHasCascade() ? _gStyle(text) : null;
+    if (s && (!s.width || s.width === "auto") && (s.left === "auto" || s.right === "auto")) {
+        text.width = Qt.binding(function() {
+            var room = text.parent ? text.parent.width - text.x : 0;
+            var own = Math.max(text.text === "" ? 0 : text.implicitWidth, flow ? flow.implicitWidth : 0);
+            return Math.max(0, Math.min(own, room));
+        });
+    }
 }
 
 // Qt delivers its once-per-frame hover before it polishes layouts, so an
@@ -16860,6 +16946,7 @@ function _leaveFlow(item) {
     // Outside the Flickable, so it does not scroll.
     gate.parent = block === "window" ? initial.parent.parent.parent : initial;
     item.parent = gate;
+    _outOfFlowFit(item);
     // The gate stacks with the initial block's overlays (`_zHost`).
     var lift = _zLift(item);
     _zSetHost(gate, item, lift === null ? 0 : lift);
@@ -17822,7 +17909,10 @@ function _insertChildrenAt(raw, nodes, ref) {
         _btnLineStyle(raw);
         return;
     }
-    var own = _gIsBox(raw) ? null : _findTextChild(raw);
+    // A template's element is its own Text, with its column under it
+    // (`_flowInText`): its Text nodes are drawn in its font.
+    var own = _gIsBox(raw) ? null
+        : _findTextChild(raw) || (_isPlainTextItem(raw) && _meta(raw).flow ? raw : null);
     var lines = _gIsBox(raw) || own ? null : _anonLinesOf(raw);
     if ((own && typeof own.lineHeight === "number") || lines) {
         texts.forEach(function(n) {
@@ -19864,7 +19954,11 @@ function _wrapNew(rawItem, m) {
                         bottom: o.y + p.height, width: p.width, height: p.height };
                 }));
             }
-            return _asNodeList(r.width > 0 || r.height > 0 ? [r] : []);
+            // A box has its rect however small it is (CSSOM View §6.1): an
+            // empty block, or one holding only placed boxes, is one of 0x0.
+            var drawn = _gCurrent(rawItem);
+            var boxed = drawn && !drawn.__eldurInline && drawn.visible !== false && _isConnected(drawn);
+            return _asNodeList(r.width > 0 || r.height > 0 || boxed ? [r] : []);
         },
         get selected() { return rawItem.sel === true; },
         set selected(v) {
@@ -22292,12 +22386,11 @@ function _vReadRules(text) {
     var table = JSON.parse(text);
     for (var i = 0; i < table.length; ++i) {
         var decls = table[i].decls;
+        if (table[i].sel.indexOf(":visited") !== -1) {
+            decls = decls.filter(function(d) { return _visitedProps.indexOf(d[0]) !== -1; });
+        }
         if (decls.length > 0) {
-            var last = /([.#]?)([\w-]+)$/.exec(table[i].sel);
-            // `a:hover` ends in no element's name.
-            if (last && table[i].sel[last.index - 1] === ":") {
-                last = null;
-            }
+            var last = _vLastName(table[i].sel);
             out.push({
                 sel: table[i].sel,
                 rank: table[i].spec[0] * 1000000 + table[i].spec[1] * 1000 + table[i].spec[2],
@@ -22313,6 +22406,19 @@ function _vReadRules(text) {
         }
     }
     return out;
+}
+
+// The name a rule's subject must have, read off the selector's end so most
+// elements are turned away before the full match: `.x`, `#x` or a tag, as
+// [whole, mark, name]. An escape makes the end read as another name (`#a\.b`
+// is one id, `#\31 x` the id "1x"), so a selector with one is left to the
+// full match; so is `a:hover`, which ends in no element's name.
+function _vLastName(sel) {
+    if (sel.indexOf("\\") !== -1) {
+        return null;
+    }
+    var last = /([.#]?)([\w-]+)$/.exec(sel);
+    return last && sel[last.index - 1] === ":" ? null : last;
 }
 
 function _vRuleMatches(rule, v, m) {
@@ -22384,7 +22490,7 @@ var _S_SIBS = 4;
 // item holds the page's `html`.
 var _S_LIVE = /^(checked|disabled|enabled|focus|focus-visible|focus-within|hover|active|read-only|read-write|indeterminate|placeholder-shown|modal|popover-open|valid|invalid|scope|root)$/;
 var _S_PLACE = /^(first-child|last-child|only-child|first-of-type|last-of-type|only-of-type)$/;
-var _S_ATTRS_OF = { "link": ["href"], "any-link": ["href"], "default": ["checked", "selected"], "required": ["required"], "optional": ["required"] };
+var _S_ATTRS_OF = { "link": ["href"], "any-link": ["href"], "visited": ["href"], "default": ["checked", "selected"], "required": ["required"], "optional": ["required"] };
 
 // A mark's number, the last that marked a whole subtree, and a number that
 // moves when everything matched before is to be matched again.
@@ -29865,6 +29971,21 @@ function _vPut(host, nodes, ref, going) {
     _ceLeft(leaving);
     _ceInserted(held);
     _scriptsInserted(nodes);
+    _detailsLineFilled(host);
+}
+
+// What goes on a line of a folded `<object>`, or a closed `<details>`, is
+// folded with the rest of what it holds.
+function _detailsLineFilled(host) {
+    var v = host;
+    while (v && v.__eldurInline && !v.model && v.vparent) {
+        v = v.vparent;
+    }
+    var model = v && v.__eldurInline ? v.model : v;
+    var element = model ? _vHostElement(model) : null;
+    if (element && _detailsSetUp(element)) {
+        _detailsShow(element, _meta(element).detailsOpen);
+    }
 }
 
 // A created element that is its own Text holds its text as a node, as the
@@ -30042,9 +30163,9 @@ var _plainPseudos = {
     },
     "hover": function(n) { return n.hovered === true || _meta(n).gHover === true; },
     "active": function(n) { return n.pressed === true || n.down === true || _meta(n).gPress === true; },
-    "link": function(n) { return _isLink(n); },
+    "link": function(n) { return _isLink(n) && (_selectorForScript || !_isVisited(n)); },
     "any-link": function(n) { return _isLink(n); },
-    "visited": function() { return false; },
+    "visited": function(n) { return !_selectorForScript && _isLink(n) && _isVisited(n); },
     "target": function() { return false; },
     "defined": function() { return true; },
     "required": function(n) { return _isFormControl(n) && getAttribute(n, "required") !== null; },
@@ -30079,6 +30200,45 @@ function _isLink(node) {
     var tag = _nodeTag(node);
     return (tag === "a" || tag === "area") && getAttribute(node, "href") !== null;
 }
+
+// The page's history: its own URL and each a frame or an object of it has
+// loaded. A link to one of them is `:visited` (HTML §4.6.3), as styles see it;
+// a script's selector never sees it (Selectors 4 §8.2: what a page could read
+// back would tell it where its reader has been).
+var _visitedUrls = Object.create(null);
+var _selectorForScript = false;
+
+function _visit(url) {
+    var absolute = _resolveUrl(url);
+    if (_visitedUrls[absolute] === true) {
+        return;
+    }
+    _visitedUrls[absolute] = true;
+    // Only the links to it match anew: a page that loads frames as it runs
+    // is not styled again whole for each.
+    var seen = false;
+    _elementsIn(_root, true).forEach(function(node) {
+        if (_isLink(node) && _resolveUrl(getAttribute(node, "href")) === absolute) {
+            seen = _sChanged(node, ["a:href"]) || seen;
+        }
+    });
+    if (seen) {
+        _gTouch(true);
+    }
+}
+
+function _isVisited(node) {
+    var absolute = _resolveUrl(getAttribute(node, "href"));
+    return _visitedUrls[absolute] === true || absolute === _getDocumentUrl();
+}
+
+// What a `:visited` rule may set: its colours, and no more, so no size or
+// image says what a colour must not (Selectors 4 §8.2).
+var _visitedProps = [
+    "color", "background-color", "border-top-color", "border-right-color",
+    "border-bottom-color", "border-left-color", "outline-color", "column-rule-color",
+    "text-decoration-color", "text-emphasis-color", "caret-color", "fill", "stroke"
+];
 
 function _isEditable(node) {
     var tag = _nodeTag(node);
@@ -30327,6 +30487,7 @@ _SelectorReader.prototype.fail = function() {
 
 _SelectorReader.prototype.name = function() {
     var out = "";
+    var start = this.at;
     while (this.at < this.text.length) {
         var ch = this.peek();
         if (ch === "\\") {
@@ -30352,7 +30513,10 @@ _SelectorReader.prototype.name = function() {
             break;
         }
     }
-    if (out === "" || /^(-?[0-9]|-$)/.test(out)) {
+    // A name can't start with a digit as written; an escaped one, `#\31 x`
+    // for the id "1x", is how it is spelled.
+    var raw = this.text.slice(start, this.at);
+    if (out === "" || /^-?[0-9]/.test(raw) || raw === "-") {
         throw this.fail();
     }
     return out;
@@ -30721,10 +30885,15 @@ function _matchesSelectorComplex(node, selector) {
         return false;
     }
     var saved = _selectorScope;
+    var forScript = _selectorForScript;
     _selectorScope = node;
-    var result = _matchesList(node, list);
-    _selectorScope = saved;
-    return result;
+    _selectorForScript = true;
+    try {
+        return _matchesList(node, list);
+    } finally {
+        _selectorScope = saved;
+        _selectorForScript = forScript;
+    }
 }
 
 // The elements under `startNode`, and `startNode` itself when it is the
@@ -30772,12 +30941,17 @@ function _elementsIn(rootNode, withRoot) {
 function _queryTree(startNode, selector, firstOnly) {
     var list = _parseSelector(selector);
     var saved = _selectorScope;
+    var forScript = _selectorForScript;
     _selectorScope = startNode || _root;
-    var results = _elementsUnder(startNode, function(node) {
-        return _matchesList(node, list);
-    }, firstOnly);
-    _selectorScope = saved;
-    return results;
+    _selectorForScript = true;
+    try {
+        return _elementsUnder(startNode, function(node) {
+            return _matchesList(node, list);
+        }, firstOnly);
+    } finally {
+        _selectorScope = saved;
+        _selectorForScript = forScript;
+    }
 }
 
 function _byClassNames(startNode, classNames) {
@@ -32759,7 +32933,7 @@ function _gFlowGroups(raw) {
         if (_gOutOfFlow(ks) && ks.display !== "none") {
             continue;
         }
-        if (_gInlineLevel(ks)) {
+        if (_gInlineLevel(ks) && !(ks.display === "inline" && !_gIsRun(kids[i]) && _gHoldsBlocks(kids[i]))) {
             if (!run) {
                 run = { run: [], lines: null };
                 groups.push(run);
@@ -32790,6 +32964,24 @@ function _gFlowGroups(raw) {
         }
     }
     return groups;
+}
+
+// An inline element holding a block is split around it (CSS 2 §9.2.1.1). The
+// converter lays such an element out as a column of its own, and so does a
+// pass: on a line it would sit on the strut of a line its blocks take no part
+// in (Acid3's `<map>` holding a form and a table).
+function _gHoldsBlocks(raw) {
+    var kids = _gBoxKids(raw, false);
+    for (var i = 0; i < kids.length; ++i) {
+        var ks = _gStyle(kids[i]);
+        if (ks.display === "none" || _gOutOfFlow(ks) || ks.float !== "none") {
+            continue;
+        }
+        if (!_gInlineLevel(ks) || ks.display === "inline" && _gHoldsBlocks(kids[i])) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Whether the box's children are already what `groups` says. A line made here
@@ -36654,11 +36846,21 @@ function _gColumnMargins(column, owner) {
     // A template's Text keeps a line for text that hasn't come; a box has none.
     for (var t = 0; t < kids.length; ++t) {
         if (_meta(kids[t]).createdTag && typeof kids[t].lineCount === "number" && _gStyle(kids[t]).height === "auto") {
-            var shut = kids[t].text === "";
+            // One holding a column is sized by `_flowInText`, which counts no
+            // line for empty text: shutting it would drop what the column holds.
+            var shut = kids[t].text === "" && !_meta(kids[t]).flow;
             // Its height may be a binding: only one this closed is opened again.
             if (shut || _meta(kids[t]).gShut) {
                 _gMarginTool().shut(kids[t], shut);
                 _meta(kids[t]).gShut = shut;
+                // Opened, one with a column is again as tall as its lines and it.
+                if (!shut && _meta(kids[t]).flowInner) {
+                    (function(held) {
+                        held.Layout.preferredHeight = Qt.binding(function() {
+                            return (held.text === "" ? 0 : held.contentHeight) + _meta(held).flowInner();
+                        });
+                    })(kids[t]);
+                }
             }
         }
     }
@@ -36876,7 +37078,10 @@ function _gLayoutRoots() {
             }
             continue;
         }
-        if (s.display === "none") {
+        // A box placed apart from its parent is a root here, folded away
+        // still when its parent is (Acid3's test 16: a fixed `<object>` in
+        // one that shows its data).
+        if (s.display === "none" || _gFoldedAway(raw)) {
             raw.visible = false;
             continue;
         }
@@ -37713,10 +37918,14 @@ function _gVariantSupports(raw, name) {
 // the runtime closed has folded anything: a `<details>` a script makes is set
 // up by `_detailsShow` once it is in the document, and until then its
 // children are on screen and follow the rules.
+// What a closed `<details>` holds past its summary, and what an `<object>`
+// showing its data or a frame holds (`_detailsShow`).
 function _gFoldedAway(raw) {
     var up = _elementParent(raw);
-    return Boolean(up) && _nodeTag(up) === "details" && _meta(up).detailsOpen === false
-        && _detailsSummary(up) !== raw;
+    if (!up || _meta(up).detailsOpen !== false) {
+        return false;
+    }
+    return _foldsAllItHolds(up) || (_nodeTag(up) === "details" && _detailsSummary(up) !== raw);
 }
 
 // An out-of-flow box a layer above the page paints: a slot stands for it
@@ -38347,10 +38556,7 @@ function _pseudoBase(rule) {
             if (base === "" || /[\s>+~]$/.test(base)) {
                 base += "*";
             }
-            var last = /([.#]?)([\w-]+)$/.exec(base);
-            if (last && base[last.index - 1] === ":") {
-                last = null;
-            }
+            var last = _vLastName(base);
             rule.pseudoSide = at[1];
             rule.pseudoBase = { sel: base, lastKind: last ? last[1] : null, lastName: last ? last[2] : null, list: undefined };
             rule.pseudoBoxy = rule.decls.some(function(d) {

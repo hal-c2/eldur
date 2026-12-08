@@ -207,12 +207,11 @@ impl Emitter<'_, '_> {
         let background = paint_background && !style.background_color.is_transparent();
         let border = sides(style).iter().any(|s| is_visible(s));
         let clips = style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible;
-        // The canvas propagation only takes the colour; gradients stay on
-        // the box, which is close for the body of a page.
-        let gradients = style
-            .background_layers
-            .iter()
-            .any(|l| l.image.is_some() || !matches!(l.clip, eldur_css::BackgroundClip::BorderBox));
+        // The box whose background went to the canvas paints none of it.
+        let gradients = paint_background
+            && style.background_layers.iter().any(|l| {
+                l.image.is_some() || !matches!(l.clip, eldur_css::BackgroundClip::BorderBox)
+            });
         let inset_shadows = style.box_shadow.iter().any(|s| s.inset);
         let shadows = style.box_shadow.iter().any(|s| !s.inset);
         let scrolls = |o: Overflow| matches!(o, Overflow::Auto | Overflow::Scroll);
@@ -482,7 +481,7 @@ impl Emitter<'_, '_> {
             self.shadows(&mut wrapper, style, line);
         }
         let gradients = if deco.gradients {
-            self.gradient_layers(style, &deco.hint, line)
+            self.gradient_layers(style, &deco.hint, true, line)
         } else {
             Vec::new()
         };

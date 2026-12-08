@@ -264,6 +264,36 @@ fn frame_loads() {
 }
 
 #[test]
+fn object_fallback() {
+    check("object_fallback");
+}
+
+#[test]
+fn object_fixed_fallback() {
+    check("object_fixed_fallback");
+}
+
+#[test]
+fn created_nested_sizes() {
+    check("created_nested_sizes");
+}
+
+#[test]
+fn fixed_created_sizes() {
+    check("fixed_created_sizes");
+}
+
+#[test]
+fn iframe_children() {
+    check("iframe_children");
+}
+
+#[test]
+fn inline_holds_blocks() {
+    check("inline_holds_blocks");
+}
+
+#[test]
 fn handler_attributes() {
     check("handler_attributes");
 }
@@ -497,4 +527,9 @@ fn on_computed() {
 #[test]
 fn operations() {
     check("operations");
+}
+
+#[test]
+fn float_dom_order() {
+    check("float_dom_order");
 }

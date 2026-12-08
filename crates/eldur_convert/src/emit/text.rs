@@ -410,6 +410,15 @@ impl Emitter<'_, '_> {
                 Inline::Span(span) => self.span(span, state, m),
                 // A line with boxes is a Flow (see `inline`), not one Text.
                 Inline::Atomic(_) => {}
+                // Where floats were: the line goes on in the next Text. A
+                // break just before them starts that line, which Qt makes
+                // only for something on it.
+                Inline::FloatAnchor => {
+                    if m.plain.ends_with('\n') {
+                        m.plain.push('\u{2060}');
+                        m.styled.push('\u{2060}');
+                    }
+                }
             }
         }
     }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><title>An inline element holding blocks</title>
+<style>
+* { margin: 0; line-height: 1.2; }
+body { font: 20px sans-serif; }
+body.restyled { color: #000001; }
+iframe { float: left; height: 0; width: 0; }
+</style>
+</head>
+<body>
+<p id="a">a</p>
+<map name=""><area href="" shape="rect" coords="2,2,4,4" alt="x"><iframe></iframe><iframe></iframe><form action=""><input type=hidden></form><table><tr><td><p></tbody> </table></map>
+<p id="b">b</p>
+<script>
+// Acid3's map, as its page lays out once a script restyles the body: an
+// inline element holding blocks is split around them (CSS 2 §9.2.1.1), and
+// the lines that holds nothing but floats and hidden content take no height
+// (§9.4.2), so only the table takes room between the paragraphs. A tag a
+// script computes has the runtime lay the page's boxes out itself.
+var tag = ['d', 'iv'].join('');
+document.createElement(tag);
+function topOf(id) {
+  return Math.round(document.getElementById(id).getBoundingClientRect().top);
+}
+setTimeout(function () {
+  document.body.className = 'restyled';
+  setTimeout(function () {
+    var table = document.querySelector('table');
+    console.log('T b ' + topOf('b'));
+    console.log('T table ' + Math.round(table.getBoundingClientRect().top) + ' ' + table.offsetHeight);
+    console.log('T map ' + Math.round(document.querySelector('map').getBoundingClientRect().height));
+    console.log('T done');
+  }, 200);
+}, 50);
+</script>
+</body>
+</html>

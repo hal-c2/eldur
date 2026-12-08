@@ -108,6 +108,10 @@ pub(crate) enum Inline<'a> {
     /// An atomic inline-level box (`inline-block`, `inline-flex`, …): a
     /// box of its own that sits in the line like one big glyph.
     Atomic(Box<LayoutBox<'a>>),
+    /// Where the floats just before this block in its parent were among
+    /// the text: their top is the top of the line this point falls on (CSS
+    /// 2.2 §9.5.1 rule 6). Nothing on the line itself.
+    FloatAnchor,
 }
 
 /// An inline box (`<a>`, `<strong>`, `::before`, …).
@@ -1011,6 +1015,7 @@ fn group<'a>(children: Vec<Child<'a>>, parent: &'a ComputedStyle) -> Content<'a>
             .collect();
         return inline_content(raw, parent);
     }
+    let children = anchor_floats(children, parent);
     let mut blocks = Vec::new();
     let mut run = Vec::new();
     // Out-of-flow boxes that were block-level sit below the line before
@@ -1051,6 +1056,129 @@ fn group<'a>(children: Vec<Child<'a>>, parent: &'a ComputedStyle) -> Content<'a>
     flush(&mut run, &mut blocks);
     blocks.append(&mut below_run);
     Content::Blocks(blocks)
+}
+
+/// Floats in the middle of a paragraph's text leave it one paragraph (CSS
+/// 2.2 §9.5.1 rule 6): the text is collapsed as one, then cut where the
+/// floats were into two anonymous blocks around them, the first ending and
+/// the second starting with an [`Inline::FloatAnchor`]. The floats stand on
+/// the first's last line and the second continues it. The floats keep their
+/// place among the blocks, which is their place in the tree scripts walk.
+/// Done for one run of floats to one side after some text; floats at more
+/// places, beside boxes that leave the flow, or among text laid out as a
+/// line of boxes, keep the blocks of their own between the text before and
+/// after them.
+fn anchor_floats<'a>(children: Vec<Child<'a>>, parent: &'a ComputedStyle) -> Vec<Child<'a>> {
+    let is_float = |c: &Child<'_>| matches!(c, Child::Block(b) if b.style.float != Float::None && !is_out_of_flow(&b.style));
+    let mut out = Vec::with_capacity(children.len());
+    let mut segment: Vec<Child<'a>> = Vec::new();
+    let finish = |segment: &mut Vec<Child<'a>>, out: &mut Vec<Child<'a>>| {
+        let items = std::mem::take(segment);
+        match anchored_split(&items, parent, is_float) {
+            Some((before, after)) => {
+                let anonymous = |items| {
+                    Child::Block(Box::new(LayoutBox {
+                        node: None,
+                        style: Cow::Owned(anonymous_style(parent)),
+                        kind: BoxKind::Block,
+                        content: Content::Inline(items),
+                        marker: None,
+                        pseudo: None,
+                    }))
+                };
+                out.push(anonymous(before));
+                out.extend(items.into_iter().filter(|c| is_float(c)));
+                if let Some(after) = after {
+                    out.push(anonymous(after));
+                }
+            }
+            None => out.extend(items),
+        }
+    };
+    for child in children {
+        match &child {
+            Child::Block(b) if !is_float(&child) && !is_out_of_flow(&b.style) => {
+                finish(&mut segment, &mut out);
+                out.push(child);
+            }
+            _ => segment.push(child),
+        }
+    }
+    finish(&mut segment, &mut out);
+    out
+}
+
+/// The text before and after the one run of floats in `items` (text and
+/// floats only), each with the anchor, when it is anchored there.
+#[allow(clippy::type_complexity)]
+fn anchored_split<'a>(
+    items: &[Child<'a>],
+    parent: &ComputedStyle,
+    is_float: impl Fn(&Child<'_>) -> bool,
+) -> Option<(Vec<Inline<'a>>, Option<Vec<Inline<'a>>>)> {
+    let floats: Vec<usize> = (0..items.len()).filter(|&i| is_float(&items[i])).collect();
+    let (&first, &last) = (floats.first()?, floats.last()?);
+    let side = |i: usize| match &items[i] {
+        Child::Block(b) => b.style.float,
+        Child::Inline(_) => Float::None,
+    };
+    let one_run =
+        last - first + 1 == floats.len() && floats.iter().all(|&i| side(i) == side(first));
+    // Only text and the floats: a box out of the flow sits below a line.
+    let only_text = items
+        .iter()
+        .all(|c| matches!(c, Child::Inline(_)) || is_float(c));
+    if !one_run || !only_text {
+        return None;
+    }
+    let raw: Vec<whitespace::Raw<'a>> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| match c {
+            Child::Inline(r) => Some(r.clone()),
+            Child::Block(_) if i == first => Some(whitespace::Raw::FloatAnchor),
+            Child::Block(_) => None,
+        })
+        .collect();
+    let Content::Inline(mut merged) = inline_content(raw, parent) else {
+        return None;
+    };
+    if crate::emit::needs_inline_flow(&anonymous_style(parent), &merged) {
+        return None;
+    }
+    let at = merged
+        .iter()
+        .position(|i| matches!(i, Inline::FloatAnchor))?;
+    if at == 0 {
+        // No text before the floats: they start the paragraph.
+        return None;
+    }
+    let mut after = merged.split_off(at + 1);
+    let mut before = merged;
+    // The space between is the line's either way: the text after keeps it,
+    // as a line's last space is not measured.
+    let ends_in_space = matches!(
+        before.as_slice(),
+        [.., Inline::Text(t), Inline::FloatAnchor] if t.ends_with(' ')
+    );
+    if ends_in_space {
+        let text = before.len() - 2;
+        if let Inline::Text(t) = &mut before[text] {
+            t.pop();
+            if t.is_empty() {
+                before.remove(text);
+            }
+        }
+        match after.first_mut() {
+            Some(Inline::Text(next)) => next.insert(0, ' '),
+            _ => after.insert(0, Inline::Text(" ".to_owned())),
+        }
+    }
+    let after = (!after.is_empty()).then(|| {
+        after.insert(0, Inline::FloatAnchor);
+        after
+    });
+    Some((before, after))
 }
 
 fn inline_content<'a>(raw: Vec<whitespace::Raw<'a>>, parent: &ComputedStyle) -> Content<'a> {

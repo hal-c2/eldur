@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><title>What a block a script made in another measures</title>
+<style>body { margin: 0; font: 16px/20px sans-serif; } div { color: #000001; }</style>
+</head>
+<body>
+<p>static</p>
+<script>
+// A block is as tall as what is in its flow (CSS 2 §10.6.3): an empty one is
+// 0 tall, and one holding only another block is as tall as that block's line.
+function rects(e) {
+  return e.id + ' ' + e.getClientRects().length + ' ' + e.offsetWidth + 'x' + e.offsetHeight;
+}
+setTimeout(function () {
+  var empty = document.createElement('div');
+  empty.id = 'empty';
+  document.body.appendChild(empty);
+  var holds = document.createElement('div');
+  holds.id = 'holdsblock';
+  var inner = document.createElement('div');
+  inner.id = 'inner';
+  inner.appendChild(document.createTextNode('x'));
+  holds.appendChild(inner);
+  document.body.appendChild(holds);
+  setTimeout(function () {
+    [empty, holds, inner].forEach(function (e) { console.log('T ' + rects(e)); });
+    console.log('T done');
+  }, 100);
+}, 50);
+</script>
+</body>
+</html>

@@ -34,6 +34,14 @@ const ELDUR_FILTER_FRAG: &str = include_str!("eldur_filter.frag");
 const ELDUR_TEXT_SHADOW_QML: &str = include_str!("EldurTextShadow.qml");
 use inline::{ELDUR_INLINE_BOX_QML, ELDUR_LINES_QML, ELDUR_RUN_QML};
 pub(crate) use inline::{has_atomic, name_runs, needs_lines_for_boxes};
+
+/// Whether `items`, in a block styled `style`, are laid out as a line of
+/// boxes (`inline_flow`) rather than as one `Text`.
+pub(crate) fn needs_inline_flow(style: &ComputedStyle, items: &[crate::boxes::Inline<'_>]) -> bool {
+    inline::has_atomic(items)
+        || inline::needs_lines_for_runs(style, items)
+        || inline::needs_lines_for_boxes(items)
+}
 mod inline_model;
 mod keyframes;
 mod links;
@@ -62,7 +70,7 @@ use eldur_dom::{Document, NodeId};
 use eldur_js::TargetKind;
 use eldur_qml::{Member, Object, Value};
 
-use crate::boxes::{self, BoxKind, Content, LayoutBox, describe, display_name, node_line};
+use crate::boxes::{self, BoxKind, Content, Inline, LayoutBox, describe, display_name, node_line};
 use crate::diag::Diagnostics;
 use crate::{Options, RootKind};
 use flow::{Emitted, Escape, MarginSet, has_height};
@@ -215,6 +223,13 @@ pub(crate) struct Emitter<'a, 'd> {
     /// The floats whose lines the block formatting context being emitted
     /// cuts.
     wrap: Option<flow::Wrap>,
+    /// The `Text` just emitted ends where floats were among its paragraph's
+    /// text ([`crate::boxes::Inline::FloatAnchor`]): its id.
+    anchor_end: Option<String>,
+    /// The `Text` the next one that starts at floats' anchor continues the
+    /// last line of, and that one's id once emitted.
+    continue_from: Option<String>,
+    continued: Option<String>,
     /// QML modules the emitted objects need beyond the default imports.
     pub imports: std::collections::BTreeSet<&'static str>,
     /// The file each `<img>` shows.
@@ -398,6 +413,9 @@ impl<'a, 'd> Emitter<'a, 'd> {
             floats_overflow: false,
             overflowed_floats: None,
             wrap: None,
+            anchor_end: None,
+            continue_from: None,
+            continued: None,
             imports: std::collections::BTreeSet::new(),
             images: BTreeMap::new(),
             background_images: BTreeMap::new(),
@@ -456,21 +474,36 @@ impl<'a, 'd> Emitter<'a, 'd> {
         body: Option<&ComputedStyle>,
     ) -> Object {
         let viewport = &self.options.viewport;
-        let canvas = match tree {
-            Some(html) if !html.style.background_color.is_transparent() => {
+        // CSS Backgrounds 3 §2.11.2: the root's background, or the body's when
+        // the root has none, colour and images, is the canvas's.
+        let has_background = |s: &ComputedStyle| {
+            !s.background_color.is_transparent()
+                || s.background_layers.iter().any(|l| l.image.is_some())
+        };
+        let canvas_style = match tree {
+            Some(html) if has_background(&html.style) => {
                 self.canvas_node = html.node;
-                html.style.background_color
+                Some(html.style.as_ref().clone())
             }
             _ => match (body, self.doc.body()) {
-                (Some(style), Some(node)) if !style.background_color.is_transparent() => {
+                (Some(style), Some(node)) if has_background(style) => {
                     self.canvas_node = Some(node);
-                    style.background_color
+                    Some(style.clone())
                 }
-                _ => eldur_css::Rgba::WHITE,
+                _ => None,
             },
         };
+        let canvas = canvas_style
+            .as_ref()
+            .map(|s| s.background_color)
+            .filter(|c| !c.is_transparent())
+            .unwrap_or(eldur_css::Rgba::WHITE);
 
-        self.backdrop = Some(canvas);
+        // Over a canvas image, what is behind a box is no one colour.
+        let canvas_images = canvas_style
+            .as_ref()
+            .is_some_and(|s| s.background_layers.iter().any(|l| l.image.is_some()));
+        self.backdrop = (!canvas_images).then_some(canvas);
         let mut root = match self.options.root {
             RootKind::Window => {
                 let mut window = Object::new("ApplicationWindow").with_id(ROOT_ID);
@@ -596,12 +629,58 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 target.qml_id = PAGE_ID.to_owned();
             }
             page.id = Some(PAGE_ID.to_owned());
-            let mut width = format!("{FLICKABLE_ID}.width");
-            if ml + mr != 0.0 {
-                width = format!("{width} - {}", units::fmt_number(units::round(ml + mr)));
+            // Sized as any block against the initial containing block, the
+            // window (CSS 2 §10.3.3): its own width, or the window's less its
+            // margins.
+            let insets = self.insets(&html.style, line);
+            let extra = match html.style.box_sizing {
+                eldur_css::BoxSizing::ContentBox => insets.horizontal(),
+                eldur_css::BoxSizing::BorderBox => 0.0,
+            };
+            let own = |size: &Size| match size {
+                Size::Length(l) => Some(match l.as_px() {
+                    Some(px) => units::fmt_number(units::round(px + extra)),
+                    None if extra == 0.0 => units::length_expr(l, &format!("{FLICKABLE_ID}.width")),
+                    None => format!(
+                        "{} + {}",
+                        units::length_expr(l, &format!("{FLICKABLE_ID}.width")),
+                        units::fmt_number(units::round(extra))
+                    ),
+                }),
+                _ => None,
+            };
+            let own_width = own(&html.style.width);
+            let mut width = own_width.clone().unwrap_or_else(|| {
+                let mut width = format!("{FLICKABLE_ID}.width");
+                if ml + mr != 0.0 {
+                    width = format!("{width} - {}", units::fmt_number(units::round(ml + mr)));
+                }
+                width
+            });
+            if let Some(max) = own(&html.style.max_width) {
+                width = format!("Math.min({width}, {max})");
+            }
+            if let Some(min) = own(&html.style.min_width) {
+                width = format!("Math.max({width}, {min})");
             }
             page.set("width", Value::expr(width));
-            if ml != 0.0 {
+            let auto_left = html.style.margin.left == LengthAuto::Auto;
+            let auto_right = html.style.margin.right == LengthAuto::Auto;
+            if own_width.is_some() && auto_left {
+                // Auto margins share what the width leaves of the window, and
+                // are zero when it leaves nothing (§10.3.3).
+                page.set(
+                    "x",
+                    Value::expr(if auto_right {
+                        format!("Math.max(0, ({FLICKABLE_ID}.width - width) / 2)")
+                    } else {
+                        format!(
+                            "Math.max(0, {FLICKABLE_ID}.width - width - {})",
+                            units::fmt_number(units::round(mr))
+                        )
+                    }),
+                );
+            } else if ml != 0.0 {
                 page.set("x", number(ml));
             }
             if mt != 0.0 {
@@ -614,11 +693,13 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     units::fmt_number(units::round(mt + mb))
                 );
             }
-            if html.style.width != Size::Auto || html.style.max_width != Size::None {
+            if !matches!(html.style.width, Size::Auto | Size::Length(_))
+                || !matches!(html.style.max_width, Size::None | Size::Length(_))
+            {
                 self.diags.info(
                     "css",
                     line,
-                    "the root element always spans the window width".to_owned(),
+                    "the root element's intrinsic width is taken as the window's".to_owned(),
                 );
             }
             let initial = std::mem::take(&mut self.abs_block.overlays);
@@ -639,6 +720,12 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 flickable
                     .members
                     .push(Member::Comment(describe(self.doc, node)));
+            }
+            if let Some(layers) = canvas_style
+                .as_ref()
+                .and_then(|from| self.canvas_layers(&html.style, from, line))
+            {
+                flickable.push_child(layers);
             }
             flickable.push_child(page);
             if !above.is_empty() {
@@ -1065,9 +1152,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 column.obj.map(|o| (o, "Content"))
             }
             Content::Inline(items)
-                if inline::has_atomic(items)
-                    || inline::needs_lines_for_runs(style, items)
-                    || inline::needs_lines_for_boxes(items)
+                if needs_inline_flow(style, items)
                     // RichText has no `lineLaidOut` to make the triangle's room.
                     || (b.marker.as_ref().is_some_and(|m| m.in_line)
                         && text::needs_html(items, &text::font_family(&style.font_family))) =>
@@ -1079,8 +1164,36 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 Some((flow, "Content"))
             }
             Content::Inline(items) => {
+                let continues = matches!(items.first(), Some(Inline::FloatAnchor))
+                    .then(|| self.continue_from.take())
+                    .flatten();
+                // Not continuing a line, the text after floats starts its own,
+                // whose first space collapses away.
+                let trimmed;
+                let items = match items.as_slice() {
+                    [Inline::FloatAnchor, Inline::Text(t), rest @ ..]
+                        if continues.is_none() && t.starts_with(' ') =>
+                    {
+                        let t = t[1..].to_owned();
+                        trimmed = (!t.is_empty())
+                            .then_some(Inline::Text(t))
+                            .into_iter()
+                            .chain(rest.iter().cloned())
+                            .collect::<Vec<_>>();
+                        &trimmed
+                    }
+                    _ => items,
+                };
                 let mut text = self.text(style, decoration, items, line);
                 self.wrap_lines(&mut text);
+                if let Some(before) = continues {
+                    let id = self.claim_text_id(&mut text, "continued text");
+                    self.continue_line(&mut text, &before);
+                    self.continued = Some(id);
+                }
+                if matches!(items.last(), Some(Inline::FloatAnchor)) && self.wrap.is_none() {
+                    self.anchor_end = Some(self.claim_text_id(&mut text, "anchored text"));
+                }
                 if self.runtime_dom {
                     self.declare_inline_model(&mut text, b, decoration, items);
                 }
