@@ -384,8 +384,11 @@ pub(crate) fn collect(
     warn_of_what_has_no_counterpart(doc, &analysis, diags);
     let mut matches = HashMap::new();
     let mut wanted: HashSet<NodeId> = keys.values().copied().collect();
+    // A query by id for every name a script assigns, most matching nothing:
+    // one walk answers them all.
+    let by_id = doc.elements_by_id();
     for query in &analysis.queries {
-        let found = resolve(doc, query, diags);
+        let found = resolve(doc, &by_id, query, diags);
         wanted.extend(found.iter().copied());
         matches.insert(query.clone(), found);
     }
@@ -843,9 +846,14 @@ fn runs_as_classic_script(attrs: &str) -> bool {
     })
 }
 
-fn resolve(doc: &Document, query: &DomQuery, diags: &mut Diagnostics) -> Vec<NodeId> {
+fn resolve(
+    doc: &Document,
+    by_id: &HashMap<&str, NodeId>,
+    query: &DomQuery,
+    diags: &mut Diagnostics,
+) -> Vec<NodeId> {
     let (text, first_only) = match query {
-        DomQuery::ById(id) => return doc.element_by_id(id).into_iter().collect(),
+        DomQuery::ById(id) => return by_id.get(id.as_str()).copied().into_iter().collect(),
         DomQuery::Selector(s) => (s, true),
         DomQuery::SelectorAll(s) => (s, false),
     };
@@ -1455,6 +1463,7 @@ mod tests {
         let mut diags = Diagnostics::new("t");
         resolve(
             &doc,
+            &doc.elements_by_id(),
             &DomQuery::SelectorAll(selector.to_owned()),
             &mut diags,
         )
@@ -1486,11 +1495,43 @@ mod tests {
         assert_eq!(select(html, "li:not(:first-child)").len(), 2);
     }
 
+    /// Every query by id is answered from one index of the document's ids,
+    /// which keeps the first element of an id given twice, as
+    /// `getElementById` does.
+    #[test]
+    fn a_query_by_id_finds_the_first_element_of_that_id() {
+        let doc =
+            Document::parse(r#"<p id="x" class="one"></p><div><p id="x" class="two"></p></div>"#);
+        let mut diags = Diagnostics::new("t");
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::ById("x".to_owned()),
+            &mut diags,
+        );
+        assert_eq!(
+            found.iter().map(|&n| describe(&doc, n)).collect::<Vec<_>>(),
+            [r#"<p id="x" class="one">"#]
+        );
+        let none = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::ById("y".to_owned()),
+            &mut diags,
+        );
+        assert!(none.is_empty());
+    }
+
     #[test]
     fn first_only_query_takes_the_first_match() {
         let doc = Document::parse("<p>1</p><p>2</p>");
         let mut diags = Diagnostics::new("t");
-        let found = resolve(&doc, &DomQuery::Selector("p".to_owned()), &mut diags);
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::Selector("p".to_owned()),
+            &mut diags,
+        );
         assert_eq!(found.len(), 1);
     }
 
@@ -1498,7 +1539,12 @@ mod tests {
     fn invalid_selectors_are_reported_and_match_nothing() {
         let doc = Document::parse("<p>1</p>");
         let mut diags = Diagnostics::new("t");
-        let found = resolve(&doc, &DomQuery::SelectorAll("p[".to_owned()), &mut diags);
+        let found = resolve(
+            &doc,
+            &doc.elements_by_id(),
+            &DomQuery::SelectorAll("p[".to_owned()),
+            &mut diags,
+        );
         assert!(found.is_empty());
         assert_eq!(diags.into_vec().len(), 1);
     }

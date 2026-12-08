@@ -535,3 +535,18 @@ fn a_used_symbol_is_sized_where_it_is_drawn() {
     );
     assert_eq!(root("unsized"), format!("{ns} id=\"unsized\">"));
 }
+
+#[test]
+fn the_id_index_keeps_each_ids_first_element() {
+    let doc = Document::parse(
+        r#"<div id="a" class="one"></div><p id="b"></p><div><span id="a" class="two"></span></div><i id=""></i>"#,
+    );
+    let index = doc.elements_by_id();
+    assert_eq!(index.len(), 2, "{index:?}");
+    for id in ["a", "b"] {
+        assert_eq!(index.get(id).copied(), doc.element_by_id(id), "{id}");
+    }
+    let first = doc.element(index["a"]).expect("element");
+    assert_eq!(first.attr("class"), Some("one"));
+    assert!(!index.contains_key(""));
+}

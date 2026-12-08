@@ -574,6 +574,20 @@ impl Document {
             .find(|&n| self.element(n).and_then(Element::id) == Some(id))
     }
 
+    /// Each id's element as [`Document::element_by_id`] finds it, the first
+    /// in tree order, from one walk: what looks up many ids, most of them
+    /// matching nothing, asks this instead of walking once per id.
+    #[must_use]
+    pub fn elements_by_id(&self) -> std::collections::HashMap<&str, NodeId> {
+        let mut found = std::collections::HashMap::new();
+        for n in self.descendants(self.root()) {
+            if let Some(id) = self.element(n).and_then(Element::id) {
+                found.entry(id).or_insert(n);
+            }
+        }
+        found
+    }
+
     #[must_use]
     pub fn html(&self) -> Option<NodeId> {
         self.first_element_by_name("html")
