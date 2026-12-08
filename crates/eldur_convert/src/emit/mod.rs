@@ -1178,14 +1178,14 @@ impl<'a, 'd> Emitter<'a, 'd> {
                 Some((flow, "Content"))
             }
             Content::Inline(items) => {
-                let continues = matches!(items.first(), Some(Inline::FloatAnchor))
+                let continues = matches!(items.first(), Some(Inline::FloatAnchor(_)))
                     .then(|| self.continue_from.take())
                     .flatten();
                 // Not continuing a line, the text after floats starts its own,
                 // whose first space collapses away.
                 let trimmed;
                 let items = match items.as_slice() {
-                    [Inline::FloatAnchor, Inline::Text(t), rest @ ..]
+                    [Inline::FloatAnchor(_), Inline::Text(t), rest @ ..]
                         if continues.is_none() && t.starts_with(' ') =>
                     {
                         let t = t[1..].to_owned();
@@ -1205,7 +1205,7 @@ impl<'a, 'd> Emitter<'a, 'd> {
                     self.continue_line(&mut text, &before);
                     self.continued = Some(id);
                 }
-                if matches!(items.last(), Some(Inline::FloatAnchor)) && self.wrap.is_none() {
+                if matches!(items.last(), Some(Inline::FloatAnchor(_))) && self.wrap.is_none() {
                     self.anchor_end = Some(self.claim_text_id(&mut text, "anchored text"));
                 }
                 if self.runtime_dom {

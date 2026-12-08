@@ -1050,7 +1050,7 @@ pub(super) fn holds_level(b: &LayoutBox<'_>) -> bool {
                     || (!boxes::is_context_at_auto(s.style) && s.children.iter().any(inline))
             }
             Inline::Atomic(b) => b.style.z_index.is_some() || holds_level(b),
-            Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor => false,
+            Inline::Text(_) | Inline::LineBreak | Inline::FloatAnchor(_) => false,
         }
     }
     if boxes::is_context_at_auto(&b.style) {
