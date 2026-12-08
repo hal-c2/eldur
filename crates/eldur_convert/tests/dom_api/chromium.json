@@ -519,6 +519,13 @@
     "T awaited 4 4",
     "T done"
   ],
+  "window_name_undefined": [
+    "T read ReferenceError",
+    "T call ReferenceError",
+    "T bump ReferenceError false",
+    "T named Named",
+    "T done"
+  ],
   "written_map": [
     "T walk BODY P #\"a\" SCRIPT MAP AREA IFRAME #\"FAIL\" IFRAME #\"FAIL\" IFRAME FORM INPUT TABLE TBODY TR TD P P #\"z\" SCRIPT",
     "T map last TABLE kids 6",

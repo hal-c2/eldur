@@ -3612,7 +3612,7 @@ console.log(Phantom, Named, Tagged, OptLength, OptElement, Deeper);
 /// Whether the window answers to `name`: its own property, or an element by
 /// that id, which named access finds and `in` does not.
 fn maybe_window_has(name: &str) -> String {
-    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== undefined")
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== void 0")
 }
 
 /// What a bare read of `name` becomes when a script may have set it on the

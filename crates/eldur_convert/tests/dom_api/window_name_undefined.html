@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>Window name guards under a shadowed undefined</title></head>
+<body>
+<div id="Named"></div>
+<script>
+// A name a script may have set on the window, read where a parameter named
+// `undefined` is in scope: the window has no such property, so the bare
+// name throws, and an element of that id is still what the name is.
+(function(w) { void arguments[1]; if (w.nope) { w.Never = 1; w.Named = 2; } })(window);
+function read(undefined) { try { return 'value ' + Never; } catch (e) { return e.name; } }
+console.log('T read ' + read(1));
+function call(undefined) { try { Never(); return 'called'; } catch (e) { return e.name; } }
+console.log('T call ' + call(1));
+function bump(undefined) { try { Never += 1; return 'bumped'; } catch (e) { return e.name + ' ' + ('Never' in window); } }
+console.log('T bump ' + bump(1));
+function named(undefined) { return Named.id; }
+console.log('T named ' + named(1));
+console.log('T done');
+</script>
+</body></html>

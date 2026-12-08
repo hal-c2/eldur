@@ -3000,8 +3000,9 @@ fn runtime_global(name: &str) -> Option<&'static str> {
 /// one of the window's named properties (HTML §7.2.2.3). `in` sees no
 /// element, as the window's proxy traps `get` alone; a get of a name the
 /// window has no property of runs no getter, and finds the element if any.
+/// `void 0`, not `undefined`, which a page's parameter or local may name.
 fn maybe_window_has(name: &str) -> String {
-    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== undefined")
+    format!("\"{name}\" in Eldur.window || Eldur.window.{name} !== void 0")
 }
 
 /// A read of `name`, a name a script may have set on the window: what the
