@@ -618,6 +618,14 @@ impl<'a, 'd> Emitter<'a, 'd> {
             {
                 flickable.set("interactive", false);
             }
+            if matches!(self.viewport_overflow.0, Overflow::Hidden | Overflow::Clip) {
+                flickable.set("flickableDirection", Value::expr("Flickable.VerticalFlick"));
+                for input in flickable.children_mut() {
+                    if input.type_name == "EldurScrollInput" {
+                        input.set("userScrollsX", false);
+                    }
+                }
+            }
             let mut page = if emitted.collapse_through {
                 Object::new("Item")
             } else {
@@ -702,7 +710,8 @@ impl<'a, 'd> Emitter<'a, 'd> {
             }
             // The page scrolls sideways as far as the root's margin box
             // reaches past the window, as Chromium's `scrollWidth` has it,
-            // whatever its `overflow-x`: keys and the wheel move it there too.
+            // whatever its `overflow-x`: a script moves it there, and the
+            // user does unless `overflow-x` is hidden.
             let mut reach = format!("{PAGE_ID}.x + {PAGE_ID}.width");
             if mr != 0.0 {
                 reach = format!("{reach} + {}", units::fmt_number(units::round(mr)));

@@ -1,23 +1,45 @@
 //! A root element wider than the window scrolls sideways as far as its
 //! margin box reaches. At 800×600 Chromium 158 (Playwright, `--disable-gpu`)
 //! gives the scrolling element's `scrollWidth`, and `scrollX` after
-//! `scrollTo(1e6, 0)`, as in `CASES`; an `overflow-x: hidden` root still
-//! scrolls by its keys and wheel there, so it scrolls here too.
+//! `scrollTo(1e6, 0)`, as in `CASES`; an `overflow-x: hidden` root scrolls
+//! there too. Whether the user moves it sideways is Chromium's too, from
+//! Playwright's `mouse.wheel(150, 0)` and an `ArrowRight` press: not past an
+//! `overflow-x: hidden` root, which still scrolls down by the wheel.
 
 mod support;
 
 use eldur_convert::{Input, NoResources, Options};
 
-/// The root's style, Chromium's `scrollWidth` and its furthest `scrollX`.
-const CASES: &[(&str, &str, f64, f64)] = &[
-    ("wide", "width:1200px", 1200.0, 400.0),
-    ("left", "width:1200px;margin-left:50px", 1250.0, 450.0),
-    ("right", "width:1200px;margin-right:50px", 1250.0, 450.0),
-    ("padded", "width:1200px;padding:0 100px", 1400.0, 600.0),
-    ("centred", "width:1200px;margin:0 auto", 1200.0, 400.0),
-    ("least", "min-width:1000px", 1000.0, 200.0),
-    ("hidden", "width:1200px;overflow-x:hidden", 1200.0, 400.0),
-    ("plain", "", 800.0, 0.0),
+/// The root's style, Chromium's `scrollWidth`, its furthest `scrollX`, and
+/// whether the wheel and the keys move it sideways.
+const CASES: &[(&str, &str, f64, f64, bool)] = &[
+    ("wide", "width:1200px", 1200.0, 400.0, true),
+    ("left", "width:1200px;margin-left:50px", 1250.0, 450.0, true),
+    (
+        "right",
+        "width:1200px;margin-right:50px",
+        1250.0,
+        450.0,
+        true,
+    ),
+    (
+        "padded",
+        "width:1200px;padding:0 100px",
+        1400.0,
+        600.0,
+        true,
+    ),
+    ("centred", "width:1200px;margin:0 auto", 1200.0, 400.0, true),
+    ("least", "min-width:1000px", 1000.0, 200.0, true),
+    (
+        "hidden",
+        "width:1200px;overflow-x:hidden",
+        1200.0,
+        400.0,
+        false,
+    ),
+    ("auto", "width:1200px;overflow-x:auto", 1200.0, 400.0, true),
+    ("plain", "", 800.0, 0.0, false),
 ];
 
 const TEST: &str = r###"
@@ -68,6 +90,18 @@ TestCase {
                   "contentWidth " + flick.contentWidth)
         const input = inputOf(flick, flick)
         verify(input, "no scroll input")
+        page.visible = true
+        const view = page.contentItem
+        waitForRendering(view)
+        mouseMove(view, 400, 300)
+        mouseWheel(view, 400, 300, -120, 0)
+        compare(flick.contentX > 0, data.user, "wheel sideways: contentX " + flick.contentX)
+        flick.contentX = 0
+        input.keyStep(Qt.Key_Right)
+        compare(flick.contentX > 0, data.user, "right arrow: contentX " + flick.contentX)
+        flick.contentX = 0
+        mouseWheel(view, 400, 300, 0, -120)
+        verify(flick.contentY > 0, "wheel down: contentY " + flick.contentY)
         input.moveTo(1e6, 0)
         verify(Math.abs(flick.contentX - data.furthest) < 1, "contentX " + flick.contentX)
     }
@@ -82,9 +116,10 @@ fn a_root_wider_than_the_window_scrolls_sideways() {
     }
     let dir = std::env::temp_dir().join(format!("eldur-viewport-width-{}", std::process::id()));
     let mut cases = String::from("[");
-    for (tag, style, scroll_width, furthest) in CASES {
+    for (tag, style, scroll_width, furthest, user) in CASES {
+        // Tall enough that the wheel has somewhere to take it down.
         let html = format!(
-            "<!DOCTYPE html><html style=\"{style}\"><body style=\"margin:0\"><p>x</p></body></html>"
+            "<!DOCTYPE html><html style=\"{style}\"><body style=\"margin:0;height:2000px\"><p>x</p></body></html>"
         );
         let out = eldur_convert::convert(
             &Input {
@@ -104,7 +139,7 @@ fn a_root_wider_than_the_window_scrolls_sideways() {
             std::fs::write(path, &file.contents).expect("write output");
         }
         cases.push_str(&format!(
-            "{{ tag: \"{tag}\", scrollWidth: {scroll_width}, furthest: {furthest} }}, "
+            "{{ tag: \"{tag}\", scrollWidth: {scroll_width}, furthest: {furthest}, user: {user} }}, "
         ));
     }
     cases.push(']');
