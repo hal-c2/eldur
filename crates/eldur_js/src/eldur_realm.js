@@ -3613,17 +3613,23 @@ function _timerInsert(t) {
     _timers.splice(at, 0, t);
 }
 
-function _scheduleTimer(callback, delay, repeat, extraArgs, page) {
+// `drop`, when given, is called instead of the callback should its page have
+// gone by the time it is due.
+function _scheduleTimer(callback, delay, repeat, extraArgs, page, drop) {
     if (typeof callback !== "function") {
         return 0;
     }
     var id = _nextTimerId++;
     var ms = Math.max(0, Number(delay) || 0);
-    _timerInsert({
+    var t = {
         id: id, ms: ms, due: Date.now() + ms, seq: _timerSeq++,
         repeat: Boolean(repeat), callback: callback, args: extraArgs,
         page: page === undefined ? Host.portPage() : page
-    });
+    };
+    if (drop) {
+        t.drop = drop;
+    }
+    _timerInsert(t);
     _wakeForTimers();
     return id;
 }
@@ -5469,15 +5475,11 @@ function _receiveKind(message) {
 // `page`, when the host names one, is the page whose task it is, which need
 // not be the page on top.
 function _hostTask(id, ms, page) {
-    var timer = _scheduleTimer(function() {
+    // Its drop is set as it is queued: many queued in one turn are each
+    // appended, with no walk of the queue.
+    _scheduleTimer(function() {
         _hostRuns(Host.portTask, Host, [id]);
-    }, ms || 0, false, [], page);
-    for (var i = 0; i < _timers.length; ++i) {
-        if (_timers[i].id === timer) {
-            _timers[i].drop = function() { Host.portTaskDrop(id); };
-            break;
-        }
-    }
+    }, ms || 0, false, [], page, function() { Host.portTaskDrop(id); });
 }
 
 Host.portConnect(_receive);
