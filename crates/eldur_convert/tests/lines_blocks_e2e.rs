@@ -899,3 +899,117 @@ TestCase {
 "#,
     );
 }
+
+/// `THREE_SIZES` with all three made block-level by `step(1)`.
+const ALL_AT_ONCE: &str = "function step(n) {
+  ['a', 'b', 'c'].forEach(function(id) { document.getElementById(id)['style'].display = 'block'; });
+}
+function sizes() {
+  return ['a', 'b', 'c', 'd'].map(function(id) {
+    var r = document.getElementById(id).getBoundingClientRect();
+    return id === 'd' ? r.height : r.top;
+  }).map(function(n) { return n.toFixed(1); }).join(' ');
+}";
+
+/// Chromium 158 (Playwright's headless shell), 1280×800, for
+/// `<div>{a}{b}{c}after</div>` with `a` a hidden video 10px tall with a
+/// 20px bottom margin, `b` an inline-block `height: 0` holding "text"
+/// with margins of 30px and 40px, and `c` a hidden video with a 10px top
+/// margin, all three made block-level at once. B has no height, but it
+/// has a line box, so it is no empty block the margins collapse through
+/// (CSS 2.2 §8.3.1): its top margin collapses with A's, at 40.0, and C is
+/// past its 40px bottom margin, at 80.0, not 50.0; the div is 140.0 tall.
+#[test]
+fn margins_do_not_collapse_through_a_zero_height_block_with_text() {
+    if support::no_qt() {
+        return;
+    }
+    let a = "<video id=\"a\" style=\"display:none;height:10px;margin-bottom:20px\"></video>";
+    let b = "<span id=\"b\" style=\"display:inline-block;height:0;margin:30px 0 40px\">text</span>";
+    let c = "<video id=\"c\" style=\"display:none;margin-top:10px\"></video>";
+    run(&Case {
+        name: "zero-text",
+        page: format!("<div id=\"d\">{a}{b}{c}after</div><script>{ALL_AT_ONCE}</script>"),
+        qml: "",
+        expected: &["0.0 30.0 0.0 70.0", "0.0 40.0 80.0 140.0"],
+    });
+}
+
+/// Chromium 158 (Playwright's headless shell), 1280×800, as for
+/// `margins_collapse_through_an_empty_block_level_box`, with the empty B
+/// made `flow-root`, `flex`, `grid` or `table` (`setBlockLevel`'s `root`):
+/// each is a formatting context's root, which margins do not collapse
+/// through (CSS 2.2 §8.3.1). Its top margin still collapses with A's, so
+/// it is at 40.0, and its bottom one with C's: C is at 80.0, not 50.0, and
+/// the lines are 140.0 tall. Made `block` again, it is an empty block they
+/// collapse through.
+#[test]
+fn margins_do_not_collapse_through_an_empty_flow_root() {
+    if support::no_qt() {
+        return;
+    }
+    run_with_lines(
+        "flow-root",
+        r#"
+import QtQuick
+import QtQuick.Layouts
+import QtTest
+
+Item {
+    width: 300
+    height: 300
+
+    EldurLines {
+        id: lines
+        width: 300
+        font.family: "Arial"
+        font.pixelSize: 16
+        lineHeight: 20
+
+        Rectangle {
+            id: a
+            property string eldurTag: "video"
+            width: 60; height: 10
+            Layout.bottomMargin: 20
+        }
+        Item {
+            id: b
+            property string eldurTag: "span"
+            Layout.topMargin: 30
+            Layout.bottomMargin: 40
+        }
+        Rectangle {
+            id: c
+            property string eldurTag: "video"
+            width: 60; height: 40
+            Layout.topMargin: 10
+        }
+        Text { font: lines.font; text: "after" }
+    }
+
+TestCase {
+    name: "LinesFlowRoot"
+    when: windowShown
+
+    function tops() {
+        return [a.y, b.y, c.y, lines.implicitHeight].map(function(n) { return n.toFixed(1); }).join(" ")
+    }
+
+    function test_flow_root() {
+        lines.setBlockLevel(a, true)
+        lines.setBlockLevel(b, true, true)
+        lines.setBlockLevel(c, true)
+        lines.settleLines()
+        compare(tops(), "0.0 40.0 80.0 140.0")
+        lines.setBlockLevel(b, true, false)
+        lines.settleLines()
+        compare(tops(), "0.0 40.0 50.0 110.0")
+        lines.setBlockLevel(b, true, true)
+        lines.settleLines()
+        compare(tops(), "0.0 40.0 80.0 140.0")
+    }
+}
+}
+"#,
+    );
+}

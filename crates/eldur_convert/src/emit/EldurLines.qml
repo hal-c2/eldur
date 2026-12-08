@@ -46,6 +46,10 @@ Item {
     // Boxes a script made block-level, which the converter wrote as boxes on
     // the lines: each takes a line of its own (CSS 2.2 §9.2.1.1).
     property var _blockLevel: new Set()
+    // Those of them that are a formatting context's root (`flow-root`,
+    // `flex`, `grid`, `table`): no margin collapses through one, however
+    // empty it is (CSS 2.2 §8.3.1).
+    property var _contextRoots: new Set()
     // Lines inside these, on a line, with whether they wrap of their own
     // (`white-space`): on a line they are kept to one, and that is theirs
     // again once they are block-level, or gone.
@@ -141,14 +145,21 @@ Item {
     // again: the room they take at the run's ends, in place of the converter's
     // `eldurMarginLeft`/`eldurMarginRight`, and the `EldurInlineBox`es that
     // paint them on the run's lines.
-    function setBlockLevel(item, on) {
-        if (on === _blockLevel.has(item)) {
+    // `root` says a block-level box is a formatting context's root.
+    function setBlockLevel(item, on, root) {
+        const isRoot = on && root === true;
+        if (on === _blockLevel.has(item) && isRoot === _contextRoots.has(item)) {
             return;
         }
         if (on) {
             _blockLevel.add(item);
         } else {
             _blockLevel.delete(item);
+        }
+        if (isRoot) {
+            _contextRoots.add(item);
+        } else {
+            _contextRoots.delete(item);
         }
         schedule();
     }
@@ -218,6 +229,39 @@ Item {
     // its margins do not collapse through it (CSS 2.2 §8.3.1).
     readonly property var _replacedTags: ["audio", "canvas", "embed", "iframe", "img", "input",
                                           "object", "select", "textarea", "video"]
+
+    // Whether margins collapse through a block-level box: one with no
+    // height, no line box and nothing in flow with a height, that is not
+    // replaced content or a formatting context's root (CSS 2.2 §8.3.1).
+    function _collapsesThrough(item, edges) {
+        if (edges.height !== 0 || _contextRoots.has(item) || _replaced(item)) {
+            return false;
+        }
+        const box = item.eldurPlacesBox === true
+            ? Array.from(item.children).find(k => !_layerPart(k)) || item : item;
+        return !_holdsContent(box);
+    }
+
+    // Text drawn on a line, lines, or a box with a height, in `item` or what
+    // it holds in flow: text that is only collapsible spaces makes no line.
+    function _holdsContent(item) {
+        if (_isText(item)) {
+            return item.visible && /[^ \t\n\r\f]/.test(_plain(item));
+        }
+        if (typeof item.firstBaseline === "number" && item.hasLines === true) {
+            return true;
+        }
+        for (const kid of Array.from(item.children)) {
+            // A box taken out of flow has a slot where it would be.
+            if (!kid.visible || _layerPart(kid) || kid.eldurSlot !== undefined) {
+                continue;
+            }
+            if (kid.height > 0 || _replaced(kid) || _holdsContent(kid)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     function _replaced(item) {
         const box = item.eldurPlacesBox === true
@@ -629,7 +673,7 @@ Item {
             entry.top = flow.top + _gap(above);
             entry.inset = edges.inset;
             _besideFloat(entry, edges);
-            if (edges.height === 0 && !_replaced(entry.block)) {
+            if (_collapsesThrough(entry.block, edges)) {
                 // Its margins adjoin each other, and so do those before it
                 // and those after it: it is where it would be without its
                 // bottom one, and the flow has not moved.
@@ -797,6 +841,7 @@ Item {
         for (const item of Array.from(_blockLevel)) {
             if (children.indexOf(item) === -1) {
                 _blockLevel.delete(item);
+                _contextRoots.delete(item);
             }
         }
         for (const [item, own] of Array.from(_ownWrap)) {
