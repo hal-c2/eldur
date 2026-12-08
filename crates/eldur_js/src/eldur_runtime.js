@@ -4623,7 +4623,9 @@ function _mediaFirstFrame(raw, st) {
 // A new stream's output can still hold the last stream's frame, and its
 // `sourceRect` (Qt 6.11's FFmpeg backend keeps it): that is no frame of
 // the new one, which is only told by the rect changing or, a frame the same
-// size, by the sink's next frame, watched for until then.
+// size, by the sink's next frame, watched for until then. An empty frame
+// (the renderer sends one for a frame it could not decode, or as it hands
+// the sink over) is none: the sink's size, which is that frame's, says so.
 function _mediaStaleFrame(raw, st) {
     var out = raw.eldurVideoOutput;
     if (!out || !(out.sourceRect.width > 0)) {
@@ -4638,11 +4640,11 @@ function _mediaStaleFrame(raw, st) {
         if (!st.staleFrame || !st.stream) {
             return;
         }
-        _mediaFreshFrame(st);
-        var size = sink.videoSize && sink.videoSize.width > 0 ? sink.videoSize : out.sourceRect;
-        if (!(size.width > 0)) {
+        var size = sink.videoSize;
+        if (!size || !(size.width > 0)) {
             return;
         }
+        _mediaFreshFrame(st);
         st.frameSize = { width: size.width, height: size.height };
         if (!st.metadata) {
             _mediaFirstFrame(raw, st);

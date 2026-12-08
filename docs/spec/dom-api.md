@@ -723,7 +723,9 @@ taken off is Qt's, where a browser keeps the last frame; an element paused
 before it ever played keeps its video until its first frame, and so does a
 paused element given a new `srcObject`: the last stream's `sourceRect`,
 which Qt's FFmpeg backend can leave on the output, is not that frame; a
-changed `sourceRect`, or the `VideoOutput` sink's next frame, is.
+changed `sourceRect`, or the `VideoOutput` sink's next frame of a size, is
+(an empty frame, which the renderer sends for a frame it could not decode
+or as it hands the sink over, is not).
 
 **navigator.mediaDevices.** `enumerateDevices()` lists QtMultimedia's
 `MediaDevices` (`audioinput`, `videoinput`, `audiooutput`), as

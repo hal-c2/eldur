@@ -11614,7 +11614,8 @@ QtObject {
 /// playing`, `a paused 640x480 paused`, `b set 0x0 paused`,
 /// `loadedmetadata 320x240 paused`, `b frame 320x240 paused`, `c set 0x0
 /// paused`, `loadedmetadata 320x240 paused`, `c frame 320x240 paused`.
-/// Whether the output is on a session is Eldur's own, the last word.
+/// Whether the output is on a session is Eldur's own, the last word; so is
+/// `c empty`, a sink told of an empty frame, which is no first frame.
 #[test]
 fn qml6_a_new_stream_waits_for_its_own_first_frame() {
     if !has_binary("qml6") {
@@ -11655,6 +11656,12 @@ Promise.all([md.getUserMedia({ video: true }), md.getUserMedia({ video: true }),
     video.srcObject = s[2];
     size("c set");
     var c = metadata();
+    // An empty frame (Qt's FFmpeg renderer sends one for a frame it could
+    // not decode, or as it hands the sink over): no frame of the new
+    // stream, though the output still holds the last one's size.
+    out.videoSink.videoSize = Qt.size(-1, -1);
+    out.videoSink.videoFrameChanged(null);
+    size("c empty");
     out.videoSink.videoSize = Qt.size(320, 240);
     out.videoSink.videoFrameChanged(null);
     return c;
@@ -11691,6 +11698,7 @@ Promise.all([md.getUserMedia({ video: true }), md.getUserMedia({ video: true }),
             "loadedmetadata 320x240 paused hidden",
             "b frame 320x240 paused hidden",
             "c set 0x0 paused shown",
+            "c empty 0x0 paused shown",
             "loadedmetadata 320x240 paused hidden",
             "c frame 320x240 paused hidden",
         ],
