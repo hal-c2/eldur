@@ -128,7 +128,7 @@ ApplicationWindow {
         source: "assets/box.ttf"
 
         Component.onCompleted: {
-            EldurFonts.addFace("Page Box", eldurFace0);
+            EldurFonts.addFace("Page Box", eldurFace0, 0);
         }
     }
 }

@@ -33,8 +33,8 @@ Item {
     property var _runs: new Map()
     property var _levels: new Map()
     property var _boxes: new Map()
-    // Each watched item, and for a text the stack its family was resolved from
-    // and what that gave.
+    // Each watched item, and for a text with no `eldurFont` of its own the
+    // stack its family was resolved from and what that gave (`_fontOf`).
     property var _watched: new Map()
     // The fractional CSS size, where the font's own is rounded to a whole one.
     property real cssSize: 0
@@ -167,11 +167,7 @@ Item {
         item.implicitWidthChanged.connect(lines, schedule);
         item.implicitHeightChanged.connect(lines, schedule);
         if (_isText(item)) {
-            // The converter leaves a run's stack for here, resolved once, and
-            // again when a face the page declares loads (`_facesChanged`).
-            const stack = item.font.family;
-            item.font.family = EldurFonts.family(stack);
-            _watched.set(item, { stack: stack, family: item.font.family });
+            _resolveFamily(item);
             item.textChanged.connect(lines, schedule);
             item.lineLaidOut.connect(lines, function(line) { _placeLine(item, line); });
             // A `Text` lays out when its implicit size is first asked for: not in a
@@ -183,20 +179,67 @@ Item {
         }
     }
 
+    // The stack a text's family was resolved from and what that gave: kept on
+    // the run (`EldurRun.eldurFont`), which outlives the lines it was in and
+    // which the runtime tells when a script gives it a family; here for any
+    // other text.
+    function _fontOf(item) {
+        return item.eldurFont !== undefined ? item.eldurFont : _watched.get(item);
+    }
+
+    function _keepFont(item, font) {
+        if (item.eldurFont !== undefined) {
+            item.eldurFont = font;
+        } else {
+            _watched.set(item, font);
+        }
+    }
+
+    // The converter leaves a run's stack for here, resolved once, and again
+    // when a face the page declares loads (`_facesChanged`). A run that comes
+    // with its stack was resolved by lines it was in before: a face may have
+    // loaded since. A family already resolved is not written again, so that
+    // one bound to a class a script sets stays bound.
+    function _resolveFamily(item) {
+        const font = _fontOf(item);
+        if (font) {
+            _refamily(item, font);
+            return;
+        }
+        const stack = item.font.family;
+        const family = EldurFonts.family(stack);
+        if (family !== stack) {
+            item.font.family = family;
+        }
+        _keepFont(item, { stack: stack, family: item.font.family });
+    }
+
+    // Resolves `font`'s stack again for `item`; whether its family moved.
+    function _refamily(item, font) {
+        // Given another family since, by a binding or a script: not this one's.
+        if (item.font.family !== font.family) {
+            return false;
+        }
+        const family = EldurFonts.family(font.stack);
+        if (family === font.family) {
+            return false;
+        }
+        item.font.family = family;
+        _keepFont(item, { stack: font.stack, family: item.font.family });
+        return true;
+    }
+
     // A face loaded after the runs were resolved (Qt fetches a remote one
     // itself): the runs that name it take it, and a line whose boxes name it
     // is laid out again.
     function _facesChanged() {
         let again = false;
-        _watched.forEach((resolved, item) => {
-            // Gone, or given another family by a script since: not this one's.
-            if (resolved === null || !item || !item.font || item.font.family !== resolved.family) {
+        _watched.forEach((_, item) => {
+            if (!item || !item.font) {
                 return;
             }
-            const family = EldurFonts.family(resolved.stack);
-            if (family !== resolved.family) {
-                item.font.family = family;
-                resolved.family = item.font.family;
+            const font = _fontOf(item);
+            if (font && _refamily(item, font)) {
                 again = true;
             }
             const levels = _levels.get(item);
